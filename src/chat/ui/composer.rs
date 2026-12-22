@@ -14,9 +14,9 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnimationExt as _, AnyElement, App, ClickEvent, Div, Entity, FontWeight, Hsla, IntoElement,
-    Pixels, Rgba, Role, SharedString, TestSupportExt as _, Window, div, ease_out_quint, px,
-    relative,
+    AnimationExt as _, AnyElement, App, BoxShadow, ClickEvent, Div, Entity, FontWeight, Hsla,
+    IntoElement, Pixels, Rgba, Role, SharedString, TestSupportExt as _, Window, div,
+    ease_out_quint, point, px, relative,
 };
 
 use crate::chat::ui::COLUMN_WIDTH;
@@ -216,10 +216,10 @@ pub fn composer(
         .child(picker.clone())
         .child(action);
 
+    // Not clipped: the card's light reaches past the room around it.
     v_flex()
         .w_full()
         .min_w_0()
-        .overflow_hidden()
         .flex_shrink_0()
         .items_center()
         .px(space::s4())
@@ -260,7 +260,6 @@ pub fn composer(
                         .min_w_0()
                         .overflow_hidden()
                         .rounded(CARD_RADIUS)
-                        .bg(color::chat_card())
                         .border_1()
                         .child(
                             div()
@@ -280,11 +279,23 @@ pub fn composer(
                         )
                         .child(toolbar)
                         .with_spring("composer-edge", snap(on(focused)), |card, v| {
-                            card.border_color(mix(
-                                color::border_subtle(),
-                                color::accent(),
-                                0.45 * v.clamp(0., 1.),
-                            ))
+                            // In use it is lifted rather than outlined: a
+                            // lighter fill, a faint edge and a trace of light
+                            // around it.
+                            let lit = v.clamp(0., 1.);
+                            card.bg(mix(color::chat_card(), color::overlay(), 0.5 * lit))
+                                .border_color(mix(
+                                    color::border_subtle(),
+                                    color::accent(),
+                                    0.12 * lit,
+                                ))
+                                .shadow(vec![BoxShadow {
+                                    color: color::accent().opacity(0.015 * lit).into(),
+                                    offset: point(px(0.), px(0.)),
+                                    blur_radius: px(8.),
+                                    spread_radius: px(0.),
+                                    inset: false,
+                                }])
                         }),
                 ),
         )
