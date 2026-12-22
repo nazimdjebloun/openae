@@ -20,8 +20,8 @@
 //! pointer the time becomes a "…" button for the actions menu (right-click
 //! opens it too), and the row offers the next thing one does with it: allow
 //! or deny, try again, stop, resume. The sub-agent count unfolds the
-//! sub-agents. The list keeps a clear lane at its right edge so the
-//! scrollbar never draws over a row.
+//! sub-agents. Everything in the sidebar keeps the same room on both sides,
+//! enough on the right that the scrollbar never draws over a row.
 
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
@@ -63,7 +63,7 @@ use cards::{RowContext, row_gap};
 use data::{RowData, State, face, section_of};
 use list::entry_row;
 use menu::RowMenu;
-use widgets::{Fold, Insets, Reveal, SessionEntry, pinned_section_shell, reveal_wrap};
+use widgets::{Fold, Reveal, SessionEntry, pinned_section_shell, reveal_wrap};
 
 /// How long one section's rows take to reveal when it opens.
 const REVEAL_DURATION: Duration = Duration::from_millis(240);
@@ -207,13 +207,6 @@ fn thread_time(seconds: i64) -> String {
     } else {
         when::compact_ago(seconds)
     }
-}
-
-/// Space reserved at the rows' right edge for the scrollbar: its lane
-/// less 3px, leaving the thin thumb (12px in from the edge when active)
-/// a 1px gap from a row's background.
-fn row_inset_right() -> gpui_kit::Pixels {
-    size::scrollbar_lane() - px(3.)
 }
 
 /// How far one row's reveal has progressed at `delta` of the section's

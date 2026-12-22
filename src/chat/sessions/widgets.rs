@@ -123,13 +123,6 @@ impl Fold {
     }
 }
 
-/// The room left and right of a section's rows.
-#[derive(Clone, Copy)]
-pub(super) struct Insets {
-    pub(super) left: gpui_kit::Pixels,
-    pub(super) right: gpui_kit::Pixels,
-}
-
 /// One section of the pinned bottom stack: its accordion header, and, while
 /// open, its rows in their own scrolling list, as tall as four rows at most.
 /// It grows upward from the bottom: the list above gives up the height. The
@@ -138,7 +131,6 @@ pub(super) struct Insets {
 pub(super) fn pinned_section_shell(
     list: WeakEntity<SessionList>,
     fold: Fold,
-    insets: Insets,
     list_state: ListState,
     list_id: &'static str,
     rows: Option<gpui_kit::List>,
@@ -160,8 +152,7 @@ pub(super) fn pinned_section_shell(
         .child(
             div()
                 .flex_shrink_0()
-                .pl(insets.left)
-                .pr(insets.right)
+                .px(size::panel_inset())
                 .pt(space::s2())
                 .pb(space::s1())
                 .child(section_header(

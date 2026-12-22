@@ -234,7 +234,7 @@ impl Render for SessionList {
             .flex_shrink_0()
             .overflow_hidden()
             .gap(space::s2())
-            .px(space::s2())
+            .px(size::panel_inset())
             .pt(space::s2())
             .pb(space::s1())
             .child(identity_row)
@@ -363,18 +363,12 @@ impl Render for SessionList {
             open_agents: self.open_agents.clone(),
             folding: self.folding.clone(),
         };
-        // Rows hug the sidebar's left edge (4px in) and stop 1px short of
-        // the scrollbar thumb on the right.
-        let insets = Insets {
-            left: px(4.),
-            right: row_inset_right(),
-        };
         let rows = {
             let context = context.clone();
             list(self.list_state.clone(), move |index, _, _| {
                 entries.get(index).map_or_else(
                     || div().into_any_element(),
-                    |entry| entry_row(entry, &context, insets, true),
+                    |entry| entry_row(entry, &context, true),
                 )
             })
         };
@@ -390,14 +384,9 @@ impl Render for SessionList {
             (Section::Trash, trash),
             (Section::Done, done),
         ] {
-            pinned_sections.extend(self.pinned_openae_section(section, rows, &context, insets));
+            pinned_sections.extend(self.pinned_openae_section(section, rows, &context));
         }
-        pinned_sections.extend(self.pinned_external_section(
-            external_visible,
-            &project,
-            &context,
-            insets,
-        ));
+        pinned_sections.extend(self.pinned_external_section(external_visible, &project, &context));
         let pinned_stack: Option<AnyElement> = (!pinned_sections.is_empty()).then(|| {
             v_flex()
                 .w_full()

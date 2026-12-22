@@ -236,7 +236,6 @@ impl SessionList {
         section: Section,
         rows_data: Vec<RowData>,
         context: &RowContext,
-        insets: Insets,
     ) -> Option<AnyElement> {
         if rows_data.is_empty() {
             return None;
@@ -285,7 +284,6 @@ impl SessionList {
             fold,
             entries,
             context,
-            insets,
             list_state.clone(),
             list_id,
         ))
@@ -298,7 +296,6 @@ impl SessionList {
         sessions: Vec<DiscoveredSessionRecord>,
         project: &str,
         context: &RowContext,
-        insets: Insets,
     ) -> Option<AnyElement> {
         if sessions.is_empty() {
             return None;
@@ -327,7 +324,6 @@ impl SessionList {
             fold,
             entries,
             context,
-            insets,
             self.provider_list_state.clone(),
             "provider-list-scroll",
         ))
@@ -370,7 +366,6 @@ fn pinned_section(
     fold: Fold,
     entries: Vec<SessionEntry>,
     context: &RowContext,
-    insets: Insets,
     list_state: ListState,
     list_id: &'static str,
 ) -> AnyElement {
@@ -379,29 +374,17 @@ fn pinned_section(
         list(list_state.clone(), move |index, _, _| {
             entries.get(index).map_or_else(
                 || div().into_any_element(),
-                |entry| entry_row(entry, &context, insets, false),
+                |entry| entry_row(entry, &context, false),
             )
         })
     });
-    pinned_section_shell(
-        context.list.clone(),
-        fold,
-        insets,
-        list_state,
-        list_id,
-        rows,
-    )
+    pinned_section_shell(context.list.clone(), fold, list_state, list_id, rows)
 }
 
 /// One entry of a list. Rows `grow` in the scrolling list as their section
 /// opens; a pinned section grows as a whole.
-pub(super) fn entry_row(
-    entry: &SessionEntry,
-    context: &RowContext,
-    insets: Insets,
-    grow: bool,
-) -> AnyElement {
-    let lane = || v_flex().w_full().min_w_0().pl(insets.left).pr(insets.right);
+pub(super) fn entry_row(entry: &SessionEntry, context: &RowContext, grow: bool) -> AnyElement {
+    let lane = || v_flex().w_full().min_w_0().px(size::panel_inset());
     match entry {
         SessionEntry::Group {
             section,
