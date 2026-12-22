@@ -2,14 +2,15 @@
 //! same-looking text shaped once and placed on its column.
 
 use gpui_kit::{
-    App, Bounds, Font, FontFallbacks, FontFeatures, FontStyle, FontWeight, Hsla, Pixels, Point,
-    Rgba, SharedString, StrikethroughStyle, TextAlign, TextRun, UnderlineStyle, Window, fill, font,
+    App, Bounds, Font, FontFeatures, FontStyle, FontWeight, Hsla, Pixels, Point, Rgba,
+    SharedString, StrikethroughStyle, TextAlign, TextRun, UnderlineStyle, Window, fill, font,
     outline, point, px, size,
 };
 use terminal::{Cursor, CursorShape, Frame, GridSize, Ink, Segment, Style};
 
-use crate::ui::color;
+use super::icons;
 use crate::ui::tokens::terminal as look;
+use crate::ui::{color, fonts};
 
 /// The size of a cell and the font that fills it.
 #[derive(Clone)]
@@ -17,6 +18,9 @@ pub(super) struct Cell {
     pub(super) width: Pixels,
     pub(super) height: Pixels,
     font: Font,
+    /// The font icons come from. Drawn with by name rather than left as a
+    /// fallback: Windows looks for those among installed fonts only.
+    icons: Font,
     font_size: Pixels,
 }
 
@@ -28,9 +32,7 @@ impl Cell {
         let font = Font {
             // Ligatures would pull characters off their columns.
             features: FontFeatures::disable_ligatures(),
-            fallbacks: crate::ui::fonts::icons()
-                .map(|icons| FontFallbacks::from_fonts(vec![icons.to_owned()])),
-            ..font(crate::ui::fonts::code())
+            ..font(fonts::code())
         };
         let font_size = px(crate::ui::runtime::with(|runtime| runtime.code_font_size));
         let system = window.text_system();
@@ -47,6 +49,7 @@ impl Cell {
             width: whole(width),
             height: whole(system.ascent(id, font_size) + px(descent)),
             font,
+            icons: gpui_kit::font(fonts::icons()),
             font_size,
         }
     }
@@ -152,6 +155,50 @@ impl Cell {
         // A glyph that can't be drawn leaves its cell empty.
         let _ = line.paint(origin, self.height, TextAlign::Left, None, window, cx);
     }
+
+    /// Draws the icons of `text`, which starts at a column of a row and has
+    /// `cells` cells for each character.
+    fn draw_icons(
+        &self,
+        frame: &Frame,
+        text: &str,
+        (row, column): (usize, usize),
+        cells: usize,
+        ink: Hsla,
+        area: Bounds<Pixels>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        for (index, icon) in icons::placed(text).filter(|(_, icon)| icons::is_icon(*icon)) {
+            let column = column + index * cells;
+            let bounds = self.cells(area, row, column, cells);
+            if icons::paint_shape(icon, bounds, ink, window) {
+                continue;
+            }
+            let system = window.text_system();
+            let id = system.resolve_font(&self.icons);
+            let (left, width) = system
+                .typographic_bounds(id, self.font_size, icon)
+                .map_or((px(0.), bounds.size.width), |ink| {
+                    (ink.origin.x, ink.size.width)
+                });
+            let blank = is_blank(frame, row, column + cells);
+            let (scale, inset) = icons::fit(width, bounds.size.width, blank);
+            let text = SharedString::from(icon.to_string());
+            let run = TextRun {
+                len: text.len(),
+                font: self.icons.clone(),
+                color: ink,
+                background_color: None,
+                underline: None,
+                strikethrough: None,
+            };
+            let origin = point(bounds.origin.x + inset - left * scale, bounds.origin.y);
+            let line = system.shape_line(text, self.font_size * scale, &[run], None);
+            // As above.
+            let _ = line.paint(origin, self.height, TextAlign::Left, None, window, cx);
+        }
+    }
 }
 
 /// Draws `frame` in `area`. `composing` is text an input method is still
@@ -190,15 +237,16 @@ pub(super) fn paint(
             // A wide character sits in its two cells as its font draws it.
             let width = (!segment.wide).then_some(cell.width);
             let ink = ink(segment.style);
-            cell.write(
-                segment.text.clone(),
-                segment.style,
-                ink,
-                width,
-                origin,
-                window,
-                cx,
-            );
+            if !segment.text.contains(icons::is_icon) {
+                let text = segment.text.clone();
+                cell.write(text, segment.style, ink, width, origin, window, cx);
+                continue;
+            }
+            let text = icons::without_icons(&segment.text);
+            cell.write(text, segment.style, ink, width, origin, window, cx);
+            let start = (row, segment.column);
+            let cells = if segment.wide { 2 } else { 1 };
+            cell.draw_icons(frame, &segment.text, start, cells, ink, area, window, cx);
         }
     }
     // The character under a solid cursor, in the color behind the text.
@@ -214,7 +262,13 @@ pub(super) fn paint(
         };
         let origin = cell.cursor(area, cursor).origin;
         let ink = color::window_opaque().into();
-        cell.write(text, style, ink, None, origin, window, cx);
+        if text.contains(icons::is_icon) {
+            let start = (cursor.row, cursor.column);
+            let cells = if cursor.wide { 2 } else { 1 };
+            cell.draw_icons(frame, &text, start, cells, ink, area, window, cx);
+        } else {
+            cell.write(text, style, ink, None, origin, window, cx);
+        }
     }
     if !composing.is_empty()
         && let Some(cursor) = frame.cursor
@@ -272,6 +326,20 @@ fn paint_cursor(
         ),
     };
     window.paint_quad(quad);
+}
+
+/// Whether nothing is written in a cell. Those past a row's end are blank.
+fn is_blank(frame: &Frame, row: usize, column: usize) -> bool {
+    let segment = frame.rows.get(row).and_then(|segments| {
+        segments
+            .iter()
+            .find(|segment| (segment.column..segment.column + segment.cells).contains(&column))
+    });
+    segment.is_none_or(|segment| {
+        icons::placed(&segment.text)
+            .nth(column - segment.column)
+            .is_some_and(|(_, character)| character == ' ')
+    })
 }
 
 /// The character the cursor is on, and how it looks.

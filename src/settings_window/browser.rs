@@ -10,7 +10,7 @@ use super::SettingsWindow;
 use super::controls::{group, row};
 use crate::browser::engine::{Setup, browser};
 use crate::browser::list;
-use crate::ui::{Button, color, text};
+use crate::ui::{self, Button, color, text};
 
 impl SettingsWindow {
     pub(super) fn browser_page(&self, _: &mut Window, cx: &mut Context<Self>) -> Vec<Div> {
@@ -40,7 +40,7 @@ impl SettingsWindow {
                 "Chromium",
                 vec![row(
                     "Chromium",
-                    "What browser tabs run in. openAE downloads it once from Google's servers and keeps it to itself.",
+                    "What browser tabs run in. openAE downloads it once from Google's servers and keeps it to itself. It takes about 290 MB.",
                     Self::chromium(cx),
                 )],
             ),
@@ -66,9 +66,17 @@ impl SettingsWindow {
                         .when(used, |button| {
                             button.tooltip("Close your browser tabs first")
                         })
-                        .on_click(cx.listener(|_, _, _, cx| {
-                            browser(cx).update(cx, |browser, cx| browser.remove(cx));
-                        })),
+                        .on_click(|_, window, cx| {
+                            ui::confirm(
+                                window,
+                                cx,
+                                "Remove Chromium?",
+                                "Browser tabs, yours and your agents', need it downloaded again.",
+                                "Remove",
+                                true,
+                                |_, cx| browser(cx).update(cx, |browser, cx| browser.remove(cx)),
+                            );
+                        }),
                 )
             }
             (Setup::Missing | Setup::Failed(_), Some(whole)) => div().child(

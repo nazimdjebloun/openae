@@ -39,3 +39,8 @@ pub fn padding() -> Pixels {
 pub fn stroke() -> Pixels {
     px(1.5)
 }
+
+/// How thick the outlined arrows of a prompt are.
+pub fn shape_line() -> Pixels {
+    px(1.)
+}

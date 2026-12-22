@@ -594,6 +594,8 @@ pub struct Runtime {
     pub ui_font: String,
     /// Code font family.
     pub code_font: String,
+    /// The font terminals take icons from; empty for the bundled one.
+    pub icon_font: String,
     /// Code font size in pixels.
     pub code_font_size: f32,
     /// Code line-height multiple.
@@ -621,6 +623,7 @@ impl Default for Runtime {
             status_bar: settings.status_bar,
             ui_font: settings.ui_font.clone(),
             code_font: settings.code_font.clone(),
+            icon_font: settings.terminal_icon_font.clone(),
             code_font_size: 13.0,
             line_height: LineHeight::Normal.factor(),
             ligatures: true,
@@ -660,6 +663,7 @@ impl Runtime {
         self.status_bar = settings.status_bar;
         self.ui_font = settings.ui_font.clone();
         self.code_font = settings.code_font.clone();
+        self.icon_font = settings.terminal_icon_font.clone();
         self.code_font_size = f32::from(settings.code_font_size);
         self.line_height = settings.line_height.factor();
         self.ligatures = settings.ligatures;

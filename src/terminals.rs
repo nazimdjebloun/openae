@@ -9,6 +9,7 @@
 //! terminal was in, and opens a new shell there.
 
 mod grid;
+mod icons;
 mod input;
 pub(crate) mod list;
 mod live;

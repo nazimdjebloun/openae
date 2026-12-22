@@ -1,5 +1,5 @@
-//! The typefaces: Inter and JetBrains Mono, bundled with openAE, and the
-//! families installed on the machine.
+//! The typefaces: Inter, JetBrains Mono and the terminal's icons, bundled
+//! with openAE, and the families installed on the machine.
 //!
 //! The settings offer only families that can actually be drawn: the bundled
 //! ones and the machine's own fonts. A family saved in settings that is no
@@ -17,9 +17,13 @@ pub const DEFAULT_UI_FONT: &str = "Inter";
 /// The code font openAE ships.
 pub const DEFAULT_CODE_FONT: &str = "JetBrains Mono";
 
+/// The font with the icons of shell prompts openAE ships. It has no letters,
+/// so it is not offered for text.
+pub const DEFAULT_ICON_FONT: &str = "Symbols Nerd Font Mono";
+
 /// The bundled files: Inter from regular to bold, then JetBrains Mono in
-/// regular and bold, upright and italic.
-const BUNDLED: [&[u8]; 8] = [
+/// regular and bold, upright and italic, then the icons.
+const BUNDLED: [&[u8]; 9] = [
     include_bytes!("../../assets/fonts/Inter-400.ttf"),
     include_bytes!("../../assets/fonts/Inter-500.ttf"),
     include_bytes!("../../assets/fonts/Inter-600.ttf"),
@@ -28,6 +32,7 @@ const BUNDLED: [&[u8]; 8] = [
     include_bytes!("../../assets/fonts/JetBrainsMono-Italic.ttf"),
     include_bytes!("../../assets/fonts/JetBrainsMono-Bold.ttf"),
     include_bytes!("../../assets/fonts/JetBrainsMono-BoldItalic.ttf"),
+    include_bytes!("../../assets/fonts/SymbolsNerdFontMono-Regular.ttf"),
 ];
 
 /// Shown in the dropdowns before the real list is known (headless tests).
@@ -65,7 +70,11 @@ pub fn install(cx: &App) {
     let bundled = [DEFAULT_UI_FONT, DEFAULT_CODE_FONT];
     families.extend(bundled);
     for name in names {
-        if !bundled.iter().any(|font| name.eq_ignore_ascii_case(font)) {
+        let known = bundled.iter().chain([&DEFAULT_ICON_FONT]);
+        if !known
+            .into_iter()
+            .any(|font| name.eq_ignore_ascii_case(font))
+        {
             families.push(Box::leak(name.into_boxed_str()));
         }
     }
@@ -122,22 +131,33 @@ pub fn resolve_code(name: &str) -> &'static str {
         .unwrap_or("Courier New")
 }
 
-/// An installed font with the icons that shell prompts use ("Nerd Fonts"),
-/// when there is one. Those whose icons are one cell wide come first.
-pub fn icons() -> Option<&'static str> {
-    const ENDINGS: [&str; 5] = [
-        "symbols nerd font mono",
-        "nerd font mono",
-        " nfm",
-        "nerd font",
-        " nf",
-    ];
-    ENDINGS.iter().find_map(|ending| {
-        all()
-            .iter()
-            .copied()
-            .find(|name| name.to_ascii_lowercase().ends_with(ending))
-    })
+/// The font terminals take the icons of shell prompts from: the chosen one
+/// when installed, else the bundled one.
+pub fn icons() -> &'static str {
+    let chosen = crate::ui::runtime::with(|runtime| runtime.icon_font.clone());
+    find(&chosen)
+        .filter(|name| has_icons(name))
+        .unwrap_or(DEFAULT_ICON_FONT)
+}
+
+/// The installed "Nerd Fonts": those with nothing but icons first.
+pub fn installed_icons() -> Vec<&'static str> {
+    let mut fonts: Vec<_> = all()
+        .iter()
+        .copied()
+        .filter(|name| has_icons(name))
+        .collect();
+    fonts.sort_by_key(|name| !name.starts_with("Symbols"));
+    fonts
+}
+
+/// Whether a family is one of the "Nerd Fonts", which carry the icons. Those
+/// with icons of any width ("Propo") don't fit a terminal's cells.
+fn has_icons(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    ["nerd font", "nerd font mono", " nf", " nfm"]
+        .iter()
+        .any(|ending| name.ends_with(ending))
 }
 
 /// The interface fonts a dropdown offers, with the current choice first when

@@ -157,6 +157,10 @@ pub struct Settings {
     /// The program new terminals run. Empty for the user's own shell.
     #[serde(default)]
     pub terminal_shell: String,
+    /// The installed font terminals take the icons of shell prompts from.
+    /// Empty for the one openAE ships.
+    #[serde(default)]
+    pub terminal_icon_font: String,
     /// Agents may read the user's terminals, and ask to type in them. They
     /// can always use the ones they open.
     #[serde(default)]
@@ -211,6 +215,7 @@ impl Default for Settings {
             default_chat: None,
             show_design_system: false,
             terminal_shell: String::new(),
+            terminal_icon_font: String::new(),
             agents_use_terminals: false,
             agents_use_browser: false,
         }

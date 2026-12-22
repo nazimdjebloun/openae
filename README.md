@@ -232,6 +232,8 @@ framework) and [GPUI Kit](https://crates.io/crates/gpui-kit).
 [Lucide](assets/icons/LICENSE-LUCIDE) icons (ISC),
 [Material Icon Theme](assets/icons/material/LICENSE) icons (MIT), and the
 [Inter](assets/fonts/LICENSE-INTER) and
-[JetBrains Mono](assets/fonts/LICENSE-JETBRAINS-MONO) fonts (OFL). The Claude,
+[JetBrains Mono](assets/fonts/LICENSE-JETBRAINS-MONO) fonts (OFL), and the
+[Nerd Fonts](assets/fonts/LICENSE-NERD-FONTS) symbols (MIT; the icon sets in it
+keep [their own](https://github.com/ryanoasis/nerd-fonts/blob/master/license-audit.md)). The Claude,
 Codex and OpenCode marks belong to their owners and only identify their
 products.

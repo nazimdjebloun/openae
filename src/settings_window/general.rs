@@ -712,6 +712,7 @@ impl SettingsWindow {
             show_design_system: before.show_design_system,
             // Set on the Terminal page.
             terminal_shell: before.terminal_shell.clone(),
+            terminal_icon_font: before.terminal_icon_font.clone(),
             agents_use_terminals: before.agents_use_terminals,
             // Set on the Browser page.
             agents_use_browser: before.agents_use_browser,
