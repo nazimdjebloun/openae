@@ -16,6 +16,8 @@ use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Entity, Focusable, Subscription, Window, div};
+use projects::state::WorkspaceState;
+use serde_json::Value;
 
 use crate::files::watcher::GitDir;
 use crate::git::repo_store::{RepoChanged, RepoStore};
@@ -102,17 +104,55 @@ impl RepoSlot {
     }
 }
 
-/// The slots for `root`: its own first, then the repos inside it.
+/// The slots for `root`, its own first, then the repos inside it, and
+/// whether those are all of them. Looking for repos walks the folder, so in
+/// one that is a repo itself, where they are rare, only those the tabs of
+/// `saved` need are looked for; the rest is for [`Workspace::sync_repos`].
 pub(super) fn discover(
     root: &Path,
+    saved: Option<&WorkspaceState>,
     window: &mut Window,
     cx: &mut Context<Workspace>,
-) -> Vec<RepoSlot> {
-    let mut slots = vec![RepoSlot::new(root.to_path_buf(), window, cx)];
-    for repo in git::find_repos(root) {
-        slots.push(RepoSlot::new(repo, window, cx));
+) -> (Vec<RepoSlot>, bool) {
+    let all = !git::in_repo(root);
+    let inside = if all {
+        git::find_repos(root)
+    } else {
+        let dock = saved.and_then(|saved| saved.dock.as_ref());
+        dock.map_or_else(Vec::new, |dock| repos_of_tabs(root, dock))
+    };
+    let slots = std::iter::once(root.to_path_buf())
+        .chain(inside)
+        .map(|repo| RepoSlot::new(repo, window, cx))
+        .collect();
+    (slots, all)
+}
+
+/// The repos inside `root` that hold what the tabs of a saved layout show.
+fn repos_of_tabs(root: &Path, dock: &Value) -> Vec<PathBuf> {
+    fn paths<'a>(value: &'a Value, found: &mut Vec<&'a str>) {
+        match value {
+            Value::Object(fields) => {
+                for (name, value) in fields {
+                    match value.as_str() {
+                        Some(path) if name == "path" || name == "repo" => found.push(path),
+                        _ => paths(value, found),
+                    }
+                }
+            }
+            Value::Array(items) => items.iter().for_each(|item| paths(item, found)),
+            _ => {}
+        }
     }
-    slots
+    let mut saved = Vec::new();
+    paths(dock, &mut saved);
+    let mut repos: Vec<PathBuf> = saved
+        .into_iter()
+        .filter_map(|path| git::repo_inside(root, &root.join(path)))
+        .collect();
+    repos.sort();
+    repos.dedup();
+    repos
 }
 
 /// The slot first shown: the opened folder's repo, or the first repo inside
@@ -238,6 +278,9 @@ impl Workspace {
     /// `found` are the repos inside the folder now: new ones get a slot,
     /// gone ones lose theirs.
     fn set_repos(&mut self, found: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
+        if self.repos[1..].iter().map(|slot| &slot.root).eq(&found) {
+            return;
+        }
         let selected = self.selected_repo().root.clone();
         let first = self.repos.remove(0);
         let mut kept: Vec<RepoSlot> = std::mem::take(&mut self.repos)

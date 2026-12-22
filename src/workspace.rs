@@ -307,7 +307,7 @@ impl Workspace {
                 FileTreeEvent::ExpandedChanged => this.schedule_save(cx),
             });
         let watcher = cx.new(|cx| Watcher::new(root.clone(), cx));
-        let repos = repos::discover(&root, window, cx);
+        let (repos, all_repos) = repos::discover(&root, saved.as_ref(), window, cx);
         let selected_repo = repos::first_selected(&root, &repos);
         let repo = repos[0].store.clone();
         let source_control = repos[selected_repo].panel.clone();
@@ -512,6 +512,9 @@ impl Workspace {
         match saved {
             Some(saved) => this.restore(saved, window, cx),
             None => this.register_panel_builders(cx),
+        }
+        if !all_repos {
+            this.sync_repos(window, cx);
         }
         this.adopt_terminals(window, cx);
         this.adopt_pages(window, cx);

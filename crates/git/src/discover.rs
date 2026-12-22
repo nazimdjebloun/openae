@@ -38,6 +38,22 @@ pub fn find_repos(root: &Path) -> Vec<PathBuf> {
     found
 }
 
+/// The repo below `root` that holds `path`, as [`find_repos`] would find it.
+pub fn repo_inside(root: &Path, path: &Path) -> Option<PathBuf> {
+    let mut dir = root.to_path_buf();
+    for part in path.strip_prefix(root).ok()?.components().take(MAX_DEPTH) {
+        let name = part.as_os_str().to_string_lossy();
+        if name.starts_with('.') || SKIP.contains(&name.as_ref()) {
+            return None;
+        }
+        dir.push(part);
+        if dir.join(".git").exists() {
+            return Some(dir);
+        }
+    }
+    None
+}
+
 /// `path` or a folder above it is a repo.
 pub fn in_repo(path: &Path) -> bool {
     path.ancestors().any(|dir| dir.join(".git").exists())

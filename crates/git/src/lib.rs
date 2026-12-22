@@ -55,7 +55,7 @@ pub use conflict::{
 };
 pub use content::{FileVersion, read_file_text};
 pub use diff::{head_text, unified_patch};
-pub use discover::{find_repos, in_repo};
+pub use discover::{find_repos, in_repo, repo_inside};
 pub use error::GitError;
 pub use file_history::{FileHistoryEntry, FileHistoryPage, read_file_history};
 pub use git_status::{FileStatus, GitStatus};
