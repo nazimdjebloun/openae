@@ -1,7 +1,8 @@
 //! The dock's look: each pane gets openAE's tab strip (`ui::tab`, never pill
 //! tabs), dividers wear gpui-component's resize handle (themed from the
 //! tokens), and a dragged tab shows where it will land with a token-colored
-//! highlight. `DockArea` owns the layout, the drag geometry and the drops;
+//! highlight. Buttons after the tabs open something new in that pane.
+//! `DockArea` owns the layout, the drag geometry and the drops;
 //! this only draws.
 
 use std::cell::Cell;
@@ -24,7 +25,7 @@ use gpui_kit::{
 
 use super::icon_button::icon_button;
 use super::tabs::{TabEnd, tab, tab_strip};
-use crate::ui::tokens::{color, radius, size};
+use crate::ui::tokens::{color, radius, size, space};
 
 /// A tab's label, leading icon and trailing mark, worked out from its
 /// panel. The workspace supplies it, since only it knows what the panels are.
@@ -38,12 +39,17 @@ pub type CloseTab = Rc<dyn Fn(PanelId, &mut Window, &mut App)>;
 /// What a right-click on a tab asks for: its menu, at the pointer.
 pub type TabMenu = Rc<dyn Fn(PanelId, Point<Pixels>, &mut Window, &mut App)>;
 
+/// The buttons after a strip's tabs, which open something new in the pane
+/// showing the given panel.
+pub type NewTabButtons = Rc<dyn Fn(Option<PanelId>) -> Vec<AnyElement>>;
+
 /// Renders a `DockArea` and every pane in it.
 #[derive(Clone)]
 pub struct OpenAeDockSkin {
     face: TabFace,
     close: CloseTab,
     menu: TabMenu,
+    new_tab: NewTabButtons,
     /// Bumped as a menu opens, to drop the tooltip of the tab under it.
     menus: Rc<Cell<usize>>,
 }
@@ -54,11 +60,13 @@ impl OpenAeDockSkin {
         + 'static,
         close: impl Fn(PanelId, &mut Window, &mut App) + 'static,
         menu: impl Fn(PanelId, Point<Pixels>, &mut Window, &mut App) + 'static,
+        new_tab: NewTabButtons,
     ) -> Rc<Self> {
         Rc::new(Self {
             face: Rc::new(face),
             close: Rc::new(close),
             menu: Rc::new(menu),
+            new_tab,
             menus: Rc::default(),
         })
     }
@@ -87,8 +95,8 @@ struct PaneStrip {
 }
 
 /// The slot to scroll to so the tab at `slot` lands clear of the strip's end
-/// fades: its neighbour on the side it is cut off, when both fit. The drop
-/// space is the last tab's neighbour.
+/// fades: its neighbour on the side it is cut off, when both fit. Nothing
+/// fades past the first and last tabs.
 fn clear_of_fades(scroll: &ScrollHandle, slot: usize, tabs: usize) -> usize {
     let view = scroll.bounds();
     let fits = |a: usize, b: usize| {
@@ -100,15 +108,13 @@ fn clear_of_fades(scroll: &ScrollHandle, slot: usize, tabs: usize) -> usize {
         width(a) + width(b) <= view.size.width
     };
     let offset = scroll.offset().x;
-    // The last tab may have just opened, with no layout of its own yet.
-    let last = slot + 1 == tabs;
     let (cut_before, cut_after) = scroll.bounds_for_item(slot).map_or((false, false), |tab| {
         (
             tab.left() + offset < view.left(),
             tab.right() + offset > view.right(),
         )
     });
-    if (last || cut_after) && fits(slot, slot + 1) {
+    if cut_after && slot + 1 < tabs && fits(slot, slot + 1) {
         slot + 1
     } else if cut_before && slot > 0 && fits(slot - 1, slot) {
         slot - 1
@@ -160,12 +166,14 @@ impl TabGroupRenderer for OpenAeDockSkin {
         });
 
         let group = Rc::new(group.clone());
-        let mut tabs: Vec<AnyElement> = visible
+        let tabs: Vec<AnyElement> = visible
             .iter()
             .map(|ix| self.render_tab(&group, *ix, displayed, cx))
             .collect();
-        tabs.push(drop_space(&group).into_any_element());
-        tab_strip(("pane-tabs", node), &scroll, tabs, window, cx).into_any_element()
+        let shown = group.active_panel().map(|panel| panel.panel_id(cx));
+        let new = (self.new_tab)(shown);
+        let after = vec![drop_space(&group).children(new).into_any_element()];
+        tab_strip(("pane-tabs", node), &scroll, tabs, after, window, cx).into_any_element()
     }
 
     fn render_active_panel(
@@ -291,12 +299,19 @@ impl OpenAeDockSkin {
 }
 
 /// Room after the last tab, so a tab can be dropped at the end of the strip.
+/// The buttons for new tabs are at its far end, and as good a place to drop
+/// one. It never gets narrower than they are: the tabs scroll instead.
 fn drop_space(group: &Rc<TabGroupContext>) -> Stateful<Div> {
     let node = group.node();
     let last = group.panels().len().saturating_sub(1);
-    div()
+    h_flex()
         .id("tab-drop-space")
-        .flex_1()
+        .gap(px(2.))
+        .items_center()
+        .justify_end()
+        .pl(space::s2())
+        .flex_grow(1.)
+        .flex_shrink_0()
         .min_w(size::tab_drop_space())
         .h(size::tab())
         .rounded(radius::MENU)

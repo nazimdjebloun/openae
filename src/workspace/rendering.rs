@@ -11,7 +11,7 @@ use gpui_kit::{AnyElement, ClickEvent, Div, FontWeight, div, hsla, px};
 use crate::commands::{self};
 use crate::ui::{self, color, size, space, text};
 
-use super::{Panel, Workspace};
+use super::{Panel, Workspace, new_tab};
 
 impl Workspace {
     // Rendering --------------------------------------------------------------
@@ -102,7 +102,9 @@ impl Workspace {
                 Panel::GitHub => "Open a pull request, issue or CI run from the GitHub panel.",
                 Panel::Chats => "Start a new conversation with +, or open a file.",
             };
-            return ui::empty_state(IconName::FolderOpen, "Nothing open", hint).into_any_element();
+            return ui::empty_state(IconName::FolderOpen, "Nothing open", hint)
+                .child(new_tab::buttons())
+                .into_any_element();
         }
         self.dock.clone().into_any_element()
     }

@@ -265,6 +265,7 @@ impl Gallery {
                     "gallery-tabs",
                     &self.tab_scroll,
                     tabs,
+                    Vec::new(),
                     window,
                     cx,
                 )),

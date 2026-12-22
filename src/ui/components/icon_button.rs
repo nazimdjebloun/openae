@@ -12,8 +12,8 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Icon, Sizable as _, h_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Div, ElementId, FontWeight, Hsla, IntoElement, RenderOnce, Rgba,
-    Role, SharedString, Stateful, TestSupportExt as _, Window, div, px,
+    Action, AnyElement, App, ClickEvent, Div, ElementId, FontWeight, Hsla, IntoElement, RenderOnce,
+    Rgba, Role, SharedString, Stateful, TestSupportExt as _, Window, div, px,
 };
 
 use super::interaction::pressed_fill;
@@ -29,6 +29,7 @@ pub struct IconButton {
     selected: bool,
     danger: bool,
     compact: bool,
+    action: Option<Box<dyn Action>>,
     on_click: Option<Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>>,
 }
 
@@ -45,6 +46,7 @@ impl IconButton {
             selected: false,
             danger: false,
             compact: false,
+            action: None,
             on_click: None,
         }
     }
@@ -66,6 +68,12 @@ impl IconButton {
     /// such as a tab's close button.
     pub fn danger(mut self) -> Self {
         self.danger = true;
+        self
+    }
+
+    /// The command the button runs, for the keys in its tooltip.
+    pub fn action(mut self, action: Box<dyn Action>) -> Self {
+        self.action = Some(action);
         self
     }
 
@@ -133,6 +141,7 @@ impl RenderOnce for IconButton {
         };
         let icon = self.icon.size(glyph).text_color(ink);
         let tooltip = self.tooltip.clone();
+        let action = self.action;
         let base = div()
             .id(id)
             .test_support()
@@ -159,7 +168,9 @@ impl RenderOnce for IconButton {
                 });
             })
             .child(icon)
-            .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx));
+            .tooltip(move |window, cx| {
+                tooltip_for(&tooltip, action.as_deref()).build(window, cx)
+            });
         match self.on_click {
             Some(handler) => base.on_click(move |event, window, cx| handler(event, window, cx)),
             None => base,
@@ -228,6 +239,15 @@ pub fn icon_tray(id: impl Into<ElementId>, children: Vec<AnyElement>) -> Statefu
         .border_1()
         .border_color(color::border_subtle())
         .children(children)
+}
+
+/// `label`, with the keys of the command that does the same.
+fn tooltip_for(label: &SharedString, action: Option<&dyn Action>) -> Tooltip {
+    let tooltip = Tooltip::new(label.clone());
+    match action {
+        Some(action) => tooltip.action(action, Some(crate::commands::CONTEXT)),
+        None => tooltip,
+    }
 }
 
 /// A button on the icon rail: one of openAE's own thin-stroke icons

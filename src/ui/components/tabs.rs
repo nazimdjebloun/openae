@@ -185,10 +185,12 @@ impl Overflow {
 
 /// The strip of open tabs. `id` tells strips apart. `scroll` keeps its
 /// position across renders; call `scroll_to_item` on it to reveal a tab.
+/// `after` follows the last tab, and stays in view when the tabs scroll.
 pub fn tab_strip(
     id: impl Into<ElementId>,
     scroll: &ScrollHandle,
     tabs: impl IntoIterator<Item = impl IntoElement>,
+    after: Vec<AnyElement>,
     window: &mut Window,
     cx: &mut App,
 ) -> Stateful<Div> {
@@ -219,36 +221,45 @@ pub fn tab_strip(
             });
         })
         .child(
-            div()
-                .relative()
+            h_flex()
                 .w_full()
                 .h(size::tab())
+                .gap(px(2.))
                 .child(
+                    // As wide as its tabs, until they no longer fit.
                     h_flex()
-                        .id("tab-scroll")
-                        .size_full()
-                        .items_center()
-                        .gap(px(2.))
-                        .overflow_x_scroll()
-                        .track_scroll(scroll)
-                        .children(tabs),
+                        .relative()
+                        .min_w_0()
+                        .h(size::tab())
+                        .child(
+                            h_flex()
+                                .id("tab-scroll")
+                                .min_w_0()
+                                .h_full()
+                                .items_center()
+                                .gap(px(2.))
+                                .overflow_x_scroll()
+                                .track_scroll(scroll)
+                                .children(tabs),
+                        )
+                        // A mouse wheel scrolls the strip sideways.
+                        .child(ScrollableMask::vertical_wheel(scroll))
+                        .child(end_fade("tabs-fade-before", shown.before, false))
+                        .child(end_fade("tabs-fade-after", shown.after, true))
+                        .child(
+                            canvas(
+                                move |_, window, _| {
+                                    if Overflow::of(&watched) != shown {
+                                        window.request_animation_frame();
+                                    }
+                                },
+                                |_, _, _, _| {},
+                            )
+                            .absolute()
+                            .size_0(),
+                        ),
                 )
-                // A mouse wheel scrolls the strip sideways.
-                .child(ScrollableMask::vertical_wheel(scroll))
-                .child(end_fade("tabs-fade-before", shown.before, false))
-                .child(end_fade("tabs-fade-after", shown.after, true))
-                .child(
-                    canvas(
-                        move |_, window, _| {
-                            if Overflow::of(&watched) != shown {
-                                window.request_animation_frame();
-                            }
-                        },
-                        |_, _, _, _| {},
-                    )
-                    .absolute()
-                    .size_0(),
-                ),
+                .children(after),
         )
         .child(
             div()

@@ -40,6 +40,7 @@ mod command_handlers;
 mod file_tabs;
 mod github_tabs;
 mod history_tabs;
+mod new_tab;
 mod panes;
 mod persist;
 mod project_switching;
@@ -248,7 +249,7 @@ impl Workspace {
         let documents = cx.new(|_| Documents::new());
         let weak = cx.weak_entity();
         let dock = cx.new(|cx| {
-            let menu_weak = weak.clone();
+            let (menu_weak, new_weak) = (weak.clone(), weak.clone());
             let mut dock =
                 DockArea::new("panes", Some(1), window, cx).with_renderer(OpenAeDockSkin::new(
                     tab::face,
@@ -261,6 +262,7 @@ impl Workspace {
                             .update(cx, |this, cx| this.open_tab_menu(panel, at, window, cx))
                             .ok();
                     },
+                    std::rc::Rc::new(move |shown| new_tab::icons(&new_weak, shown)),
                 ));
             dock.set_center_emptiable(true, window, cx);
             dock
