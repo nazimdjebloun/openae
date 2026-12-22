@@ -35,6 +35,11 @@ pub fn padding() -> Pixels {
     px(8.)
 }
 
+/// The room around the preview in settings.
+pub fn preview_padding() -> Pixels {
+    px(16.)
+}
+
 /// How thick a line cursor and an underline are.
 pub fn stroke() -> Pixels {
     px(1.5)

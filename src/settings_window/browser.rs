@@ -21,7 +21,7 @@ impl SettingsWindow {
                 "Agents",
                 vec![row(
                     "Agents can use my browser tabs",
-                    "Lets an agent see and work the pages you open, signed in as you are there. The menu in a tab's toolbar chooses for that tab alone. Agents can always use the pages they open themselves, and ask before they visit a site that isn't on this computer.",
+                    "They see and click as you, signed in where you are.",
                     self.with_reset(
                         "reset-agents-use-browser",
                         current.agents_use_browser != defaults.agents_use_browser,
@@ -40,7 +40,7 @@ impl SettingsWindow {
                 "Chromium",
                 vec![row(
                     "Chromium",
-                    "What browser tabs run in. openAE downloads it once from Google's servers and keeps it to itself. It takes about 290 MB.",
+                    "What browser tabs run in. From Google, 290 MB on disk.",
                     Self::chromium(cx),
                 )],
             ),

@@ -61,7 +61,8 @@ a tab like any other, so you arrange your work the way you need it:
   with its own models and permission modes. You see every tool call, answer
   permission requests in place, follow subagents and background tasks, and can
   hand a conversation from one agent to another.
-- **Terminals.** Your own shell in a tab. Claude Code and Codex can open
+- **Terminals.** Your own shell in a tab, with the icons prompts use
+  built in. Claude Code and Codex can open
   terminals too, for a dev server or a program that needs answers: you see
   them work, can type in them, and are asked before they run anything. They
   can't see your terminals unless you share them.

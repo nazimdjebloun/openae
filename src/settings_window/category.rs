@@ -75,8 +75,8 @@ impl Category {
                 "Local Git: background fetching, diff defaults, blame and discarding safely."
             }
             Self::GitHub => "Accounts, repositories, issues and pull requests.",
-            Self::Terminal => "The shell terminals run, their icons, and what agents may do with yours.",
-            Self::Browser => "The browser in tabs, and what agents may do with yours.",
+            Self::Terminal => "Shell, fonts, icons, and agents in your terminals.",
+            Self::Browser => "Agents in your browser tabs, and the Chromium they run in.",
             Self::Keybindings => "Every shortcut. Search above by command or keys, e.g. ctrl+p.",
             Self::About => "Version, credits and developer options.",
         }

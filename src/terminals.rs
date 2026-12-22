@@ -14,8 +14,10 @@ mod input;
 pub(crate) mod list;
 mod live;
 mod panel;
+mod preview;
 #[cfg(test)]
 mod tests;
 
 pub(crate) use live::Terminal;
 pub(crate) use panel::{TerminalAsks, TerminalPanel};
+pub(crate) use preview::preview;

@@ -37,6 +37,11 @@ pub(super) fn any_row_visible() -> bool {
     ANY_VISIBLE.with(|any| *any.borrow())
 }
 
+/// Whether the page shows only what a search found.
+pub(super) fn searching() -> bool {
+    SEARCH_QUERY.with(|query| !query.borrow().is_empty())
+}
+
 fn row_matches(title: &str, description: &str) -> bool {
     SEARCH_QUERY.with(|query| {
         let query = query.borrow();
