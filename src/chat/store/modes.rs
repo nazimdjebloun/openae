@@ -98,6 +98,22 @@ impl ChatStore {
         );
     }
 
+    /// The model the next message runs on: the staged or current one, or the
+    /// provider's own default while nothing is picked. `None` when the
+    /// provider doesn't say what that is.
+    pub fn next_model(&self, conversation_id: &str) -> Option<ModelRef> {
+        let provider = self.next_provider(conversation_id);
+        let pending = self.pending_switch(conversation_id);
+        let picked = match pending.and_then(|pending| pending.model.clone()) {
+            Some(model) => Some(model),
+            None if pending.is_some_and(|pending| pending.provider.is_some()) => {
+                self.model_after_switch(conversation_id, provider)
+            }
+            None => self.active_model_of(conversation_id),
+        };
+        picked.or_else(|| self.catalogs.get(&provider)?.default_model.clone())
+    }
+
     /// The effort levels to offer for the next message's model, or `None`
     /// when it has none to choose from.
     pub fn effort_choice(&self, conversation_id: &str) -> Option<EffortChoice> {
@@ -106,21 +122,7 @@ impl ChatStore {
         let pending = self.pending_switch(conversation_id);
         let staged =
             pending.is_some_and(|pending| pending.provider.is_some() || pending.model.is_some());
-        let model = match pending.and_then(|pending| pending.model.clone()) {
-            Some(model) => Some(model),
-            None if pending.is_some_and(|pending| pending.provider.is_some()) => {
-                self.model_after_switch(conversation_id, provider)
-            }
-            None => self.active_model_of(conversation_id),
-        };
-        // Claude lists "no choice" as a model of its own.
-        let model = model.or_else(|| {
-            catalog
-                .models
-                .iter()
-                .find(|model| model.model_id == "default")
-                .cloned()
-        })?;
+        let model = self.next_model(conversation_id)?;
         let efforts: &ModelEfforts = catalog.efforts_for(&model)?;
         let current = if staged {
             pending.and_then(|pending| pending.effort.clone())

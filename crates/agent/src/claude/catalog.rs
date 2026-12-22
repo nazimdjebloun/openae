@@ -80,9 +80,15 @@ pub fn efforts_from_initialize(response: &Value) -> Vec<ModelEfforts> {
 
 /// Everything the pickers offer, from an `initialize` response.
 pub(super) fn catalog_from_initialize(response: &Value) -> Catalog {
+    let models = models_from_initialize(response);
     Catalog {
         agents: agent_modes(),
-        models: models_from_initialize(response),
+        // Claude lists "no choice" as a model of its own.
+        default_model: models
+            .iter()
+            .find(|model| model.model_id == "default")
+            .cloned(),
+        models,
         efforts: efforts_from_initialize(response),
     }
 }

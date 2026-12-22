@@ -701,6 +701,7 @@ impl Harness for Rehearsal {
                 ),
                 mode("full", "Full access", "Never asks", ModeAccess::Full),
             ],
+            default_model: models.first().cloned(),
             models,
             efforts,
         })

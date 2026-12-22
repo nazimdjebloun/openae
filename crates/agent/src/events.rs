@@ -740,6 +740,8 @@ pub struct Catalog {
     pub models: Vec<ModelRef>,
     /// The effort levels of the models that have them.
     pub efforts: Vec<ModelEfforts>,
+    /// The model used when none is picked, when the provider says.
+    pub default_model: Option<ModelRef>,
 }
 
 impl Catalog {

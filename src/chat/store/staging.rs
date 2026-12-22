@@ -62,6 +62,7 @@ impl ChatStore {
 
     /// The model staged for the next message, when it differs from the active
     /// model.
+    #[cfg(test)]
     pub fn staged_model(&self, conversation_id: &str) -> Option<&ModelRef> {
         self.pending_switch(conversation_id)
             .and_then(|pending| pending.model.as_ref())

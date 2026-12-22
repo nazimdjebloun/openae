@@ -340,6 +340,8 @@ impl Harness for OpenCodeHarness {
             agents: agent_catalog(&agents),
             models: model_catalog(&models),
             efforts: effort_catalog(&models),
+            // It takes an effort only together with a picked model.
+            default_model: None,
         })
     }
 

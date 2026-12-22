@@ -525,8 +525,16 @@ impl Harness for CodexHarness {
                 cached
             }
         };
+        let default_model = cache.default.and_then(|default| {
+            cache
+                .models
+                .iter()
+                .find(|model| model.model_id == default)
+                .cloned()
+        });
         Ok(Catalog {
             agents: presets::modes(),
+            default_model,
             models: cache.models,
             efforts: cache.efforts,
         })

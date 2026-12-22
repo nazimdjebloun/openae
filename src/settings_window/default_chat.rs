@@ -227,6 +227,7 @@ impl Render for DefaultModelPicker {
             staged: false,
             empty,
             efforts,
+            picked: current.is_some(),
             picks: Picks::to(
                 cx.weak_entity(),
                 |this: &mut Self, harness, window, cx| {

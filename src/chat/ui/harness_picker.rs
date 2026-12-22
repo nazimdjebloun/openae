@@ -114,20 +114,6 @@ impl HarnessPicker {
         store.models_for(kind)
     }
 
-    /// The picked model: a staged model, else the active model when the
-    /// effective provider is the active one.
-    fn selected_model(&self, models: &[ModelRef], cx: &App) -> Option<usize> {
-        let store = self.store.read(cx);
-        if let Some(staged) = store.staged_model(&self.conversation_id) {
-            return models.iter().position(|model| same_model(model, staged));
-        }
-        if self.effective_harness(cx) != self.active_harness(cx) {
-            return None;
-        }
-        let current = store.live(&self.conversation_id)?.model.as_ref()?;
-        models.iter().position(|model| same_model(model, current))
-    }
-
     fn set_open(&mut self, open: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.open = open;
         if open {
@@ -184,18 +170,15 @@ impl Render for HarnessPicker {
         let open = self.open;
         let active_harness = self.active_harness(cx);
         let harness = self.effective_harness(cx);
-        let (staged_provider, staged_model, efforts, active_model) = {
+        let (staged_provider, has_staged, efforts, next_model) = {
             let store = self.store.read(cx);
             (
                 store.staged_provider(&self.conversation_id),
-                store.staged_model(&self.conversation_id).cloned(),
+                store.pending_switch(&self.conversation_id).is_some(),
                 store.effort_choice(&self.conversation_id),
-                store
-                    .live(&self.conversation_id)
-                    .and_then(|live| live.model.clone()),
+                store.next_model(&self.conversation_id),
             )
         };
-        let has_staged = staged_provider.is_some() || staged_model.is_some();
         let available: Vec<Harness> = {
             let store = self.store.read(cx);
             let active_kind = harness_kind(active_harness);
@@ -214,18 +197,17 @@ impl Render for HarnessPicker {
             .into_iter()
             .filter(|model| model_matches_query(model, &query))
             .collect();
-        let selected = self.selected_model(&models, cx);
-        let mut model_name = staged_model
+        let selected = next_model
             .as_ref()
-            .map(|model| display_model_name(&model.name))
-            .or_else(|| {
-                (harness == active_harness)
-                    .then(|| {
-                        active_model
-                            .as_ref()
-                            .map(|model| display_model_name(&model.name))
-                    })
-                    .flatten()
+            .and_then(|next| models.iter().position(|model| same_model(model, next)));
+        // A model saved in settings has only its id; the list has its name.
+        let mut model_name = next_model
+            .as_ref()
+            .map(|next| {
+                let listed = selected.map_or(next, |at| &models[at]);
+                let named = [&next.name, &listed.name, &next.model_id];
+                let name = named.into_iter().find(|name| !name.trim().is_empty());
+                name.map_or_else(String::new, |name| display_model_name(name))
             })
             .filter(|name| !name.is_empty())
             .unwrap_or_else(|| "Model".to_owned());
@@ -289,6 +271,7 @@ impl Render for HarnessPicker {
                         "No models match your search.".into()
                     },
                     efforts,
+                    picked: next_model.is_some(),
                     picks: Picks::to(
                         this,
                         Self::pick_harness,
@@ -401,7 +384,10 @@ pub(crate) struct PickerBody {
     pub(crate) staged: bool,
     /// Said in place of an empty list.
     pub(crate) empty: SharedString,
+    /// The levels to pick from, when the model in use has any.
     pub(crate) efforts: Option<EffortChoice>,
+    /// Whether it is known which model is in use.
+    pub(crate) picked: bool,
     pub(crate) picks: Picks,
 }
 
@@ -417,6 +403,7 @@ pub(crate) fn content(body: PickerBody) -> AnyElement {
         staged,
         empty,
         efforts,
+        picked,
         picks,
     } = body;
     h_flex()
@@ -425,7 +412,7 @@ pub(crate) fn content(body: PickerBody) -> AnyElement {
         .items_stretch()
         .overflow_hidden()
         .child(provider_rail(&picks, &available, harness))
-        .child(div().w(px(1.)).self_stretch().bg(color::border_subtle()))
+        .child(column_line())
         .child(
             v_flex()
                 .flex_1()
@@ -455,17 +442,25 @@ pub(crate) fn content(body: PickerBody) -> AnyElement {
                         ),
                 ),
         )
-        // Models without levels to choose from get no rail.
-        .when_some(efforts, |row, efforts| {
-            row.child(div().w(px(1.)).self_stretch().bg(color::border_subtle()))
-                .child(effort_rail(&picks, &efforts))
-        })
+        // Always there: a column that comes and goes with the model moves
+        // the list under the pointer.
+        .child(column_line())
+        .child(effort_rail(&picks, efforts.as_ref(), picked))
         .with_animation(
             "harness-picker-enter",
             Animation::new(motion::menu()).with_easing(ease_out_quint()),
             |content, delta| content.opacity(delta).top(px(8.) * (1. - delta)),
         )
         .into_any_element()
+}
+
+/// The line between two columns of the popup.
+fn column_line() -> Div {
+    div()
+        .flex_shrink_0()
+        .w(px(1.))
+        .self_stretch()
+        .bg(color::separator())
 }
 
 /// The search field at the top of the model list.
@@ -477,7 +472,7 @@ fn search_header(search: Entity<InputState>) -> Div {
         .px(space::s2())
         .py(space::s1())
         .border_b_1()
-        .border_color(color::border_subtle())
+        .border_color(color::separator())
         .child(
             Input::new(&search)
                 .small()
@@ -566,9 +561,22 @@ fn harness_tile(
 }
 
 /// The right column: the levels this model offers, under its own default,
-/// mirroring the provider rail on the left.
-fn effort_rail(picks: &Picks, efforts: &EffortChoice) -> Stateful<Div> {
-    let levels = std::iter::once(None).chain(efforts.levels.iter().cloned().map(Some));
+/// mirroring the provider rail on the left. Without any it says why.
+fn effort_rail(picks: &Picks, efforts: Option<&EffortChoice>, picked: bool) -> Stateful<Div> {
+    let current = efforts.and_then(|efforts| efforts.current.clone());
+    let levels = efforts
+        .map(|efforts| std::iter::once(None).chain(efforts.levels.iter().cloned().map(Some)));
+    let nothing = efforts.is_none().then(|| {
+        div()
+            .px(space::s2())
+            .text_size(text::xs())
+            .text_color(color::text_tertiary())
+            .child(if picked {
+                "Not offered for this model"
+            } else {
+                "Pick a model first"
+            })
+    });
     v_flex()
         .id("harness-efforts")
         .w(px(92.))
@@ -586,12 +594,13 @@ fn effort_rail(picks: &Picks, efforts: &EffortChoice) -> Stateful<Div> {
                 .text_color(color::text_tertiary())
                 .child("Effort"),
         )
-        .children(levels.enumerate().map(|(ix, level)| {
+        .children(nothing)
+        .children(levels.into_iter().flatten().enumerate().map(|(ix, level)| {
             let label = level
                 .as_deref()
                 .map_or_else(|| "Default".to_owned(), effort_label);
             let pick = picks.effort.clone();
-            let selected = efforts.current == level;
+            let selected = current == level;
             h_flex()
                 .id(("harness-effort", ix))
                 .role(Role::Button)
