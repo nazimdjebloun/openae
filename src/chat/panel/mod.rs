@@ -10,8 +10,8 @@ use std::sync::Arc;
 
 use crate::ui::Button;
 use agent::events::{
-    ErrorCategory, FormValue, HeldRequest, ModelRef, PermissionDecision, PermissionRequest,
-    Question, QuestionField, SessionLiveStatus, Usage,
+    FormValue, HeldRequest, ModelRef, PermissionDecision, PermissionRequest, Question,
+    QuestionField, SessionLiveStatus, Usage,
 };
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::dock::{BasePanel, PanelEvent, PanelInfo, PanelState};
@@ -47,6 +47,7 @@ mod compose;
 mod header;
 mod held;
 mod permission;
+pub(crate) mod tab_mark;
 #[cfg(test)]
 mod tests;
 mod usage;
@@ -57,6 +58,7 @@ pub(super) use compose::Attached;
 use compose::destination_label;
 use held::{Answered, card_answers, card_heading, held};
 use permission::permission_card;
+use tab_mark::{TabMark, limited};
 use usage::{format_usage, usage_tooltip};
 /// The small, owned slice of the session the tab's chrome needs each frame.
 /// Keeping entries out of it avoids cloning the whole transcript on every
@@ -514,71 +516,6 @@ impl BasePanel for ChatPanel {
     }
 }
 
-/// Whether the turn is stopped by a limit, until it runs out.
-fn limited(status: &SessionLiveStatus) -> bool {
-    matches!(
-        status,
-        SessionLiveStatus::Retrying {
-            category: ErrorCategory::RateLimit | ErrorCategory::UsageLimit,
-            ..
-        }
-    )
-}
-
-/// The tab's status mark, mirroring the session list's: turning while the
-/// agent works, breathing when it needs something, resting once it is over.
-fn tab_status_mark(conversation_id: &str, live: &LiveSession) -> Option<AnyElement> {
-    const SIZE: f32 = 13.;
-    let moving = |kind: Glyph, tint: Rgba| {
-        glyph(
-            SharedString::from(format!("tab-status-{conversation_id}-{}", kind.key())),
-            kind,
-            SIZE,
-            tint,
-        )
-    };
-    let still = |kind: Glyph, tint: Rgba| resting(kind, SIZE, tint).into_any_element();
-    let working = || moving(Glyph::Spin, color::accent());
-    let asking = || moving(Glyph::Ask, color::info());
-    let waiting = || moving(Glyph::Waiting, color::text_secondary());
-    let waiting_on_background = live
-        .activities
-        .iter()
-        .any(|activity| activity.status.is_active());
-    if !live.held.is_empty() {
-        return Some(asking());
-    }
-    if let Some(execution) = &live.execution {
-        return match execution.state {
-            ExecutionState::Running if limited(&live.status) => {
-                Some(moving(Glyph::Limit(1.), color::warning()))
-            }
-            ExecutionState::Running => Some(working()),
-            ExecutionState::Queued => Some(moving(Glyph::Queued, color::text_tertiary())),
-            ExecutionState::WaitingForInput => Some(asking()),
-            ExecutionState::Failed => Some(still(Glyph::Error, color::danger())),
-            ExecutionState::Interrupted => Some(still(Glyph::Stopped, color::text_tertiary())),
-            ExecutionState::Completed => {
-                if waiting_on_background {
-                    Some(waiting())
-                } else if live.seen_execution_id == Some(execution.id) {
-                    // Opened already: the done check has served its purpose.
-                    None
-                } else {
-                    Some(moving(Glyph::Done, color::success()))
-                }
-            }
-        };
-    }
-    match &live.status {
-        SessionLiveStatus::Running | SessionLiveStatus::Retrying { .. } => Some(working()),
-        SessionLiveStatus::WaitingPermission(_) | SessionLiveStatus::WaitingAnswer(_) => {
-            Some(asking())
-        }
-        SessionLiveStatus::Idle => waiting_on_background.then(waiting),
-    }
-}
-
 impl TabPanel for ChatPanel {
     fn tab_face(&self, cx: &App) -> (SharedString, AnyElement) {
         let store = self.store.read(cx);
@@ -592,14 +529,16 @@ impl TabPanel for ChatPanel {
         // The session's status mark leads the tab, immediately before
         // the provider's mark and then the label.
         let logo = Harness::from(harness).logo(size::icon_sm());
-        let status = live.and_then(|live| tab_status_mark(&self.conversation_id, live));
+        let status = live
+            .map_or(TabMark::Idle, TabMark::of)
+            .draw(&self.conversation_id);
         (
             title.into(),
             h_flex()
                 .gap(space::s1())
                 .items_center()
                 .flex_shrink_0()
-                .children(status)
+                .child(status)
                 .child(logo)
                 .into_any_element(),
         )

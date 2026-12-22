@@ -14,6 +14,7 @@
 //! - `controls`: buttons, inputs, tabs, icon buttons, chips.
 //! - `chat`: the pieces of a conversation.
 //! - `motion`: glyphs and click feedback.
+//! - `tab_states`: every state a chat's tab can be in.
 //! - `agents`: the agent sidebar beside a chat.
 //! - `github`: the GitHub sidebar beside its tabs.
 //! - `diffs`: changed-file cards.
@@ -44,6 +45,7 @@ mod foundations;
 mod github;
 mod motion;
 mod surfaces;
+mod tab_states;
 
 use agents::Agents;
 use diffs::Diffs;

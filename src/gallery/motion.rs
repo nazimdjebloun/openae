@@ -46,6 +46,8 @@ pub(super) struct Motion {
     open: bool,
     staged: [bool; 3],
     discarded: usize,
+    /// Which state the walking tab is in.
+    pub(super) tab_state: usize,
 }
 
 impl Motion {
@@ -313,6 +315,7 @@ impl Render for Motion {
         ];
         v_flex()
             .gap(space::s4())
+            .child(super::tab_states::tab_states(self.tab_state, cx))
             .child(exhibit("What the agent is doing", grid(Self::activity())))
             .child(exhibit("What a thread needs", grid(Self::states())))
             .child(columns(
