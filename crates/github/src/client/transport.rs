@@ -151,8 +151,9 @@ impl GitHub {
 
     /// The first [`LIST_PAGES`] pages of a list sorted by last change. Any
     /// change moves its row to the first page, so that page's ETag stands
-    /// for them all.
-    pub(super) fn get_recent<T: DeserializeOwned>(
+    /// for them all. The others are read side by side: GitHub takes a second
+    /// or two for each.
+    pub(super) fn get_recent<T: DeserializeOwned + Send>(
         &self,
         path: &str,
         query: &[(&str, String)],
@@ -162,12 +163,23 @@ impl GitHub {
         let Answer::Fresh(mut all, etag) = first else {
             return Ok(Answer::NotModified);
         };
-        for page in 2..=LIST_PAGES {
-            if all.len() < PAGE * (page - 1) {
-                break;
-            }
-            let rows: Vec<T> = self.get_fresh(path, &paged(query, page))?;
-            all.extend(rows);
+        if all.len() < PAGE {
+            return Ok(Answer::Fresh(all, etag));
+        }
+        let rest: Vec<Result<Vec<T>, ForgeError>> = std::thread::scope(|scope| {
+            let reads: Vec<_> = (2..=LIST_PAGES)
+                .map(|page| scope.spawn(move || self.get_fresh(path, &paged(query, page))))
+                .collect();
+            reads
+                .into_iter()
+                .map(|read| {
+                    read.join()
+                        .unwrap_or_else(|_| Err(ForgeError::Decode("reading failed".to_owned())))
+                })
+                .collect()
+        });
+        for rows in rest {
+            all.extend(rows?);
         }
         Ok(Answer::Fresh(all, etag))
     }

@@ -71,6 +71,16 @@ pub trait Forge: Send + Sync {
         etag: Option<&str>,
     ) -> Result<Fetched<Vec<PullRequest>>, ForgeError>;
 
+    /// The first rows of [`Forge::pull_requests`], to show while the whole
+    /// list is read. Empty from a host that has no quicker way to them.
+    fn newest_pull_requests(
+        &self,
+        _repo: &RemoteRepo,
+        _state: ListState,
+    ) -> Result<Vec<PullRequest>, ForgeError> {
+        Ok(Vec::new())
+    }
+
     /// The latest pull requests from `branch` of the repo itself, in any
     /// state, newest first.
     fn branch_pull_requests(
@@ -94,6 +104,16 @@ pub trait Forge: Send + Sync {
         state: ListState,
         etag: Option<&str>,
     ) -> Result<Fetched<Vec<Issue>>, ForgeError>;
+
+    /// The first rows of [`Forge::issues`], to show while the whole list is
+    /// read. Empty from a host that has no quicker way to them.
+    fn newest_issues(
+        &self,
+        _repo: &RemoteRepo,
+        _state: ListState,
+    ) -> Result<Vec<Issue>, ForgeError> {
+        Ok(Vec::new())
+    }
 
     /// One issue, with its body.
     fn issue(&self, repo: &RemoteRepo, number: u64) -> Result<Issue, ForgeError>;

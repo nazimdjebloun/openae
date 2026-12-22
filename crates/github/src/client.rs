@@ -26,6 +26,9 @@ const MAX_PAGES: usize = 30;
 /// Pages read of the pull request and issue lists, newest change first.
 const LIST_PAGES: usize = 3;
 
+/// Rows of a list read ahead of the whole of it: about what shows at once.
+const NEWEST: usize = 30;
+
 /// GitHub, as one account sees it. Cheap to share: calls block, so the app
 /// makes them on its background executor.
 pub struct GitHub {
@@ -44,6 +47,23 @@ impl std::fmt::Debug for GitHub {
             .field("host", &self.host)
             .finish_non_exhaustive()
     }
+}
+
+/// The query of a list in `state`, the last changed first.
+fn newest_first(state: ListState) -> [(&'static str, String); 3] {
+    [
+        ("state", state.as_param().to_owned()),
+        ("sort", "updated".to_owned()),
+        ("direction", "desc".to_owned()),
+    ]
+}
+
+/// The issues list carries pull requests too.
+fn only_issues(rows: Vec<wire::WireIssue>) -> Vec<Issue> {
+    rows.into_iter()
+        .filter(|issue| !issue.is_pull_request())
+        .map(Issue::from)
+        .collect()
 }
 
 impl Forge for GitHub {
@@ -83,14 +103,22 @@ impl Forge for GitHub {
     ) -> Result<Fetched<Vec<PullRequest>>, ForgeError> {
         let answer: Answer<Vec<wire::WirePull>> = self.get_recent(
             &format!("{}/pulls", Self::repo_path(repo)),
-            &[
-                ("state", state.as_param().to_owned()),
-                ("sort", "updated".to_owned()),
-                ("direction", "desc".to_owned()),
-            ],
+            &newest_first(state),
             etag,
         )?;
         Ok(fetched(answer))
+    }
+
+    fn newest_pull_requests(
+        &self,
+        repo: &RemoteRepo,
+        state: ListState,
+    ) -> Result<Vec<PullRequest>, ForgeError> {
+        let mut query = newest_first(state).to_vec();
+        query.push(("per_page", NEWEST.to_string()));
+        let rows: Vec<wire::WirePull> =
+            self.get_fresh(&format!("{}/pulls", Self::repo_path(repo)), &query)?;
+        Ok(rows.into_iter().map(Into::into).collect())
     }
 
     fn branch_pull_requests(
@@ -135,25 +163,24 @@ impl Forge for GitHub {
     ) -> Result<Fetched<Vec<Issue>>, ForgeError> {
         let answer: Answer<Vec<wire::WireIssue>> = self.get_recent(
             &format!("{}/issues", Self::repo_path(repo)),
-            &[
-                ("state", state.as_param().to_owned()),
-                ("sort", "updated".to_owned()),
-                ("direction", "desc".to_owned()),
-            ],
+            &newest_first(state),
             etag,
         )?;
-        // The issues list carries pull requests too.
         Ok(match answer {
             Answer::Fresh(rows, etag) => Fetched::Fresh {
-                value: rows
-                    .into_iter()
-                    .filter(|issue| !issue.is_pull_request())
-                    .map(Issue::from)
-                    .collect(),
+                value: only_issues(rows),
                 etag,
             },
             Answer::NotModified => Fetched::NotModified,
         })
+    }
+
+    fn newest_issues(&self, repo: &RemoteRepo, state: ListState) -> Result<Vec<Issue>, ForgeError> {
+        let mut query = newest_first(state).to_vec();
+        query.push(("per_page", NEWEST.to_string()));
+        let rows: Vec<wire::WireIssue> =
+            self.get_fresh(&format!("{}/issues", Self::repo_path(repo)), &query)?;
+        Ok(only_issues(rows))
     }
 
     fn issue(&self, repo: &RemoteRepo, number: u64) -> Result<Issue, ForgeError> {

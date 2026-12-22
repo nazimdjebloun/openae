@@ -88,6 +88,8 @@ pub struct GitHubAccount {
     host: String,
     connection: Connection,
     forge: Option<Arc<dyn Forge>>,
+    /// How many clients there have been.
+    sessions: u64,
     /// Stops a device flow waiting on the user.
     cancel: Arc<AtomicBool>,
     sign_in: Option<Task<()>>,
@@ -115,11 +117,11 @@ impl Global for GlobalAccount {}
 
 /// Asks GitHub whose token `stored` is, and keeps it when `save`.
 fn check(
+    forge: &GitHub,
     host: &str,
     stored: StoredToken,
     save: bool,
-) -> Result<(GitHub, forge::Account), ForgeError> {
-    let forge = GitHub::new(host, stored.token.clone());
+) -> Result<forge::Account, ForgeError> {
     let account = forge.account()?;
     if save {
         let stored = StoredToken {
@@ -128,7 +130,7 @@ fn check(
         };
         token::save(host, &stored).map_err(ForgeError::Forbidden)?;
     }
-    Ok((forge, account))
+    Ok(account)
 }
 
 impl GitHubAccount {
@@ -159,6 +161,7 @@ impl GitHubAccount {
             host: DEFAULT_HOST.to_owned(),
             connection: Connection::Loading,
             forge: None,
+            sessions: 0,
             cancel: Arc::new(AtomicBool::new(false)),
             sign_in: None,
             inbox: None,
@@ -394,25 +397,39 @@ impl GitHubAccount {
         self.set(Connection::Validating, cx);
         let host = self.host.clone();
         self.sign_in = Some(cx.spawn(async move |this, cx| {
+            let (at, token) = (host.clone(), stored.token.clone());
+            let forge = Arc::new(smol::unblock(move || GitHub::new(&at, token)).await);
+            // A saved token worked before and nearly always still does: what
+            // is on show is read with it while GitHub is asked about it.
+            if !save
+                && this
+                    .update(cx, |this, cx| this.read_with(&forge, cx))
+                    .is_err()
+            {
+                return;
+            }
             let mut wait = RETRY_FIRST;
             loop {
-                let (host, stored) = (host.clone(), stored.clone());
-                let checked = smol::unblock(move || check(&host, stored, save)).await;
+                let (host, stored, asked) = (host.clone(), stored.clone(), forge.clone());
+                let checked = smol::unblock(move || check(&asked, &host, stored, save)).await;
                 let retry = this.update(cx, |this, cx| match checked {
-                    Ok((forge, account)) => {
-                        this.forge = Some(Arc::new(forge));
+                    Ok(account) => {
+                        if save || this.forge.is_none() {
+                            this.read_with(&forge, cx);
+                        }
                         this.set(Connection::Connected { account }, cx);
                         this.start_inbox(cx);
                         this.start_live(cx);
-                        cx.emit(RemoteInvalidated(Invalidation::Everything));
                         false
                     }
                     Err(error) if !save && error.is_transient() => {
+                        this.forge = None;
                         let note = error.to_string().into();
                         this.set(Connection::Offline { note }, cx);
                         true
                     }
                     Err(error) => {
+                        this.forge = None;
                         let note = match &error {
                             ForgeError::Unauthorized => "GitHub refused that token".to_owned(),
                             other => other.to_string(),
@@ -429,6 +446,19 @@ impl GitHubAccount {
                 wait = (wait * 2).min(RETRY_MOST);
             }
         }));
+    }
+
+    /// Reads GitHub with `forge` from now on.
+    fn read_with(&mut self, forge: &Arc<GitHub>, cx: &mut Context<Self>) {
+        self.forge = Some(forge.clone());
+        self.sessions += 1;
+        cx.emit(AccountChanged);
+    }
+
+    /// Which client [`Self::forge`] is: another number after each sign-in,
+    /// none while there is no client.
+    pub fn session(&self) -> Option<u64> {
+        self.forge.as_ref().map(|_| self.sessions)
     }
 
     fn start_inbox(&mut self, cx: &mut Context<Self>) {

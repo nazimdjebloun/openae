@@ -60,6 +60,8 @@ pub struct Part<T> {
     error: Option<ForgeError>,
     read_at: Option<SystemTime>,
     task: Option<Task<()>>,
+    /// The read of its first rows, ahead of the whole.
+    newest: Option<Task<()>>,
 }
 
 impl<T> Default for Part<T> {
@@ -72,6 +74,7 @@ impl<T> Default for Part<T> {
             error: None,
             read_at: None,
             task: None,
+            newest: None,
         }
     }
 }
@@ -97,6 +100,17 @@ impl<T> Part<T> {
         self.read_at
     }
 
+    /// What was read, for another time: a read under way is given up.
+    fn set_aside(&mut self) -> Self {
+        let read = std::mem::take(self);
+        Self {
+            value: read.value,
+            etag: read.etag,
+            read_at: read.read_at,
+            ..Self::default()
+        }
+    }
+
     /// The value may have changed just now: a read already running may
     /// have missed it.
     fn stale(&mut self) {
@@ -116,6 +130,11 @@ pub struct ForgeChanged;
 pub struct ForgeStore {
     repo_store: Entity<RepoStore>,
     account: Entity<GitHubAccount>,
+    /// The sign-in the state was read with.
+    session: Option<u64>,
+    /// The lists in the states that aren't on show, as last read.
+    pull_lists: HashMap<ListState, Part<Arc<[PullRequest]>>>,
+    issue_lists: HashMap<ListState, Part<Arc<[Issue]>>>,
     /// The made-up repo of [`Self::sample`]: its remote and branch are the
     /// sample's, not the local repo's.
     sample: bool,
@@ -178,10 +197,14 @@ impl ForgeStore {
             cx.subscribe(&repo_store, |this, _, _: &RepoChanged, cx| this.remap(cx)),
             cx.subscribe(&account, |this, account, _: &AccountChanged, cx| {
                 // Signed in: read at once when shown; signed out: drop what
-                // was read.
-                let connected =
-                    matches!(account.read(cx).connection(), Connection::Connected { .. });
-                if !connected {
+                // was read. Every read of the inbox says so too, and changes
+                // nothing here.
+                let session = account.read(cx).session();
+                let same = std::mem::replace(&mut this.session, session) == session;
+                if same {
+                    cx.emit(ForgeChanged);
+                    cx.notify();
+                } else if session.is_none() {
                     this.clear(cx);
                 } else if this.visible {
                     this.refresh(cx);
@@ -194,9 +217,13 @@ impl ForgeStore {
                 this.invalidate(&event.0, cx);
             }),
         ];
+        let session = account.read(cx).session();
         let mut this = Self {
             repo_store,
             account,
+            session,
+            pull_lists: HashMap::new(),
+            issue_lists: HashMap::new(),
             sample,
             chosen_remote: None,
             remote: None,
@@ -419,8 +446,10 @@ impl ForgeStore {
     /// Shows `state`'s pull requests.
     pub fn set_pull_state(&mut self, state: ListState, cx: &mut Context<Self>) {
         if self.pull_state != state {
+            let shown = self.pulls.set_aside();
+            self.pull_lists.insert(self.pull_state, shown);
             self.pull_state = state;
-            self.pulls = Part::default();
+            self.pulls = self.pull_lists.remove(&state).unwrap_or_default();
             self.read_pulls(cx);
         }
     }
@@ -428,8 +457,10 @@ impl ForgeStore {
     /// Shows `state`'s issues.
     pub fn set_issue_state(&mut self, state: ListState, cx: &mut Context<Self>) {
         if self.issue_state != state {
+            let shown = self.issues.set_aside();
+            self.issue_lists.insert(self.issue_state, shown);
             self.issue_state = state;
-            self.issues = Part::default();
+            self.issues = self.issue_lists.remove(&state).unwrap_or_default();
             self.read_issues(cx);
         }
     }
@@ -703,6 +734,42 @@ impl ForgeStore {
         cx.notify();
     }
 
+    /// Reads the first rows of a list that was never read, to show them
+    /// while the whole of it is on its way: that takes seconds in a busy
+    /// repo.
+    fn read_newest<T: Send + Sync + 'static>(
+        &mut self,
+        part: fn(&mut Self) -> &mut Part<Arc<[T]>>,
+        call: impl FnOnce(&dyn Forge, &RemoteRepo) -> Result<Vec<T>, ForgeError> + Send + 'static,
+        then: fn(&mut Self, &mut Context<Self>),
+        cx: &mut Context<Self>,
+    ) {
+        let slot = part(self);
+        if slot.value.is_some() || slot.loading {
+            return;
+        }
+        let (Some((_, repo)), Some(forge)) = (self.remote.clone(), self.forge(cx)) else {
+            return;
+        };
+        part(self).newest = Some(cx.spawn(async move |this, cx| {
+            let read = smol::unblock(move || call(forge.as_ref(), &repo)).await;
+            this.update(cx, |this, cx| {
+                // The whole list says what went wrong, and that there is
+                // nothing in it.
+                let Ok(rows) = read else { return };
+                let slot = part(this);
+                if rows.is_empty() || slot.value.is_some() || !slot.loading {
+                    return;
+                }
+                slot.value = Some(rows.into());
+                then(this, cx);
+                cx.emit(ForgeChanged);
+                cx.notify();
+            })
+            .ok();
+        }));
+    }
+
     /// Some part's last read failed for a reason that may pass.
     fn failing(&self) -> bool {
         self.repository.failing()
@@ -727,6 +794,12 @@ impl ForgeStore {
 
     fn read_pulls(&mut self, cx: &mut Context<Self>) {
         let state = self.pull_state;
+        self.read_newest(
+            |this| &mut this.pulls,
+            move |forge, repo| forge.newest_pull_requests(repo, state),
+            Self::read_pull_checks,
+            cx,
+        );
         self.read_part(
             |this| &mut this.pulls,
             move |forge, repo, etag| {
@@ -746,6 +819,12 @@ impl ForgeStore {
 
     fn read_issues(&mut self, cx: &mut Context<Self>) {
         let state = self.issue_state;
+        self.read_newest(
+            |this| &mut this.issues,
+            move |forge, repo| forge.newest_issues(repo, state),
+            |_, _| {},
+            cx,
+        );
         self.read_part(
             |this| &mut this.issues,
             move |forge, repo, etag| {
@@ -794,58 +873,34 @@ impl ForgeStore {
             return;
         }
         cx.spawn(async move |this, cx| {
+            let asked = shas.clone();
             let read = smol::unblock(move || {
-                // One pair of requests per commit (see `Forge::checks`).
-                // Commits are independent, so read a small group together
-                // while keeping the OS thread burst bounded; each call uses
-                // its own two reads side by side.
+                // One pair of requests per commit (see `Forge::checks`), a
+                // few commits at a time; each call uses its own two reads
+                // side by side.
                 const PARALLEL: usize = 4;
-                let mut results = Vec::with_capacity(shas.len());
-                let mut iter = shas.into_iter();
-                loop {
-                    let chunk: Vec<String> = iter.by_ref().take(PARALLEL).collect();
-                    if chunk.is_empty() {
-                        break;
+                let left = parking_lot::Mutex::new(shas.into_iter());
+                let done = parking_lot::Mutex::new(Vec::new());
+                let next = || left.lock().next();
+                std::thread::scope(|scope| {
+                    for _ in 0..PARALLEL {
+                        scope.spawn(|| {
+                            while let Some(sha) = next() {
+                                if let Ok(summary) = forge.checks(&repo, &sha) {
+                                    done.lock().push((sha, summary));
+                                }
+                            }
+                        });
                     }
-                    std::thread::scope(|scope| {
-                        let handles: Vec<_> = chunk
-                            .iter()
-                            .map(|sha| {
-                                let sha = sha.clone();
-                                let forge = &forge;
-                                let repo = &repo;
-                                scope.spawn(move || {
-                                    let summary = forge.checks(repo, &sha).map_err(|_| {
-                                        forge::ForgeError::Decode(
-                                            "reading the checks failed".to_owned(),
-                                        )
-                                    });
-                                    (sha, summary)
-                                })
-                            })
-                            .collect();
-                        for handle in handles {
-                            results.push(handle.join().unwrap_or_else(|_| {
-                                (
-                                    String::new(),
-                                    Err(forge::ForgeError::Decode(
-                                        "reading the checks failed".to_owned(),
-                                    )),
-                                )
-                            }));
-                        }
-                    });
-                }
-                results
+                });
+                done.into_inner()
             })
             .await;
             this.update(cx, |this, cx| {
-                for (sha, summary) in read {
-                    this.checks_reading.remove(&sha);
-                    if let Ok(summary) = summary {
-                        this.checks.insert(sha, summary);
-                    }
+                for sha in &asked {
+                    this.checks_reading.remove(sha);
                 }
+                this.checks.extend(read);
                 cx.emit(ForgeChanged);
                 cx.notify();
             })
@@ -907,6 +962,8 @@ impl ForgeStore {
         self.pulls = Part::default();
         self.issues = Part::default();
         self.runs = Part::default();
+        self.pull_lists.clear();
+        self.issue_lists.clear();
         self.checks.clear();
         self.checks_reading.clear();
         self.branch_pulls.clear();
