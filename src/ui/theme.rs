@@ -5,9 +5,9 @@ use std::sync::Arc;
 use gpui_kit::component::highlighter::{SyntaxColors, ThemeStyle};
 use gpui_kit::component::{Theme, ThemeMode};
 use gpui_kit::{App, Hsla, Rgba, Window, WindowAppearance, WindowBackgroundAppearance, px};
-use settings::BackdropPref;
+use settings::{BackdropPref, SyntaxRole};
 
-use super::runtime::{self, Appearance};
+use super::runtime::{self, Appearance, SyntaxPalette};
 use super::tokens::{color, radius};
 use super::window_effects;
 
@@ -58,53 +58,11 @@ pub fn install(cx: &mut App) {
     apply(cx);
 }
 
-/// Fills the syntax names the bundled theme leaves unnamed, from the
-/// palette and from the theme's own colors where a name means the same
-/// thing. An unnamed name resolves to no style, which paints the token as
-/// plain text — no highlighting at all, in languages where such tokens are
-/// most of the file (variables and punctuation in JavaScript).
-fn fill_syntax_gaps(syntax: &mut gpui_kit::component::highlighter::SyntaxColors) {
-    let tinted = |color: Rgba| {
-        serde_json::from_value::<ThemeStyle>(serde_json::json!({
-            "color": runtime::format_hex(color, false)
-        }))
-        .ok()
-    };
-    let or = |slot: &mut Option<ThemeStyle>, fallback: Option<ThemeStyle>| {
-        if slot.is_none() {
-            *slot = fallback;
-        }
-    };
-    or(&mut syntax.variable, tinted(color::text()));
-    or(&mut syntax.operator, tinted(color::text_secondary()));
-    or(&mut syntax.label, tinted(color::text_secondary()));
-    or(&mut syntax.punctuation, tinted(color::text_tertiary()));
-    or(
-        &mut syntax.punctuation_bracket,
-        tinted(color::text_tertiary()),
-    );
-    or(
-        &mut syntax.punctuation_delimiter,
-        tinted(color::text_tertiary()),
-    );
-    or(
-        &mut syntax.punctuation_list_marker,
-        tinted(color::text_tertiary()),
-    );
-    or(
-        &mut syntax.punctuation_special,
-        tinted(color::text_tertiary()),
-    );
-    or(&mut syntax.preproc, syntax.keyword);
-    or(&mut syntax.enum_, syntax.type_);
-    or(&mut syntax.variant, syntax.type_);
-}
-
 /// One syntax style in a single taught color, for slots the bundled theme
 /// leaves unnamed.
 fn tinted_style(color: Rgba) -> Option<ThemeStyle> {
     serde_json::from_value::<ThemeStyle>(serde_json::json!({
-        "color": runtime::format_hex(color, false)
+        "color": runtime::format_hex(color, true)
     }))
     .ok()
 }
@@ -126,83 +84,107 @@ fn recolor(slot: &mut Option<ThemeStyle>, color: Rgba) {
     };
     object.insert(
         "color".to_owned(),
-        serde_json::json!(runtime::format_hex(color, false)),
+        serde_json::json!(runtime::format_hex(color, true)),
     );
     if let Ok(restyled) = serde_json::from_value::<ThemeStyle>(value) {
         *slot = Some(restyled);
     }
 }
 
-/// Points the bundled syntax colors at the active palette. The bundled
-/// light theme's comments are electric blue and its keywords pure blue;
-/// the bundled dark theme fits only its own background. Deriving the core
-/// slots from the palette's info/success/warning/accent roles keeps code
-/// readable and in keeping with every built-in palette, preset and saved
-/// theme, while slots the palette says nothing about (punctuation,
-/// emphasis) keep the bundled treatment.
-fn recolor_syntax(syntax: &mut SyntaxColors) {
-    let (accent, info, success, warning, danger) = (
-        color::accent(),
-        color::info(),
-        color::success(),
-        color::warning(),
-        color::danger(),
-    );
-    let (text, secondary, tertiary) = (
-        color::text(),
-        color::text_secondary(),
-        color::text_tertiary(),
-    );
-    let type_color = runtime::mix(info, accent, 0.45);
-    recolor(&mut syntax.keyword, info);
-    recolor(&mut syntax.preproc, info);
-    recolor(&mut syntax.tag, info);
-    for slot in [
-        &mut syntax.string,
-        &mut syntax.string_escape,
-        &mut syntax.string_regex,
-        &mut syntax.string_special,
-        &mut syntax.string_special_symbol,
-        &mut syntax.text_literal,
-        &mut syntax.text_code_span,
+/// Points the names gpui-kit colors code by at the theme's code colors. Chat
+/// code blocks go by these names; file tabs and diffs have finer rules (see
+/// `editor::highlight`).
+fn recolor_syntax(syntax: &mut SyntaxColors, code: &SyntaxPalette) {
+    use SyntaxRole::*;
+    for (role, slots) in [
+        (
+            Keyword,
+            vec![
+                &mut syntax.keyword,
+                &mut syntax.preproc,
+                &mut syntax.operator,
+                &mut syntax.title,
+            ],
+        ),
+        (
+            Type,
+            vec![
+                &mut syntax.type_,
+                &mut syntax.enum_,
+                &mut syntax.variant,
+                &mut syntax.constructor,
+                &mut syntax.text_literal,
+                &mut syntax.text_code_span,
+            ],
+        ),
+        (
+            Function,
+            vec![
+                &mut syntax.function,
+                &mut syntax.tag,
+                &mut syntax.link_text,
+                &mut syntax.link_uri,
+            ],
+        ),
+        (
+            String,
+            vec![
+                &mut syntax.string,
+                &mut syntax.string_regex,
+                &mut syntax.string_special,
+                &mut syntax.string_special_symbol,
+            ],
+        ),
+        (Number, vec![&mut syntax.number, &mut syntax.property]),
+        (
+            Constant,
+            vec![
+                &mut syntax.boolean,
+                &mut syntax.constant,
+                &mut syntax.string_escape,
+            ],
+        ),
+        (
+            Variable,
+            vec![&mut syntax.variable, &mut syntax.variable_special],
+        ),
+        (Attribute, vec![&mut syntax.attribute, &mut syntax.label]),
+        (
+            Punctuation,
+            vec![
+                &mut syntax.punctuation,
+                &mut syntax.punctuation_bracket,
+                &mut syntax.punctuation_delimiter,
+                &mut syntax.punctuation_list_marker,
+                &mut syntax.punctuation_special,
+                &mut syntax.embedded,
+            ],
+        ),
+        (
+            Comment,
+            vec![
+                &mut syntax.comment,
+                &mut syntax.comment_doc,
+                &mut syntax.hint,
+            ],
+        ),
     ] {
-        recolor(slot, success);
+        for slot in slots {
+            recolor(slot, code.get(role));
+        }
     }
-    for slot in [
-        &mut syntax.number,
-        &mut syntax.boolean,
-        &mut syntax.constant,
-        &mut syntax.title,
-    ] {
-        recolor(slot, warning);
+    for slot in [&mut syntax.comment, &mut syntax.comment_doc] {
+        *slot = italic(code.get(Comment));
     }
-    for slot in [
-        &mut syntax.type_,
-        &mut syntax.enum_,
-        &mut syntax.variant,
-        &mut syntax.constructor,
-    ] {
-        recolor(slot, type_color);
-    }
-    recolor(&mut syntax.function, runtime::mix(text, info, 0.55));
-    recolor(&mut syntax.property, runtime::mix(text, secondary, 0.5));
-    recolor(
-        &mut syntax.attribute,
-        runtime::mix(warning, secondary, 0.35),
-    );
-    recolor(&mut syntax.comment, tertiary);
-    recolor(&mut syntax.comment_doc, tertiary);
-    recolor(&mut syntax.hint, tertiary);
-    recolor(&mut syntax.variable, text);
-    recolor(
-        &mut syntax.variable_special,
-        runtime::mix(text, danger, 0.4),
-    );
-    recolor(&mut syntax.operator, secondary);
-    recolor(&mut syntax.label, secondary);
-    recolor(&mut syntax.embedded, secondary);
-    recolor(&mut syntax.link_text, accent);
-    recolor(&mut syntax.link_uri, accent);
+}
+
+/// An italic syntax style in `color`.
+fn italic(color: Rgba) -> Option<ThemeStyle> {
+    serde_json::from_value(serde_json::json!({
+        "color": runtime::format_hex(color, true),
+        "font_style": "italic",
+    }))
+    .ok()
 }
 
 /// Re-applies the runtime to gpui-kit after a live settings change.
@@ -262,7 +244,7 @@ pub fn apply(cx: &mut App) {
         k.accent = c(color::hover());
         k.accent_foreground = c(color::text());
         k.ring = c(color::accent());
-        k.caret = c(color::accent());
+        k.caret = c(runtime.palette.cursor);
         k.selection = c(color::selection());
         k.list = clear;
         k.list_hover = c(color::hover());
@@ -337,42 +319,7 @@ pub fn apply(cx: &mut App) {
         let highlight = Arc::make_mut(&mut t.highlight_theme);
         highlight.style.editor_background = Some(clear);
         highlight.style.editor_gutter_background = Some(clear);
-        fill_syntax_gaps(&mut highlight.style.syntax);
-        recolor_syntax(&mut highlight.style.syntax);
-        // The bundled theme colors keywords, strings and functions, but
-        // leaves variables, operators, punctuation and preprocessor lines
-        // unnamed — and an unnamed token paints as plain text, which reads
-        // as no highlighting at all in languages (JavaScript, JSON) where
-        // those tokens are most of the file. Fill what is missing from the
-        // palette, and from the theme's own colors where a name means the
-        // same thing.
-        let syntax = &mut highlight.style.syntax;
-        let hex = |color: Rgba| runtime::format_hex(color, false);
-        let tinted = |color: Rgba| {
-            serde_json::from_value::<ThemeStyle>(serde_json::json!({ "color": hex(color) })).ok()
-        };
-        let (keyword, type_, text_tertiary, text_secondary) = (
-            syntax.keyword,
-            syntax.type_,
-            tinted(color::text_tertiary()),
-            tinted(color::text_secondary()),
-        );
-        let fill = |slot: &mut Option<ThemeStyle>, style: Option<ThemeStyle>| {
-            if slot.is_none() {
-                *slot = style;
-            }
-        };
-        fill(&mut syntax.variable, tinted(color::text()));
-        fill(&mut syntax.operator, text_secondary);
-        fill(&mut syntax.label, text_secondary);
-        fill(&mut syntax.punctuation, text_tertiary);
-        fill(&mut syntax.punctuation_bracket, text_tertiary);
-        fill(&mut syntax.punctuation_delimiter, text_tertiary);
-        fill(&mut syntax.punctuation_list_marker, text_tertiary);
-        fill(&mut syntax.punctuation_special, text_tertiary);
-        fill(&mut syntax.preproc, keyword);
-        fill(&mut syntax.enum_, type_);
-        fill(&mut syntax.variant, type_);
+        recolor_syntax(&mut highlight.style.syntax, &runtime.palette.syntax);
 
         // Menus and popovers take this radius too: a little rounder than
         // the rows inside them reads as one soft surface. Buttons take the

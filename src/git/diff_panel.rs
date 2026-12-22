@@ -32,6 +32,7 @@ use gpui_kit::{
     App, Entity, EventEmitter, FocusHandle, Focusable, SharedString, Subscription, Task, Window,
 };
 
+use crate::editor::highlight::color_diff;
 use crate::files::documents::{DocumentEvent, Documents};
 use crate::git::diff_panel::patch::GitText;
 use crate::git::repo_store::{RepoChanged, RepoStore, WriteFinished};
@@ -138,7 +139,7 @@ impl DiffPanel {
             .unwrap_or_default();
         let state = cx.new(|cx| {
             let (mode, context) = layout(prefs);
-            DiffState::new([], cx)
+            color_diff(DiffState::new([], cx), cx)
                 .with_mode(mode)
                 .with_context_lines(context)
         });

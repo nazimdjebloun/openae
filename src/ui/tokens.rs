@@ -194,6 +194,16 @@ pub mod color {
         runtime::palette().selection
     }
 
+    /// The cursor in a terminal.
+    pub fn terminal_cursor() -> Rgba {
+        runtime::palette().terminal_cursor
+    }
+
+    /// Line numbers beside code.
+    pub fn line_number() -> Rgba {
+        runtime::palette().line_number
+    }
+
     // Accent ------------------------------------------------------------------
 
     pub fn accent() -> Rgba {

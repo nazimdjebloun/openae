@@ -6,6 +6,7 @@
 //! `settings.json.bak`; a file saved by a newer version is left untouched and
 //! the store that loaded it must not overwrite it.
 
+mod code_theme;
 mod options;
 mod provider;
 #[cfg(test)]
@@ -21,6 +22,7 @@ use serde::{Deserialize, Serialize};
 
 use persist::{LoadProblem, store};
 
+pub use self::code_theme::*;
 use self::options::sidebar_gap;
 pub use self::options::*;
 pub use self::provider::*;

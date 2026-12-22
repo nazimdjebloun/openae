@@ -321,10 +321,10 @@ fn keybindings_search_matches_by_keys_and_themes_apply_a_preset(cx: &mut TestApp
         window.render_frame(cx);
         assert!(window.try_find("theme-new").is_some());
         assert!(
-            window.try_find("theme-preset-1").is_some(),
+            window.try_find("theme-preset-2").is_some(),
             "Midnight preset"
         );
-        window.click("theme-preset-1", cx);
+        window.click("theme-preset-2", cx);
     });
     cx.run_until_parked();
     let applied = view.read_with(cx, |view, cx| view.current(cx));

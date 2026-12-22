@@ -5,8 +5,11 @@
 //! gpui-component's own syntect highlighter parses a whole document in one
 //! go: up to 64 KB on the UI thread, anything larger in one background job
 //! whose colors arrive all at once (seconds for a 50k-line file). This one
-//! keeps the same names and theme mapping but:
+//! also:
 //!
+//! - colors by our own rules over syntect's scopes ([`rules`]) instead of
+//!   the theme's 25 or so names, in the theme's code colors as they are when
+//!   the code is drawn. Diffs take the same colors ([`color_diff`]);
 //! - parses small documents (up to [`SYNC_PARSE_MAX_BYTES`]) in place, where
 //!   that is cheaper than a frame;
 //! - parses everything else from the top in jobs of about
@@ -27,6 +30,8 @@ use std::rc::Rc;
 use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 
+use gpui_kit::component::Theme;
+use gpui_kit::component::diff::DiffState;
 use gpui_kit::component::input::{
     EditorState, FoldRange, HighlightStyleResolver, InputEdit, InputHighlighter,
     InputHighlighterFactory, Rope, RopeExt as _,
@@ -36,10 +41,12 @@ use gpui_kit::{App, HighlightStyle, SharedString, Task, Window};
 use syntect::parsing::{ParseState, ScopeStack, SyntaxReference, SyntaxSet};
 
 use crate::editor::highlight::parse::{look_ahead, parse_slice};
-use crate::editor::highlight::styles::{brace_fold_ranges, resolve_styles};
+use crate::editor::highlight::rules::Paint;
+use crate::editor::highlight::styles::{Inks, brace_fold_ranges, resolve_styles};
 use crate::perf;
 
 mod parse;
+mod rules;
 mod styles;
 #[cfg(test)]
 mod tests;
@@ -61,8 +68,8 @@ const LOOK_AHEAD_LEAD_BYTES: usize = 8 * 1024;
 /// How much a look-ahead parse covers: a screenful or two past its start.
 const LOOK_AHEAD_BYTES: usize = 64 * 1024;
 
-/// Highlight names, ordered and non-overlapping.
-type Highlights = Vec<(Range<usize>, &'static str)>;
+/// What the code is, in order and non-overlapping.
+type Highlights = Vec<(Range<usize>, Paint)>;
 
 /// Loads the syntax set on a background thread, so the first file opened
 /// doesn't wait for it on the UI thread (it takes tens of milliseconds).
@@ -83,17 +90,47 @@ pub fn factory() -> InputHighlighterFactory {
     })
 }
 
+/// Colors a diff the way file tabs are, now and whenever the theme's code
+/// colors change.
+///
+/// The diff parses on a background thread, one side of one hunk at a time,
+/// and skips the same overlong lines file tabs do.
+pub fn color_diff(diff: DiffState, cx: &mut Context<DiffState>) -> DiffState {
+    let mut worn = Inks::now();
+    // The diff keeps styles rather than what the code is, so new colors mean
+    // coloring it again.
+    cx.observe_global::<Theme>(move |diff, cx| {
+        let inks = Inks::now();
+        if worn != inks {
+            worn = inks;
+            diff.set_syntax_highlighter(move |language, code| styled(language, code, &inks), cx);
+        }
+    })
+    .detach();
+    diff.with_syntax_highlighter(move |language, code| styled(language, code, &worn))
+}
+
+/// The styles of a whole piece of code, parsed in place.
+fn styled(language: &str, code: &str, inks: &Inks) -> Vec<(Range<usize>, HighlightStyle)> {
+    let Some(syntax) = find_syntax(language) else {
+        return Vec::new();
+    };
+    parse_slice(code, &mut Resume::start(syntax), None)
+        .into_iter()
+        .map(|(range, paint)| (range, inks.style(paint)))
+        .collect()
+}
+
 /// The syntax for a language token (a file extension, mostly, as
 /// `files_core::file_content::language_for` gives them).
 fn find_syntax(language: &str) -> Option<&'static SyntaxReference> {
     let syntaxes = &*SYNTAXES;
     let alias = match language {
         "text" => return None,
-        "makefile" => "Makefile",
+        "makefile" | "make" => "Makefile",
         "dockerfile" => "Dockerfile",
         "csharp" => "cs",
-        // JSX parses correctly under TypeScriptReact (the JavaScript
-        // syntax mangles it into regex strings), and the ESM/CJS module
+        // JSX reads best as TypeScriptReact, and the ESM/CJS module
         // extensions are plain JavaScript.
         "jsx" | "javascriptreact" => "tsx",
         "mjs" | "cjs" => "js",
@@ -103,7 +140,9 @@ fn find_syntax(language: &str) -> Option<&'static SyntaxReference> {
         "csproj" | "vbproj" | "fsproj" => "xml",
         other => other,
     };
-    [language, alias]
+    // The alias first: the set has a syntax of its own for some of these,
+    // which colors them worse.
+    [alias, language]
         .into_iter()
         .find_map(|token| syntaxes.find_syntax_by_token(token))
         .filter(|syntax| syntax.name != "Plain Text")
@@ -128,6 +167,12 @@ struct Resume {
     parser: ParseState,
     scopes: ScopeStack,
 }
+
+// SAFETY: only `ParseState` isn't `Send` by itself, for the raw pointers in
+// the regex captures it keeps (`onig::Region`). Each is plain heap memory
+// that one `Region` owns, copies on clone and frees on drop, with nothing
+// tied to a thread; a `Resume` moves between jobs and is never shared.
+unsafe impl Send for Resume {}
 
 impl Resume {
     fn start(syntax: &SyntaxReference) -> Self {
@@ -284,7 +329,7 @@ impl InputHighlighter for Progressive {
                             slice
                                 .into_iter()
                                 .filter(|(range, _)| range.end > from)
-                                .map(|(range, name)| (range.start.max(from)..range.end, name)),
+                                .map(|(range, paint)| (range.start.max(from)..range.end, paint)),
                         );
                         colors.exact_end = resume.offset;
                     }
@@ -311,21 +356,18 @@ impl InputHighlighter for Progressive {
     fn styles(
         &self,
         range: &Range<usize>,
-        resolver: &dyn HighlightStyleResolver,
+        _: &dyn HighlightStyleResolver,
     ) -> Vec<(Range<usize>, HighlightStyle)> {
         self.viewed.set(range.start);
         let colors = self.colors.borrow();
         let split = colors.exact_end.clamp(range.start, range.end);
+        let inks = Inks::now();
         let mut runs = Vec::new();
         if range.start < split {
-            runs.extend(resolve_styles(
-                &colors.exact,
-                &(range.start..split),
-                resolver,
-            ));
+            runs.extend(resolve_styles(&colors.exact, &(range.start..split), &inks));
         }
         if split < range.end {
-            runs.extend(resolve_styles(&colors.ahead, &(split..range.end), resolver));
+            runs.extend(resolve_styles(&colors.ahead, &(split..range.end), &inks));
         }
         runs
     }

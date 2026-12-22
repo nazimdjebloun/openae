@@ -12,7 +12,7 @@ use gpui_kit::Rgba;
 use parking_lot::RwLock;
 use settings::{
     AutoFetchPref, BackdropPref, ColorRole, CustomThemeColors, LineHeight, Settings, SidebarSide,
-    TabClose, ThemePref,
+    SyntaxRole, TabClose, ThemePref,
 };
 
 /// Which palette is resolved right now.
@@ -35,6 +35,45 @@ const BLOCK_GLASS: f32 = 0.35;
 
 /// The same share for the chat's raised cards.
 pub const CHAT_CARD_GLASS: f32 = 0.75;
+
+/// The colors of code, by [`SyntaxRole`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SyntaxPalette([Rgba; SyntaxRole::ALL.len()]);
+
+impl SyntaxPalette {
+    pub fn get(&self, role: SyntaxRole) -> Rgba {
+        self.0[role as usize]
+    }
+
+    /// Code colors for a palette that names none, made from its own: they
+    /// stay in keeping with every built-in palette, preset and saved theme.
+    fn derived(palette: &Palette) -> Self {
+        let Palette {
+            text,
+            text_secondary,
+            text_tertiary,
+            accent,
+            info,
+            success,
+            warning,
+            danger,
+            ..
+        } = *palette;
+        Self(SyntaxRole::ALL.map(|role| match role {
+            SyntaxRole::Keyword => info,
+            SyntaxRole::Declaration => mix(info, success, 0.5),
+            SyntaxRole::Type => mix(info, accent, 0.45),
+            SyntaxRole::Function => mix(text, info, 0.55),
+            SyntaxRole::String => success,
+            SyntaxRole::Number => warning,
+            SyntaxRole::Constant => danger,
+            SyntaxRole::Variable => text,
+            SyntaxRole::Parameter => mix(text, danger, 0.4),
+            SyntaxRole::Attribute => mix(warning, text_secondary, 0.35),
+            SyntaxRole::Punctuation | SyntaxRole::Comment => text_tertiary,
+        }))
+    }
+}
 
 /// Resolved semantic colors for the active appearance and accent.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -68,6 +107,10 @@ pub struct Palette {
     pub pressed: Rgba,
     pub selected: Rgba,
     pub selection: Rgba,
+    /// The text cursor in inputs and code.
+    pub cursor: Rgba,
+    /// The cursor in terminals: the text's color unless the theme sets one.
+    pub terminal_cursor: Rgba,
     // Accent.
     pub accent: Rgba,
     pub accent_hover: Rgba,
@@ -87,6 +130,10 @@ pub struct Palette {
     pub git_renamed: Rgba,
     pub git_untracked: Rgba,
     pub git_conflicted: Rgba,
+    // Code.
+    /// Line numbers beside code.
+    pub line_number: Rgba,
+    pub syntax: SyntaxPalette,
     // Misc.
     pub transparent: Rgba,
     pub group: Rgba,
@@ -316,6 +363,46 @@ pub fn apply_custom_colors(palette: &mut Palette, custom: &CustomThemeColors) {
     {
         palette.info = c;
     }
+    apply_code_colors(palette, custom);
+}
+
+/// The colors a theme has no editor row for: the cursor, selected text, git
+/// and code. What it doesn't set follows the palette as it is by now.
+fn apply_code_colors(palette: &mut Palette, custom: &CustomThemeColors) {
+    let color = |hex: &Option<String>| hex.as_deref().and_then(|hex| parse_hex_rgba(hex, 1.0));
+    let cursor = color(&custom.cursor);
+    palette.cursor = cursor.unwrap_or(palette.accent);
+    palette.terminal_cursor = cursor.unwrap_or(palette.text);
+    palette.line_number = color(&custom.line_number).unwrap_or(palette.text_secondary);
+    let git = &custom.git;
+    for (slot, hex) in [
+        (&mut palette.selection, &custom.selection),
+        (&mut palette.git_modified, &git.modified),
+        (&mut palette.git_added, &git.added),
+        (&mut palette.git_deleted, &git.deleted),
+        (&mut palette.git_renamed, &git.renamed),
+        (&mut palette.git_untracked, &git.untracked),
+        (&mut palette.git_conflicted, &git.conflicted),
+    ] {
+        if let Some(color) = color(hex) {
+            *slot = color;
+        }
+    }
+    let mut syntax = SyntaxPalette::derived(palette);
+    for role in SyntaxRole::ALL {
+        if let Some(color) = custom
+            .syntax
+            .get(role)
+            .and_then(|hex| parse_hex_rgba(hex, 1.0))
+        {
+            // A see-through text color would be drawn over the plain text's
+            // color, not over what is behind it: settle it here, on the
+            // surface code lies on.
+            let behind = with_alpha(palette.sunken, 1.0);
+            syntax.0[role as usize] = mix(behind, with_alpha(color, 1.0), color.a);
+        }
+    }
+    palette.syntax = syntax;
 }
 
 const fn hex(c: u32) -> Rgba {
@@ -448,6 +535,8 @@ impl Palette {
             pressed: hex(0xffffff24),
             selected: hex(0xffffff1c),
             selection: hex(0xffffff2e),
+            cursor: base_accent,
+            terminal_cursor: hex(0x00000000),
             accent: base_accent,
             accent_hover,
             accent_pressed,
@@ -464,6 +553,8 @@ impl Palette {
             git_renamed: hex(0x8cbfe6ff),
             git_untracked: hex(0x7fcbb4ff),
             git_conflicted: hex(0xf08c6eff),
+            line_number: hex(0x00000000),
+            syntax: SyntaxPalette([hex(0x00000000); SyntaxRole::ALL.len()]),
             transparent: hex(0x00000000),
             group: hex(0xffffff08),
             accent_choices: choices,
@@ -561,6 +652,7 @@ impl Palette {
         };
         palette.block_surface = with_alpha(block_tint, block_alpha);
         palette.block_surface_header = with_alpha(header_tint, block_alpha);
+        apply_code_colors(&mut palette, &CustomThemeColors::default());
         palette
     }
 }

@@ -20,6 +20,7 @@ use gpui_kit::{
     Window, div,
 };
 
+use crate::editor::highlight::color_diff;
 use crate::git::diff_panel::{DiffPrefs, DiffPrefsChanged};
 use crate::tab::{TabActivated, TabPanel};
 use crate::ui;
@@ -129,7 +130,7 @@ impl PrFileDiffPanel {
                     (
                         Some(cx.new(|cx| {
                             let file = files.remove(0).with_language(language);
-                            DiffState::new([file], cx)
+                            color_diff(DiffState::new([file], cx), cx)
                                 .with_mode(mode)
                                 .with_context_lines(context)
                         })),

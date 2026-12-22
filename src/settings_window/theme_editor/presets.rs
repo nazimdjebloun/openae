@@ -1,6 +1,6 @@
 //! The theme editor's preset themes and quick swatches.
 
-use settings::CustomThemeColors;
+use settings::{CustomThemeColors, GitThemeColors, SyntaxThemeColors};
 
 pub(super) struct ThemePreset {
     pub(super) name: &'static str,
@@ -21,6 +21,61 @@ pub(super) const PRESETS: &[ThemePreset] = &[
         panel: "#111111",
         overlay: "#1e1e1e",
         apply: |c| c.clear(),
+    },
+    // Our own colors, written for openAE and inspired by the stormy blues of
+    // popular VS Code themes. Sets code, git and cursor colors as well.
+    ThemePreset {
+        name: "Storm",
+        subtitle: "Slate blue & bright code",
+        accent: "#9fb0c8",
+        window: "#232b39",
+        panel: "#1f2632",
+        overlay: "#2d3749",
+        apply: |c| {
+            c.clear();
+            c.accent = Some("#9fb0c8".into());
+            c.window = Some("#232b39".into());
+            c.sunken = Some("#1a202b".into());
+            c.panel = Some("#1f2632".into());
+            c.raised = Some("#283142".into());
+            c.overlay = Some("#2d3749".into());
+            c.border = Some("#171e28".into());
+            c.border_subtle = Some("#171e28".into());
+            c.hover = Some("#43526c4d".into());
+            c.selected = Some("#43526c73".into());
+            c.text = Some("#dae0ea".into());
+            c.text_secondary = Some("#b6c0d2".into());
+            c.text_tertiary = Some("#8c98ae".into());
+            c.success = Some("#45e88c".into());
+            c.warning = Some("#e8cb66".into());
+            c.danger = Some("#e5634a".into());
+            c.info = Some("#6cc2fa".into());
+            c.cursor = Some("#e8cb66".into());
+            c.selection = Some("#93a6c84d".into());
+            c.line_number = Some("#4a5570".into());
+            c.git = GitThemeColors {
+                modified: Some("#6cc2fa".into()),
+                added: Some("#45e88c".into()),
+                deleted: Some("#e5634a".into()),
+                renamed: Some("#2fe3d4".into()),
+                untracked: Some("#45e88c".into()),
+                conflicted: Some("#9fb0c8".into()),
+            };
+            c.syntax = SyntaxThemeColors {
+                keyword: Some("#e8cb66".into()),
+                declaration: Some("#2fe3d4".into()),
+                type_: Some("#b48dfa".into()),
+                function: Some("#6cc2fa".into()),
+                string: Some("#45e88c".into()),
+                number: Some("#f99761".into()),
+                constant: Some("#e5634a".into()),
+                variable: Some("#f87a92".into()),
+                parameter: Some("#ee8ee8".into()),
+                attribute: Some("#e8cb66".into()),
+                punctuation: Some("#dae0ea66".into()),
+                comment: Some("#5a6b89".into()),
+            };
+        },
     },
     ThemePreset {
         name: "Midnight",

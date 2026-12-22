@@ -41,9 +41,10 @@ impl ThemeBase {
     }
 }
 
-/// Every role of `palette`, as a complete set of hex overrides.
-fn materialize(palette: &Palette) -> CustomThemeColors {
-    let mut colors = CustomThemeColors::default();
+/// Every role of `palette`, as a complete set of hex overrides. The colors
+/// without a role (code, git, the cursor) stay as `overrides` has them.
+fn materialize(palette: &Palette, overrides: &CustomThemeColors) -> CustomThemeColors {
+    let mut colors = overrides.clone();
     for role in ColorRole::ALL {
         let color = palette_role_color(palette, role);
         let hex = format_hex(color, color.a < 0.999);
@@ -72,7 +73,7 @@ fn snapshot(
             Appearance::Dark => ThemePref::Dark,
             Appearance::Light => ThemePref::Light,
         },
-        colors: materialize(&palette),
+        colors: materialize(&palette, overrides),
     }
 }
 

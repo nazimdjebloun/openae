@@ -29,6 +29,7 @@ use super::file_icon::file_icon;
 use super::git_mark::git_color;
 use super::moves::{chevron, copy_button, unfold};
 use super::skeleton::skeleton_code;
+use crate::editor::highlight::color_diff;
 use crate::ui::glyph::{once, snap};
 use crate::ui::tokens::{color, radius, size, space, text};
 
@@ -116,7 +117,7 @@ impl DiffBody {
             .into_iter()
             .map(|file| file.with_language(language.clone()));
         let state = cx.new(|cx| {
-            DiffState::new(files, cx)
+            color_diff(DiffState::new(files, cx), cx)
                 .with_mode(DiffMode::Unified)
                 .with_context_lines(Some(CONTEXT))
         });

@@ -146,9 +146,12 @@ futures.workspace = true
 parking_lot.workspace = true
 trash = "5"
 # The file tab's progressive highlighter (src/editor/highlight.rs): the same
-# syntect and syntax set gpui-kit's `syntect` feature already builds.
-syntect = { version = "5.3", default-features = false, features = ["parsing", "default-syntaxes", "regex-fancy"] }
-two-face = { version = "0.4.5", default-features = false, features = ["syntect-fancy"] }
+# syntect and syntax set gpui-kit's `syntect` feature already builds, on
+# Oniguruma (a small C library) rather than its own regex engine: the syntax
+# set leaves PowerShell and a few others out without it. The features apply
+# to gpui-kit's highlighting too.
+syntect = { version = "5.3", default-features = false, features = ["parsing", "default-syntaxes", "regex-onig"] }
+two-face = { version = "0.4.5", default-features = false, features = ["syntect-onig"] }
 # The settings window's HWND, for what DWM draws around it: the open
 # animation, the frame's shadow, the app window's active look. Both are
 # what gpui-kit already builds.

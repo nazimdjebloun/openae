@@ -1,20 +1,23 @@
 use std::ops::Range;
 use std::time::Instant;
 
-use gpui_kit::HighlightStyle;
-use gpui_kit::component::input::HighlightStyleResolver;
-use syntect::parsing::SyntaxReference;
+use settings::SyntaxRole;
+use syntect::parsing::{ScopeStack, SyntaxReference};
 
+use super::rules::{Paint, Painter};
+use super::styles::Inks;
 use super::{
     Highlights, LONG_LINE_BYTES, Resume, find_syntax, look_ahead, parse_slice, resolve_styles,
 };
+
+const FN: Paint = Paint::Role(SyntaxRole::Declaration);
 
 fn rust() -> &'static SyntaxReference {
     find_syntax("rs").expect("syntect knows Rust")
 }
 
-/// The text each highlight covers, with its name.
-fn named(text: &str, highlights: &Highlights) -> Vec<(&'static str, String)> {
+/// The text each highlight covers, with its paint.
+fn named(text: &str, highlights: &Highlights) -> Vec<(Paint, String)> {
     highlights
         .iter()
         .map(|(range, name)| (*name, text[range.clone()].to_owned()))
@@ -47,7 +50,7 @@ fn parsing_in_slices_gives_the_colors_of_one_parse() {
         }
     }
     assert_eq!(sliced, whole);
-    assert!(named(&text, &whole).contains(&("keyword", "fn".into())));
+    assert!(named(&text, &whole).contains(&(FN, "fn".into())));
 }
 
 #[test]
@@ -60,7 +63,7 @@ fn long_lines_are_skipped_and_the_lines_after_still_color() {
             .iter()
             .all(|(range, _)| range.start >= long.len())
     );
-    assert!(named(&text, &highlights).contains(&("keyword", "fn".into())));
+    assert!(named(&text, &highlights).contains(&(FN, "fn".into())));
 }
 
 #[test]
@@ -80,38 +83,36 @@ fn a_look_ahead_starts_on_a_line_and_covers_the_view() {
 
 #[test]
 fn styles_cover_the_range_without_gaps() {
-    struct Named;
-    impl HighlightStyleResolver for Named {
-        fn style(&self, _: &str) -> Option<HighlightStyle> {
-            Some(HighlightStyle::default())
-        }
-    }
-    let highlights = vec![(2..4, "keyword"), (6..9, "string")];
-    let runs = resolve_styles(&highlights, &(3..8), &Named);
+    let highlights = vec![(2..4, FN), (6..9, Paint::Role(SyntaxRole::String))];
+    let runs = resolve_styles(&highlights, &(3..8), &Inks::now());
     let covered: Vec<Range<usize>> = runs.into_iter().map(|(range, _)| range).collect();
     assert_eq!(covered, vec![3..4, 4..6, 6..8]);
 }
 
 #[test]
-fn meta_scopes_name_what_they_wrap() {
-    use super::styles::semantic_name;
-    use syntect::parsing::Scope;
-    // Scopes wrapped in `meta` keep their own names: a function call under
-    // `meta.function-call` is a function, not an unnamed container.
-    for (scope, expected) in [
-        ("meta.function-call", Some("function")),
-        ("meta.preprocessor", Some("preproc")),
-        ("meta.mapping.key", Some("property")),
-        // A meta container of its own is still no color of anything.
-        ("meta.structure.dictionary.json", None),
-        ("meta.block", None),
+fn scopes_take_the_paint_of_the_innermost_rule() {
+    let role = |role| Some(Paint::Role(role));
+    for (scopes, expected) in [
+        (
+            "source.ts meta.function-call.ts entity.name.function.ts",
+            role(SyntaxRole::Function),
+        ),
+        (
+            "source.json meta.mapping.key.json string.quoted.double.json",
+            role(SyntaxRole::Attribute),
+        ),
+        (
+            "source.json meta.mapping.value.json string.quoted.double.json",
+            role(SyntaxRole::String),
+        ),
+        // A container of its own is no color of anything.
+        ("source.json meta.structure.dictionary.json", None),
         ("source.js", None),
     ] {
-        assert_eq!(
-            semantic_name(Scope::new(scope).expect("valid scope")),
-            expected,
-            "{scope}"
-        );
+        let scopes: ScopeStack = scopes.parse().expect("valid scopes");
+        let mut found = None;
+        Painter::default().paint("word", 0..4, &scopes, |_, paint| found = Some(paint));
+        assert_eq!(found, expected, "{scopes:?}");
     }
 }
 
@@ -125,11 +126,11 @@ fn aliases_find_their_syntax() {
     );
     assert_eq!(
         find_syntax("mjs").map(|s| s.name.as_str()),
-        Some("JavaScript")
+        Some("JavaScript (Babel)")
     );
     assert_eq!(
         find_syntax("cjs").map(|s| s.name.as_str()),
-        Some("JavaScript")
+        Some("JavaScript (Babel)")
     );
     assert_eq!(find_syntax("jsonc").map(|s| s.name.as_str()), Some("JSON"));
     assert_eq!(find_syntax("csproj").map(|s| s.name.as_str()), Some("XML"));

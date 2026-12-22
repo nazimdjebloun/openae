@@ -4,6 +4,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::ThemePref;
+use crate::code_theme::{GitThemeColors, SyntaxThemeColors, normalize_slots};
 
 /// Semantic UI color roles users can override in the advanced theme editor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -151,6 +152,17 @@ pub struct CustomThemeColors {
     pub danger: Option<String>,
     /// Override for [`ColorRole::Info`].
     pub info: Option<String>,
+    // The rest have no row in the theme editor (they aren't `ColorRole`s).
+    /// The text cursor; the accent when unset.
+    pub cursor: Option<String>,
+    /// Selected text.
+    pub selection: Option<String>,
+    /// Line numbers beside code.
+    pub line_number: Option<String>,
+    /// What git says of a file.
+    pub git: GitThemeColors,
+    /// Code.
+    pub syntax: SyntaxThemeColors,
 }
 
 impl CustomThemeColors {
@@ -208,19 +220,34 @@ impl CustomThemeColors {
             let normalized = self.get(role).and_then(normalize_hex);
             self.set(role, normalized.as_deref());
         }
+        normalize_slots(self.extra_slots());
+    }
+
+    /// The colors the theme editor has no row for.
+    fn extra_slots(&mut self) -> impl Iterator<Item = &mut Option<String>> {
+        [&mut self.cursor, &mut self.selection, &mut self.line_number]
+            .into_iter()
+            .chain(self.git.slots())
+            .chain(self.syntax.slots())
     }
 
     /// Returns whether no color overrides are set.
     pub fn is_empty(&self) -> bool {
-        ColorRole::ALL.iter().all(|role| self.get(*role).is_none())
+        *self == Self::default()
     }
 
-    /// Returns how many roles currently have custom overrides.
+    /// Returns how many colors are currently set.
     pub fn count(&self) -> usize {
-        ColorRole::ALL
+        let roles = ColorRole::ALL
             .iter()
             .filter(|role| self.get(**role).is_some())
-            .count()
+            .count();
+        let extra = self
+            .clone()
+            .extra_slots()
+            .filter(|slot| slot.is_some())
+            .count();
+        roles + extra
     }
 
     /// Clears all color overrides.

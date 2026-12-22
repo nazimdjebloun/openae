@@ -304,7 +304,7 @@ fn paint_cursor(
     window: &mut Window,
 ) {
     let bounds = cell.cursor(area, cursor);
-    let shade = color::text();
+    let shade = color::terminal_cursor();
     let quad = match cursor.shape {
         _ if !focused => outline(
             bounds,

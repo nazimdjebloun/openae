@@ -1,14 +1,13 @@
 //! Parsing with syntect: a slice at a time within a time budget, a guess
 //! ahead of the view, and one line at a time.
 
-use std::collections::HashMap;
 use std::ops::Range;
 use std::time::Instant;
 
-use syntect::parsing::{ParseState, Scope, ScopeStack, SyntaxReference, SyntaxSet};
+use syntect::parsing::{ParseState, ScopeStack, SyntaxReference, SyntaxSet};
 use syntect::util::LinesWithEndings;
 
-use super::styles::semantic_name;
+use super::rules::Painter;
 use super::{
     Highlights, LONG_LINE_BYTES, LOOK_AHEAD_BYTES, LOOK_AHEAD_LEAD_BYTES, Resume, SYNTAXES,
 };
@@ -21,7 +20,7 @@ pub(super) fn parse_slice(
     deadline: Option<Instant>,
 ) -> Highlights {
     let syntaxes = &*SYNTAXES;
-    let mut names = HashMap::<Scope, Option<&'static str>>::new();
+    let mut painter = Painter::default();
     let mut highlights = Highlights::new();
     let mut lines = 0usize;
     for line in LinesWithEndings::from(&text[resume.offset..]) {
@@ -36,7 +35,7 @@ pub(super) fn parse_slice(
                 offset,
                 &mut resume.parser,
                 &mut resume.scopes,
-                &mut names,
+                &mut painter,
                 &mut highlights,
             );
         }
@@ -63,7 +62,7 @@ pub(super) fn look_ahead(
         ..Resume::start(syntax)
     };
     let syntaxes = &*SYNTAXES;
-    let mut names = HashMap::new();
+    let mut painter = Painter::default();
     let mut highlights = Highlights::new();
     for line in LinesWithEndings::from(&text[start..]) {
         if resume.offset >= end {
@@ -78,7 +77,7 @@ pub(super) fn look_ahead(
                 offset,
                 &mut resume.parser,
                 &mut resume.scopes,
-                &mut names,
+                &mut painter,
                 &mut highlights,
             );
         }
@@ -95,46 +94,40 @@ pub(super) fn line_start_before(text: &str, at: usize) -> usize {
     text[..at].rfind('\n').map_or(0, |newline| newline + 1)
 }
 
-/// Runs syntect over one line at `offset` and keeps the spans that map to a
-/// highlight name.
+/// Runs syntect over one line at `offset` and keeps the spans the rules give
+/// a paint.
 pub(super) fn parse_line(
     syntaxes: &SyntaxSet,
     line: &str,
     offset: usize,
     parser: &mut ParseState,
     scopes: &mut ScopeStack,
-    names: &mut HashMap<Scope, Option<&'static str>>,
+    painter: &mut Painter,
     highlights: &mut Highlights,
 ) {
-    let mut push = |range: Range<usize>, scopes: &ScopeStack, highlights: &mut Highlights| {
+    let mut push = |range: Range<usize>, scopes: &ScopeStack| {
         if range.is_empty() {
             return;
         }
-        // The innermost scope that names something wins, so the quotes of a
-        // string color as the string rather than as punctuation.
-        let name = scopes
-            .scopes
-            .iter()
-            .rev()
-            .find_map(|scope| *names.entry(*scope).or_insert_with(|| semantic_name(*scope)));
-        if let Some(name) = name {
+        painter.paint(line, range, scopes, |range, paint| {
+            let range = offset + range.start..offset + range.end;
             match highlights.last_mut() {
-                Some((last, last_name)) if last.end == range.start && *last_name == name => {
+                Some((last, last_paint)) if last.end == range.start && *last_paint == paint => {
                     last.end = range.end;
                 }
-                _ => highlights.push((range, name)),
+                _ => highlights.push((range, paint)),
             }
-        }
+        });
     };
     // A line syntect cannot parse keeps the scopes it started with; the next
     // line starts over from them rather than losing the document.
     if let Ok(operations) = parser.parse_line(line, syntaxes) {
         let mut cursor = 0;
         for (index, operation) in operations {
-            push(offset + cursor..offset + index, scopes, highlights);
+            push(cursor..index, scopes);
             let _ = scopes.apply(&operation);
             cursor = index;
         }
-        push(offset + cursor..offset + line.len(), scopes, highlights);
+        push(cursor..line.len(), scopes);
     }
 }

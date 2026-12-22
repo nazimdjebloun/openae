@@ -15,7 +15,7 @@ use std::sync::Arc;
 
 use files_core::documents::{DocumentId, DocumentState};
 use files_core::file_content::{self, Indent};
-use gpui_kit::component::input::{Editor, EditorState, Position, RopeExt as _};
+use gpui_kit::component::input::{Editor, EditorState, GutterStyle, Position, RopeExt as _};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     App, Div, Entity, FocusHandle, Focusable, FontFeatures, SharedString, Subscription, Window,
@@ -324,6 +324,10 @@ impl Render for FileView {
                     .appearance(false)
                     .readonly(true)
                     .size_full()
+                    .gutter_style(
+                        GutterStyle::default()
+                            .with_line_number_color(crate::ui::color::line_number().into()),
+                    )
                     .line_height(relative(line_height));
                 if !ligatures {
                     view = view.font_features(FontFeatures::disable_ligatures());

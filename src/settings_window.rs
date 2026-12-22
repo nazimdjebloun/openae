@@ -277,7 +277,13 @@ impl SettingsWindow {
                 cx,
             )
         });
-        let settings_changed = cx.observe(&settings, |_, _, cx| cx.notify());
+        // This window's own backdrop too: opened on Solid it would stay
+        // opaque under Acrylic or Mica.
+        let settings_changed = cx.observe_in(&settings, window, |_, settings, window, cx| {
+            let current = settings.read(cx).settings().clone();
+            crate::ui::theme::apply_live(&current, window, cx);
+            cx.notify();
+        });
         let account_changed = cx.subscribe(&account, |_, _, _: &AccountChanged, cx| cx.notify());
         let provider_searches: Vec<_> = HarnessKind::ALL
             .iter()
