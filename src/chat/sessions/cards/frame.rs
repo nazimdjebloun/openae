@@ -37,17 +37,21 @@ pub(super) fn frame(
         .cursor_pointer()
         .hover(|row| row.bg(color::hover()))
         .active(|row| row.bg(color::pressed()))
+        .children(wash)
+        // Over the wash, with an edge of its own: under it, a failed thread
+        // looked the same open as closed.
         .child(
             div()
                 .absolute()
                 .inset_0()
                 .rounded(radius::LG)
-                .bg(color::raised())
+                .bg(color::selected())
+                .border_1()
+                .border_color(color::separator())
                 .with_spring(selection, snap(on(selected)), |fill, v| {
                     fill.opacity(v.clamp(0., 1.))
                 }),
         )
-        .children(wash)
         .child(
             div()
                 .relative()

@@ -13,7 +13,7 @@ use crate::ui::Button;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::scroll::ScrollableElement as _;
-use gpui_kit::component::select::{SearchableVec, SelectEvent, SelectState};
+use gpui_kit::component::select::{SelectEvent, SelectState};
 use gpui_kit::component::slider::{SliderEvent, SliderState};
 use gpui_kit::component::{Icon, IndexPath, TitleBar, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -126,8 +126,7 @@ pub struct SettingsWindow {
     code_font: Entity<SelectState<Vec<&'static str>>>,
     card_gap: Entity<SelectState<Vec<&'static str>>>,
     /// The default-model dropdown, and what it lists now.
-    default_model: Entity<default_chat::ModelSelect>,
-    default_model_options: Vec<(HarnessKind, Vec<default_chat::ModelOption>)>,
+    default_model: Entity<default_chat::DefaultModelPicker>,
     /// The shells on this machine, once they were looked for.
     shells: Vec<terminal::Shell>,
     /// Set once closing starts, so losing focus as it goes no longer dims
@@ -271,25 +270,14 @@ impl SettingsWindow {
             )
         };
         let default_model = cx.new(|cx| {
-            SelectState::new(SearchableVec::new(Vec::new()), None, window, cx).searchable(true)
-        });
-        let default_model_changed = {
-            let settings = settings.clone();
-            cx.subscribe(
-                &default_model,
-                move |_, _, event: &SelectEvent<default_chat::ModelItems>, cx| {
-                    let SelectEvent::Confirm(choice) = event;
-                    let choice = choice.clone();
-                    settings.update(cx, |store, cx| {
-                        store.update_settings(cx, |s| default_chat::pick_model(s, choice));
-                    });
-                },
+            default_chat::DefaultModelPicker::new(
+                settings.clone(),
+                provider_store.clone(),
+                window,
+                cx,
             )
-        };
-        let settings_changed = cx.observe_in(&settings, window, |this, _, window, cx| {
-            this.sync_default_model(window, cx);
-            cx.notify();
         });
+        let settings_changed = cx.observe(&settings, |_, _, cx| cx.notify());
         let account_changed = cx.subscribe(&account, |_, _, _: &AccountChanged, cx| cx.notify());
         let provider_searches: Vec<_> = HarnessKind::ALL
             .iter()
@@ -310,11 +298,7 @@ impl SettingsWindow {
                 })
             })
             .collect();
-        let provider_store_changed =
-            cx.observe_in(&provider_store, window, |this, _, window, cx| {
-                this.sync_default_model(window, cx);
-                cx.notify();
-            });
+        let provider_store_changed = cx.observe(&provider_store, |_, _, cx| cx.notify());
         // "Search settings" filters the nav and the General page's rows.
         let search_changed = cx.subscribe(&search, |_, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
@@ -356,7 +340,6 @@ impl SettingsWindow {
             code_font,
             card_gap,
             default_model,
-            default_model_options: Vec::new(),
             shells: Vec::new(),
             closing: false,
             _subscriptions: {
@@ -366,7 +349,6 @@ impl SettingsWindow {
                     ui_font_changed,
                     code_font_changed,
                     card_gap_changed,
-                    default_model_changed,
                     settings_changed,
                     account_changed,
                     provider_store_changed,
@@ -378,7 +360,6 @@ impl SettingsWindow {
                 subscriptions
             },
         };
-        this.sync_default_model(window, cx);
         if category == Category::General {
             this.load_models(cx);
         }

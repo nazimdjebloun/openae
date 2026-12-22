@@ -1,10 +1,12 @@
-//! Pictures from the disk: small previews to show among other things, and
-//! the viewer that opens over the window at a click and steps through many.
+//! Pictures from the disk: small previews to show among other things, the
+//! viewer that opens over the window at a click and steps through many, and
+//! the icons of projects.
 //!
 //! Files are read, decoded and shrunk off the UI thread, each to about the
 //! size it is shown at, and only the ones shown lately are kept. A
 //! conversation can hold hundreds of screenshots.
 
+mod icon;
 mod load;
 mod viewer;
 
@@ -23,6 +25,7 @@ use self::load::{Look, Wanted};
 use crate::ui::components::skeleton;
 use crate::ui::tokens::{color, radius, space, text};
 
+pub use icon::icon;
 pub use viewer::open;
 
 /// Tiles shown before the rest fold into a "+N" one, which opens the viewer.

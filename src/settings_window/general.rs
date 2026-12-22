@@ -187,7 +187,6 @@ impl SettingsWindow {
                     .tooltip("Reset every General setting to its defaults")
                     .on_click(cx.listener(|this, _, window, cx| this.reset_all(window, cx))),
             ),
-            self.new_chats_group(cx),
             group(
                 "Appearance",
                 vec![
@@ -627,6 +626,7 @@ impl SettingsWindow {
                     ),
                 ],
             ),
+            self.new_chats_group(cx),
         ]
     }
 

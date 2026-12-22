@@ -247,23 +247,7 @@ pub fn apply(cx: &mut App) {
         k.popover = c(color::overlay());
         k.popover_foreground = c(color::text());
         k.input = c(color::raised());
-        // The dim behind dialogs. A black veil, not the
-        // near-opaque window tint: enough to set off a dialog that wears the
-        // panels' own color.
-        k.overlay = c(match runtime.palette.appearance {
-            Appearance::Dark => Rgba {
-                r: 0.,
-                g: 0.,
-                b: 0.,
-                a: 0.4,
-            },
-            Appearance::Light => Rgba {
-                r: 0.,
-                g: 0.,
-                b: 0.,
-                a: 0.12,
-            },
-        });
+        k.overlay = c(color::dialog_backdrop());
 
         // Text. `muted` is also the surface of fenced code blocks and table
         // headers, so it follows the window transparency like the chat

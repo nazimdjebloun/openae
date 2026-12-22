@@ -31,7 +31,7 @@ use crate::perf;
 use crate::project_store::ProjectStore;
 use crate::settings_store::SettingsStore;
 use crate::tab::{self};
-use crate::ui::{self, OpenAeDockSkin, color, size, space, text};
+use crate::ui::{self, OpenAeDockSkin, color, size, text};
 
 mod browser_tabs;
 mod chat_tabs;
@@ -121,6 +121,8 @@ pub struct Workspace {
     chats: Entity<ChatStore>,
     /// The sidebar's chat list.
     chats_list: Entity<SessionList>,
+    /// How many conversations wait for the user's answer.
+    chats_waiting: usize,
     /// Every repo of the workspace, the opened folder's first.
     repos: Vec<repos::RepoSlot>,
     selected_repo: usize,
@@ -331,6 +333,15 @@ impl Workspace {
                 | ChatEvent::SendFailed { .. } => {}
             },
         );
+        // The rail's dot. The store changes with every word of a reply, so only
+        // a new count draws the window again.
+        let chats_asking = cx.observe(&chats, |this, chats, cx| {
+            let waiting = chats.read(cx).waiting_on_user();
+            if this.chats_waiting != waiting {
+                this.chats_waiting = waiting;
+                cx.notify();
+            }
+        });
         let watcher_events =
             cx.subscribe_in(&watcher, window, |this, _, event, window, cx| match event {
                 WatcherEvent::Files(paths) => this.files_changed(paths.clone(), cx),
@@ -406,6 +417,7 @@ impl Workspace {
             source_control,
             chats,
             chats_list,
+            chats_waiting: 0,
             repos,
             selected_repo,
             repo_search: None,
@@ -438,6 +450,7 @@ impl Workspace {
                 projects_changed,
                 appearance_changed,
                 chats_events,
+                chats_asking,
             ],
         };
         match saved {
@@ -602,7 +615,7 @@ impl Render for Workspace {
             } else {
                 (Some(sidebar), None)
             };
-            // The rail keeps the window-edge gap to the sidebar; the
+            // The rail holds the gap to the sidebar itself; the
             // sidebar-to-content gap is its own setting. `h_full`: `h_flex`
             // centers its children on the cross axis, so without it the
             // wrapper would hug its content and the cards would collapse.
@@ -619,10 +632,8 @@ impl Render for Workspace {
                 .flex_1()
                 .min_h_0()
                 .w_full()
-                .gap(size::gutter())
                 .pr(size::gutter())
                 .pb(size::gutter())
-                .pl(space::s1())
                 .child(self.rail(cx))
                 .child(panels)
         } else {
@@ -630,10 +641,8 @@ impl Render for Workspace {
                 .flex_1()
                 .min_h_0()
                 .w_full()
-                .gap(size::gutter())
                 .pr(size::gutter())
                 .pb(size::gutter())
-                .pl(space::s1())
                 .child(self.rail(cx))
                 .child(main)
         };

@@ -12,7 +12,7 @@
 
 use std::fmt;
 use std::fs;
-use std::io;
+use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -478,30 +478,108 @@ pub fn is_icon_file(path: &Path) -> bool {
         })
 }
 
-/// The favicon candidates in a project, in the order they are tried.
-pub const FAVICON_CANDIDATES: &[&str] = &[
-    ".openae/icon.svg",
-    ".openae/icon.png",
-    ".openae/icon.ico",
-    "favicon.ico",
-    "favicon.svg",
-    "favicon.png",
-    "public/favicon.ico",
-    "public/favicon.svg",
-    "public/favicon.png",
-    "static/favicon.ico",
-    "static/favicon.svg",
-    "static/favicon.png",
-    "app/favicon.ico",
-    "src/app/favicon.ico",
+/// Where a project says what its icon in openAE is. Always wins.
+const OWN_ICONS: &[&str] = &[".openae/icon.svg", ".openae/icon.png", ".openae/icon.ico"];
+
+/// The folders a project keeps its icon in, most likely first.
+const ICON_FOLDERS: &[&str] = &[
+    "",
+    "public",
+    "static",
+    "app",
+    "src/app",
+    "src",
+    "assets",
+    "src/assets",
+    "resources",
+    "brand",
+    "src-tauri/icons",
+    "web/public",
+    "frontend/public",
+    "client/public",
+    "apps/web/public",
+    "apps/web/app",
 ];
 
-/// Finds the first usable favicon in `root`.
+/// What an icon is called, by how surely it is one. Every folder is searched
+/// for one name before the next is tried.
+const ICON_NAMES: &[&[&str]] = &[
+    &["favicon.svg", "favicon.ico", "favicon.png"],
+    &["icon.svg", "icon.png", "icon.ico", "apple-touch-icon.png"],
+    &["logo.svg", "logo.png"],
+];
+
+/// An icon with at least this many pixels a side is sharp in the rail, on a
+/// screen at double scale too.
+const SHARP_SIDE: u32 = 48;
+
+/// Finds the best icon in `root`: the first that is sharp, or else the
+/// largest.
 pub fn find_favicon(root: &Path) -> Option<PathBuf> {
-    FAVICON_CANDIDATES
+    let own = OWN_ICONS
         .iter()
-        .map(|candidate| root.join(candidate))
-        .find(|path| usable_icon(path))
+        .map(|name| root.join(name))
+        .find(|path| usable_icon(path));
+    if own.is_some() {
+        return own;
+    }
+    let mut best: Option<(u32, PathBuf)> = None;
+    for names in ICON_NAMES {
+        for folder in ICON_FOLDERS {
+            for name in *names {
+                let path = root.join(folder).join(name);
+                if !usable_icon(&path) {
+                    continue;
+                }
+                let side = icon_side(&path);
+                if side >= SHARP_SIDE {
+                    return Some(path);
+                }
+                if best.as_ref().is_none_or(|(best, _)| side > *best) {
+                    best = Some((side, path));
+                }
+            }
+        }
+    }
+    best.map(|(_, path)| path)
+}
+
+/// How many pixels a side the image at `path` has, from the head of the
+/// file: no limit for an SVG, and 0 for what can't be told.
+fn icon_side(path: &Path) -> u32 {
+    if path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("svg"))
+    {
+        return u32::MAX;
+    }
+    /// An ICO's list of images, 16 bytes each after the first 6, is short.
+    const HEAD: u64 = 512;
+
+    let mut head = Vec::new();
+    let read = fs::File::open(path).and_then(|file| file.take(HEAD).read_to_end(&mut head));
+    if read.is_err() {
+        return 0;
+    }
+    if head.starts_with(b"\x89PNG") {
+        return head
+            .get(16..20)
+            .and_then(|width| width.try_into().ok())
+            .map_or(0, u32::from_be_bytes);
+    }
+    if head.starts_with(&[0, 0, 1, 0]) {
+        let count = head.get(4).copied().map_or(0, usize::from);
+        return head
+            .get(6..)
+            .unwrap_or_default()
+            .chunks_exact(16)
+            .take(count)
+            // A width of 256 doesn't fit its byte and is written as 0.
+            .map(|image| if image[0] == 0 { 256 } else { image[0].into() })
+            .max()
+            .unwrap_or(0);
+    }
+    0
 }
 
 /// Whether `path` is an image file small enough to use as an icon.
