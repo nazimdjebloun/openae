@@ -13,10 +13,11 @@ use super::catalog::is_mode;
 use super::stream::{StreamMapper, permission_from_can_use_tool, question_from_ask_user_question};
 use super::wire::{parse_line, text_of, truncate};
 use crate::events::{
-    AgentError, AgentEvent, ErrorCategory, HeldRequest, SessionLiveStatus, SessionRef,
-    SessionUpdate,
+    AgentError, AgentEvent, ErrorCategory, HeldRequest, PermissionRequest, SessionLiveStatus,
+    SessionRef, SessionUpdate,
 };
 use crate::harness::{HarnessError, SessionSetup};
+use crate::tools::{self, Consent, Toolbox};
 
 /// One session's process and everything openAE tracks about it. It outlives
 /// the process, so a session whose process ended can be started again the
@@ -29,6 +30,8 @@ pub(super) struct SessionShared {
     /// never blocks the thread reading what the process says.
     pub(super) writer: Mutex<Option<ChildStdin>>,
     pub(super) interrupt_requested: AtomicBool,
+    /// openAE's own tools, offered to this session.
+    pub(super) tools: Option<Arc<dyn Toolbox>>,
 }
 
 pub(super) struct SessionState {
@@ -63,6 +66,11 @@ pub(super) enum HeldReply {
     },
     Question {
         original_questions: Value,
+    },
+    /// Permission to use one of openAE's own tools.
+    OwnTool {
+        tool: String,
+        input: Value,
     },
 }
 
@@ -110,6 +118,7 @@ pub(super) fn claude_command(
     session_id: &str,
     resume: bool,
     setup: &SessionSetup,
+    own_tools: bool,
 ) -> Command {
     let mut command = host::process::command("claude");
     command
@@ -143,6 +152,13 @@ pub(super) fn claude_command(
     }
     if let Some(effort) = setup.effort.as_deref().filter(|effort| !effort.is_empty()) {
         command.arg("--effort").arg(effort);
+    }
+    if own_tools {
+        // "sdk" is a server that answers over this same pipe.
+        let servers = json!({ "mcpServers": {
+            tools::SERVER: { "type": "sdk", "name": tools::SERVER }
+        }});
+        command.arg("--mcp-config").arg(servers.to_string());
     }
     if resume {
         command.arg(format!("--resume={session_id}"));
@@ -380,7 +396,11 @@ pub(super) fn run_session_reader(stdout: ChildStdout, session: Arc<SessionShared
     )));
 }
 
-fn handle_session_message(message: &Value, session: &SessionShared, mapper: &mut StreamMapper) {
+fn handle_session_message(
+    message: &Value,
+    session: &Arc<SessionShared>,
+    mapper: &mut StreamMapper,
+) {
     match text_of(message.get("type")) {
         Some("control_response") => handle_control_response(message, session),
         Some("control_request") => handle_cli_control_request(message, session),
@@ -445,7 +465,7 @@ fn handle_control_response(message: &Value, session: &SessionShared) {
     }
 }
 
-fn handle_cli_control_request(message: &Value, session: &SessionShared) {
+fn handle_cli_control_request(message: &Value, session: &Arc<SessionShared>) {
     let request_id = text_of(message.get("request_id"))
         .unwrap_or_default()
         .to_string();
@@ -466,6 +486,12 @@ fn handle_cli_control_request(message: &Value, session: &SessionShared) {
                     HeldRequest::Question(question),
                     HeldReply::Question { original_questions },
                 );
+            } else if let Some(tools) = session.tools.clone()
+                && let Some(tool) = tools::own_tool(&tool_name).map(str::to_string)
+            {
+                in_background(session, move |session| {
+                    ask_for_own_tool(session, &*tools, request_id, tool, original_input);
+                });
             } else {
                 let permission = permission_from_can_use_tool(&request_id, request);
                 let suggestions = request
@@ -482,6 +508,18 @@ fn handle_cli_control_request(message: &Value, session: &SessionShared) {
                 );
             }
         }
+        "mcp_message" if text_of(request.get("server_name")) == Some(tools::SERVER) => {
+            let Some(tools) = session.tools.clone() else {
+                send_control_error(session, &request_id, "openAE offers no tools here");
+                return;
+            };
+            let message = request.get("message").cloned().unwrap_or(Value::Null);
+            in_background(session, move |session| {
+                let reply = tools::mcp_reply(&*tools, &session.id, &message);
+                let _ =
+                    send_control_success(session, &request_id, json!({ "mcp_response": reply }));
+            });
+        }
         "hook_callback" | "mcp_message" => {
             send_control_error(session, &request_id, "openAE does not handle this request");
         }
@@ -493,6 +531,48 @@ fn handle_cli_control_request(message: &Value, session: &SessionShared) {
             );
         }
     }
+}
+
+/// Runs `work` away from the thread that reads what Claude says: a tool may
+/// take minutes, and Claude goes on talking meanwhile.
+fn in_background(session: &Arc<SessionShared>, work: impl FnOnce(&SessionShared) + Send + 'static) {
+    let session = session.clone();
+    let started = std::thread::Builder::new()
+        .name("openae-agent-tool".to_string())
+        .spawn(move || work(&session));
+    if let Err(error) = started {
+        host::log::error("tools", format_args!("couldn't start a thread: {error}"));
+    }
+}
+
+/// Claude's permission mode wants a yes before one of openAE's own tools
+/// runs: given at once for what touches nothing of the user's, and theirs to
+/// give for the rest.
+fn ask_for_own_tool(
+    session: &SessionShared,
+    toolbox: &dyn Toolbox,
+    request_id: String,
+    tool: String,
+    input: Value,
+) {
+    let answer = match toolbox.consent(&session.id, &tool, &input) {
+        Consent::Free => json!({ "behavior": "allow", "updatedInput": input }),
+        Consent::Refused(why) => json!({ "behavior": "deny", "message": why }),
+        Consent::Ask { title, detail } => {
+            let permission = PermissionRequest {
+                id: request_id,
+                action: tools::full_name(&tool),
+                title,
+                resources: detail,
+            };
+            session.hold(
+                HeldRequest::Permission(permission),
+                HeldReply::OwnTool { tool, input },
+            );
+            return;
+        }
+    };
+    let _ = send_control_success(session, &request_id, answer);
 }
 
 fn handle_control_cancel(message: &Value, session: &SessionShared) {

@@ -12,10 +12,10 @@ use super::events::{
     subagent_activity_id,
 };
 use super::wire::{text_of, truncate};
-use super::{CodexState, PendingRequest, RpcError, Shared};
+use super::{CodexState, OwnToolCall, PendingRequest, RpcError, Shared, own_tools};
 use crate::events::{
-    AgentError, AgentEvent, ErrorCategory, HeldRequest, SessionLiveStatus, SessionRef,
-    SessionUpdate,
+    AgentError, AgentEvent, ErrorCategory, HeldRequest, PermissionRequest, SessionLiveStatus,
+    SessionRef, SessionUpdate,
 };
 use crate::harness::HarnessError;
 
@@ -413,6 +413,11 @@ fn handle_server_request(rpc_id: &Value, method: &str, params: &Value, shared: &
                 let _ = respond_json(shared, rpc_id, &json!({ "answers": {} }));
             }
         }
+        "item/tool/call" => {
+            // What a subagent calls counts for the conversation it works in.
+            let conversation = root_parent_of(shared, &thread_id).unwrap_or(thread_id);
+            own_tools::called(shared, rpc_id, key, conversation, params);
+        }
         "mcpServer/elicitation/request" => {
             let _ = respond_json(
                 shared,
@@ -456,6 +461,29 @@ fn hold(
     request: HeldRequest,
     grant: Option<Value>,
 ) -> bool {
+    keep(shared, rpc_id, thread_id, request, grant, None)
+}
+
+/// [`hold`] for a call to one of openAE's own tools.
+pub(super) fn hold_own_tool(
+    shared: &Arc<Shared>,
+    rpc_id: &Value,
+    request: PermissionRequest,
+    call: OwnToolCall,
+) -> bool {
+    let thread_id = call.thread_id.clone();
+    let request = HeldRequest::Permission(request);
+    keep(shared, rpc_id, &thread_id, request, None, Some(call))
+}
+
+fn keep(
+    shared: &Arc<Shared>,
+    rpc_id: &Value,
+    thread_id: &str,
+    request: HeldRequest,
+    grant: Option<Value>,
+    own_tool: Option<OwnToolCall>,
+) -> bool {
     let observer = {
         let mut state = shared.state.lock();
         let observer = if state.subscribed.contains(thread_id) {
@@ -471,6 +499,7 @@ fn hold(
             thread_id: observer.clone(),
             request: request.clone(),
             grant,
+            own_tool,
             answered: false,
         });
         observer

@@ -19,6 +19,7 @@ pub mod events;
 pub mod harness;
 pub mod images;
 pub mod opencode;
+pub mod tools;
 
 pub use account::ProviderAccount;
 pub use activity::{
@@ -34,3 +35,4 @@ pub use events::{
 };
 pub use harness::{Capabilities, Harness, HarnessError, SessionSetup};
 pub use opencode::OpenCodeHarness;
+pub use tools::{Consent, ToolAnswer, ToolContent, ToolSpec, Toolbox};

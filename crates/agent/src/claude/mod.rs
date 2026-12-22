@@ -36,6 +36,7 @@ use crate::events::{
     SessionRef, SessionSummary, SessionUpdate, TranscriptEntry,
 };
 use crate::harness::{Capabilities, Harness, HarnessError, SessionSetup};
+use crate::tools::Toolbox;
 
 mod answers;
 mod catalog;
@@ -85,6 +86,7 @@ pub struct ClaudeHarness {
     catalog: Mutex<Catalog>,
     directories: Mutex<HashMap<String, PathBuf>>,
     last_directory: Mutex<Option<PathBuf>>,
+    tools: Option<Arc<dyn Toolbox>>,
 }
 
 impl Drop for ClaudeHarness {
@@ -125,7 +127,15 @@ impl ClaudeHarness {
             catalog: Mutex::new(Catalog::default()),
             directories: Mutex::new(HashMap::new()),
             last_directory: Mutex::new(None),
+            tools: None,
         })
+    }
+
+    /// Offers openAE's own tools to every session started from now on.
+    #[must_use]
+    pub fn with_tools(mut self, tools: Arc<dyn Toolbox>) -> Self {
+        self.tools = Some(tools);
+        self
     }
 
     /// Starts the process of one session and waits for its handshake.
@@ -139,7 +149,7 @@ impl ClaudeHarness {
         // A conversation this process started can be resumed once its first
         // message is on disk; until then it starts over under the same id.
         let resume = !fresh || self.session_file(session_id).is_some();
-        let mut child = claude_command(directory, session_id, resume, setup)
+        let mut child = claude_command(directory, session_id, resume, setup, self.tools.is_some())
             .spawn()
             .map_err(|error| {
                 HarnessError::Unreachable(format!("failed to start claude: {error}"))
@@ -169,6 +179,7 @@ impl ClaudeHarness {
             }),
             writer: Mutex::new(Some(stdin)),
             interrupt_requested: AtomicBool::new(false),
+            tools: self.tools.clone(),
         });
         if let Some(stderr) = stderr {
             let session = session.clone();
@@ -495,20 +506,26 @@ impl Harness for ClaudeHarness {
         let held = shared
             .take_held(request_id)
             .ok_or(HarnessError::RequestGone)?;
-        let Held {
-            request,
-            reply:
-                HeldReply::Permission {
-                    original_input,
-                    suggestions,
-                },
-        } = held
-        else {
-            return Err(HarnessError::BadResponse(format!(
-                "Claude request {request_id} is a question, not a permission"
-            )));
+        let Held { request, reply } = held;
+        let response = match reply {
+            HeldReply::Permission {
+                original_input,
+                suggestions,
+            } => permission_response_data(decision, &original_input, &suggestions),
+            HeldReply::OwnTool { tool, input } => {
+                if decision == PermissionDecision::AllowAlways
+                    && let Some(tools) = &shared.tools
+                {
+                    tools.remember(&shared.id, &tool, &input);
+                }
+                permission_response_data(decision, &input, &[])
+            }
+            HeldReply::Question { .. } => {
+                return Err(HarnessError::BadResponse(format!(
+                    "Claude request {request_id} is a question, not a permission"
+                )));
+            }
         };
-        let response = permission_response_data(decision, &original_input, &suggestions);
         send_control_success(&shared, request_id, response)?;
         settle(&shared, &request);
         Ok(())

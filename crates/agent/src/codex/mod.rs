@@ -26,8 +26,8 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::path::Path;
 use std::process::{Child, ChildStdin, Stdio};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
@@ -40,9 +40,11 @@ use crate::events::{
     TranscriptEntry,
 };
 use crate::harness::{Capabilities, Harness, HarnessError, SessionSetup};
+use crate::tools::Toolbox;
 
 mod data;
 mod events;
+mod own_tools;
 mod presets;
 mod reader;
 mod wire;
@@ -80,6 +82,8 @@ struct Shared {
     models: Mutex<ModelCatalogCache>,
     tx: crossbeam_channel::Sender<SessionUpdate>,
     stop: AtomicBool,
+    /// openAE's own tools, offered to every new thread.
+    tools: OnceLock<Arc<dyn Toolbox>>,
 }
 
 /// The last `model/list` catalog and the account's default model.
@@ -193,7 +197,18 @@ struct PendingRequest {
     request: HeldRequest,
     /// The access a permission grant asks for, echoed when it is granted.
     grant: Option<Value>,
+    /// The call to one of openAE's own tools that waits for a yes.
+    own_tool: Option<OwnToolCall>,
     answered: bool,
+}
+
+/// A call to one of openAE's own tools.
+#[derive(Clone)]
+struct OwnToolCall {
+    /// The conversation it is made for.
+    thread_id: String,
+    tool: String,
+    arguments: Value,
 }
 
 impl Drop for CodexHarness {
@@ -242,6 +257,7 @@ impl CodexHarness {
             models: Mutex::new(ModelCatalogCache::default()),
             tx: tx.clone(),
             stop: AtomicBool::new(false),
+            tools: OnceLock::new(),
         });
         let reader_shared = shared.clone();
         let reader = match std::thread::Builder::new()
@@ -300,6 +316,15 @@ impl CodexHarness {
             },
         });
         Ok(harness)
+    }
+
+    /// Offers openAE's own tools to every thread started from now on.
+    /// Codex keeps a thread's tools with it, so a resumed one has those it
+    /// started with.
+    #[must_use]
+    pub fn with_tools(self, tools: Arc<dyn Toolbox>) -> Self {
+        let _ = self.shared.tools.set(tools);
+        self
     }
 
     fn last_stderr(&self) -> Option<String> {
@@ -567,6 +592,9 @@ impl Harness for CodexHarness {
         if let Some(model) = &model {
             params.insert("model".to_string(), json!(model));
         }
+        if let Some(tools) = self.shared.tools.get() {
+            params.insert("dynamicTools".to_string(), own_tools::offer(&**tools));
+        }
         let response = self.rpc("thread/start", Some(Value::Object(params)))?;
         let id = wire::text_of(response.pointer("/thread/id"))
             .filter(|id| !id.is_empty())
@@ -765,11 +793,22 @@ impl Harness for CodexHarness {
         request_id: &str,
         decision: PermissionDecision,
     ) -> Result<(), HarnessError> {
+        let own_tool = {
+            let state = self.shared.state.lock();
+            let pending = state.pending.iter();
+            pending
+                .filter(|pending| pending.request.id() == request_id)
+                .find_map(|pending| pending.own_tool.clone())
+        };
         let (rpc_id, request, grant) = self.claim_pending(session, request_id)?;
         if !matches!(request, HeldRequest::Permission(_)) {
             return Err(HarnessError::BadResponse(format!(
                 "Codex request {request_id} is a question, not a permission"
             )));
+        }
+        if let Some(call) = own_tool {
+            own_tools::decided(&self.shared, session, &rpc_id, request_id, call, decision);
+            return Ok(());
         }
         let response = match grant {
             Some(access) => match decision {
