@@ -6,7 +6,7 @@ use gpui_kit::{AnimationExt as _, Role, Window, ease_out_quint};
 
 use super::super::*;
 use super::page::Page;
-use crate::chat::ui::activity::{ActivityTool, ToolCategory, ToolState, doing, glyph_of};
+use crate::chat::ui::activity::{ActivityTool, ToolCategory, ToolState, glyph_of};
 use crate::chat::ui::steps::{MARK, step, step_line};
 use crate::ui::glyph::{once, swap};
 
@@ -147,7 +147,7 @@ impl Page {
         let line = if tool.state.is_running() {
             line.child(div().flex_1().min_w_0().child(shimmer(
                 SharedString::from(format!("activity-step-words-{}", tool.key)),
-                doing(&tool.name, &tool.summary).1,
+                tool.doing().1,
                 color::text_secondary(),
                 color::text(),
                 0.,

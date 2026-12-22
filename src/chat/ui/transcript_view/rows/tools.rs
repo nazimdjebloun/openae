@@ -45,7 +45,7 @@ impl RowView {
         let steps = group.tools.len();
         let (mark, words): (AnyElement, AnyElement) = match running {
             Some(tool) => {
-                let (kind, _) = activity::doing(&tool.name, &tool.summary);
+                let (kind, _) = tool.doing();
                 let since = group
                     .tools
                     .iter()
@@ -256,7 +256,7 @@ impl RowView {
             }
         };
         let words: AnyElement = if tool.state.is_running() {
-            let (_, words) = activity::doing(&tool.name, &tool.summary);
+            let (_, words) = tool.doing();
             div()
                 .flex_1()
                 .min_w_0()

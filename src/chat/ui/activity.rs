@@ -56,8 +56,12 @@ pub enum ToolCategory {
 /// What a tool call reads as while it runs: its glyph, and a line such as
 /// "Editing sidebar.rs".
 pub fn doing(name: &str, summary: &str) -> (Glyph, String) {
-    let (category, _) = classify_tool(name);
     let (about, summary) = split_asked(summary);
+    doing_about(name, about, summary)
+}
+
+fn doing_about(name: &str, about: Option<&str>, summary: &str) -> (Glyph, String) {
+    let (category, _) = classify_tool(name);
     if let Some(own) = own_words(name) {
         let words = match about.filter(|about| !about.is_empty() && !own.doing_it.is_empty()) {
             Some(about) => format!("{} {about}", own.doing_it),
@@ -212,6 +216,11 @@ impl ActivityTool {
         } else {
             String::new()
         }
+    }
+
+    /// What it reads as while it runs, as [`doing`] says it.
+    pub fn doing(&self) -> (Glyph, String) {
+        doing_about(&self.name, self.about.as_deref(), &self.summary)
     }
 
     /// Whether it is one of openAE's own tools.
@@ -749,7 +758,10 @@ mod tests {
     fn openaes_own_tools_read_as_sentences() {
         let row = |name: &str, summary: &str| {
             let (name, summary) = (name.to_owned(), summary.to_owned());
+            let tool_summary = summary.clone();
             let tool = ActivityTool::new("a".to_owned(), name, summary, Some(true), false);
+            // A row says what it is about while it runs, too.
+            assert_eq!(tool.doing(), doing(&tool.name, &tool_summary));
             (tool.verb.clone(), tool.row_detail(), tool.done_glyph())
         };
         let opened = "[about: localhost:3000]\np1 \"Shop\" at http://localhost:3000/";
