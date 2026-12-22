@@ -1,20 +1,22 @@
-//! What the agent holds its turn on: one card above the composer, for the
-//! request that arrived first, and for a moment after it the answer given.
+//! What the agent holds its turn on, in the composer's drawer: the request
+//! that arrived first, and for a moment after it the answer given.
 
 use std::time::Duration;
 
 use agent::events::HeldRequest;
-use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::component::h_flex;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnimationExt as _, AnyElement, Context, Div, FontWeight, SharedString, div, ease_out_quint, px,
-    relative,
+    AnimationExt as _, AnyElement, Context, Div, FontWeight, Pixels, Rgba, SharedString, div,
+    ease_out_quint, px, relative,
 };
 
-use super::{COLUMN_WIDTH, ChatPanel, PanelSnapshot, permission_card, question_card};
+use super::{ChatPanel, PanelSnapshot, permission_card, question_card};
 use crate::ui::glyph::{Glyph, glyph, once, shake};
-use crate::ui::tokens::{color, radius, space, text};
+use crate::ui::tokens::{color, space, text};
 
+/// How tall a request's words grow before they scroll: five lines.
+const TITLE_HEIGHT: Pixels = px(105.);
 /// How long a given answer stays on screen.
 const ANSWER_SHOWN: Duration = Duration::from_millis(1100);
 
@@ -58,16 +60,18 @@ impl ChatPanel {
     }
 }
 
-/// The held permission request or question, as an answerable card above the
-/// composer. The next request never waits for the last answer to leave.
+/// The held permission request or question, to answer in the drawer of a
+/// window `room` high. The next request never waits for the last answer to
+/// leave.
 pub(super) fn held(
     panel: &mut ChatPanel,
     snapshot: &PanelSnapshot,
+    room: Pixels,
     cx: &mut Context<ChatPanel>,
 ) -> Option<AnyElement> {
     let Some(request) = snapshot.held.as_ref() else {
         let answered = panel.answered.as_ref()?;
-        return Some(column(answered_line(answered, panel.answer_turn)));
+        return Some(answered_line(answered, panel.answer_turn));
     };
     let (key, card) = match request {
         HeldRequest::Permission(request) => (
@@ -76,38 +80,22 @@ pub(super) fn held(
         ),
         HeldRequest::Question(question) => (
             format!("held-{}", question.id),
-            question_card(panel, question, snapshot.held_count, cx),
+            question_card(panel, question, snapshot.held_count, room, cx),
         ),
     };
-    let card = card
-        .relative()
-        .w_full()
-        .max_w(COLUMN_WIDTH)
-        .px(space::s3())
-        .py(space::s3())
-        .gap(space::s2())
-        .rounded(radius::XL)
-        .bg(color::raised())
-        .border_1()
-        .border_color(color::info().opacity(0.35))
-        .with_animation(
-            SharedString::from(key),
-            once(240).with_easing(ease_out_quint()),
-            |card, t| card.top(px(10. * (1. - t))).opacity(t),
-        );
-    Some(column(card))
-}
-
-/// The centered column the transcript and composer share.
-fn column(content: impl IntoElement) -> AnyElement {
-    v_flex()
-        .w_full()
-        .flex_shrink_0()
-        .items_center()
-        .px(space::s4())
-        .pb(space::s2())
-        .child(content)
-        .into_any_element()
+    // The drawer brings the first one up; one that follows another in the
+    // open drawer fades in.
+    Some(
+        card.w_full()
+            .min_w_0()
+            .gap(space::s2())
+            .with_animation(
+                SharedString::from(key),
+                once(240).with_easing(ease_out_quint()),
+                |card, t| card.opacity(t),
+            )
+            .into_any_element(),
+    )
 }
 
 /// Allowing draws a check; denying shakes its head.
@@ -121,14 +109,10 @@ fn answered_line(answered: &Answered, turn: usize) -> AnyElement {
     h_flex()
         .relative()
         .w_full()
-        .max_w(COLUMN_WIDTH)
         .min_w_0()
-        .h(px(38.))
-        .px(space::s3())
+        .h(px(22.))
         .gap(space::s2())
         .items_center()
-        .rounded(radius::XL)
-        .bg(tint.opacity(0.09))
         .text_size(text::sm())
         .child(glyph(("held-answer", turn), mark, 16., tint))
         .child(
@@ -156,9 +140,23 @@ fn answered_line(answered: &Answered, turn: usize) -> AnyElement {
         .into_any_element()
 }
 
+/// The color of a request: what it needs is told by it at a glance.
+pub(super) fn tint(request: &HeldRequest) -> Rgba {
+    match request {
+        HeldRequest::Permission(_) => color::permission(),
+        HeldRequest::Question(_) => color::info(),
+    }
+}
+
 /// A card's first line: the request in words, and its place among the ones
 /// waiting behind it.
-pub(super) fn card_heading(id: &str, title: String, waiting: usize) -> Div {
+pub(super) fn card_heading(
+    id: &str,
+    title: String,
+    waiting: usize,
+    mark: Glyph,
+    tint: Rgba,
+) -> Div {
     h_flex()
         .w_full()
         .min_w_0()
@@ -166,14 +164,17 @@ pub(super) fn card_heading(id: &str, title: String, waiting: usize) -> Div {
         .items_start()
         .child(div().pt(px(2.)).child(glyph(
             SharedString::from(format!("held-mark-{id}")),
-            Glyph::Ask,
+            mark,
             16.,
-            color::info(),
+            tint,
         )))
         .child(
             div()
+                .id(SharedString::from(format!("held-title-{id}")))
                 .flex_1()
                 .min_w_0()
+                .max_h(TITLE_HEIGHT)
+                .overflow_y_scroll()
                 .text_size(text::sm())
                 .line_height(relative(1.5))
                 .font_weight(FontWeight::MEDIUM)
@@ -191,11 +192,11 @@ pub(super) fn card_heading(id: &str, title: String, waiting: usize) -> Div {
 }
 
 /// A card's last line: what to know on the left, the answers on the right.
-pub(super) fn card_answers(hint: Option<&'static str>, answers: Vec<AnyElement>) -> Div {
+pub(super) fn card_answers(hint: Option<SharedString>, answers: Vec<AnyElement>) -> Div {
     h_flex()
         .w_full()
         .min_w_0()
-        .gap(space::s2())
+        .gap(space::s1())
         .items_center()
         .child(
             div()

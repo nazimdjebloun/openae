@@ -1,8 +1,8 @@
 //! A chat tab: one session's conversation. The header names the session and
 //! shows its live state and current agent/model; the transcript replays the
 //! history and streams the current turn with compact, expandable activity
-//! sections; held permission requests and questions render as answerable
-//! panels above the composer. Closing the tab keeps the turn running and
+//! sections; held permission requests and questions are answered in a drawer
+//! that rises out of the composer. Closing the tab keeps the turn running and
 //! what was typed; reopening it replays the history from the store.
 
 use std::collections::BTreeMap;
@@ -23,8 +23,8 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Context, Div, Entity, EventEmitter, ExternalPaths, FocusHandle, Focusable,
-    FontWeight, Hsla, MouseButton, PathPromptOptions, Pixels, Rgba, SharedString, Subscription,
-    TestSupportExt as _, div, px, relative,
+    FontWeight, MouseButton, PathPromptOptions, Pixels, Rgba, ScrollHandle, SharedString,
+    Subscription, TestSupportExt as _, div, px, relative,
 };
 use sessions::{ExecutionRecord, ExecutionState, HandoffRecord, HandoffState};
 
@@ -44,6 +44,7 @@ mod activity;
 mod answer;
 mod banners;
 mod compose;
+mod drawer;
 mod header;
 mod held;
 mod permission;
@@ -51,15 +52,19 @@ pub(crate) mod tab_mark;
 #[cfg(test)]
 mod tests;
 mod usage;
+mod waiting;
 
 use activity::ActivityPanel;
 use answer::question_card;
 pub(super) use compose::Attached;
 use compose::destination_label;
+use drawer::Drawer;
 use held::{Answered, card_answers, card_heading, held};
 use permission::permission_card;
 use tab_mark::{TabMark, limited};
 use usage::{format_usage, usage_tooltip};
+use waiting::HeldMessage;
+
 /// The small, owned slice of the session the tab's chrome needs each frame.
 /// Keeping entries out of it avoids cloning the whole transcript on every
 /// streaming delta; the transcript view reads the store directly.
@@ -106,6 +111,10 @@ pub struct ChatPanel {
     question_inputs: Vec<(String, Entity<InputState>)>,
     /// The current question's toggled answers, keyed by field key.
     answers: BTreeMap<String, FormValue>,
+    /// Where a long question's fields are scrolled.
+    question_scroll: ScrollHandle,
+    /// The message in the composer was sent while it couldn't go out.
+    held_message: Option<HeldMessage>,
     /// Whether the failed handoff banner shows the provider's raw error.
     handoff_error_expanded: bool,
     /// The side panel of what this conversation has running.
@@ -185,6 +194,7 @@ impl ChatPanel {
                     this.submit(&send_conversation, window, cx);
                 }
                 InputEvent::Change => {
+                    this.message_edited(cx);
                     this.keep_draft(cx);
                     cx.notify();
                 }
@@ -193,7 +203,11 @@ impl ChatPanel {
             },
         );
         // The store drives everything the panel shows.
-        cx.observe(&store, |_, _, cx| cx.notify()).detach();
+        cx.observe_in(&store, window, |this, _, window, cx| {
+            this.follow_held_message(window, cx);
+            cx.notify();
+        })
+        .detach();
         // A failed send hands its text back to this composer, unless
         // the user has already typed something new in the meantime.
         let restore_conversation = conversation_id.clone();
@@ -239,6 +253,8 @@ impl ChatPanel {
             question_id: None,
             question_inputs: Vec::new(),
             answers: BTreeMap::new(),
+            question_scroll: ScrollHandle::new(),
+            held_message: None,
             handoff_error_expanded: false,
             activity: ActivityPanel::new(cx),
             answered: None,
@@ -264,6 +280,11 @@ impl ChatPanel {
         if text.is_empty() && self.attachments.is_empty() {
             return;
         }
+        if self.store.read(cx).send_blocked(conversation_id).is_some() {
+            self.hold_message(cx);
+            return;
+        }
+        self.held_message = None;
         if !self.tabs_still_open(window, cx) {
             return;
         }
@@ -576,6 +597,7 @@ impl Render for ChatPanel {
         let question_id = question.as_ref().map(|question| question.id.clone());
         if self.question_id != question_id {
             self.question_id = question_id;
+            self.question_scroll.set_offset(Default::default());
             self.question_inputs = question
                 .as_ref()
                 .map(|question| {
@@ -611,9 +633,14 @@ impl Render for ChatPanel {
 
         let header = self.header(&snapshot, cx);
         let transcript = self.transcript.clone();
-        let held = held(self, &snapshot, cx);
-        let staged_banner = self.staged_banner(&snapshot, cx);
-        let handoff_banner = self.handoff_banner(&snapshot, cx);
+        // What was just said goes last, next to the message it is about.
+        let drawer = Drawer::default()
+            .asks(snapshot.held.as_ref().map(held::tint))
+            .part(held(self, &snapshot, window.viewport_size().height, cx))
+            .part(self.staged_banner(&snapshot, cx))
+            .part(self.handoff_banner(&snapshot, cx))
+            .part(self.held_message_part(&snapshot, cx))
+            .render(window, cx);
         let activity_tray = self.activity_tray(&snapshot, window, cx);
         let activity_panel = self.activity_panel(&snapshot, window, cx);
         let activity_room = Self::activity_room(cx);
@@ -704,6 +731,7 @@ impl Render for ChatPanel {
                 attach,
                 remove_attachment,
                 note,
+                Some(drawer),
             ));
 
         h_flex()
@@ -742,9 +770,6 @@ impl Render for ChatPanel {
                             .overflow_hidden()
                             .child(transcript),
                     )
-                    .children(held)
-                    .children(staged_banner)
-                    .children(handoff_banner)
                     .child(activity_tray)
                     .child(composer),
             )

@@ -141,7 +141,7 @@ pub fn popup_offset(input: Option<&Entity<TextareaState>>, cx: &App) -> Pixels {
 /// permissions, model, send) inside one raised, heavily rounded card, with a
 /// quiet footer row under it: what the agent may do unasked (`note`) on the
 /// left, the shortcut hint on the right. Attached files wait in a tray the
-/// card sits in the lower part of.
+/// card sits in the lower part of. `drawer` stands on the card's top edge.
 ///
 /// `on_send`, `on_stop`, `on_attach` and `on_remove_attachment` are the
 /// chat's own actions.
@@ -160,6 +160,7 @@ pub fn composer(
     on_attach: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     on_remove_attachment: impl Fn(usize, &ClickEvent, &mut Window, &mut App) + 'static,
     note: Option<(SharedString, Rgba)>,
+    drawer: Option<AnyElement>,
 ) -> AnyElement {
     let on_remove_attachment: OnRemove = std::rc::Rc::new(on_remove_attachment);
     let hint: SharedString = if let Some(hint) = hint_override {
@@ -224,6 +225,14 @@ pub fn composer(
         .px(space::s4())
         .pb(space::s4())
         .pt(space::s2())
+        .children(drawer.map(|drawer| {
+            div()
+                .w_full()
+                .min_w_0()
+                .max_w(COLUMN_WIDTH)
+                .flex_shrink_0()
+                .child(drawer)
+        }))
         .child(
             v_flex()
                 .w_full()
@@ -317,7 +326,7 @@ pub type OnRemove = std::rc::Rc<dyn Fn(usize, &ClickEvent, &mut Window, &mut App
 type OnOpen = std::rc::Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// The corners of the input's card and of the tray around it.
-const CARD_RADIUS: Pixels = px(20.);
+pub const CARD_RADIUS: Pixels = px(20.);
 
 /// The height of an attachment's chip, and of the picture in it.
 const CHIP: Pixels = px(52.);

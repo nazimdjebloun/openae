@@ -104,6 +104,7 @@ impl Gallery {
                 "Asks before it edits or runs anything".into(),
                 color::text_tertiary(),
             )),
+            None,
         ));
         v_flex()
             .gap(space::s4())

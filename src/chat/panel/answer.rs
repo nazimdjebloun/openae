@@ -1,6 +1,14 @@
-//! The question card: one row per answer the agent wants, then Answer.
+//! A question in the drawer: one row per answer the agent wants, then Answer.
+
+use gpui_kit::component::scroll::ScrollableElement as _;
 
 use super::*;
+
+/// How tall the fields of a long question grow before they scroll. Less in a
+/// low window, so the conversation is never pushed out of it.
+fn fields_height(room: Pixels) -> Pixels {
+    (room * 0.3).clamp(px(112.), px(260.))
+}
 
 impl ChatPanel {
     /// Collects the answer sheet and sends it.
@@ -60,14 +68,24 @@ fn field_label(title: &str, help: Option<&String>) -> Div {
         .children(help.map(|help| div().text_color(color::text_tertiary()).child(help.clone())))
 }
 
-/// The question card: one row per answer the agent wants, then Answer.
+/// The question: one row per answer the agent wants, then Answer on a line of
+/// its own, always in view under the ones that scroll. A single text field
+/// shares its line with the button.
 pub(super) fn question_card(
     panel: &ChatPanel,
     question: &Question,
     waiting: usize,
+    room: Pixels,
     cx: &mut Context<ChatPanel>,
 ) -> Div {
-    let mut card = v_flex().child(card_heading(&question.id, question.title.clone(), waiting));
+    let heading = card_heading(
+        &question.id,
+        question.title.clone(),
+        waiting,
+        Glyph::Ask,
+        color::info(),
+    );
+    let mut fields = Vec::with_capacity(question.fields.len());
     // One field that asks what the card already says needs no label.
     let alone = question.fields.len() == 1;
     let label = |title: &str, help: Option<&String>| {
@@ -164,19 +182,66 @@ pub(super) fn question_card(
                     .into_any_element()
             }
         };
-        card = card.child(row);
+        fields.push(row);
     }
-    card.child(card_answers(
-        None,
-        vec![
-            Button::new("question-submit")
-                .label("Answer")
-                .small()
-                .primary()
-                .on_click(cx.listener(|this, _, _, cx| this.answer_current(cx)))
-                .into_any_element(),
-        ],
-    ))
+    let submit = Button::new("question-submit")
+        .label("Answer")
+        .small()
+        .primary()
+        .on_click(cx.listener(|this, _, _, cx| this.answer_current(cx)))
+        .into_any_element();
+    let card = v_flex().child(heading);
+    if matches!(question.fields[..], [QuestionField::Text { .. }]) {
+        return card.child(
+            h_flex()
+                .w_full()
+                .min_w_0()
+                .flex_wrap()
+                .justify_end()
+                .items_end()
+                .gap(space::s2())
+                .children(
+                    fields
+                        .into_iter()
+                        .map(|field| div().flex_1().min_w(px(220.)).child(field)),
+                )
+                .child(submit),
+        );
+    }
+    let count = fields.len();
+    let hint = (count > 2).then(|| SharedString::from(format!("{count} questions")));
+    // The scrollbar runs in the drawer's own margin, so what is under it
+    // ends where the button does.
+    let margin = space::s3();
+    let fields = v_flex()
+        .id("question-fields")
+        .w_full()
+        .min_w_0()
+        .max_h(fields_height(room))
+        .overflow_y_scroll()
+        .track_scroll(&panel.question_scroll)
+        .pr(margin)
+        .gap(space::s3())
+        .children(
+            fields
+                .into_iter()
+                .map(|field| div().w_full().min_w_0().flex_shrink_0().child(field)),
+        );
+    card.child(
+        div()
+            .relative()
+            .min_w_0()
+            .mr(-margin)
+            .child(fields)
+            .vertical_scrollbar(&panel.question_scroll),
+    )
+    .child(
+        card_answers(hint, vec![submit])
+            .mt(space::s1())
+            .pt(space::s2())
+            .border_t_1()
+            .border_color(color::separator()),
+    )
 }
 
 /// One option to pick, with any others.

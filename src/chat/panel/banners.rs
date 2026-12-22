@@ -1,13 +1,14 @@
-//! The banners above the composer: a staged switch, and a running handoff.
+//! What the composer's drawer says of a switch: a staged one, and a handoff
+//! that is running or waiting to be delivered.
 
 use super::*;
 
-/// The provider handoff banner above the composer: preparing with a spinner
+/// The provider handoff: preparing with a spinner
 /// and cancel, failed with retry/dismiss (keeping the previous provider), or
 /// ready with the summary waiting for the next message.
 impl ChatPanel {
-    /// The staged provider/model choice for the next message, shown above the
-    /// composer with an Undo action that reverts it before anything runs.
+    /// The staged provider/model choice for the next message, with an Undo
+    /// action that reverts it before anything runs.
     pub(super) fn staged_banner(
         &self,
         snapshot: &PanelSnapshot,
@@ -38,56 +39,26 @@ impl ChatPanel {
             });
         });
         Some(
-            v_flex()
+            h_flex()
                 .w_full()
                 .min_w_0()
-                .overflow_hidden()
-                .flex_shrink_0()
+                .gap(space::s2())
                 .items_center()
-                .px(space::s4())
-                .pb(space::s2())
+                .child(harness.logo(size::icon()))
                 .child(
-                    h_flex()
-                        .w_full()
-                        .max_w(COLUMN_WIDTH)
+                    div()
+                        .flex_1()
                         .min_w_0()
-                        .gap(space::s2())
-                        .items_center()
-                        .px(space::s3())
-                        .py(space::s2())
-                        .rounded(radius::LG)
-                        .bg(Hsla::from(color::accent()).opacity(0.10))
-                        .child(harness.logo(size::icon()))
-                        .child(
-                            v_flex()
-                                .flex_1()
-                                .min_w_0()
-                                .gap(px(1.))
-                                .child(
-                                    div()
-                                        .min_w_0()
-                                        .truncate()
-                                        .text_size(text::sm())
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .text_color(color::text())
-                                        .child(title),
-                                )
-                                .child(
-                                    div()
-                                        .min_w_0()
-                                        .truncate()
-                                        .text_size(text::xs())
-                                        .text_color(color::text_secondary())
-                                        .child(
-                                            "Applies when you send. Undo to keep the current setup.",
-                                        ),
-                                ),
-                        )
-                        .child(
-                            flat_button("staged-switch-undo", "Undo", color::text_secondary())
-                                .test_support()
-                                .on_click(undo),
-                        ),
+                        .truncate()
+                        .text_size(text::sm())
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(color::text())
+                        .child(title),
+                )
+                .child(
+                    flat_button("staged-switch-undo", "Undo", color::text_secondary())
+                        .test_support()
+                        .on_click(undo),
                 )
                 .into_any_element(),
         )
@@ -254,30 +225,7 @@ impl ChatPanel {
                 ),
             _ => return None,
         };
-        Some(
-            v_flex()
-                .w_full()
-                .min_w_0()
-                .overflow_hidden()
-                .flex_shrink_0()
-                .items_center()
-                .px(space::s4())
-                .pb(space::s2())
-                .child(
-                    v_flex()
-                        .w_full()
-                        .max_w(COLUMN_WIDTH)
-                        .p(space::s3())
-                        .rounded(radius::LG)
-                        .bg(if matches!(handoff.state, HandoffState::Failed) {
-                            color::danger().opacity(0.07)
-                        } else {
-                            color::panel()
-                        })
-                        .child(content),
-                )
-                .into_any_element(),
-        )
+        Some(content.into_any_element())
     }
 }
 

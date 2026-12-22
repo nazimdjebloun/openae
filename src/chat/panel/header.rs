@@ -251,7 +251,12 @@ impl HeaderStatus {
 
 pub(super) fn header_status(snapshot: &PanelSnapshot, now: i64) -> HeaderStatus {
     let status = |label: &str, mark, tint| HeaderStatus::new(label, mark, tint);
-    let asking = || status("Needs input", Glyph::Ask, color::info());
+    let asking = || match &snapshot.held {
+        Some(request @ HeldRequest::Permission(_)) => {
+            status("Needs permission", Glyph::Permission, held::tint(request))
+        }
+        _ => status("Needs input", Glyph::Ask, color::info()),
+    };
     let retrying = || match &snapshot.status {
         limit if limited(limit) => status("Limit hit", Glyph::Limit(1.), color::warning()),
         SessionLiveStatus::Retrying { attempt, .. } => status(

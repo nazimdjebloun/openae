@@ -4,7 +4,7 @@
 use super::*;
 
 /// How much of a long command, diff or plan shows before it scrolls.
-const DETAIL_HEIGHT: Pixels = px(200.);
+const DETAIL_HEIGHT: Pixels = px(168.);
 
 impl ChatPanel {
     /// Answers the permission in front of the user, if there is one.
@@ -125,13 +125,20 @@ pub(super) fn permission_card(
     } else {
         request.title.clone()
     };
-    let heading = card_heading(&request.id, title, waiting);
+    let heading = card_heading(
+        &request.id,
+        title,
+        waiting,
+        Glyph::Permission,
+        color::permission(),
+    );
     if request.resources.is_empty() {
         return h_flex()
             .items_center()
             .child(heading.flex_1())
             .children(answers);
     }
+    let detail = detail(request, plan);
     let hint = if plan {
         "Alt+Y start · Alt+N keep planning"
     } else if !remember {
@@ -139,15 +146,16 @@ pub(super) fn permission_card(
     } else {
         "Alt+Y allow · Alt+S session · Alt+N deny"
     };
+    // The block has the card's whole width: the same room on both sides.
     v_flex()
         .child(heading)
-        .child(detail(request, plan))
-        .child(card_answers(Some(hint), answers))
+        .child(detail)
+        .child(card_answers(Some(hint.into()), answers))
 }
 
 /// The command, paths or plan being decided on, scrollable when long: what
 /// is approved has to be readable to the end.
-fn detail(request: &PermissionRequest, plan: bool) -> impl IntoElement {
+fn detail(request: &PermissionRequest, plan: bool) -> gpui_kit::Stateful<Div> {
     let content = request.resources.join("\n");
     let block = div()
         // Keyed by request, so the next one doesn't start scrolled down.

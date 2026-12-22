@@ -58,7 +58,7 @@ impl ChatStore {
     }
 
     /// Why nothing can be sent right now, when that is so.
-    fn send_blocked(&self, conversation_id: &str) -> Option<&'static str> {
+    pub fn send_blocked(&self, conversation_id: &str) -> Option<&'static str> {
         if self.handoff_preparing(conversation_id) {
             return Some("Preparing the conversation for the new provider. Sending is paused.");
         }
@@ -78,7 +78,7 @@ impl ChatStore {
     }
 
     /// Whether a turn is in flight, as far as openAE knows.
-    pub(super) fn turn_active(&self, conversation_id: &str) -> bool {
+    pub fn turn_active(&self, conversation_id: &str) -> bool {
         self.live
             .get(conversation_id)
             .and_then(|live| live.execution.as_ref())

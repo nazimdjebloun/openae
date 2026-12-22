@@ -302,6 +302,28 @@ fn redirect_question() -> AgentEvent {
                 description: None,
                 default: Some(true),
             },
+            QuestionField::MultiChoice {
+                key: "providers".to_owned(),
+                title: "Which sign-ins should it cover?".to_owned(),
+                description: Some("The others keep today's redirect.".to_owned()),
+                options: ["Email and password", "Google", "GitHub", "Single sign-on"]
+                    .map(str::to_owned)
+                    .to_vec(),
+                required: true,
+            },
+            QuestionField::Text {
+                key: "fallback".to_owned(),
+                title: "Where to go when that page is gone".to_owned(),
+                description: None,
+                required: false,
+                number: false,
+            },
+            QuestionField::Boolean {
+                key: "notice".to_owned(),
+                title: "Say that they were signed out".to_owned(),
+                description: None,
+                default: Some(false),
+            },
         ],
     })
 }
