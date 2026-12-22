@@ -288,7 +288,10 @@ impl OwnTools {
             }
             error => Failure::Passing(error.to_string()),
         })?;
-        stream.set_read_timeout(None).map_err(passing)?;
+        // On the reader's own handle: Windows keeps the limit for each copy of
+        // a socket, and with it a quiet one would close.
+        let reading = &reader.get_ref().stream;
+        reading.set_read_timeout(None).map_err(passing)?;
         let wire = Wire::new(stream.try_clone().map_err(passing)?, turn);
         let writer = WebSocket::from_raw_socket(wire, Role::Client, None);
 

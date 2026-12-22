@@ -177,6 +177,10 @@ fn a_chat_uses_the_tools_and_other_sessions_do_not() {
     assert!(path.contains("directory%5D=some%20folder"), "{path}");
     let events = harness.events();
 
+    // Nothing said for longer than connecting may take: a chat whose agent
+    // thinks, or works on something else, keeps its tools.
+    std::thread::sleep(Duration::from_secs(11));
+
     // Somebody else's session.
     say(&mut socket, &call(2, "write", "ses_other"));
     let refused = hear(&mut socket);
