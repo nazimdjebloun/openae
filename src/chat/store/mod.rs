@@ -389,6 +389,13 @@ impl LiveSession {
         }
     }
 
+    /// Whether the provider's transcript can add to what is shown. Only
+    /// OpenCode is a shared server other clients drive; the others fill an
+    /// empty imported conversation and never rewrite one that has history.
+    fn takes_transcript(&self) -> bool {
+        self.harness == HarnessKind::OpenCode || self.entries.is_empty()
+    }
+
     /// What the provider should run this conversation's session with.
     fn setup(&self) -> SessionSetup {
         SessionSetup {

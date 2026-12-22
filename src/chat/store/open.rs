@@ -1,8 +1,7 @@
 //! Starting, opening and adopting conversations.
 
 use super::helpers::{
-    finish_current_execution, hold_request, mark_execution_running, model_spec_from_ref,
-    native_key,
+    finish_current_execution, hold_request, mark_execution_running, model_spec_from_ref, native_key,
 };
 use super::*;
 
@@ -289,8 +288,9 @@ impl ChatStore {
         }
     }
 
-    /// Attaches the active provider session, reads its live status and
-    /// reconciles the provider's complete transcript into canonical history.
+    /// Attaches the active provider session and reads its live status. The
+    /// provider's transcript is read too when it can add to our history: it
+    /// can be over a hundred megabytes.
     pub(super) fn attach_replay_if_possible(
         &mut self,
         conversation_id: &str,
@@ -316,6 +316,7 @@ impl ChatStore {
             .as_ref()
             .filter(|execution| execution.state.is_active())
             .map(|execution| execution.id);
+        let wants_transcript = live.takes_transcript();
         let id = conversation_id.to_owned();
         let setup = live.setup();
         let session = SessionRef {
@@ -327,7 +328,7 @@ impl ChatStore {
                 let attached = harness.attach(&session, &setup);
                 let status = harness.live_status(&session);
                 let held = harness.held_requests(&session);
-                let transcript = harness.transcript_items(&session);
+                let transcript = wants_transcript.then(|| harness.transcript_items(&session));
                 Ok((attached, status, held, transcript))
             },
             move |this, read, cx| {
@@ -346,7 +347,9 @@ impl ChatStore {
                 } else if let Ok(status) = status {
                     this.apply_session_state(&id, status, held.unwrap_or_default(), open_turn);
                 }
-                this.apply_provider_transcript(&id, kind, &native, transcript, cx);
+                if let Some(transcript) = transcript {
+                    this.apply_provider_transcript(&id, kind, &native, transcript, cx);
+                }
                 this.reload_lists();
                 this.changed(cx);
                 this.transcript_changed(&id, cx);

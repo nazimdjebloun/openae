@@ -84,10 +84,7 @@ impl ChatStore {
         if live.harness != kind || live.native_session_id.as_deref() != Some(native_session_id) {
             return;
         }
-        // Only OpenCode is a shared server other clients drive. For the
-        // other providers keep their old behavior: seed an empty imported
-        // transcript, never rewrite existing history from their replay.
-        if kind != HarnessKind::OpenCode && !live.entries.is_empty() {
+        if !live.takes_transcript() {
             return;
         }
         let items = match read {
