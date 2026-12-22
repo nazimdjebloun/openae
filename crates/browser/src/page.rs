@@ -39,6 +39,21 @@ pub enum Signal {
 /// The signals of one page.
 pub type Signals = UnboundedReceiver<Signal>;
 
+/// The time between pictures of a page that moves by itself.
+const ON_ITS_OWN: Duration = Duration::from_millis(33);
+/// How long after a key or the mouse a page is shown as fast as it can be, so
+/// scrolling and typing stay smooth.
+const IN_USE: Duration = Duration::from_secs(1);
+
+/// When pictures are asked for.
+#[derive(Default)]
+struct Pace {
+    /// When the last one was, or will be.
+    asked: Option<Instant>,
+    /// When the mouse or a key last did something.
+    used: Option<Instant>,
+}
+
 /// The room a page has.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Viewport {
@@ -158,6 +173,7 @@ pub struct Page {
     state: Mutex<State>,
     viewport: Mutex<Viewport>,
     pictures: Pictures,
+    pace: Mutex<Pace>,
     /// Held while pictures are started or stopped: a new size and someone
     /// looking may come at once.
     switching: smol::lock::Mutex<()>,
@@ -199,6 +215,7 @@ impl Page {
             state: Mutex::default(),
             viewport: Mutex::new(viewport),
             pictures: Pictures::default(),
+            pace: Mutex::default(),
             switching: smol::lock::Mutex::default(),
             dialog: Mutex::default(),
             opening: AtomicUsize::new(0),
@@ -237,6 +254,9 @@ impl Page {
     }
 
     pub(crate) fn tell(&self, method: &str, params: Value) {
+        if method.starts_with("Input.") {
+            self.pace.lock().used = Some(Instant::now());
+        }
         self.connection.tell(&self.session, method, params);
     }
 
@@ -499,6 +519,34 @@ impl Page {
         self.opening.fetch_sub(1, Ordering::AcqRel);
     }
 
+    /// Lets Chromium make another picture. It waits for this after each one,
+    /// so an animation nobody touches is slowed here: every picture is
+    /// packed, sent, unpacked and put on the graphics card.
+    fn ask_for_next(self: &Arc<Self>, session: Value) {
+        let now = Instant::now();
+        let wait = {
+            let mut pace = self.pace.lock();
+            let in_use = pace.used.is_some_and(|used| now - used < IN_USE);
+            let next = match pace.asked {
+                Some(asked) if !in_use => now.max(asked + ON_ITS_OWN),
+                _ => now,
+            };
+            pace.asked = Some(next);
+            next - now
+        };
+        let done = json!({ "sessionId": session });
+        if wait.is_zero() {
+            self.tell("Page.screencastFrameAck", done);
+            return;
+        }
+        let page = self.clone();
+        smol::spawn(async move {
+            smol::Timer::after(wait).await;
+            page.tell("Page.screencastFrameAck", done);
+        })
+        .detach();
+    }
+
     /// What the page says, on the thread that reads the pipe.
     fn hear(self: &Arc<Self>, event: &str, about: &Value) {
         let main = |frame: &Value| frame.as_str() == Some(self.main_frame.lock().as_str());
@@ -508,10 +556,7 @@ impl Page {
                 self.pictures.came(about, move || {
                     page.signal(Signal::Picture);
                 });
-                self.tell(
-                    "Page.screencastFrameAck",
-                    json!({ "sessionId": about["sessionId"] }),
-                );
+                self.ask_for_next(about["sessionId"].clone());
             }
             "Page.frameStartedLoading" if main(&about["frameId"]) => {
                 self.change(|state| state.loading = true);
