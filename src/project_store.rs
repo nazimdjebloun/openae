@@ -139,7 +139,7 @@ impl ProjectStore {
         &self.registry
     }
 
-    /// Projects in rail order: pinned first, then the order they were added.
+    /// Projects in rail order: pinned first, then the user's own order.
     pub fn ordered(&self) -> Vec<Project> {
         self.registry.ordered().into_iter().cloned().collect()
     }
@@ -345,6 +345,13 @@ impl ProjectStore {
             if project.icon != before {
                 self.icons.remove(id);
             }
+            self.registry_changed(cx);
+        }
+    }
+
+    /// Moves `id` to where `target` is on the rail.
+    pub fn move_project(&mut self, id: &ProjectId, target: &ProjectId, cx: &mut Context<Self>) {
+        if self.registry.move_to(id, target) {
             self.registry_changed(cx);
         }
     }

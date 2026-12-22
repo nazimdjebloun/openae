@@ -173,7 +173,7 @@ pub struct ProjectsFile {
     pub version: u32,
     /// The project to reopen on launch.
     pub last_project: Option<ProjectId>,
-    /// Every added project.
+    /// Every added project, in the order the user put them.
     pub projects: Vec<Project>,
 }
 
@@ -206,11 +206,33 @@ impl ProjectsFile {
             .find(|project| path_key(&project.path) == key)
     }
 
-    /// Projects in rail order: pinned first, then the order they were added.
+    /// Projects in rail order: pinned first, then as listed, which is the
+    /// order they were added until the user moves one.
     pub fn ordered(&self) -> Vec<&Project> {
         let mut ordered: Vec<&Project> = self.projects.iter().collect();
-        ordered.sort_by_key(|project| (!project.pinned, project.added_at));
+        ordered.sort_by_key(|project| !project.pinned);
         ordered
+    }
+
+    /// Moves `id` to where `target` is in [`Self::ordered`], and the ones
+    /// between along by one. Among pinned projects it becomes pinned, and
+    /// among the others it stops being so. `false` when nothing moved.
+    pub fn move_to(&mut self, id: &ProjectId, target: &ProjectId) -> bool {
+        let ordered = self.ordered();
+        let place = |id: &ProjectId| ordered.iter().position(|project| &project.id == id);
+        let (Some(from), Some(to)) = (place(id), place(target)) else {
+            return false;
+        };
+        if from == to {
+            return false;
+        }
+        let pinned = ordered[to].pinned;
+        let mut projects: Vec<Project> = ordered.into_iter().cloned().collect();
+        let mut moved = projects.remove(from);
+        moved.pinned = pinned;
+        projects.insert(to, moved);
+        self.projects = projects;
+        true
     }
 
     /// The project to open on launch: `last_project` if it exists, else the
