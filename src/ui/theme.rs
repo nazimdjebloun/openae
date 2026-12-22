@@ -53,6 +53,14 @@ pub fn apply_live(settings: &settings::Settings, window: &mut Window, cx: &mut A
     window_effects::set_backdrop(window, appearance);
 }
 
+/// Tells gpui-kit which code font to use before it starts and looks for one
+/// itself. The bundled fonts must be loaded already.
+pub fn name_code_font(cx: &mut App) {
+    let mut theme = Theme::default();
+    theme.mono_font_family = super::fonts::DEFAULT_CODE_FONT.into();
+    cx.set_global(theme);
+}
+
 /// Loads the active theme and points every gpui-kit color and font at our
 /// runtime.
 pub fn install(cx: &mut App) {

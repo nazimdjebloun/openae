@@ -91,10 +91,14 @@ pub fn run() {
     gpui_kit::application()
         .with_assets(crate::assets::Assets)
         .run(move |cx| {
+            // The bundled fonts, and the list of installed families the
+            // settings offer.
+            crate::perf::span(|| "fonts".into(), || crate::ui::fonts::install(cx));
+            // Before `init`, which looks for a code font unless the theme
+            // names one. Looking asks for a font nobody has, and Windows then
+            // reads every font on the machine again: half of a warm start.
+            crate::ui::theme::name_code_font(cx);
             crate::perf::span(|| "gpui-kit init".into(), || gpui_kit::init(cx));
-            // The bundled interface font, and the list of installed families
-            // the settings offer.
-            crate::ui::fonts::install(cx);
             let snapshot = settings.settings().clone();
             let settings = cx.new(|_| settings);
             let projects = cx.new(|_| projects);
