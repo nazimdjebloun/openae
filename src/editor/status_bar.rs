@@ -6,12 +6,12 @@
 //! Nothing here can be clicked yet: the viewer can't change any of it.
 
 use files_core::file_content::{Indent, LineEnding, TextEncoding};
-use gpui_kit::component::h_flex;
 use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::component::{Icon, h_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Div, Pixels, Stateful, Window, div, px};
 
-use crate::ui::{color, space, text};
+use crate::ui::{color, size, space, text};
 
 /// The bar's height.
 pub const HEIGHT: Pixels = px(24.);
@@ -111,7 +111,7 @@ pub fn status_bar(window: &mut Window, _cx: &mut App, status: TabStatus) -> Stat
         .border_t_1()
         .border_color(color::border_subtle())
         .px(space::s3())
-        .gap(space::s4())
+        .gap(space::s3())
         .items_center()
         .text_size(text::xs())
         .text_color(color::text_tertiary())
@@ -125,17 +125,21 @@ pub fn status_bar(window: &mut Window, _cx: &mut App, status: TabStatus) -> Stat
         })
         // Files open in a read-only viewer; say so where users look for
         // editor controls, instead of letting the facts read as clickable.
+        // A lock and a word, set like the facts across from them.
         .when(has_file, |bar| {
             bar.child(
-                div()
+                h_flex()
                     .id("status-readonly")
                     .flex_shrink_0()
-                    .px(space::s2())
-                    .rounded_full()
-                    .border_1()
-                    .border_color(color::border_subtle())
-                    .text_size(text::xs())
+                    .gap(space::s1())
+                    .items_center()
                     .whitespace_nowrap()
+                    .child(
+                        Icon::empty()
+                            .path("icons/lock.svg")
+                            .size(size::chat_icon_xs())
+                            .text_color(color::text_tertiary()),
+                    )
                     .child("Read-only")
                     .tooltip(move |window, cx| {
                         Tooltip::new("Files open read-only; openAE doesn't edit files yet")
@@ -174,7 +178,7 @@ fn file_name_label(label: String) -> AnyElement {
                 .id("file-name-text")
                 .flex_shrink_0()
                 .min_w_0()
-                .text_size(text::sm())
+                .text_color(color::text_secondary())
                 .text_ellipsis()
                 .child(label),
         )
