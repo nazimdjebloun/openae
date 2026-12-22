@@ -16,14 +16,15 @@ the same change, and its history is public.
 | ---- | ----- |
 | Conversations: your messages, the agents' answers, records of the tools they used, titles, models and times | `sessions.db` |
 | For each project you open, a list of the sessions its agents already had there: title, model, tokens and cost | `sessions.db` |
-| Your projects' names and folders, open tabs and window layout. For a terminal, only the folder it was opened in | `projects.json`, `projects/` |
+| Your projects' names and folders, open tabs and window layout. For a terminal, only the folder it was opened in. For a browser tab, its address only when it is on your own computer, such as `localhost:3000` | `projects.json`, `projects/` |
 | Your settings and themes | `settings.json` |
 | Errors and warnings. They can contain file paths, and messages printed by the agents or by Git | `openae.log`, and one older copy |
 | Pictures shown in conversations, up to about 512 MB | The cache folder |
+| The browser, Chromium, once you download it: about 300 MB, and nothing about the pages you visit | The cache folder |
 | Your GitHub token and the account name it belongs to | The system keychain, never a file |
 
-On Windows the first five are in `%APPDATA%\openAE` and the pictures in
-`%LOCALAPPDATA%\openAE`.
+On Windows the first five are in `%APPDATA%\openAE` and the pictures
+and the browser in `%LOCALAPPDATA%\openAE`.
 
 These files are **not encrypted** by openAE. Anyone who can use your computer
 account can read them. The token is protected by the system keychain; see
@@ -48,11 +49,21 @@ the sign-ins they already have.
 | Your Git remotes | What Git sends for a fetch, pull or push | When you do one. Git repositories with a remote are also fetched in the background, every 3 minutes unless you change it or turn it off in Settings |
 | GitHub | Your token, and requests for the repositories you look at; what you write or change there | Only after you sign in. While signed in, openAE also checks for news about once a minute |
 | Anthropic, OpenAI or OpenCode, for usage limits | The agent's own sign-in token | Only for providers you allow |
+| Google's download server (storage.googleapis.com) | A plain request for the browser, about 130 MB | Once, when you press Download in a browser tab or in Settings → Browser, and again when a later version of openAE uses a newer one |
+| The pages open in browser tabs | What any browser sends | When you open one, or an agent does. An agent is asked before it visits a site that isn't on your computer |
 
 **Terminals.** What a terminal prints is kept in memory while it is open and
 never saved by openAE. Agents can read the terminals they open, and what you
 type in those. They can read yours only if you share one or turn that on in
 Settings → Terminal. What an agent reads goes to its AI provider.
+
+**Browser.** Browser tabs run in a Chromium of openAE's own, apart from the
+browser you use. Its reporting, syncing and background updates are turned off.
+Cookies and sign-ins are kept in memory and forgotten when openAE closes; there
+is no history, and pages can't save files. Agents have sign-ins of their own
+and don't see yours. They can use your tabs only if you share one or turn that
+on in Settings → Browser. What an agent reads on a page, and the pictures it
+takes, go to its AI provider.
 
 **The agents are separate programs.** What you write to them, and the files
 and command output they read, goes to the AI provider behind them. They can

@@ -6,7 +6,8 @@ use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use terminal::Launch;
 
-use super::{Owner, TerminalPanel, list};
+use super::{TerminalPanel, list};
+use crate::agent_tools::Owner;
 
 /// Lets the app and the shell work until `done`.
 fn wait(

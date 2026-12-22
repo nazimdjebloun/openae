@@ -2,6 +2,7 @@
 //! parts by the numbers the outline gives them.
 
 use std::fmt::Write as _;
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -58,13 +59,24 @@ impl Page {
     /// The page as an outline: a line for each part, with what it is, what
     /// it says, and a number for those that can be worked.
     pub async fn outline(&self) -> Result<String, Trouble> {
+        self.outline_within(usize::MAX)
+            .await
+            .map(Option::unwrap_or_default)
+    }
+
+    /// The outline, when it is no longer than `most` bytes. When it is, the
+    /// numbers of the last one still count.
+    pub async fn outline_within(&self, most: usize) -> Result<Option<String>, Trouble> {
         self.ask("Accessibility.enable", json!({})).await?;
         let tree = self.ask("Accessibility.getFullAXTree", json!({})).await?;
         let empty = Vec::new();
         let nodes = tree["nodes"].as_array().unwrap_or(&empty);
         let (outline, refs) = outline(nodes);
+        if outline.len() > most {
+            return Ok(None);
+        }
         *self.refs.lock() = refs;
-        Ok(outline)
+        Ok(Some(outline))
     }
 
     /// The node behind a number of the last outline.
@@ -357,6 +369,10 @@ impl Page {
     /// Waits for what a click or key may have started.
     async fn follow(&self) {
         smol::Timer::after(FOLLOW).await;
+        let started = Instant::now();
+        while self.opening.load(Ordering::Acquire) > 0 && started.elapsed() < LOAD {
+            smol::Timer::after(Duration::from_millis(20)).await;
+        }
         self.loaded().await;
     }
 }

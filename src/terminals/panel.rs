@@ -21,14 +21,15 @@ use terminal::Session;
 use super::grid::{self, Cell};
 use super::input::Dragging;
 use super::list;
-use super::live::{Ended, Owner, Terminal};
+use super::live::{Ended, Terminal};
+use crate::agent_tools::{Owner, sharing_line};
 use crate::commands::{
     TERMINAL_CONTEXT, TerminalClear, TerminalCopy, TerminalCopyOrInterrupt, TerminalPaste,
     TerminalSelectAll,
 };
 use crate::tab::{TabActivated, TabPanel, tab_icon};
 use crate::ui::tokens::terminal as look;
-use crate::ui::{self, ActionMenu, Button, color, size as sizes, space, text};
+use crate::ui::{self, ActionMenu, color, size as sizes, space, text};
 
 /// What a terminal's tab asks the workspace to do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -263,37 +264,13 @@ impl TerminalPanel {
     }
 
     /// Says that an agent works here, above the screen.
-    fn shared_line(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+    fn sharing_line(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let terminal = self.terminal.read(cx);
-        let words: SharedString = match terminal.owner() {
-            Owner::Agent { chat, .. } => {
-                format!("Opened by the agent in \u{201c}{chat}\u{201d}. It can read this.").into()
-            }
-            Owner::User if terminal.shared() == Some(true) => {
-                "Agents can read this terminal, and type in it when you allow it.".into()
-            }
-            Owner::User => return None,
-        };
-        let yours = *terminal.owner() == Owner::User;
-        Some(
-            h_flex()
-                .flex_shrink_0()
-                .gap(space::s2())
-                .px(space::s3())
-                .py(space::s1())
-                .border_b_1()
-                .border_color(color::border_subtle())
-                .text_size(text::sm())
-                .text_color(color::text_secondary())
-                .child(Icon::new(IconName::Bot).size(sizes::icon_sm()))
-                .child(div().flex_1().min_w_0().truncate().child(words))
-                .children(yours.then(|| {
-                    Button::new("stop-sharing")
-                        .label("Stop sharing")
-                        .xsmall()
-                        .ghost()
-                        .on_click(cx.listener(|this, _, _, cx| this.share(false, cx)))
-                })),
+        sharing_line(
+            terminal.owner(),
+            terminal.shared(),
+            "Agents can read this terminal, and type in it when you allow it.",
+            cx.listener(|this, _, _, cx| this.share(false, cx)),
         )
     }
 
@@ -427,6 +404,11 @@ impl Render for TerminalPanel {
             .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))
             .on_mouse_down(MouseButton::Right, cx.listener(Self::mouse_down))
             .on_mouse_down(MouseButton::Middle, cx.listener(Self::mouse_down))
+            // A quick click is over before the next frame, which is what
+            // follows a drag.
+            .capture_any_mouse_up(cx.listener(|this, event: &MouseUpEvent, _, cx| {
+                this.mouse_up(event.position, &event.modifiers, cx);
+            }))
             .on_mouse_move(cx.listener(|this, event, _, cx| {
                 if this.dragging.is_none() {
                     this.mouse_move(event, cx);
@@ -468,7 +450,7 @@ impl Render for TerminalPanel {
             .on_action(cx.listener(|this, _: &TerminalPaste, _, cx| this.paste(cx)))
             .on_action(cx.listener(|this, _: &TerminalSelectAll, _, cx| this.select_all(cx)))
             .on_action(cx.listener(|this, _: &TerminalClear, _, cx| this.clear_screen(cx)))
-            .children(self.shared_line(cx))
+            .children(self.sharing_line(cx))
             .child(screen)
             .children(self.notice(cx))
             .children(

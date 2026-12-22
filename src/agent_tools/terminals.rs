@@ -16,12 +16,14 @@ use serde_json::{Value, json};
 use terminal::{Reader, Session, keys};
 
 use super::Caller;
+use crate::agent_tools::Owner;
 use crate::chat::store::{ChatEvent, ChatStore};
-use crate::terminals::{Owner, Terminal, list};
+use crate::terminals::{Terminal, list};
 
 mod typing;
 
-use typing::{Typing, tidy_name, typeable, visible};
+pub(super) use typing::visible;
+use typing::{Typing, tidy_name, typeable};
 
 /// How many terminals one chat may have open at a time.
 const MOST: usize = 10;
@@ -521,7 +523,7 @@ fn described(terminal: &Terminal, running: Option<&SharedString>) -> String {
 }
 
 /// The end of `lines`, saying what was left out.
-fn ending(lines: &[String]) -> String {
+pub(super) fn ending(lines: &[String]) -> String {
     let mut room = MOST_TEXT;
     let mut from = lines.len();
     while from > 0 {
@@ -597,7 +599,7 @@ fn command(arguments: &Value) -> Result<Option<String>, String> {
     Ok((!command.is_empty()).then_some(command))
 }
 
-fn text<'a>(arguments: &'a Value, name: &str) -> Option<&'a str> {
+pub(super) fn text<'a>(arguments: &'a Value, name: &str) -> Option<&'a str> {
     arguments.get(name).and_then(Value::as_str)
 }
 

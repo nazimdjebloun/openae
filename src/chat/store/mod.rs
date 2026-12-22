@@ -25,8 +25,8 @@ use agent::events::{
     TurnOutcome, Usage, classify_error,
 };
 use agent::{
-    Capabilities, ClaudeHarness, CodexHarness, Harness, HarnessError, OpenCodeHarness, SessionSetup,
-    Toolbox,
+    Capabilities, ClaudeHarness, CodexHarness, Harness, HarnessError, OpenCodeHarness,
+    SessionSetup, Toolbox,
 };
 use gpui_kit::prelude::*;
 use gpui_kit::{EventEmitter, SharedString, Task};
@@ -191,6 +191,8 @@ pub enum ChatEvent {
     },
     /// An agent opened a terminal, which needs a tab.
     TerminalOpened,
+    /// An agent opened a browser page, which needs a tab.
+    PageOpened,
 }
 
 /// How many canonical messages a conversation opens with. Older messages

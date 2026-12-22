@@ -8,7 +8,8 @@ use gpui_kit::prelude::*;
 use gpui_kit::{App, Entity, Window};
 
 use super::Workspace;
-use crate::terminals::{Owner, Terminal, TerminalAsks, TerminalPanel, list};
+use crate::agent_tools::Owner;
+use crate::terminals::{Terminal, TerminalAsks, TerminalPanel, list};
 
 impl Workspace {
     /// Opens a terminal in the project's folder.

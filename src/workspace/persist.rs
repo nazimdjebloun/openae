@@ -24,6 +24,8 @@ use projects::state::{
 use serde_json::Value;
 
 use super::{Panel, Workspace};
+use crate::agent_tools::Owner;
+use crate::browser::{self, BrowserPanel};
 use crate::chat::ChatPanel;
 use crate::editor::file_panel::FilePanel;
 use crate::gallery::Gallery;
@@ -34,7 +36,7 @@ use crate::github::issue_panel::IssuePanel;
 use crate::github::pr_panel::PullRequestPanel;
 use crate::github::repo_panel::RepoPanel;
 use crate::github::run_panel::RunPanel;
-use crate::terminals::{Owner, TerminalPanel, list};
+use crate::terminals::{TerminalPanel, list};
 
 /// How long after the last change a save waits.
 const SAVE_DELAY: Duration = Duration::from_secs(1);
@@ -63,6 +65,7 @@ fn restorable(panel_name: &str) -> bool {
             | "github-run"
             | "github-repo"
             | "terminal"
+            | "browser"
     )
 }
 
@@ -222,6 +225,23 @@ impl Workspace {
                 Arc::new(cx.new(|cx| TerminalPanel::new(terminal, window, cx)));
             panel
         });
+        let root = self.root.clone();
+        register_panel(cx, "browser", move |context, window, cx| {
+            // Still open when the window only went to another project; after
+            // a restart, the address when it was on this computer.
+            let info = panel_info(context.info());
+            let said = |name: &str| info.get(name).and_then(Value::as_str);
+            let page = said("page")
+                .and_then(|id| browser::list::find(id, cx))
+                .unwrap_or_else(|| {
+                    let address = said("address")
+                        .and_then(|address| ::browser::address::read(address, &root).ok());
+                    browser::list::open(root.clone(), address, Owner::User, cx)
+                });
+            let panel: Arc<dyn BasePanelView> =
+                Arc::new(cx.new(|cx| BrowserPanel::new(page, window, cx)));
+            panel
+        });
         let chats = self.chats.clone();
         register_panel(cx, "design-system", move |_, window, cx| {
             let panel: Arc<dyn BasePanelView> =
@@ -270,6 +290,13 @@ impl Workspace {
     fn can_restore(&self, panel_name: &str, info: &Value, cx: &App) -> bool {
         match panel_name {
             "history" | "design-system" | "terminal" => true,
+            // A page on this computer, or one that is still open. Other
+            // sites, and what agents had open, are not brought back.
+            "browser" => {
+                let open = info.get("page").and_then(Value::as_str);
+                info.get("address").is_some_and(Value::is_string)
+                    || open.is_some_and(|id| browser::list::find(id, cx).is_some())
+            }
             "file" | "diff" => saved_path(&self.root, info).is_some_and(|path| path.is_file()),
             "chat" => {
                 saved_conversation(info).is_some_and(|id| self.chats.read(cx).has_conversation(id))
@@ -367,6 +394,8 @@ impl Workspace {
             self.watch_panel(&repo, cx);
         } else if let Some(terminal) = any.downcast_ref::<Entity<TerminalPanel>>().cloned() {
             self.watch_terminal(&terminal, window, cx);
+        } else if let Some(page) = any.downcast_ref::<Entity<BrowserPanel>>().cloned() {
+            self.watch_page(&page, window, cx);
         } else if let Some(gallery) = any.downcast_ref::<Entity<Gallery>>().cloned() {
             self.watch_panel(&gallery, cx);
         }

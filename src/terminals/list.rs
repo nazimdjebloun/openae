@@ -9,7 +9,8 @@ use gpui_kit::{App, Entity, Global, SharedString};
 use settings::Settings;
 use terminal::Launch;
 
-use super::live::{Owner, Terminal};
+use super::live::Terminal;
+use crate::agent_tools::Owner;
 
 #[derive(Default)]
 struct Terminals {
@@ -47,13 +48,7 @@ pub(crate) fn launch_in(folder: PathBuf, cx: &App) -> Launch {
 /// Whether the agent of `conversation` may see and use `terminal`: its own
 /// always, the user's when they share it, and another chat's never.
 pub(crate) fn open_to(terminal: &Terminal, conversation: &str, cx: &App) -> bool {
-    match terminal.owner() {
-        Owner::Agent {
-            conversation: owner,
-            ..
-        } => owner == conversation,
-        Owner::User => shared(terminal, cx),
-    }
+    terminal.owner().lets_in(conversation, shared(terminal, cx))
 }
 
 /// Whether the user shares `terminal`, one of their own, with agents.

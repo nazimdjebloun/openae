@@ -1,6 +1,7 @@
 //! One page: where it is, what it looks like and what it said.
 
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
@@ -157,7 +158,12 @@ pub struct Page {
     state: Mutex<State>,
     viewport: Mutex<Viewport>,
     pictures: Pictures,
+    /// Held while pictures are started or stopped: a new size and someone
+    /// looking may come at once.
+    switching: smol::lock::Mutex<()>,
     dialog: Mutex<Option<Dialog>>,
+    /// How many pages it is opening right now.
+    pub(crate) opening: AtomicUsize,
     lines: Mutex<(usize, VecDeque<Line>)>,
     requests: Mutex<VecDeque<Request>>,
     /// The frame that is the page itself, not one inside it.
@@ -193,7 +199,9 @@ impl Page {
             state: Mutex::default(),
             viewport: Mutex::new(viewport),
             pictures: Pictures::default(),
+            switching: smol::lock::Mutex::default(),
             dialog: Mutex::default(),
+            opening: AtomicUsize::new(0),
             lines: Mutex::default(),
             requests: Mutex::default(),
             main_frame: Mutex::default(),
@@ -251,7 +259,7 @@ impl Page {
         self.dialog.lock().clone()
     }
 
-    /// The console, oldest first.
+    /// The console since it last went somewhere, oldest first.
     pub fn console(&self) -> Vec<Line> {
         self.lines.lock().1.iter().cloned().collect()
     }
@@ -348,6 +356,16 @@ impl Page {
         *self.viewport.lock()
     }
 
+    /// How many pixels its pictures have for each of its points.
+    pub fn scale(&self) -> f64 {
+        self.viewport().scale.min(self.engine.scale())
+    }
+
+    /// Whether the browser it was in stopped, and not only the page.
+    pub fn stranded(&self) -> bool {
+        self.engine.ended()
+    }
+
     async fn apply_viewport(&self) -> Result<(), Trouble> {
         let room = self.viewport();
         self.ask(
@@ -355,7 +373,7 @@ impl Page {
             json!({
                 "width": room.width,
                 "height": room.height,
-                "deviceScaleFactor": room.scale.min(self.engine.scale()),
+                "deviceScaleFactor": self.scale(),
                 "mobile": room.mobile,
             }),
         )
@@ -376,13 +394,18 @@ impl Page {
         if watched {
             self.start_pictures().await
         } else {
+            let _switching = self.switching.lock().await;
             self.ask("Page.stopScreencast", json!({})).await.map(drop)
         }
     }
 
     async fn start_pictures(&self) -> Result<(), Trouble> {
+        let _switching = self.switching.lock().await;
+        if !self.pictures.watched() {
+            return Ok(());
+        }
         let room = self.viewport();
-        let scale = room.scale.min(self.engine.scale());
+        let scale = self.scale();
         let pixels = |points: u32| (f64::from(points) * scale).ceil() as u32;
         let params = json!({
             "format": "jpeg",
@@ -462,7 +485,7 @@ impl Page {
         self.signal(Signal::Gone);
     }
 
-    /// This page opened `target`.
+    /// This page opened `target`. Whoever calls it counted it in `opening`.
     pub(crate) async fn opened(&self, engine: &Arc<Engine>, target: &str) {
         let viewport = self.viewport();
         match Self::attach(engine, target, viewport).await {
@@ -472,6 +495,7 @@ impl Page {
             }
             Err(error) => host::log::warn("browser", format_args!("a new tab was lost: {error}")),
         }
+        self.opening.fetch_sub(1, Ordering::AcqRel);
     }
 
     /// What the page says, on the thread that reads the pipe.
@@ -621,6 +645,8 @@ impl Page {
             // The page itself goes somewhere: what it asked for is past.
             if kind == "Document" && about["frameId"].as_str() == Some(&*self.main_frame.lock()) {
                 requests.clear();
+                self.lines.lock().1.clear();
+                self.signal(Signal::Console);
             }
             if requests.len() == MOST_LINES {
                 requests.pop_front();

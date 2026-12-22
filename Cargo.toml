@@ -123,6 +123,9 @@ projects.workspace = true
 sessions.workspace = true
 settings.workspace = true
 terminal.workspace = true
+browser.workspace = true
+# Where the browser's program is kept.
+dirs.workspace = true
 relay-client.workspace = true
 # GPUI + gpui-base + gpui-component + default icons, pinned together.
 # `syntect` gives ~200 languages of syntax highlighting without C grammar builds.

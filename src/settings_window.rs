@@ -6,7 +6,7 @@
 //! Every page edits [`SettingsStore`] live; every change shows at once in
 //! the workspace and is saved in the background. Only categories with real
 //! settings are listed: General, Providers, Themes, Files, Source control,
-//! GitHub, Terminal, Keybindings (read-only) and About.
+//! GitHub, Terminal, Browser, Keybindings (read-only) and About.
 
 pub use self::category::Category;
 use crate::ui::Button;
@@ -32,6 +32,7 @@ use crate::ui::tokens::radius;
 use crate::ui::window_effects;
 use crate::ui::{self, color, motion, size, space, text};
 
+mod browser;
 mod category;
 mod controls;
 mod default_chat;
@@ -149,6 +150,9 @@ impl SettingsWindow {
         let shells = cx
             .background_executor()
             .spawn(async { terminal::installed_shells() });
+        // The Browser page shows how far a download is.
+        let browser = crate::browser::engine::browser(cx);
+        cx.observe(&browser, |_, _, cx| cx.notify()).detach();
         cx.spawn(async move |this, cx| {
             let shells = shells.await;
             this.update(cx, |this, cx| {
@@ -568,6 +572,7 @@ impl SettingsWindow {
                                 Category::Terminal => {
                                     column.children(self.terminal_page(window, cx))
                                 }
+                                Category::Browser => column.children(self.browser_page(window, cx)),
                                 Category::Keybindings => {
                                     column.children(self.keybindings_page(&query))
                                 }

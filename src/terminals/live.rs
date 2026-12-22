@@ -12,26 +12,14 @@ use gpui_kit::{ClipboardItem, EventEmitter, SharedString, Task};
 use parking_lot::Mutex;
 use terminal::{GridSize, Launch, Reader, Session, Signal, Signals};
 
+use crate::agent_tools::Owner;
+
 /// How long after output the running program is looked up. Also how often a
 /// terminal that isn't on show hears about output.
 const LOOK_AFTER: Duration = Duration::from_millis(500);
 
 /// The size of a terminal nobody has looked at yet.
 const UNSEEN: (u16, u16) = (120, 30);
-
-/// Who opened a terminal.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Owner {
-    /// The user.
-    User,
-    /// The agent of a chat.
-    Agent {
-        /// The openAE conversation it works in.
-        conversation: String,
-        /// What the chat was called then.
-        chat: SharedString,
-    },
-}
 
 /// The shell ended.
 pub(crate) struct Ended;

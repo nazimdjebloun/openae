@@ -33,6 +33,7 @@ use crate::settings_store::SettingsStore;
 use crate::tab::{self};
 use crate::ui::{self, OpenAeDockSkin, color, size, space, text};
 
+mod browser_tabs;
 mod chat_tabs;
 mod command_handlers;
 mod file_tabs;
@@ -323,6 +324,7 @@ impl Workspace {
                     );
                 }
                 ChatEvent::TerminalOpened => this.adopt_terminals(window, cx),
+                ChatEvent::PageOpened => this.adopt_pages(window, cx),
                 ChatEvent::Changed
                 | ChatEvent::TranscriptUpdated { .. }
                 | ChatEvent::ShowActivity { .. }
@@ -355,6 +357,7 @@ impl Workspace {
             let settings = this.settings.read(cx).settings().clone();
             crate::ui::theme::apply_live(&settings, window, cx);
             crate::terminals::list::apply(&settings, cx);
+            crate::browser::list::apply(&settings, cx);
             this.chats.update(cx, |store, cx| {
                 store.set_provider_prefs(settings.providers.clone(), cx);
                 store.set_default_chat(settings.default_chat.clone());
@@ -442,6 +445,7 @@ impl Workspace {
             None => this.register_panel_builders(cx),
         }
         this.adopt_terminals(window, cx);
+        this.adopt_pages(window, cx);
         crate::windows::register(
             window.window_handle().window_id(),
             this.project_id.clone(),
@@ -475,6 +479,7 @@ impl Workspace {
         let project = self.projects.read(cx).project(&id);
         let Some(project) = project else {
             crate::terminals::list::close_of(&self.root, cx);
+            crate::browser::list::close_of(&self.root, cx);
             // The current project was removed from the list: move to the
             // most recent one no other window shows, or the project prompt.
             let here = window.window_handle().window_id();

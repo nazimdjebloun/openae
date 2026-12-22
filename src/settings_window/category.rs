@@ -13,12 +13,13 @@ pub enum Category {
     SourceControl,
     GitHub,
     Terminal,
+    Browser,
     Keybindings,
     About,
 }
 
 impl Category {
-    pub(super) const ALL: [Self; 9] = [
+    pub(super) const ALL: [Self; 10] = [
         Self::General,
         Self::Providers,
         Self::Themes,
@@ -26,6 +27,7 @@ impl Category {
         Self::SourceControl,
         Self::GitHub,
         Self::Terminal,
+        Self::Browser,
         Self::Keybindings,
         Self::About,
     ];
@@ -39,6 +41,7 @@ impl Category {
             Self::SourceControl => "Source control",
             Self::GitHub => "GitHub",
             Self::Terminal => "Terminal",
+            Self::Browser => "Browser",
             Self::Keybindings => "Keybindings",
             Self::About => "About",
         }
@@ -53,6 +56,7 @@ impl Category {
             Self::SourceControl => IconName::GitBranch,
             Self::GitHub => IconName::Github,
             Self::Terminal => IconName::SquareTerminal,
+            Self::Browser => IconName::Globe,
             Self::Keybindings => IconName::Keyboard,
             Self::About => IconName::Info,
         }
@@ -72,6 +76,7 @@ impl Category {
             }
             Self::GitHub => "Accounts, repositories, issues and pull requests.",
             Self::Terminal => "The shell terminals run, and what agents may do with yours.",
+            Self::Browser => "The browser in tabs, and what agents may do with yours.",
             Self::Keybindings => "Every shortcut. Search above by command or keys, e.g. ctrl+p.",
             Self::About => "Version, credits and developer options.",
         }

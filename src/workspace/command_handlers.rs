@@ -7,8 +7,8 @@ use gpui_kit::{Div, Focusable, Window};
 
 use crate::commands::{
     CloseAllTabs, CloseTab, CollapseFolders, CommandPalette, FocusPane1, FocusPane2, FocusPane3,
-    MoveTabToNextPane, NewChat, NewTerminal, NextTab, OpenDesignSystem, OpenDiff, OpenFolder,
-    OpenLatestRun, OpenRepositoryOverview, OpenSettings, OpenUsage, PreviousTab,
+    MoveTabToNextPane, NewBrowserTab, NewChat, NewTerminal, NextTab, OpenDesignSystem, OpenDiff,
+    OpenFolder, OpenLatestRun, OpenRepositoryOverview, OpenSettings, OpenUsage, PreviousTab,
     RefreshSourceControl, ShowChats, ShowExplorer, ShowFileHistory, ShowGitHub, ShowGitHubCi,
     ShowHistory, ShowLineCommit, ShowSourceControl, SplitDown, SplitRight, StageAll,
     ToggleDiffMode, ToggleDiffWrap, ToggleInlineBlame, ToggleSidebar, UnstageAll,
@@ -85,6 +85,9 @@ impl Workspace {
         }))
         .on_action(cx.listener(|this, _: &NewTerminal, window, cx| {
             this.new_terminal(window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &NewBrowserTab, window, cx| {
+            this.new_page(window, cx);
         }))
         .on_action(cx.listener(|this, _: &ShowGitHub, window, cx| {
             this.show_panel(Panel::GitHub, window, cx);

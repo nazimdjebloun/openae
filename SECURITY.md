@@ -44,6 +44,12 @@ want.
 - **Agents use openAE's terminals over a private pipe**, not a port another
   program could reach. You are shown the exact text before it is typed, unless
   the conversation is in a mode that doesn't ask.
+- **The browser is kept apart.** Pages run in Chromium's own sandbox, which
+  openAE never turns off, and it is worked over a private pipe. openAE checks
+  what it downloads against a checksum in its code. Pages open only web
+  addresses and files of the project. You are asked for each site an agent
+  visits, except on your own computer; if a page leads to another site, the
+  agent gets nothing from it until you agree.
 - **Few connections.** [PRIVACY.md](PRIVACY.md) lists every one.
 
 ## What it does not protect against

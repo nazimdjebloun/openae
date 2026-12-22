@@ -12,6 +12,7 @@ use gpui_kit::component::notification::Notification;
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Entity, EventEmitter, Window};
 
+use crate::browser::{self, BrowserPanel, WebPage};
 use crate::editor::file_panel::FilePanel;
 use crate::gallery::Gallery;
 use crate::git::diff_panel::{DiffPanel, DiffTarget};
@@ -287,7 +288,7 @@ impl Workspace {
     }
 
     /// Takes a tab out of the dock at once, whatever it holds. A file tab
-    /// lets go of its document, and a terminal ends with its tab.
+    /// lets go of its document, and a terminal or a page ends with its tab.
     pub(super) fn remove_panel(
         &mut self,
         panel: PanelId,
@@ -300,6 +301,10 @@ impl Workspace {
             if let Some(panel) = view.as_any().downcast_ref::<Entity<TerminalPanel>>() {
                 let id = panel.read(cx).terminal().read(cx).id().clone();
                 terminals::list::close(&id, cx);
+            }
+            if let Some(panel) = view.as_any().downcast_ref::<Entity<BrowserPanel>>() {
+                let id = panel.read(cx).page().read(cx).id().clone();
+                browser::list::close(&id, cx);
             }
         }
     }
@@ -503,8 +508,16 @@ impl Workspace {
             .map(|panel| panel.read(cx).terminal().clone())
     }
 
+    fn shown_page(&self, panel: PanelId, cx: &App) -> Option<Entity<WebPage>> {
+        self.panel(panel, cx)?
+            .as_any()
+            .downcast_ref::<Entity<BrowserPanel>>()
+            .map(|panel| panel.read(cx).page().clone())
+    }
+
     /// Opens the active tab again in a new pane beside its own; beside a
-    /// terminal, a new one in the same folder.
+    /// terminal, a new one in the same folder, and beside a page, a new one
+    /// at the same address.
     pub(super) fn split(
         &mut self,
         placement: Placement,
@@ -549,12 +562,22 @@ impl Workspace {
                 self.add_panel(panel, Some(pane.node), window, cx);
                 id
             }
+            _ if self.shown_page(shown, cx).is_some() => {
+                let address = self
+                    .shown_page(shown, cx)
+                    .and_then(|page| page.read(cx).url());
+                let page = self.start_page(address, cx);
+                let panel: Arc<dyn BasePanelView> = Arc::new(self.page_panel(page, window, cx));
+                let id = panel.panel_id(cx);
+                self.add_panel(panel, Some(pane.node), window, cx);
+                id
+            }
             _ => {
                 // Splitting a chat/history/GitHub tab used to do nothing at
                 // all; say why instead of swallowing the command.
                 window.push_notification(
                     Notification::warning(
-                        "Only file, diff and terminal tabs can be split into a new pane.",
+                        "Only file, diff, terminal and browser tabs can be split into a new pane.",
                     )
                     .autohide(true),
                     cx,

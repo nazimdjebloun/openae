@@ -33,6 +33,8 @@ actions!(
         NewChat,
         /// Open a terminal in the project's folder.
         NewTerminal,
+        /// Open an empty browser tab.
+        NewBrowserTab,
         /// Open the newest CI run on the checked-out branch.
         OpenLatestRun,
         /// Open the repository overview tab.
@@ -153,6 +155,12 @@ pub const COMMANDS: &[CommandSpec] = &[
         label: "New terminal",
         group: "Terminal",
         default_keys: &["ctrl-shift-t"],
+    },
+    CommandSpec {
+        action: boxed::<NewBrowserTab>,
+        label: "New browser tab",
+        group: "Browser",
+        default_keys: &["ctrl-shift-b"],
     },
     CommandSpec {
         action: boxed::<ShowGitHub>,
@@ -383,8 +391,66 @@ fn terminal_bindings() -> Vec<KeyBinding> {
     bindings
 }
 
-/// Binds every command's default keys in the [`CONTEXT`] key context, and
-/// the terminal's own in [`TERMINAL_CONTEXT`].
+/// The key context of a browser tab, inside the workspace's.
+pub const BROWSER_CONTEXT: &str = "Browser";
+
+actions!(
+    browser,
+    [
+        /// Go to the address field.
+        BrowserAddress,
+        /// Load the page again.
+        BrowserReload,
+        /// Go back.
+        BrowserBack,
+        /// Go forward.
+        BrowserForward,
+        /// Show or hide the page's console.
+        BrowserConsole,
+        /// Copy what is selected on the page.
+        BrowserCopy,
+        /// Cut what is selected on the page.
+        BrowserCut,
+        /// Paste into the page.
+        BrowserPaste,
+    ]
+);
+
+/// The keys a browser tab has in place of the app's.
+fn browser_bindings() -> Vec<KeyBinding> {
+    let context = Some(BROWSER_CONTEXT);
+    let mut bindings = vec![
+        KeyBinding::new("f5", BrowserReload, context),
+        KeyBinding::new("f12", BrowserConsole, context),
+    ];
+    if cfg!(target_os = "macos") {
+        bindings.extend([
+            KeyBinding::new("cmd-l", BrowserAddress, context),
+            KeyBinding::new("cmd-r", BrowserReload, context),
+            KeyBinding::new("cmd-[", BrowserBack, context),
+            KeyBinding::new("cmd-]", BrowserForward, context),
+            KeyBinding::new("cmd-c", BrowserCopy, context),
+            KeyBinding::new("cmd-x", BrowserCut, context),
+            KeyBinding::new("cmd-v", BrowserPaste, context),
+            KeyBinding::new("cmd-w", CloseTab, context),
+        ]);
+    } else {
+        bindings.extend([
+            KeyBinding::new("ctrl-l", BrowserAddress, context),
+            KeyBinding::new("ctrl-r", BrowserReload, context),
+            KeyBinding::new("alt-left", BrowserBack, context),
+            KeyBinding::new("alt-right", BrowserForward, context),
+            KeyBinding::new("ctrl-c", BrowserCopy, context),
+            KeyBinding::new("ctrl-x", BrowserCut, context),
+            KeyBinding::new("ctrl-v", BrowserPaste, context),
+        ]);
+    }
+    bindings
+}
+
+/// Binds every command's default keys in the [`CONTEXT`] key context, the
+/// terminal's own in [`TERMINAL_CONTEXT`] and a browser tab's in
+/// [`BROWSER_CONTEXT`].
 pub fn init(cx: &mut App) {
     let context: Rc<KeyBindingContextPredicate> = KeyBindingContextPredicate::parse(CONTEXT)
         .expect("the workspace context is a valid predicate")
@@ -408,6 +474,7 @@ pub fn init(cx: &mut App) {
         .collect();
     cx.bind_keys(bindings);
     cx.bind_keys(terminal_bindings());
+    cx.bind_keys(browser_bindings());
 }
 
 /// The registry as palette groups, in [`COMMANDS`] order. Each row shows its

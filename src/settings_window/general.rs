@@ -713,6 +713,8 @@ impl SettingsWindow {
             // Set on the Terminal page.
             terminal_shell: before.terminal_shell.clone(),
             agents_use_terminals: before.agents_use_terminals,
+            // Set on the Browser page.
+            agents_use_browser: before.agents_use_browser,
             ..Settings::default()
         };
         self.apply_general_state(defaults, window, cx);

@@ -13,6 +13,7 @@ use gpui_kit::component::dock::{BasePanel, BasePanelView, DockArea};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, SharedString, Window, div};
 
+use crate::browser::BrowserPanel;
 use crate::chat::panel::ChatPanel;
 use crate::editor::file_panel::FilePanel;
 use crate::gallery::Gallery;
@@ -127,6 +128,7 @@ fn as_tab(panel: &Arc<dyn BasePanelView>) -> Option<&dyn AnyTab> {
         RepoPanel,
         ChatPanel,
         TerminalPanel,
+        BrowserPanel,
         Gallery,
     );
     None

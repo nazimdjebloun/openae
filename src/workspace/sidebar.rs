@@ -12,9 +12,9 @@ use gpui_kit::{
 use settings::SidebarSide;
 
 use crate::commands::{
-    CloseAllTabs, CollapseFolders, NewTerminal, OpenDesignSystem, OpenSettings, OpenUsage,
-    RefreshSourceControl, ShowChats, ShowExplorer, ShowGitHub, ShowHistory, ShowSourceControl,
-    ToggleSidebar,
+    CloseAllTabs, CollapseFolders, NewBrowserTab, NewTerminal, OpenDesignSystem, OpenSettings,
+    OpenUsage, RefreshSourceControl, ShowChats, ShowExplorer, ShowGitHub, ShowHistory,
+    ShowSourceControl, ToggleSidebar,
 };
 use crate::github::panel::GitHubPanel;
 
@@ -149,6 +149,18 @@ impl Workspace {
                     show_tooltip,
                 )
                 .on_click(dispatch(NewTerminal))
+                .test_support(),
+            )
+            .child(
+                ui::rail_button(
+                    "rail-browser",
+                    "icons/rail-browser.svg",
+                    "New browser tab",
+                    false,
+                    self.rail_tooltip_key,
+                    show_tooltip,
+                )
+                .on_click(dispatch(NewBrowserTab))
                 .test_support(),
             )
             // The design system is a main-pane tab, not a sidebar panel: the

@@ -145,7 +145,7 @@ pub(super) fn typeable(text: &str) -> Result<String, String> {
 
 /// `text` with whatever can't be seen, or changes the order the rest is read
 /// in, spelled out.
-pub(super) fn visible(text: &str) -> String {
+pub(in crate::agent_tools) fn visible(text: &str) -> String {
     let mut shown = String::with_capacity(text.len());
     for ch in text.chars() {
         let hidden = matches!(

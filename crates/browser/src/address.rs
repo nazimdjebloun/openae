@@ -75,6 +75,21 @@ fn in_project(file: &Path, project: &Path) -> Option<std::path::PathBuf> {
     (real.is_file() && real.starts_with(project_real)).then(|| file.to_path_buf())
 }
 
+/// `url` as the address field shows it: a page of the project by its path in
+/// the project, as [`read`] takes it.
+pub fn shown(url: &Url, project: &Path) -> String {
+    let file = (url.scheme() == "file")
+        .then(|| url.to_file_path().ok())
+        .flatten();
+    match file
+        .as_deref()
+        .and_then(|file| file.strip_prefix(project).ok())
+    {
+        Some(inside) => inside.to_string_lossy().replace('\\', "/"),
+        None => url.to_string(),
+    }
+}
+
 /// Whether `url` leads to this computer, or nowhere: a dev server, a file of
 /// the project or an empty page.
 pub fn is_local(url: &Url) -> bool {
@@ -84,6 +99,39 @@ pub fn is_local(url: &Url) -> bool {
         Some(Host::Ipv6(ip)) => ip.is_loopback() || ip.is_unspecified(),
         None => matches!(url.scheme(), "file" | "about"),
     }
+}
+
+/// The addresses on this computer that `lines` name, the last one first and
+/// each once: where the dev server in a terminal says it listens.
+pub fn local_in(lines: &[String]) -> Vec<Url> {
+    let mut found: Vec<Url> = Vec::new();
+    for line in lines.iter().rev() {
+        for (at, _) in line.match_indices("http") {
+            let rest = &line[at..];
+            if !rest.starts_with("http://") && !rest.starts_with("https://") {
+                continue;
+            }
+            let ends = |ch: char| ch.is_whitespace() || "\"'`<>()[]{},;|".contains(ch);
+            // The brackets of `http://[::1]:3000` are part of it.
+            let six = rest.starts_with("http://[") || rest.starts_with("https://[");
+            let from = rest.find(']').filter(|_| six).map_or(0, |at| at + 1);
+            let end = rest[from..].find(ends).map_or(rest.len(), |end| from + end);
+            let Ok(mut url) = Url::parse(rest[..end].trim_end_matches(['.', ':'])) else {
+                continue;
+            };
+            if !is_local(&url) {
+                continue;
+            }
+            // "Every address of this computer" is not one to visit.
+            if matches!(url.host_str(), Some("0.0.0.0" | "[::]")) {
+                let _ = url.set_host(Some("localhost"));
+            }
+            if !found.contains(&url) {
+                found.push(url);
+            }
+        }
+    }
+    found
 }
 
 /// The site `url` is on, as the user is asked about it: its host, and the
@@ -123,6 +171,8 @@ mod tests {
             Ok("http://example.com/")
         );
         assert!(read("docs/index.html").is_ok_and(|url| url.starts_with("file:///")));
+        let page = super::read("docs/index.html", project.path()).expect("a page");
+        assert_eq!(shown(&page, project.path()), "docs/index.html");
         for wrong in [
             "",
             "how to center a div",
@@ -143,6 +193,27 @@ mod tests {
         let address = Url::from_file_path(outside.path()).expect("an address");
         assert!(read(address.as_str(), project.path()).is_err());
         assert!(read("../secret.html", project.path()).is_err());
+    }
+
+    #[test]
+    fn dev_servers_are_found_in_what_they_print() {
+        let lines = [
+            "Listening on http://0.0.0.0:8000.",
+            "  \u{279c}  Local:   http://localhost:5173/",
+            "  \u{279c}  Network: http://192.168.1.4:5173/",
+            "docs at https://vite.dev and [http://[::1]:3000/a](x)",
+            "again http://localhost:5173/, thanks",
+        ]
+        .map(str::to_owned);
+        let found: Vec<String> = local_in(&lines).iter().map(Url::to_string).collect();
+        assert_eq!(
+            found,
+            [
+                "http://localhost:5173/",
+                "http://[::1]:3000/a",
+                "http://localhost:8000/"
+            ]
+        );
     }
 
     #[test]

@@ -17,7 +17,7 @@ mod pipe;
 
 pub use cdp::Trouble;
 pub use engine::{Engine, Jar};
-pub use input::{Button, Held, Mouse};
+pub use input::{Button, Held, Mouse, chord};
 pub use page::{Dialog, DialogKind, Level, Line, Page, Request, Signal, Signals, State, Viewport};
 pub use picture::Picture;
 pub use url::Url;

@@ -161,6 +161,10 @@ pub struct Settings {
     /// can always use the ones they open.
     #[serde(default)]
     pub agents_use_terminals: bool,
+    /// Agents may use the browser tabs the user opens. They can always use
+    /// the ones they open.
+    #[serde(default)]
+    pub agents_use_browser: bool,
 }
 
 fn yes() -> bool {
@@ -208,6 +212,7 @@ impl Default for Settings {
             show_design_system: false,
             terminal_shell: String::new(),
             agents_use_terminals: false,
+            agents_use_browser: false,
         }
     }
 }

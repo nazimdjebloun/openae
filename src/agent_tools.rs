@@ -1,7 +1,7 @@
-//! What openAE itself offers its agents: terminals.
+//! What openAE itself offers its agents: terminals and a browser.
 //!
 //! A provider calls [`AppTools`] from its own threads. Each call travels to
-//! the UI thread, where terminals live, and its answer travels back; the
+//! the UI thread, where both live, and its answer travels back; the
 //! provider's thread waits meanwhile. The store of the chat's project
 //! answers ([`serve`]), as it knows which chat a session belongs to.
 
@@ -16,9 +16,13 @@ use smol::channel::{Receiver, Sender};
 
 use crate::chat::store::{ChatStore, HarnessKind};
 
+mod browser;
+mod sharing;
 mod terminals;
 #[cfg(test)]
 mod tests;
+
+pub(crate) use sharing::{Owner, sharing_line};
 
 /// The answer to a call nobody is left to make.
 const GONE: &str = "The project was closed in openAE.";
@@ -34,6 +38,8 @@ pub(crate) struct Asked {
 enum Reply {
     Consent(Sender<Consent>),
     Answer(Sender<ToolAnswer>),
+    /// The user said yes for the rest of the session.
+    Remember,
 }
 
 /// The chat a call comes from.
@@ -79,7 +85,9 @@ impl AppTools {
 
 impl Toolbox for AppTools {
     fn tools(&self) -> Vec<ToolSpec> {
-        terminals::specs()
+        let mut tools = terminals::specs();
+        tools.extend(browser::specs());
+        tools
     }
 
     fn consent(&self, session: &str, tool: &str, arguments: &Value) -> Consent {
@@ -87,8 +95,14 @@ impl Toolbox for AppTools {
             .unwrap_or_else(|| Consent::Refused(GONE.to_owned()))
     }
 
-    /// Nothing done in a terminal is allowed ahead of time.
-    fn remember(&self, _: &str, _: &str, _: &Value) {}
+    fn remember(&self, session: &str, tool: &str, arguments: &Value) {
+        let _ = self.0.try_send(Asked {
+            session: session.to_owned(),
+            tool: tool.to_owned(),
+            arguments: arguments.clone(),
+            reply: Reply::Remember,
+        });
+    }
 
     fn call(&self, session: &str, tool: &str, arguments: &Value) -> ToolAnswer {
         self.ask(session, tool, arguments, Reply::Answer)
@@ -114,9 +128,11 @@ pub(crate) fn serve(kind: HarnessKind, asks: Receiver<Asked>, cx: &mut Context<C
 
 fn answer(caller: Option<Caller>, asked: Asked, cx: &mut Context<ChatStore>) {
     const NO_CHAT: &str = "openAE doesn't know this session's chat.";
+    let web = asked.tool.starts_with("browser_");
     match asked.reply {
         Reply::Consent(reply) => {
             let consent = match caller {
+                Some(caller) if web => browser::consent(&caller, &asked.tool, &asked.arguments, cx),
                 Some(caller) => terminals::consent(&caller, &asked.tool, &asked.arguments, cx),
                 None => Consent::Refused(NO_CHAT.to_owned()),
             };
@@ -124,6 +140,7 @@ fn answer(caller: Option<Caller>, asked: Asked, cx: &mut Context<ChatStore>) {
         }
         Reply::Answer(reply) => {
             let given = match caller {
+                Some(caller) if web => browser::call(&caller, &asked.tool, &asked.arguments, cx),
                 Some(caller) => terminals::call(&caller, &asked.tool, &asked.arguments, cx),
                 None => Task::ready(ToolAnswer::failed(NO_CHAT)),
             };
@@ -132,6 +149,12 @@ fn answer(caller: Option<Caller>, asked: Asked, cx: &mut Context<ChatStore>) {
                     let _ = reply.try_send(given.await);
                 })
                 .detach();
+        }
+        // Nothing done in a terminal is allowed ahead of time.
+        Reply::Remember => {
+            if let Some(caller) = caller.filter(|_| web) {
+                browser::remember(&caller, &asked.tool, &asked.arguments, cx);
+            }
         }
     }
 }

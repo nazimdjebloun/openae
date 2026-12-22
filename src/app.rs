@@ -103,6 +103,7 @@ pub fn run() {
             projects.update(cx, |store, cx| store.resolve_icons(cx));
             crate::ui::runtime::apply(&snapshot, false);
             crate::terminals::list::apply(&snapshot, cx);
+            crate::browser::list::apply(&snapshot, cx);
             crate::perf::span(|| "theme".into(), || crate::ui::theme::install(cx));
             crate::editor::highlight::warm_up(cx);
             crate::commands::init(cx);
@@ -117,10 +118,12 @@ pub fn run() {
             cx.on_window_closed(move |cx, window_id| {
                 if let Some(root) = crate::windows::closed(window_id, cx) {
                     crate::terminals::list::close_of(&root, cx);
+                    crate::browser::list::close_of(&root, cx);
                 }
                 if cx.windows().is_empty() {
                     crate::chat::pool::clear(cx);
                     crate::terminals::list::clear(cx);
+                    crate::browser::list::clear(cx);
                     settings_exit.update(cx, |store, _| store.flush_blocking());
                     projects_exit.update(cx, |store, _| store.flush_blocking());
                     cx.quit();

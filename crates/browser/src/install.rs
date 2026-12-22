@@ -208,6 +208,22 @@ fn unpack(archive: &Path, into: &Path) -> Result<(), zip::result::ZipError> {
     zip::ZipArchive::new(BufReader::new(File::open(archive)?))?.extract(into)
 }
 
+/// Removes every build in `folder`. One that is just ending is waited for.
+/// Blocking.
+pub fn remove(folder: &Path) -> std::io::Result<()> {
+    let mut tries = 20;
+    loop {
+        match std::fs::remove_dir_all(folder) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(_) if tries > 0 => {
+                tries -= 1;
+                std::thread::sleep(Duration::from_millis(250));
+            }
+            done => return done,
+        }
+    }
+}
+
 /// Removes the builds earlier versions of openAE used.
 fn remove_older(folder: &Path) {
     for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {

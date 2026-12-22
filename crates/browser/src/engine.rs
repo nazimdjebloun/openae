@@ -176,6 +176,7 @@ impl Engine {
                     info["type"].as_str().unwrap_or_default(),
                     info["targetId"].as_str(),
                 ) {
+                    opener.opening.fetch_add(1, Ordering::AcqRel);
                     let (engine, target) = (self.clone(), target.to_owned());
                     smol::spawn(async move { opener.opened(&engine, &target).await }).detach();
                 }

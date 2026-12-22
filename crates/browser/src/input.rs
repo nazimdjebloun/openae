@@ -114,6 +114,18 @@ impl Page {
         }
     }
 
+    /// Holds a key down: the first half of [`Page::key`].
+    pub fn key_down(&self, key: &str, text: Option<&str>, held: Held) {
+        let [down, _] = key_events(key, text, held);
+        self.tell("Input.dispatchKeyEvent", down);
+    }
+
+    /// Lets go of a key held with [`Page::key_down`].
+    pub fn key_up(&self, key: &str, held: Held) {
+        let [_, up] = key_events(key, None, held);
+        self.tell("Input.dispatchKeyEvent", up);
+    }
+
     /// Types `text` where the cursor is, all at once.
     pub fn insert(&self, text: &str) {
         self.tell("Input.insertText", json!({ "text": text }));
@@ -127,6 +139,40 @@ impl Page {
             json!({ "text": text, "selectionStart": end, "selectionEnd": end }),
         );
     }
+}
+
+/// Reads a key as people write it: `enter`, `ctrl-a`, `Shift+Tab`. `None`
+/// when there is no such key.
+pub fn chord(written: &str) -> Option<(String, Held)> {
+    let mut held = Held::default();
+    let mut key = written.trim();
+    while let Some((before, rest)) = key.split_once(['-', '+']) {
+        // The sign itself, as in `ctrl--`.
+        if before.is_empty() || rest.is_empty() {
+            break;
+        }
+        match before.to_ascii_lowercase().as_str() {
+            "ctrl" | "control" => held.control = true,
+            "alt" | "option" => held.alt = true,
+            "shift" => held.shift = true,
+            "cmd" | "command" | "meta" | "super" | "win" => held.meta = true,
+            _ => return None,
+        }
+        key = rest;
+    }
+    if key.chars().count() == 1 {
+        return Some((key.to_owned(), held));
+    }
+    let lower = key.to_ascii_lowercase();
+    let name = match lower.as_str() {
+        "esc" => "escape",
+        "return" => "enter",
+        "del" => "delete",
+        "page_up" | "page-up" => "pageup",
+        "page_down" | "page-down" => "pagedown",
+        name => name.strip_prefix("arrow").unwrap_or(name),
+    };
+    named(name).map(|_| (name.to_owned(), held))
 }
 
 fn mouse(x: f64, y: f64, what: Mouse, held: Held) -> Value {
@@ -275,6 +321,19 @@ fn mac_command(key: &str, held: Held) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keys_are_read_as_people_write_them() {
+        let read = |written| chord(written).map(|(key, held)| (key, held.bits()));
+        assert_eq!(read("Enter"), Some(("enter".to_owned(), 0)));
+        assert_eq!(read("ctrl-a"), Some(("a".to_owned(), 2)));
+        assert_eq!(read("Control+Shift+Tab"), Some(("tab".to_owned(), 10)));
+        assert_eq!(read("ArrowDown"), Some(("down".to_owned(), 0)));
+        assert_eq!(read("-"), Some(("-".to_owned(), 0)));
+        assert_eq!(read("ctrl--"), Some(("-".to_owned(), 2)));
+        assert_eq!(read("anykey"), None);
+        assert_eq!(read(""), None);
+    }
 
     #[test]
     fn keys_type_unless_they_are_commands() {

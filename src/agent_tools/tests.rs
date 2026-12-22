@@ -11,8 +11,9 @@ use settings::Settings;
 use terminal::Launch;
 
 use super::{serve, toolbox};
+use crate::agent_tools::Owner;
 use crate::chat::store::{ChatStore, HarnessKind};
-use crate::terminals::{Owner, list};
+use crate::terminals::list;
 
 struct Agents {
     tools: Arc<dyn Toolbox>,
@@ -208,4 +209,177 @@ async fn running_something_is_asked_and_opening_a_shell_is_not(cx: &mut TestAppC
         agents.consent("nobody", "terminal_open", json!({}), cx),
         Consent::Refused(_)
     ));
+}
+
+/// The folder of the agents' project.
+fn root_of(agents: &Agents, cx: &mut TestAppContext) -> std::path::PathBuf {
+    agents
+        .store
+        .read_with(cx, |store, _| store.root().to_path_buf())
+}
+
+#[gpui_kit::test]
+async fn other_sites_are_asked_once_for_each_chat(cx: &mut TestAppContext) {
+    let agents = agents(cx);
+    let open = |address: &str| json!({ "address": address });
+    assert_eq!(
+        agents.consent("one", "browser_open", open("localhost:3000"), cx),
+        Consent::Free
+    );
+    let Consent::Ask { title, detail } =
+        agents.consent("one", "browser_open", open("www.example.com/a"), cx)
+    else {
+        panic!("another site has to be asked");
+    };
+    assert_eq!(title, "Open example.com in the browser?");
+    assert_eq!(detail, ["https://www.example.com/a"]);
+    assert!(matches!(
+        agents.consent("one", "browser_open", open("javascript:alert(1)"), cx),
+        Consent::Refused(_)
+    ));
+
+    agents.on_a_thread(cx, |tools| {
+        tools.remember("one", "browser_open", &json!({ "address": "example.com" }));
+    });
+    assert_eq!(
+        agents.consent("one", "browser_open", open("example.com/b"), cx),
+        Consent::Free
+    );
+    for (session, address) in [("one", "example.com:8080"), ("two", "example.com")] {
+        assert!(matches!(
+            agents.consent(session, "browser_open", open(address), cx),
+            Consent::Ask { .. }
+        ));
+    }
+}
+
+#[gpui_kit::test]
+async fn a_page_that_went_elsewhere_is_asked_about_again(cx: &mut TestAppContext) {
+    let agents = agents(cx);
+    let root = root_of(&agents, cx);
+    let go = |address: &str| browser::address::read(address, &root).expect("an address");
+    let owner = Owner::Agent {
+        conversation: "chat-one".to_owned(),
+        chat: "Chat".into(),
+    };
+    let page = cx.update(|cx| {
+        crate::browser::list::open(root.clone(), Some(go("localhost:3000")), owner, cx)
+    });
+    let this = json!({ "page": page.read_with(cx, |page, _| page.handle()) });
+    assert_eq!(
+        agents.consent("one", "browser_read", this.clone(), cx),
+        Consent::Free
+    );
+    // It leads to another site before the call comes.
+    page.update(cx, |page, cx| page.go(go("example.com"), cx));
+    let (ok, text) = agents.call("one", "browser_read", this.clone(), cx);
+    assert!(!ok && text.contains("another site"), "{text}");
+    assert!(matches!(
+        agents.consent("one", "browser_read", this, cx),
+        Consent::Ask { .. }
+    ));
+}
+
+#[gpui_kit::test]
+async fn the_users_pages_are_theirs_until_they_share_them(cx: &mut TestAppContext) {
+    let agents = agents(cx);
+    let root = root_of(&agents, cx);
+    let url = browser::address::read("3000", &root).expect("an address");
+    let page = cx.update(|cx| crate::browser::list::open(root.clone(), Some(url), Owner::User, cx));
+    let this = json!({ "page": page.read_with(cx, |page, _| page.handle()) });
+    assert!(matches!(
+        agents.consent("one", "browser_read", this.clone(), cx),
+        Consent::Refused(_)
+    ));
+    let (ok, _) = agents.call("one", "browser_screenshot", this.clone(), cx);
+    assert!(!ok);
+    cx.update(|cx| {
+        let settings = Settings {
+            agents_use_browser: true,
+            ..Settings::default()
+        };
+        crate::browser::list::apply(&settings, cx);
+    });
+    assert_eq!(
+        agents.consent("one", "browser_read", this.clone(), cx),
+        Consent::Free
+    );
+    assert!(matches!(
+        agents.consent("one", "browser_close", this, cx),
+        Consent::Ask { .. }
+    ));
+}
+
+#[gpui_kit::test]
+async fn an_agent_works_a_page_by_its_outline(cx: &mut TestAppContext) {
+    let Some(program) = std::env::var_os("OPENAE_TEST_BROWSER") else {
+        return;
+    };
+    let agents = agents(cx);
+    std::fs::write(
+        root_of(&agents, cx).join("index.html"),
+        "<title>Shop</title><input aria-label=Name><button onclick=\"\
+         console.error('no shop');o.textContent='Hello '+document.querySelector('input').value\"\
+         >Greet</button><button onclick=\"o.textContent=confirm('Sure?')\">Ask</button>\
+         <a href=index.html target=_blank>Again</a><p id=o>",
+    )
+    .expect("a page");
+    cx.update(|cx| {
+        crate::browser::engine::browser(cx)
+            .update(cx, |browser, _| browser.use_for_test(program.into()));
+    });
+    let (ok, text) = agents.call(
+        "one",
+        "browser_open",
+        json!({ "address": "index.html" }),
+        cx,
+    );
+    assert!(ok, "{text}");
+    assert!(text.contains("\"Shop\" at index.html"), "{text}");
+    let id = id_in(&text);
+    let number = |of: &str| -> u64 {
+        let line = text.lines().find(|line| line.contains(of)).expect(of);
+        let (_, rest) = line.split_once('[').expect("a number");
+        rest.split(']')
+            .next()
+            .unwrap_or_default()
+            .parse()
+            .expect("a number")
+    };
+    let (name, greet, ask, again) = (
+        number("Name"),
+        number("Greet"),
+        number("Ask"),
+        number("Again"),
+    );
+    let mut work = |tool: &'static str, more: Value| {
+        let mut arguments = json!({ "page": id });
+        for (name, value) in more.as_object().into_iter().flatten() {
+            arguments[name] = value.clone();
+        }
+        let (ok, text) = agents.call("one", tool, arguments, cx);
+        assert!(ok, "{tool}: {text}");
+        text
+    };
+    work("browser_fill", json!({ "element": name, "text": "Sam" }));
+    let clicked = work("browser_click", json!({ "element": greet }));
+    assert!(clicked.contains("Hello Sam"), "{clicked}");
+    assert!(clicked.contains("Errors in the console: 1."), "{clicked}");
+    assert!(work("browser_console", json!({ "errors": true })).contains("error: no shop"));
+    let asked = work("browser_click", json!({ "element": ask }));
+    assert!(
+        asked.contains("Sure?") && asked.contains("browser_dialog"),
+        "{asked}"
+    );
+    let answered = work("browser_dialog", json!({ "accept": true }));
+    assert!(answered.contains("true"), "{answered}");
+    assert!(work("browser_run", json!({ "script": "1 + 1" })).ends_with('2'));
+    assert!(work("browser_screenshot", json!({})).ends_with("image/png"));
+    let popup = work("browser_click", json!({ "element": again }));
+    assert!(popup.contains("It opened another page: p"), "{popup}");
+    work("browser_close", json!({}));
+
+    let (_, seen) = agents.call("two", "browser_list", json!({}), cx);
+    assert_eq!(seen, "No pages.");
+    cx.update(crate::browser::list::clear);
 }

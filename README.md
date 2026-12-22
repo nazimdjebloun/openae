@@ -51,6 +51,7 @@ a tab like any other, so you arrange your work the way you need it:
 | --- | --- |
 | **Agents** | Chats with Claude Code, Codex and OpenCode |
 | **Terminals** | Yours, and the ones agents open |
+| **Browser** | Your dev server or any page, for you and your agents |
 | **Code** | Files, diffs, history, merges and rebases |
 | **GitHub** | Pull requests and their files, issues, CI runs |
 
@@ -64,6 +65,11 @@ a tab like any other, so you arrange your work the way you need it:
   terminals too, for a dev server or a program that needs answers: you see
   them work, can type in them, and are asked before they run anything. They
   can't see your terminals unless you share them.
+- **Browser.** Open what you build in a tab, at a phone's or a laptop's size,
+  with its console. Claude Code and Codex can open pages, read them, click and
+  fill them in, and take pictures, to test their own work. You are asked
+  before they visit a site that isn't on your computer. It has no history, no
+  passwords and no accounts; it is there to look and test.
 - **Git.** Stage files or single lines, commit, branch, stash, sync, merge,
   rebase, and read history, diffs and blame.
 - **GitHub.** Pull requests with reviews and checks, issues, CI runs with
@@ -85,8 +91,9 @@ a tab like any other, so you arrange your work the way you need it:
   conversation, and an agent's requests wait for your answer.
 - **Open source.** All of the above can be checked in the code.
 
-openAE connects only to your Git remotes, to GitHub once you sign in, and to
-your AI providers' usage pages if you allow it. The agents are separate
+openAE connects only to your Git remotes, to GitHub once you sign in, to your
+AI providers' usage pages if you allow it, and to the pages you or your agents
+open in the browser, which you download first if you want it. The agents are separate
 programs: what you send them goes to their providers, as it does in a
 terminal. Conversations are stored unencrypted in your user folder.
 

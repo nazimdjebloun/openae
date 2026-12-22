@@ -16,5 +16,5 @@ mod panel;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use live::{Owner, Terminal};
+pub(crate) use live::Terminal;
 pub(crate) use panel::{TerminalAsks, TerminalPanel};
