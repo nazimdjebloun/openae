@@ -536,9 +536,17 @@ pub mod size {
     pub fn scrollbar_lane() -> Pixels {
         px(16.)
     }
-    /// The space around a sidebar panel's cards, the same on every side. A
-    /// pixel more than a scrollbar's thumb takes at the edge, so the thumb
-    /// never touches a card.
+    /// A scrollbar's thumb and its gap from the edge. Together they stay
+    /// under the 8 px a diff's row leaves after its code.
+    pub fn scrollbar_thumb() -> Pixels {
+        px(6.)
+    }
+    pub fn scrollbar_thumb_inset() -> Pixels {
+        px(1.)
+    }
+    /// The space around a sidebar panel's cards, the same on every side.
+    /// More than a scrollbar's thumb takes at the edge, so the thumb never
+    /// touches a card.
     pub fn panel_inset() -> Pixels {
         px(11.)
     }

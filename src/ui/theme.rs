@@ -3,12 +3,13 @@
 use std::sync::Arc;
 
 use gpui_kit::component::highlighter::{SyntaxColors, ThemeStyle};
+use gpui_kit::component::scroll::ScrollbarThumbStyle;
 use gpui_kit::component::{Theme, ThemeMode};
 use gpui_kit::{App, Hsla, Rgba, Window, WindowAppearance, WindowBackgroundAppearance, px};
 use settings::{BackdropPref, SyntaxRole};
 
 use super::runtime::{self, Appearance, SyntaxPalette};
-use super::tokens::{color, radius};
+use super::tokens::{color, radius, size};
 use super::window_effects;
 
 /// What shows through the window behind the app.
@@ -340,8 +341,22 @@ pub fn apply(cx: &mut App) {
     // rounded frame with this color, to hide what scrolls under them. No
     // color is right there over glass: the window's own showed as dark
     // corners. Without one, the rows' own rounding keeps them clean.
-    let base = &mut gpui_kit::base::Theme::global_mut(cx).tokens.colors;
-    base.background = base.background.opacity(0.);
+    let base = gpui_kit::base::Theme::global_mut(cx);
+    let colors = &mut base.tokens.colors;
+    colors.background = colors.background.opacity(0.);
+
+    // Close to the edge, so the thumb stays inside the padding a row of a
+    // diff has there and never lies over its code.
+    let slot = |thumb: ScrollbarThumbStyle| {
+        thumb
+            .width(size::scrollbar_thumb())
+            .inset(size::scrollbar_thumb_inset())
+    };
+    let styles = base.scrollbar.styles().clone();
+    base.scrollbar = base
+        .scrollbar
+        .clone()
+        .with_styles(styles.thumb(slot).thumb_hover(slot).thumb_active(slot));
 }
 
 #[cfg(test)]
