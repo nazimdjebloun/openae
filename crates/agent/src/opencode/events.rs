@@ -9,7 +9,7 @@ use std::time::Duration;
 use parking_lot::Mutex;
 use serde_json::Value;
 
-use super::data::{content_summary, input_summary, own_call, usage};
+use super::data::{code_call, content_summary, input_summary, own_call, usage};
 use super::wire::{num_of, text_field, text_of};
 use crate::activity::{
     ActivityInfo, ActivityKind, ActivityProgress, ActivityStatus, ActivityToolCall,
@@ -600,13 +600,18 @@ pub fn map_event(event: &Value) -> Option<AgentEvent> {
             title: text_field(data, "name").map(str::to_string),
             summary: String::new(),
         }),
-        "session.tool.called" => Some(AgentEvent::ToolStarted {
-            id: text_field(data, "id").unwrap_or_default().to_string(),
-            title: None,
-            summary: data
-                .and_then(|data| data.get("input"))
-                .map_or_else(String::new, input_summary),
-        }),
+        "session.tool.called" => {
+            let input = data.and_then(|data| data.get("input"));
+            let (title, summary) = match code_call(input) {
+                Some((name, summary)) => (Some(name), summary),
+                None => (None, input.map_or_else(String::new, input_summary)),
+            };
+            Some(AgentEvent::ToolStarted {
+                id: text_field(data, "id").unwrap_or_default().to_string(),
+                title,
+                summary,
+            })
+        }
         "session.tool.progress" => {
             let id = text_field(data, "id").unwrap_or_default().to_string();
             let metadata = data.and_then(|data| data.get("metadata"));
@@ -632,7 +637,9 @@ pub fn map_event(event: &Value) -> Option<AgentEvent> {
         "session.tool.failed" => Some(AgentEvent::ToolCompleted {
             id: text_field(data, "id").unwrap_or_default().to_string(),
             ok: false,
-            summary: String::new(),
+            summary: data
+                .and_then(|data| data.get("content"))
+                .map_or_else(String::new, content_summary),
         }),
         "permission.asked" => permission_request(data).map(AgentEvent::PermissionAsked),
         "permission.replied" => {

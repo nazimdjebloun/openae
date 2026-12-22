@@ -314,6 +314,9 @@ pub(super) fn tool_identity(item: &Value) -> Option<(String, String, String)> {
 }
 
 fn tool_start_summary(item: &Value, kind: &str) -> String {
+    if let Some(asked) = own_asked(item, kind) {
+        return asked;
+    }
     let raw = match kind {
         "commandExecution" => text_of(item.get("command")).map(str::to_string),
         "fileChange" => {
@@ -328,6 +331,14 @@ fn tool_start_summary(item: &Value, kind: &str) -> String {
         _ => None,
     };
     truncate(raw.as_deref().unwrap_or_default(), summary_len(kind))
+}
+
+/// What a call of one of openAE's own tools is about. Codex calls them by
+/// their short names.
+fn own_asked(item: &Value, kind: &str) -> Option<String> {
+    let tool = text_of(item.get("tool")).filter(|_| kind == "dynamicToolCall")?;
+    let arguments = item.get("arguments").unwrap_or(&Value::Null);
+    crate::asked::asked(&crate::tools::full_name(tool), arguments)
 }
 
 /// How much of a summary is kept: a picture's path whole, other text less.
@@ -425,7 +436,11 @@ pub(super) fn tool_result_summary(item: &Value) -> String {
     } else {
         truncate(&raw, summary_len(kind))
     };
-    crate::images::with_marks(&words, &pictures)
+    let result = crate::images::with_marks(&words, &pictures);
+    match own_asked(item, kind) {
+        Some(asked) => crate::asked::keep_asked(&asked, result),
+        None => result,
+    }
 }
 
 /// The text pieces of a tool's content, joined.

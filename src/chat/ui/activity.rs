@@ -8,6 +8,7 @@
 
 use std::path::{Path, PathBuf};
 
+use agent::asked::split_asked;
 use agent::images::split_marks;
 
 use crate::ui::glyph::Glyph;
@@ -45,6 +46,10 @@ pub enum ToolCategory {
     Search,
     Fetch,
     Inspect,
+    /// One of openAE's terminals.
+    Terminal,
+    /// One of openAE's browser tabs.
+    Browser,
     Other,
 }
 
@@ -52,6 +57,17 @@ pub enum ToolCategory {
 /// "Editing sidebar.rs".
 pub fn doing(name: &str, summary: &str) -> (Glyph, String) {
     let (category, _) = classify_tool(name);
+    let (about, summary) = split_asked(summary);
+    if let Some(own) = own_words(name) {
+        let words = match about.filter(|about| !about.is_empty() && !own.doing_it.is_empty()) {
+            Some(about) => format!("{} {about}", own.doing_it),
+            None => own.doing.to_owned(),
+        };
+        return (glyph_of(name, category, ""), words);
+    }
+    if is_tool_search(name) {
+        return (Glyph::Search, "Looking for tools".to_owned());
+    }
     let (summary, _) = split_marks(summary);
     let line = one_line(summary);
     let kind = glyph_of(name, category, &line);
@@ -64,7 +80,7 @@ pub fn doing(name: &str, summary: &str) -> (Glyph, String) {
         ToolCategory::Search => "Searching",
         ToolCategory::Fetch => "Fetching",
         ToolCategory::Inspect => "Looking through",
-        ToolCategory::Other => "Using",
+        ToolCategory::Terminal | ToolCategory::Browser | ToolCategory::Other => "Using",
     };
     let about = match category {
         // A path is known by its file; the rest of it only pushes the name
@@ -95,6 +111,8 @@ pub fn glyph_of(name: &str, category: ToolCategory, summary: &str) -> Glyph {
         ToolCategory::Run if runs_tests(summary) => Glyph::Test,
         ToolCategory::Run => Glyph::Run,
         ToolCategory::Search | ToolCategory::Inspect | ToolCategory::Fetch => Glyph::Search,
+        ToolCategory::Terminal => Glyph::Terminal,
+        ToolCategory::Browser => Glyph::Browser,
         ToolCategory::Other => Glyph::Think,
     }
 }
@@ -129,6 +147,9 @@ pub struct ActivityTool {
     pub name: String,
     /// A short human verb for the compact row ("Read", "Ran", ...).
     pub verb: String,
+    /// What a call of one of openAE's own tools was about. The rest say it in
+    /// their summary.
+    pub about: Option<String>,
     /// The summary line the provider reported (input, progress or output).
     pub summary: String,
     /// The pictures in its result, as openAE kept them.
@@ -146,7 +167,9 @@ impl ActivityTool {
         turn_active: bool,
     ) -> Self {
         let (category, verb) = classify_tool(&name);
-        let (words, images) = split_marks(&summary);
+        let (about, rest) = split_asked(&summary);
+        let (words, images) = split_marks(rest);
+        let about = about.map(str::to_owned);
         let summary = words.to_owned();
         let state = match ok {
             Some(true) => ToolState::Done,
@@ -158,6 +181,7 @@ impl ActivityTool {
             key,
             name,
             verb,
+            about,
             summary,
             images,
             state,
@@ -169,6 +193,16 @@ impl ActivityTool {
     /// summary, or the humanized tool name when the provider gave no summary
     /// and the verb differs from the raw name.
     pub fn row_detail(&self) -> String {
+        // What these give back is written for the agent.
+        if self.is_own() {
+            let about = self.about.clone().filter(|about| !about.is_empty());
+            return about
+                .or_else(|| tab_name(&self.summary))
+                .unwrap_or_default();
+        }
+        if is_tool_search(&self.name) {
+            return String::new();
+        }
         let summary = one_line(&self.summary);
         if !summary.is_empty() {
             return summary;
@@ -179,6 +213,51 @@ impl ActivityTool {
             String::new()
         }
     }
+
+    /// Whether it is one of openAE's own tools.
+    fn is_own(&self) -> bool {
+        matches!(
+            self.category,
+            ToolCategory::Terminal | ToolCategory::Browser
+        )
+    }
+
+    /// The glyph of a call that went well: a check, or what openAE's own
+    /// tools worked on.
+    pub fn done_glyph(&self) -> Glyph {
+        match self.category {
+            ToolCategory::Terminal => Glyph::Terminal,
+            ToolCategory::Browser => Glyph::Browser,
+            _ => Glyph::Done,
+        }
+    }
+
+    /// Which tool it was, over what it gave.
+    pub fn title(&self) -> String {
+        if self.is_own() {
+            self.verb.clone()
+        } else {
+            humanize_tool(&self.name)
+        }
+    }
+}
+
+/// The name of the terminal or page a result starts with, as in
+/// `p2 "Orders" at localhost:3000`, also when it came in a piece of JSON.
+fn tab_name(result: &str) -> Option<String> {
+    let result = result.replace("\\\"", "\"");
+    result.match_indices(" \"").find_map(|(at, _)| {
+        let before = &result[..at];
+        let handle = before
+            .rsplit(|ch: char| !ch.is_ascii_alphanumeric())
+            .next()?;
+        let number = handle.strip_prefix(['p', 't'])?;
+        if number.is_empty() || !number.bytes().all(|byte| byte.is_ascii_digit()) {
+            return None;
+        }
+        let name = result[at + 2..].split('"').next()?;
+        Some(one_line(name)).filter(|name| !name.is_empty())
+    })
 }
 
 /// A run of consecutive tool calls and reasoning steps.
@@ -227,6 +306,8 @@ impl ActivityGroup {
         let mut searches = 0usize;
         let mut fetches = 0usize;
         let mut inspects = 0usize;
+        let mut terminals = 0usize;
+        let mut pages = 0usize;
         let mut others = 0usize;
         for tool in &self.tools {
             match tool.category {
@@ -236,6 +317,8 @@ impl ActivityGroup {
                 ToolCategory::Search => searches += 1,
                 ToolCategory::Fetch => fetches += 1,
                 ToolCategory::Inspect => inspects += 1,
+                ToolCategory::Terminal => terminals += 1,
+                ToolCategory::Browser => pages += 1,
                 ToolCategory::Other => others += 1,
             }
         }
@@ -267,6 +350,12 @@ impl ActivityGroup {
         }
         if fetches > 0 {
             parts.push(format!("fetched {fetches} link{}", plural(fetches)));
+        }
+        if terminals > 0 {
+            parts.push("used a terminal".to_owned());
+        }
+        if pages > 0 {
+            parts.push("used the browser".to_owned());
         }
         if others > 0 {
             parts.push(format!("called {others} tool{}", plural(others)));
@@ -407,57 +496,97 @@ fn resolve_path(root: &Path, candidate: &str) -> Option<PathBuf> {
     absolute.is_file().then_some(absolute)
 }
 
-/// Replaces separators with spaces and capitalizes the first word, for tools
-/// with no provider-supplied human name.
+/// A tool's name as words, for tools with no provider-supplied human name:
+/// `TodoWrite` is "Todo write", and `mcp__github__create_issue` "Create issue
+/// (github)".
 pub fn humanize_tool(name: &str) -> String {
-    let cleaned: String = name
-        .chars()
-        .map(|ch| {
-            if ch == '_' || ch == '-' || ch == '.' {
-                ' '
-            } else {
-                ch
-            }
-        })
-        .collect();
-    let mut words = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
+    let (name, server) = match name
+        .strip_prefix("mcp__")
+        .and_then(|it| it.split_once("__"))
+    {
+        Some((server, tool)) if !tool.is_empty() => (tool, Some(server)),
+        _ => (name, None),
+    };
+    let mut words = String::new();
+    let mut before = ' ';
+    for ch in name.chars() {
+        if matches!(ch, '_' | '-' | '.') {
+            words.push(' ');
+        } else if ch.is_uppercase() && before.is_lowercase() {
+            words.push(' ');
+            words.extend(ch.to_lowercase());
+        } else {
+            words.push(ch);
+        }
+        before = ch;
+    }
+    let mut words = one_line(&words);
     if words.is_empty() {
         return "Tool".to_owned();
     }
     capitalize_first(&mut words);
-    words
+    match server {
+        Some(server) => format!("{words} ({server})"),
+        None => words,
+    }
 }
 
-/// What one of openAE's own tools did. Claude Code puts the server's name in
-/// front of a tool's, and Codex doesn't.
-fn own_tool_words(name: &str) -> Option<&'static str> {
-    Some(match agent::tools::own_tool(name).unwrap_or(name) {
-        "terminal_list" => "Listed terminals",
-        "terminal_open" => "Opened a terminal",
-        "terminal_read" => "Read a terminal",
-        "terminal_write" => "Typed in a terminal",
-        "terminal_wait" => "Waited for a terminal",
-        "terminal_close" => "Closed a terminal",
-        "browser_list" => "Listed browser pages",
-        "browser_open" => "Opened a page",
-        "browser_navigate" => "Went to a page",
-        "browser_read" => "Read a page",
-        "browser_click" => "Clicked on a page",
-        "browser_fill" => "Filled in a page",
-        "browser_upload" => "Gave a page files",
-        "browser_press" => "Pressed a key on a page",
-        "browser_hover" => "Pointed at a page",
-        "browser_scroll" => "Scrolled a page",
-        "browser_wait" => "Waited for a page",
-        "browser_screenshot" => "Looked at a page",
-        "browser_console" => "Read a page's console",
-        "browser_network" => "Read a page's requests",
-        "browser_run" => "Ran a script on a page",
-        "browser_dialog" => "Answered a page",
-        "browser_resize" => "Resized a page",
-        "browser_close" => "Closed a page",
-        _ => return None,
-    })
+/// How a call of one of openAE's own tools reads.
+struct OwnWords {
+    doing: &'static str,
+    /// In front of what it is about, while it runs. Empty when that wouldn't
+    /// make a sentence.
+    doing_it: &'static str,
+    done: &'static str,
+}
+
+/// The words for one of openAE's own tools. Claude Code puts the server's
+/// name in front of a tool's, and Codex doesn't.
+fn own_words(name: &str) -> Option<OwnWords> {
+    let words = |doing, doing_it, done| {
+        Some(OwnWords {
+            doing,
+            doing_it,
+            done,
+        })
+    };
+    match agent::tools::own_tool(name).unwrap_or(name) {
+        "terminal_list" => words("Listing terminals", "", "Listed terminals"),
+        "terminal_open" => words("Opening a terminal", "Starting", "Opened a terminal"),
+        "terminal_read" => words("Reading a terminal", "", "Read a terminal"),
+        "terminal_write" => words("Typing in a terminal", "Typing", "Typed in a terminal"),
+        "terminal_wait" => words(
+            "Waiting for a terminal",
+            "Waiting for",
+            "Waited for a terminal",
+        ),
+        "terminal_close" => words("Closing a terminal", "", "Closed a terminal"),
+        "browser_list" => words("Listing pages", "", "Listed pages"),
+        "browser_open" => words("Opening a page", "Opening", "Opened a page"),
+        "browser_navigate" => words("Going to a page", "Going to", "Went to a page"),
+        "browser_read" => words("Reading a page", "", "Read a page"),
+        "browser_click" => words("Clicking on a page", "", "Clicked on a page"),
+        "browser_fill" => words("Filling in a page", "", "Filled in a page"),
+        "browser_upload" => words("Giving a page files", "Giving a page", "Gave a page files"),
+        "browser_press" => words("Pressing a key", "Pressing", "Pressed a key"),
+        "browser_hover" => words("Pointing at a page", "", "Pointed at a page"),
+        "browser_scroll" => words("Scrolling a page", "", "Scrolled a page"),
+        "browser_wait" => words("Waiting for a page", "Waiting for", "Waited for a page"),
+        "browser_screenshot" => words("Looking at a page", "", "Looked at a page"),
+        "browser_console" => words("Checking the console", "", "Checked the console"),
+        "browser_network" => words("Checking the requests", "", "Checked the requests"),
+        "browser_run" => words("Running a script", "", "Ran a script on a page"),
+        "browser_dialog" => words("Answering a page", "", "Answered a page"),
+        "browser_resize" => words("Resizing a page", "", "Resized a page"),
+        "browser_close" => words("Closing a page", "", "Closed a page"),
+        _ => None,
+    }
+}
+
+/// Whether the call only looked for tools: Claude Code's `ToolSearch`, and
+/// what OpenCode's agents do in code.
+fn is_tool_search(name: &str) -> bool {
+    matches!(name, "ToolSearch" | "tool_search")
 }
 
 /// Maps a provider tool name to its summary category and compact row verb.
@@ -470,8 +599,16 @@ fn classify_tool(name: &str) -> (ToolCategory, String) {
     let starts = |prefix: &str| compact.starts_with(prefix);
     let exact = |word: &str| compact == word;
 
-    if let Some(words) = own_tool_words(&lower) {
-        return (ToolCategory::Other, words.to_owned());
+    if let Some(words) = own_words(&lower) {
+        let category = if lower.contains("browser_") {
+            ToolCategory::Browser
+        } else {
+            ToolCategory::Terminal
+        };
+        return (category, words.done.to_owned());
+    }
+    if is_tool_search(name) {
+        return (ToolCategory::Other, "Looked for tools".to_owned());
     }
     // Reasoning/todo helpers are called as tools; keep them as generic tools
     // with a quiet verb rather than misclassifying "todoread" as a file read.
@@ -601,6 +738,48 @@ mod tests {
     fn one_line_collapses_output_for_rows() {
         assert_eq!(one_line("line one\n\n  line two\t"), "line one line two");
         assert_eq!(humanize_tool("mcp_fetch_url"), "Mcp fetch url");
+        assert_eq!(humanize_tool("TodoWrite"), "Todo write");
+        assert_eq!(
+            humanize_tool("mcp__github__create_issue"),
+            "Create issue (github)"
+        );
+    }
+
+    #[test]
+    fn openaes_own_tools_read_as_sentences() {
+        let row = |name: &str, summary: &str| {
+            let (name, summary) = (name.to_owned(), summary.to_owned());
+            let tool = ActivityTool::new("a".to_owned(), name, summary, Some(true), false);
+            (tool.verb.clone(), tool.row_detail(), tool.done_glyph())
+        };
+        let opened = "[about: localhost:3000]\np1 \"Shop\" at http://localhost:3000/";
+        assert_eq!(
+            doing("mcp__openae__browser_open", opened),
+            (Glyph::Browser, "Opening localhost:3000".to_owned())
+        );
+        assert_eq!(
+            row("mcp__openae__browser_open", opened),
+            (
+                "Opened a page".to_owned(),
+                "localhost:3000".to_owned(),
+                Glyph::Browser
+            )
+        );
+        // Codex says the short name. Without words of its own, the tab's name.
+        let read = "[about: ]\nt3 \"dev server\" (pwsh): running node\n---\nReady";
+        assert_eq!(
+            row("terminal_read", read),
+            (
+                "Read a terminal".to_owned(),
+                "dev server".to_owned(),
+                Glyph::Terminal
+            )
+        );
+        // From code, and from before this was kept.
+        let json = r#"{"nav":"p2 \"Blog | go-auth\" at http://localhost:3000/blog\nThe"}"#;
+        assert_eq!(row("mcp__openae__browser_click", json).1, "Blog | go-auth");
+        assert_eq!(row("mcp__openae__browser_click", r#"{"a":[1]}"#).1, "");
+        assert_eq!(row("ToolSearch", "{}").0, "Looked for tools");
     }
 
     #[test]

@@ -1,6 +1,6 @@
 //! How each glyph looks at a moment of its loop.
 
-use std::f32::consts::{FRAC_PI_2, TAU};
+use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
 use super::Glyph;
 use super::motion::{bump, ease_in_out, ease_out, shake};
@@ -76,6 +76,34 @@ pub(super) fn paint(kind: Glyph, t: f32, pen: &mut Pen) {
             pen.tint = color::success();
             pen.trace(&[(3., 10.6), (13., 10.6)], 1., 1.8, 0.16);
             pen.trace(&[(3., 10.6), (13., 10.6)], arrive, 1.8, 0.9 * (1. - gone));
+        }
+        Glyph::Terminal => {
+            let gone = ease_in_out((t - 0.84) / 0.12);
+            pen.trace(&[(2.8, 4.2), (6.6, 8.), (2.8, 11.8)], 1., STROKE, 0.95);
+            pen.line((8.6, 11.8), (13.4, 11.8), STROKE, 0.18);
+            // Typed in three goes, as a hand would.
+            let typed: f32 = [0.06, 0.2, 0.36]
+                .iter()
+                .map(|from| ease_out((t - from) / 0.1) / 3.)
+                .sum();
+            let typed = [(8.6, 11.8), (8.6 + 4.8 * typed, 11.8)];
+            pen.trace(&typed, 1., STROKE, 0.95 * (1. - gone));
+        }
+        Glyph::Browser => {
+            pen.arc(5.9, 0., 1., STROKE, 0.95);
+            pen.line((2.4, 8.), (13.6, 8.), 0.9, 0.4);
+            // The lines from pole to pole, a sixth of a turn apart. Each takes
+            // the place of the next, so the loop has no seam.
+            for place in 0..3 {
+                let around = (place as f32 + t) / 3. * PI - FRAC_PI_2;
+                let line: Vec<_> = (0..=12)
+                    .map(|step| {
+                        let up = step as f32 / 12. * PI - FRAC_PI_2;
+                        (8. + 5.9 * around.sin() * up.cos(), 8. + 5.9 * up.sin())
+                    })
+                    .collect();
+                pen.trace(&line, 1., 0.9, 0.75 * around.cos());
+            }
         }
         Glyph::Agents(count) => {
             let count = count.clamp(1, 5);

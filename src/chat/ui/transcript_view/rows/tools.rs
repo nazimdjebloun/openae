@@ -237,7 +237,8 @@ impl RowView {
         let mark_id =
             |kind: Glyph| SharedString::from(format!("tool-mark-{}-{at}-{}", tool.key, kind.key()));
         let ended = |kind: Glyph, tint| {
-            if seen.is_some() {
+            // Only what plays once: the others would never come to rest.
+            if seen.is_some() && matches!(kind, Glyph::Done | Glyph::Error) {
                 glyph(mark_id(kind), kind, MARK, tint)
             } else {
                 resting(kind, MARK, tint).into_any_element()
@@ -248,7 +249,7 @@ impl RowView {
                 let kind = activity::glyph_of(&tool.name, tool.category, &detail);
                 glyph(mark_id(kind), kind, MARK, color::accent())
             }
-            ToolState::Done => ended(Glyph::Done, color::text_tertiary()),
+            ToolState::Done => ended(tool.done_glyph(), color::text_tertiary()),
             ToolState::Failed => ended(Glyph::Error, color::danger()),
             ToolState::Stopped => {
                 resting(Glyph::Stopped, MARK, color::text_tertiary()).into_any_element()
@@ -454,7 +455,7 @@ fn tool_output(index: usize, at: usize, tool: &ActivityTool) -> AnyElement {
                         .flex_1()
                         .min_w_0()
                         .truncate()
-                        .child(format!("{label} · {}", tool.name)),
+                        .child(format!("{label} · {}", tool.title())),
                 )
                 .children(copy),
         )

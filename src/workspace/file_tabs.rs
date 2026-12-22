@@ -1,10 +1,11 @@
 //! File operations and disk change handling.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use files_core::file_content::MAX_PREVIEW_BYTES;
 use git::{FileVersion, read_file_text};
-use gpui_kit::component::dock::{NodeId, PanelId};
+use gpui_kit::component::dock::{BasePanelView, NodeId, PanelId};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Entity, Window};
 
@@ -181,16 +182,61 @@ impl Workspace {
             Some(source) => self.diff_panel(&DiffTarget::new(path, source), window, cx),
             None => self.file_panel(path, window, cx),
         };
+        let id = self.put_beside(panel, chat_node, window, cx);
+        self.activate(id, window, cx);
+        self.goto_line_in_active(line, window, cx);
+    }
+
+    /// Adds `panel` to the pane beside the one at `chat`, made now when there
+    /// is none.
+    fn put_beside(
+        &mut self,
+        panel: Arc<dyn BasePanelView>,
+        chat: Option<NodeId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> PanelId {
         let id = panel.panel_id(cx);
-        let beside = self.pane_beside(chat_node, cx);
-        self.add_panel(panel, beside.or(chat_node), window, cx);
-        if let (None, Some(chat)) = (beside, chat_node) {
+        let beside = self.pane_beside(chat, cx);
+        self.add_panel(panel, beside.or(chat), window, cx);
+        if let (None, Some(chat)) = (beside, chat) {
             self.dock.update(cx, |dock, cx| {
                 dock.split_at(chat, id, gpui_kit::component::Placement::Right, window, cx);
             });
         }
-        self.activate(id, window, cx);
-        self.goto_line_in_active(line, window, cx);
+        id
+    }
+
+    /// Adds a tab an agent opened, without taking the user from theirs. With
+    /// `beside`, it shows next to that chat, when the chat is open here.
+    pub(super) fn add_agents_tab(
+        &mut self,
+        panel: Arc<dyn BasePanelView>,
+        beside: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let before = self.active_panel;
+        let chat = beside.and_then(|conversation| {
+            let chat = self.find_tab(cx, |chat: &ChatPanel| {
+                chat.conversation_id() == conversation
+            })?;
+            let mut panes = self.panes(cx).into_iter();
+            panes.find(|pane| pane.panels.contains(&chat))
+        });
+        match chat {
+            Some(chat) => {
+                let id = self.put_beside(panel, Some(chat.node), window, cx);
+                self.select(id, window, cx);
+            }
+            None => {
+                let pane = self.active_pane(cx).map(|pane| pane.node);
+                self.add_panel(panel, pane, window, cx);
+            }
+        }
+        if let Some(before) = before {
+            self.select(before, window, cx);
+        }
     }
 
     /// The pane to put a chat's files in, when there is one besides the

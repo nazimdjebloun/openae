@@ -34,7 +34,7 @@ pub fn seen(root: &Path, category: ToolCategory, summary: &str, copies: &[PathBu
     // A listing or a command's output names files the agent did not look at.
     let looked = !matches!(
         category,
-        ToolCategory::Run | ToolCategory::Search | ToolCategory::Inspect
+        ToolCategory::Run | ToolCategory::Search | ToolCategory::Inspect | ToolCategory::Terminal
     );
     let (names, whole) = if looked {
         named(root, summary)

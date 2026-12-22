@@ -122,6 +122,10 @@ pub(super) fn specs() -> Vec<ToolSpec> {
                 "address": {
                     "type": "string",
                     "description": "Such as \"localhost:3000\", \"https://example.com\" or \"docs/index.html\"."
+                },
+                "beside": {
+                    "type": "boolean",
+                    "description": "Show it next to this chat, so the user sees both. Use it when they want to watch. Otherwise it is a tab in the background."
                 }
             }),
             &["address"],
@@ -566,9 +570,9 @@ fn open(
     });
     if let Some(page) = failed {
         let (caller, page) = (caller.clone(), page.clone());
-        return Ok(cx.spawn(async move |_, cx| {
-            do_work(caller, page, Work::Go(url), agreed, cx).await
-        }));
+        return Ok(
+            cx.spawn(async move |_, cx| do_work(caller, page, Work::Go(url), agreed, cx).await)
+        );
     }
     if mine.len() >= MOST {
         return Err(format!(
@@ -580,6 +584,9 @@ fn open(
         chat: caller.chat.clone(),
     };
     let page = list::open(caller.root.clone(), None, owner, cx);
+    if super::beside(arguments) {
+        page.update(cx, |page, _| page.show_beside());
+    }
     let ready = matches!(
         engine::browser(cx).read(cx).setup(),
         engine::Setup::Ready(_)

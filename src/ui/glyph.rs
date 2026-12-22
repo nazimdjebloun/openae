@@ -50,6 +50,10 @@ pub enum Glyph {
     Stream,
     /// A removed line giving way to an added one.
     Diff,
+    /// A prompt with a command being typed after it.
+    Terminal,
+    /// A globe, turning.
+    Browser,
     /// Sub-agents stepping around their parent, one satellite each.
     Agents(u8),
     /// The plain loader.
@@ -92,6 +96,8 @@ impl Glyph {
             Self::Compact => 1800,
             Self::Stream => 1700,
             Self::Diff => 2000,
+            Self::Terminal => 1900,
+            Self::Browser => 1300,
             Self::Agents(_) => 1100,
             Self::Spin => 1400,
             Self::Waiting => 1700,
@@ -136,6 +142,8 @@ impl Glyph {
             Self::Done => 18,
             Self::Halo => 19,
             Self::Ping => 20,
+            Self::Terminal => 21,
+            Self::Browser => 22,
         }
     }
 

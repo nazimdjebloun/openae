@@ -507,7 +507,7 @@ fn an_answered_permission_settles_its_card() {
 fn code_that_calls_openaes_tools_is_shown_as_them() {
     let progress = |tool: &str| {
         map_event(&event(&format!(
-            r#"{{"type":"session.tool.progress","data":{{"sessionID":"ses_1","id":"call_1","metadata":{{"toolCalls":[{{"tool":"{tool}","status":"running","input":{{"path":"a.html"}}}}]}}}}}}"#
+            r#"{{"type":"session.tool.progress","data":{{"sessionID":"ses_1","id":"call_1","metadata":{{"toolCalls":[{{"tool":"{tool}","status":"running","input":{{"address":"a.html"}}}}]}}}}}}"#
         )))
     };
     assert_eq!(
@@ -515,11 +515,33 @@ fn code_that_calls_openaes_tools_is_shown_as_them() {
         Some(AgentEvent::ToolStarted {
             id: "call_1".into(),
             title: Some("mcp__openae__browser_open".into()),
-            summary: "a.html".into(),
+            summary: "[about: a.html]".into(),
         })
     );
     assert!(matches!(
         progress("openaether.open"),
         Some(AgentEvent::ToolProgress { .. })
     ));
+    // Known from its code before it runs: what it does, not what it looks at
+    // afterwards.
+    let called = |code: &str| {
+        let data =
+            serde_json::json!({ "sessionID": "ses_1", "id": "call_1", "input": { "code": code } });
+        match map_event(&serde_json::json!({ "type": "session.tool.called", "data": data })) {
+            Some(AgentEvent::ToolStarted { title, summary, .. }) => (title, summary),
+            other => panic!("{other:?}"),
+        }
+    };
+    let (title, _) = called(
+        "const a = await tools.openae.browser_click({ page: \"p2\" });\n\
+         return tools.openae.browser_console({ page: \"p2\" });",
+    );
+    assert_eq!(title.as_deref(), Some("mcp__openae__browser_click"));
+    let (title, summary) = called("return await search({ query: \"browser\" });");
+    assert_eq!(
+        (title.as_deref(), summary.as_str()),
+        (Some("tool_search"), "")
+    );
+    let (title, summary) = called("return 1 + 1;");
+    assert_eq!((title, summary.as_str()), (None, "return 1 + 1;"));
 }

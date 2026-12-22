@@ -348,6 +348,25 @@ fn samples() -> Vec<Sample> {
         dev_server(),
         benchmark(),
         tool("w3", "Edit", "src/ui/sidebar.rs"),
+        tool_done("w3", true, "src/ui/sidebar.rs"),
+        // openAE's own tools, as every provider reports them.
+        tool("w4", "mcp__openae__terminal_open", "[about: npm run dev]"),
+        tool_done("w4", true, "t1 \"dev server\" (pwsh): running node"),
+        tool(
+            "w5",
+            "mcp__openae__browser_click",
+            "[about: ]\np1 \"Sidebar\" at http://localhost:5173/",
+        ),
+        tool_done(
+            "w5",
+            true,
+            "p1 \"Sidebar\" at http://localhost:5173/\nbrowser_read gives what is on it.",
+        ),
+        tool(
+            "w6",
+            "mcp__openae__browser_open",
+            "[about: localhost:5173/long-list]",
+        ),
     ]);
     let mut asking = vec![AgentEvent::TurnStarted];
     asking.extend(said(

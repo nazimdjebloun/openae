@@ -97,6 +97,8 @@ pub(crate) struct WebPage {
     owner: Owner,
     /// Whether agents may use this one, when the user said so for it alone.
     shared: Option<bool>,
+    /// Its tab shows beside the chat of the agent that opened it.
+    beside: bool,
     /// Where to go first.
     address: Option<Url>,
     page: Option<Arc<Page>>,
@@ -129,6 +131,7 @@ impl WebPage {
             root,
             owner,
             shared: None,
+            beside: false,
             address,
             page: None,
             opening: None,
@@ -169,6 +172,19 @@ impl WebPage {
     /// for it alone.
     pub(crate) fn shared(&self) -> Option<bool> {
         self.shared
+    }
+
+    /// The agent that opened it wants it beside their chat.
+    pub(crate) fn show_beside(&mut self) {
+        self.beside = true;
+    }
+
+    /// The conversation its tab goes beside, if that was asked for.
+    pub(crate) fn beside(&self) -> Option<String> {
+        match &self.owner {
+            Owner::Agent { conversation, .. } if self.beside => Some(conversation.clone()),
+            _ => None,
+        }
     }
 
     pub(super) fn share(&mut self, shared: bool, cx: &mut Context<Self>) {

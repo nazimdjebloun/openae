@@ -69,13 +69,10 @@ impl Workspace {
             if shown.is_some() {
                 continue;
             }
-            let before = self.active_panel;
-            let pane = self.active_pane(cx).map(|pane| pane.node);
+            let beside = page.read(cx).beside();
             let panel = self.page_panel(page, window, cx);
-            self.add_panel(std::sync::Arc::new(panel), pane, window, cx);
-            if let Some(before) = before {
-                self.select(before, window, cx);
-            }
+            let panel = std::sync::Arc::new(panel);
+            self.add_agents_tab(panel, beside.as_deref(), window, cx);
         }
     }
 }

@@ -1,7 +1,7 @@
 //! Reads OpenCode's session, transcript and usage payloads into openAE's
 //! universal rows.
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::wire::{array_of, num_of, text_of, truncate};
 use crate::events::{
@@ -131,22 +131,47 @@ fn assistant_items(message: &Value, id: Option<&str>) -> Vec<TranscriptItem> {
 }
 
 /// The openAE tool a piece of code called, and what with. OpenCode's agents
-/// call tools of other servers from code; a piece that did nothing else is
-/// shown as the last tool it called.
+/// call tools of other servers from code; a piece that did nothing else but
+/// look for them is shown as the call that tells the most.
 pub(super) fn own_call(metadata: Option<&Value>) -> Option<(String, String)> {
     let calls = metadata?.get("toolCalls")?.as_array()?;
-    let mut last = None;
+    let mut told: Option<(u8, &str, Option<&Value>)> = None;
     for call in calls {
-        let tool = text_of(call.get("tool"))?
-            .strip_prefix(crate::tools::SERVER)?
-            .strip_prefix('.')?;
-        last = Some((
-            crate::tools::full_name(tool),
-            call.get("input").map_or_else(String::new, input_summary),
-        ));
+        let tool = text_of(call.get("tool"))?;
+        if tool == "search" {
+            continue;
+        }
+        let tool = tool.strip_prefix(crate::tools::SERVER)?.strip_prefix('.')?;
+        let weight = crate::asked::weight(tool);
+        if told.is_none_or(|(most, ..)| weight >= most) {
+            told = Some((weight, tool, call.get("input")));
+        }
     }
-    last
+    let (_, tool, input) = told?;
+    let name = crate::tools::full_name(tool);
+    let asked = crate::asked::asked(&name, input.unwrap_or(&Value::Null))?;
+    Some((name, asked))
 }
+
+/// The same from the code itself, before it runs: which tool it will call,
+/// or that it only looks for tools.
+pub(super) fn code_call(input: Option<&Value>) -> Option<(String, String)> {
+    let code = text_of(input?.get("code"))?;
+    let calls = code.split("tools.").skip(1).map(|call| {
+        let name = call.split(|ch: char| !(ch.is_alphanumeric() || "_.".contains(ch)));
+        name.into_iter().next().unwrap_or_default()
+    });
+    let calls: Vec<Value> = calls.map(|tool| json!({ "tool": tool })).collect();
+    if calls.is_empty() {
+        return code
+            .contains("search(")
+            .then(|| (TOOL_SEARCH.to_owned(), String::new()));
+    }
+    own_call(Some(&json!({ "toolCalls": calls })))
+}
+
+/// What a piece of code that only looks for tools is called.
+const TOOL_SEARCH: &str = "tool_search";
 
 /// One tool part of an assistant transcript message.
 fn tool_entry(part: &Value) -> Option<TranscriptEntry> {
@@ -163,6 +188,7 @@ fn tool_entry(part: &Value) -> Option<TranscriptEntry> {
     };
     let (name, asked) = own_call(state.and_then(|state| state.get("metadata")))
         .or_else(|| own_call(part.get("metadata")))
+        .or_else(|| code_call(state.and_then(|state| state.get("input"))))
         .unwrap_or_else(|| {
             let input = state.and_then(|state| state.get("input"));
             (name, input.map_or_else(String::new, input_summary))
@@ -210,6 +236,7 @@ pub(super) fn input_summary(input: &Value) -> String {
         "query",
         "pattern",
         "url",
+        "code",
     ];
     for key in interesting {
         if let Some(value) = input.get(key).and_then(Value::as_str) {

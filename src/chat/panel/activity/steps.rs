@@ -136,7 +136,7 @@ impl Page {
                 )
             }
             ToolState::Done => {
-                resting(Glyph::Done, MARK, color::text_tertiary()).into_any_element()
+                resting(tool.done_glyph(), MARK, color::text_tertiary()).into_any_element()
             }
             ToolState::Failed => resting(Glyph::Error, MARK, color::danger()).into_any_element(),
             ToolState::Stopped => {

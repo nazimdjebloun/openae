@@ -78,6 +78,10 @@ pub(super) fn specs() -> Vec<ToolSpec> {
                     "name": {
                         "type": "string",
                         "description": "A short name for its tab, such as \"dev server\"."
+                    },
+                    "beside": {
+                        "type": "boolean",
+                        "description": "Show it next to this chat, so the user sees both. Use it when they want to watch. Otherwise it is a tab in the background."
                     }
                 }
             }),
@@ -306,6 +310,9 @@ fn open(
     let terminal = list::open(caller.root.clone(), launch, owner, cx);
     let reader = terminal.update(cx, |terminal, cx| {
         let reader = terminal.typing(&caller.conversation);
+        if super::beside(arguments) {
+            terminal.show_beside();
+        }
         terminal.set_name(name.map(SharedString::from));
         match &command {
             Some(command) => {

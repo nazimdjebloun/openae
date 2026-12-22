@@ -585,6 +585,54 @@ fn a_file_listed_in_chat_opens_in_a_split_pane_and_close_all_closes_chat_tabs(
     assert_eq!(tab_count(&workspace, cx), 0);
 }
 
+#[gpui_kit::test]
+fn an_agent_opens_a_page_beside_its_chat_or_behind_it(cx: &mut TestAppContext) {
+    let (workspace, cx, _dir) = open_repo_workspace(cx, &[("a.txt", "a\n")]);
+    let chats = read(&workspace, cx, |ws, _| ws.chats.clone());
+    let conversation = cx.update(|_, cx| {
+        chats.update(cx, |store, _| {
+            let kind = crate::chat::store::HarnessKind::OpenCode;
+            store.seed_conversation_for_test(kind, "Chat", Vec::new())
+        })
+    });
+    cx.update(|window, cx| {
+        workspace.update(cx, |workspace, cx| {
+            workspace.open_chat_tab(conversation.clone(), "Chat".into(), window, cx);
+        });
+    });
+    cx.run_until_parked();
+    let chat = read(&workspace, cx, |ws, _| ws.active_panel);
+
+    let mut open = |beside: bool| {
+        cx.update(|window, cx| {
+            workspace.update(cx, |workspace, cx| {
+                let owner = crate::agent_tools::Owner::Agent {
+                    conversation: conversation.clone(),
+                    chat: "Chat".into(),
+                };
+                let root = workspace.root.clone();
+                let page = crate::browser::list::open(root, None, owner, cx);
+                if beside {
+                    page.update(cx, |page, _| page.show_beside());
+                }
+                workspace.adopt_pages(window, cx);
+            });
+        });
+        cx.run_until_parked();
+        // The user stays where they were.
+        assert_eq!(read(&workspace, cx, |ws, _| ws.active_panel), chat);
+        layout(&workspace, cx)
+    };
+    assert_eq!(open(false), [["Chat", "New page"]]);
+    assert_eq!(open(true), [vec!["Chat", "New page"], vec!["New page"]]);
+    // The next one goes there too.
+    assert_eq!(
+        open(true),
+        [vec!["Chat", "New page"], vec!["New page", "New page"]]
+    );
+    cx.update(|_, cx| crate::browser::list::clear(cx));
+}
+
 mod blame;
 mod commit_box;
 mod diffs;

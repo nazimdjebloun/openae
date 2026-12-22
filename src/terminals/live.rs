@@ -36,6 +36,8 @@ pub(crate) struct Terminal {
     name: Option<SharedString>,
     /// Whether agents may use this one, when the user said so for it alone.
     shared: Option<bool>,
+    /// Its tab shows beside the chat of the agent that opened it.
+    beside: bool,
     /// How far each chat's agent has read.
     readers: HashMap<String, Arc<Mutex<Reader>>>,
     /// How far each had read when it last typed, until it reads on.
@@ -70,6 +72,7 @@ impl Terminal {
             owner,
             name: None,
             shared: None,
+            beside: false,
             readers: HashMap::new(),
             typed_at: HashMap::new(),
             closed: false,
@@ -118,6 +121,19 @@ impl Terminal {
     /// one for it alone.
     pub(crate) fn shared(&self) -> Option<bool> {
         self.shared
+    }
+
+    /// The agent that opened it wants it beside their chat.
+    pub(crate) fn show_beside(&mut self) {
+        self.beside = true;
+    }
+
+    /// The conversation its tab goes beside, if that was asked for.
+    pub(crate) fn beside(&self) -> Option<String> {
+        match &self.owner {
+            Owner::Agent { conversation, .. } if self.beside => Some(conversation.clone()),
+            _ => None,
+        }
     }
 
     pub(super) fn share(&mut self, shared: bool, cx: &mut Context<Self>) {

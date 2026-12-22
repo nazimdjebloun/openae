@@ -13,7 +13,7 @@ use serde_json::Value;
 use self::limits::{map_rate_limit, outcome_from_result, usage_from_result};
 pub use self::requests::map_control_request;
 pub(super) use self::requests::{permission_from_can_use_tool, question_from_ask_user_question};
-use super::transcript::{input_summary, tool_result_summary};
+use super::transcript::{call_summary, tool_result_summary};
 use super::wire::text_of;
 use crate::activity::{ActivityInfo, ActivityKind, ActivityStatus, ActivityToolCall};
 use crate::events::{AgentEvent, TurnOutcome};
@@ -281,12 +281,13 @@ impl StreamMapper {
                             continue;
                         };
                         meaningful = true;
+                        let name = text_of(block.get("name")).unwrap_or("tool");
                         events.push(AgentEvent::ActivityTool {
                             activity_id: activity_id.clone(),
                             tool: ActivityToolCall {
                                 id: id.to_string(),
-                                name: text_of(block.get("name")).unwrap_or("tool").to_string(),
-                                summary: block.get("input").map(input_summary).unwrap_or_default(),
+                                name: name.to_string(),
+                                summary: call_summary(name, block.get("input")),
                                 status: ActivityStatus::Running,
                             },
                         });
@@ -317,7 +318,7 @@ impl StreamMapper {
                         continue;
                     };
                     let name = text_of(block.get("name")).unwrap_or("tool");
-                    let summary = block.get("input").map(input_summary).unwrap_or_default();
+                    let summary = call_summary(name, block.get("input"));
                     events.push(AgentEvent::ToolStarted {
                         id: id.to_string(),
                         title: Some(name.to_string()),

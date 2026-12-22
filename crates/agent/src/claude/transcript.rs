@@ -615,7 +615,7 @@ pub(super) fn map_transcript_entry(entry: &Value, out: &mut Vec<TranscriptEntry>
                     continue;
                 };
                 let name = text_of(block.get("name")).unwrap_or("tool");
-                let summary = block.get("input").map(input_summary).unwrap_or_default();
+                let summary = call_summary(name, block.get("input"));
                 out.push(TranscriptEntry::Tool {
                     id: id.to_string(),
                     name: name.to_string(),
@@ -647,7 +647,13 @@ pub(super) fn tool_result_summary(content: &Value) -> String {
     crate::images::with_marks(&truncate(&raw, 160), &crate::images::saved_from(content))
 }
 
-pub(super) fn input_summary(input: &Value) -> String {
+/// What a call of the tool `name` is about.
+pub(super) fn call_summary(name: &str, input: Option<&Value>) -> String {
+    let own = crate::asked::asked(name, input.unwrap_or(&Value::Null));
+    own.or_else(|| input.map(input_summary)).unwrap_or_default()
+}
+
+fn input_summary(input: &Value) -> String {
     for key in [
         "command",
         "file_path",

@@ -22,7 +22,7 @@ const FILES: [(&str, usize, usize); 3] = [
     ("scrolling.md", 3, 2),
 ];
 
-const ACTIVITY: [(Glyph, &str); 11] = [
+const ACTIVITY: [(Glyph, &str); 13] = [
     (Glyph::Think, "Thinking"),
     (Glyph::Search, "Searching the codebase"),
     (Glyph::Read, "Reading sidebar.rs"),
@@ -32,6 +32,8 @@ const ACTIVITY: [(Glyph, &str); 11] = [
     (Glyph::Compact, "Compacting context"),
     (Glyph::Stream, "Writing the reply"),
     (Glyph::Diff, "Applying the patch"),
+    (Glyph::Terminal, "Starting npm run dev"),
+    (Glyph::Browser, "Opening localhost:3000"),
     (Glyph::Agents(3), "3 sub-agents working"),
     (Glyph::Spin, "Loading"),
 ];

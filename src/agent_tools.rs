@@ -110,6 +110,11 @@ impl Toolbox for AppTools {
     }
 }
 
+/// Whether what a call opens goes next to its chat.
+fn beside(arguments: &serde_json::Value) -> bool {
+    arguments.get("beside").and_then(|beside| beside.as_bool()) == Some(true)
+}
+
 /// Answers what `kind`'s agents ask until the connection ends.
 pub(crate) fn serve(kind: HarnessKind, asks: Receiver<Asked>, cx: &mut Context<ChatStore>) {
     cx.spawn(async move |this, cx| {

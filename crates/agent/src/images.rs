@@ -202,7 +202,7 @@ pub fn merge_result(asked: &str, result: String) -> String {
     if words.trim().is_empty() && !images.is_empty() {
         return with_marks(split_marks(asked).0, &images);
     }
-    result
+    crate::asked::keep_asked(asked, result)
 }
 
 /// The summary without its marks, for places that only list tools by name.

@@ -13,6 +13,7 @@
 
 pub mod account;
 pub mod activity;
+pub mod asked;
 pub mod claude;
 pub mod codex;
 pub mod events;
