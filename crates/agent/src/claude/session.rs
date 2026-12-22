@@ -43,6 +43,9 @@ pub(super) struct SessionState {
     /// The conversation was started by this process and may not be on disk
     /// yet, so there may be nothing to resume.
     pub(super) fresh: bool,
+    /// The agent used a tool that does something later, by itself, for as
+    /// long as the process runs.
+    pub(super) planned: bool,
     pub(super) status: SessionLiveStatus,
     /// What the session waits on, oldest first.
     pub(super) held: Vec<Held>,
@@ -410,6 +413,9 @@ fn handle_session_message(
         Some("control_request") => handle_cli_control_request(message, session),
         Some("control_cancel_request") => handle_control_cancel(message, session),
         kind => {
+            if kind == Some("assistant") && plans_ahead(message) {
+                session.state.lock().planned = true;
+            }
             if kind == Some("result") && session.interrupt_requested.swap(false, Ordering::Relaxed)
             {
                 mapper.mark_interrupted();
@@ -421,6 +427,21 @@ fn handle_session_message(
             }
         }
     }
+}
+
+/// Whether the agent, in this message, uses a tool that acts again later: a
+/// wake-up, a schedule, a watch. They live in the process and end with it.
+fn plans_ahead(message: &Value) -> bool {
+    const PLANNING: [&str; 3] = ["ScheduleWakeup", "CronCreate", "Monitor"];
+    message
+        .pointer("/message/content")
+        .and_then(Value::as_array)
+        .is_some_and(|blocks| {
+            blocks.iter().any(|block| {
+                text_of(block.get("type")) == Some("tool_use")
+                    && text_of(block.get("name")).is_some_and(|name| PLANNING.contains(&name))
+            })
+        })
 }
 
 /// Keeps the session's own state in step with `event`. False when the event

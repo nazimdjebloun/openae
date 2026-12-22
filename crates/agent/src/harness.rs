@@ -97,7 +97,7 @@ pub trait Harness: Send + Sync {
     /// Observe an existing session again (a tab reopened, a session
     /// started elsewhere). Observing never interrupts the agent, and a
     /// session this harness already observes is left as it is; one it has
-    /// to start again gets `setup`.
+    /// to start again gets `setup`, which may wait until it is needed.
     fn attach(&self, session: &SessionRef, setup: &SessionSetup) -> Result<(), HarnessError>;
 
     /// The session's live state right now, for a list row or a
@@ -110,6 +110,17 @@ pub trait Harness: Send + Sync {
     /// Nobody watches the session any more: free what it holds, if it is
     /// idle. [`Harness::attach`] and [`Harness::send`] bring it back.
     fn release(&self, _session: &SessionRef) {}
+
+    /// The session hasn't been used for a while, though it may still be on
+    /// show: like [`Harness::release`], unless it has something planned that
+    /// would never happen then.
+    fn rest(&self, _session: &SessionRef) {}
+
+    /// A message to the session is likely soon: get ready what
+    /// [`Harness::send`] would have to wait for.
+    fn warm(&self, _session: &SessionRef) -> Result<(), HarnessError> {
+        Ok(())
+    }
 
     /// Everything the session is waiting on right now, oldest first. A
     /// session can hold several requests at once (parallel tool calls,

@@ -112,6 +112,9 @@ pub struct ClaudeHarness {
     /// Held while a session's process starts, so two callers never start
     /// two processes on one conversation.
     starting: Mutex<HashMap<String, Arc<Mutex<()>>>>,
+    /// What the attached sessions without a process will start one with. A
+    /// process takes some 200 MB, and most chats are opened only to be read.
+    waiting: Mutex<HashMap<String, SessionSetup>>,
     catalog: Mutex<KnownCatalog>,
     /// The permission modes `claude` takes, and which `claude` said so.
     modes: Mutex<Option<(Option<ProgramStamp>, ModeOffer)>>,
@@ -137,9 +140,9 @@ impl Drop for ClaudeHarness {
 impl ClaudeHarness {
     /// Checks that `claude` is on `PATH` and creates a lazy harness.
     ///
-    /// No session process starts until [`Harness::create_session`] or
-    /// [`Harness::attach`] is called, and startup never launches a CLI
-    /// process just to check its version.
+    /// No session process starts until [`Harness::create_session`],
+    /// [`Harness::warm`] or [`Harness::send`] is called, and startup never
+    /// launches a CLI process just to check its version.
     pub fn start() -> Result<Self, HarnessError> {
         if host::process::find_program("claude").is_none() {
             return Err(HarnessError::Unreachable(
@@ -152,6 +155,7 @@ impl ClaudeHarness {
             rx,
             sessions: Mutex::new(HashMap::new()),
             starting: Mutex::new(HashMap::new()),
+            waiting: Mutex::new(HashMap::new()),
             catalog: Mutex::new(KnownCatalog::default()),
             modes: Mutex::new(None),
             directories: Mutex::new(HashMap::new()),
@@ -230,6 +234,7 @@ impl ClaudeHarness {
                 alive: true,
                 ready: false,
                 fresh,
+                planned: false,
                 status: SessionLiveStatus::Idle,
                 held: Vec::new(),
                 pending_outgoing: HashMap::new(),
@@ -298,19 +303,21 @@ impl ClaudeHarness {
             .is_ok()
     }
 
-    /// The session with a running process: the one it has, or a new one
-    /// started from its history. `setup` overrides what it last ran with.
-    fn running_session(
-        &self,
-        id: &str,
-        setup: Option<&SessionSetup>,
-    ) -> Result<Arc<SessionShared>, HarnessError> {
-        let gate = self
-            .starting
+    /// Held while the process of session `id` starts.
+    fn gate(&self, id: &str) -> Arc<Mutex<()>> {
+        self.starting
             .lock()
             .entry(id.to_string())
             .or_default()
-            .clone();
+            .clone()
+    }
+
+    /// The session with a running process, for a call that wants one: the
+    /// one it has, or a new one started from its history, set up as it was
+    /// attached or else as it last ran.
+    fn session_shared(&self, session: &SessionRef) -> Result<Arc<SessionShared>, HarnessError> {
+        let id = session.provider_session_id.as_str();
+        let gate = self.gate(id);
         let _starting = gate.lock();
         let known = self.sessions.lock().get(id).cloned();
         let (fresh, last_setup) = match &known {
@@ -324,7 +331,8 @@ impl ClaudeHarness {
             }
             None => (false, None),
         };
-        let Some(setup) = setup.cloned().or(last_setup) else {
+        let attached = self.waiting.lock().get(id).cloned();
+        let Some(setup) = attached.or(last_setup) else {
             return Err(HarnessError::BadResponse(format!(
                 "Claude session {id} is not attached"
             )));
@@ -333,13 +341,40 @@ impl ClaudeHarness {
         self.directories
             .lock()
             .insert(id.to_string(), directory.clone());
-        self.spawn_session(id, &directory, fresh, &setup)
+        let started = self.spawn_session(id, &directory, fresh, &setup)?;
+        // From here on the process knows its setup best.
+        self.waiting.lock().remove(id);
+        Ok(started)
     }
 
-    /// The session's process for a call that wants one, started again when
-    /// the last one ended.
-    fn session_shared(&self, session: &SessionRef) -> Result<Arc<SessionShared>, HarnessError> {
-        self.running_session(&session.provider_session_id, None)
+    /// The session's process, to tell it of a change. One without a process
+    /// gets the change in what it will start with instead, and `None` comes
+    /// back.
+    fn told_later(
+        &self,
+        session: &SessionRef,
+        change: impl FnOnce(&mut SessionSetup),
+    ) -> Result<Option<Arc<SessionShared>>, HarnessError> {
+        let id = session.provider_session_id.as_str();
+        let gate = self.gate(id);
+        let _starting = gate.lock();
+        if let Some(shared) = self.live_session(session) {
+            return Ok(Some(shared));
+        }
+        if let Some(setup) = self.waiting.lock().get_mut(id) {
+            change(setup);
+            return Ok(None);
+        }
+        let ended = self.sessions.lock().get(id).cloned();
+        match ended {
+            Some(shared) => {
+                change(&mut shared.state.lock().setup);
+                Ok(None)
+            }
+            None => Err(HarnessError::BadResponse(format!(
+                "Claude session {id} is not attached"
+            ))),
+        }
     }
 
     /// The session's process if it is running now. A question or an
@@ -487,8 +522,26 @@ impl Harness for ClaudeHarness {
     }
 
     fn attach(&self, session: &SessionRef, setup: &SessionSetup) -> Result<(), HarnessError> {
-        self.running_session(&session.provider_session_id, Some(setup))?;
+        let id = &session.provider_session_id;
+        let gate = self.gate(id);
+        let _starting = gate.lock();
+        if self.live_session(session).is_none() {
+            self.waiting.lock().insert(id.clone(), setup.clone());
+        }
         Ok(())
+    }
+
+    fn warm(&self, session: &SessionRef) -> Result<(), HarnessError> {
+        self.session_shared(session).map(|_| ())
+    }
+
+    fn rest(&self, session: &SessionRef) {
+        let planned = self
+            .live_session(session)
+            .is_some_and(|shared| shared.state.lock().planned);
+        if !planned {
+            self.release(session);
+        }
     }
 
     fn live_status(&self, session: &SessionRef) -> Result<SessionLiveStatus, HarnessError> {
@@ -649,12 +702,15 @@ impl Harness for ClaudeHarness {
     }
 
     fn set_model(&self, session: &SessionRef, model: &ModelRef) -> Result<(), HarnessError> {
-        let shared = self.session_shared(session)?;
         if model.model_id.is_empty() {
             return Err(HarnessError::BadResponse(
                 "Claude model id is empty".to_string(),
             ));
         }
+        let later = |setup: &mut SessionSetup| setup.model = Some(model.clone());
+        let Some(shared) = self.told_later(session, later)? else {
+            return Ok(());
+        };
         control_request(
             &shared,
             json!({ "subtype": "set_model", "model": model.model_id }),
@@ -665,7 +721,10 @@ impl Harness for ClaudeHarness {
     }
 
     fn set_agent(&self, session: &SessionRef, agent: &AgentKindRef) -> Result<(), HarnessError> {
-        let shared = self.session_shared(session)?;
+        let later = |setup: &mut SessionSetup| setup.mode = Some(agent.id.clone());
+        let Some(shared) = self.told_later(session, later)? else {
+            return Ok(());
+        };
         // Remembered first, so the CLI's own report of the change reads as
         // nothing new.
         let before = shared.state.lock().setup.mode.replace(agent.id.clone());
@@ -685,7 +744,10 @@ impl Harness for ClaudeHarness {
     }
 
     fn set_effort(&self, session: &SessionRef, effort: Option<&str>) -> Result<(), HarnessError> {
-        let shared = self.session_shared(session)?;
+        let later = |setup: &mut SessionSetup| setup.effort = effort.map(str::to_string);
+        let Some(shared) = self.told_later(session, later)? else {
+            return Ok(());
+        };
         control_request(
             &shared,
             json!({

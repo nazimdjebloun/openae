@@ -30,7 +30,7 @@ use sessions::{ExecutionRecord, ExecutionState, HandoffRecord, HandoffState};
 
 use crate::agent_tools::TabLink;
 use crate::chat::drafts::{self, Draft};
-use crate::chat::store::{ChatEvent, ChatStore, HarnessKind, LiveSession};
+use crate::chat::store::{ChatEvent, ChatStore, HarnessKind, LiveSession, Watched};
 use crate::chat::ui::brand::{Harness, display_model_name};
 use crate::chat::ui::{
     self as chat_ui, COLUMN_WIDTH, HarnessPicker, ModePicker, TranscriptEvent, TranscriptView,
@@ -124,6 +124,8 @@ pub struct ChatPanel {
     answer_turn: usize,
     /// The tab has been drawn at least once.
     shown: bool,
+    /// Keeps the conversation loaded.
+    _watched: Arc<Watched>,
     /// The composer's focus handle: focusing the tab focuses the composer.
     focus: FocusHandle,
     _input_sub: Subscription,
@@ -148,6 +150,7 @@ impl ChatPanel {
         window: &mut gpui_kit::Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let watched = store.update(cx, |store, _| store.watch(&conversation_id));
         let draft = drafts::get(&conversation_id, cx).unwrap_or_default();
         let input = cx.new(|cx| {
             let mut input = TextareaState::new(window, cx)
@@ -195,6 +198,11 @@ impl ChatPanel {
                 }
                 InputEvent::Change => {
                     this.message_edited(cx);
+                    if !this.input.read(cx).value().is_empty() {
+                        this.store.update(cx, |store, cx| {
+                            store.warm_session(&this.conversation_id, cx);
+                        });
+                    }
                     this.keep_draft(cx);
                     cx.notify();
                 }
@@ -260,6 +268,7 @@ impl ChatPanel {
             answered: None,
             answer_turn: 0,
             shown: false,
+            _watched: watched,
             focus,
             _input_sub: input_sub,
             _store_sub: store_sub,

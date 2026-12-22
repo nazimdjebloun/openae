@@ -100,20 +100,121 @@ impl ChatStore {
         }
     }
 
+    /// Whether a conversation's agent works, waits on the user or left
+    /// something running.
+    fn at_work(&self, conversation_id: &str) -> bool {
+        self.turn_active(conversation_id)
+            || self
+                .live
+                .get(conversation_id)
+                .is_some_and(|live| live.status != SessionLiveStatus::Idle || live.working())
+    }
+
+    /// What a tab keeps while it shows the conversation, which stays loaded
+    /// for that long.
+    pub fn watch(&mut self, conversation_id: &str) -> Arc<Watched> {
+        if let Some(watched) = self.watched.get(conversation_id).and_then(Weak::upgrade) {
+            return watched;
+        }
+        let watched = Arc::new(Watched);
+        self.watched
+            .insert(conversation_id.to_owned(), Arc::downgrade(&watched));
+        watched
+    }
+
+    /// The user writes a message: has the session ready by the time it is
+    /// sent.
+    pub fn warm_session(&mut self, conversation_id: &str, cx: &mut Context<Self>) {
+        self.used.insert(conversation_id.to_owned(), Instant::now());
+        self.rested.remove(conversation_id);
+        let staged_elsewhere = self
+            .pending_switches
+            .get(conversation_id)
+            .is_some_and(|staged| staged.provider.is_some());
+        if staged_elsewhere || self.warmed.contains(conversation_id) {
+            return;
+        }
+        let Some(target) = self.send_target(conversation_id) else {
+            return;
+        };
+        self.warmed.insert(conversation_id.to_owned());
+        let (session, setup) = (target.session, target.setup);
+        self.provider_call(
+            target.harness,
+            move |harness| {
+                harness.attach(&session, &setup)?;
+                harness.warm(&session)
+            },
+            // Sending the message runs into the same, and says so then.
+            |_, warmed, _| {
+                warmed.log_err("chat", "get the session ready");
+            },
+            cx,
+        );
+    }
+
+    /// Lets go of what conversations that nothing happened in for a while
+    /// hold: their session's process, and what was loaded of those no tab
+    /// shows.
+    pub(super) fn rest_idle(&mut self, cx: &mut Context<Self>) {
+        /// How long a conversation is left as it is.
+        const REST_AFTER: Duration = Duration::from_secs(10 * 60);
+        let now = Instant::now();
+        let mut idle = Vec::new();
+        for (id, live) in &self.live {
+            if live.status != SessionLiveStatus::Idle || live.working() {
+                self.used.insert(id.clone(), now);
+                self.rested.remove(id);
+            } else if now.duration_since(*self.used.entry(id.clone()).or_insert(now)) > REST_AFTER {
+                idle.push(id.clone());
+            }
+        }
+        for id in idle {
+            // Asks the database too, so only now.
+            if self.at_work(&id) {
+                continue;
+            }
+            if self.rested.insert(id.clone()) {
+                self.warmed.remove(&id);
+                if let Some(target) = self.send_target(&id) {
+                    let session = target.session;
+                    self.provider_call(
+                        target.harness,
+                        move |harness| {
+                            harness.rest(&session);
+                            Ok(())
+                        },
+                        |_, _, _| {},
+                        cx,
+                    );
+                }
+            }
+            let watched = self
+                .watched
+                .get(&id)
+                .is_some_and(|watched| watched.strong_count() > 0);
+            let under_way = self.creating.contains(&id)
+                || self.applying.contains(&id)
+                || self.attaching.contains(&id)
+                || self.syncing.contains(&id)
+                || self.queued_sends.contains_key(&id)
+                || self.pending_switches.contains_key(&id);
+            if !watched && !under_way {
+                self.live.remove(&id);
+                self.used.remove(&id);
+                self.rested.remove(&id);
+                self.watched.remove(&id);
+            }
+        }
+    }
+
     /// Lets the provider free what an idle conversation's session holds.
     /// The next message starts it again.
     pub fn release_session(&mut self, conversation_id: &str, cx: &mut Context<Self>) {
-        let busy = self.turn_active(conversation_id)
-            || self.live.get(conversation_id).is_some_and(|live| {
-                live.status != SessionLiveStatus::Idle
-                    || live
-                        .activities
-                        .iter()
-                        .any(|activity| activity.status.is_active())
-            });
-        if busy {
+        if self.at_work(conversation_id) {
             return;
         }
+        self.warmed.remove(conversation_id);
         let Some(target) = self.send_target(conversation_id) else {
             return;
         };

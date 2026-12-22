@@ -15,8 +15,8 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::time::Duration;
+use std::sync::{Arc, Weak};
+use std::time::{Duration, Instant};
 
 use host::process::ProgramStamp;
 
@@ -518,6 +518,14 @@ pub struct ChatStore {
     /// Conversations loaded for a tab nobody has looked at yet: their
     /// provider session is left alone until then.
     dormant: HashSet<String>,
+    /// When each loaded conversation was last at work or typed in.
+    used: HashMap<String, Instant>,
+    /// Conversations whose session was made ready for a message.
+    warmed: HashSet<String>,
+    /// Conversations whose session was let go of since they were last used.
+    rested: HashSet<String>,
+    /// The open tabs, by conversation: each holds the other end.
+    watched: HashMap<String, Weak<Watched>>,
     /// The activity a conversation's tab was asked to show, until it does.
     asked_activity: Option<(String, Option<String>)>,
     /// Conversations whose provider transcript is being fetched.
@@ -533,6 +541,9 @@ pub struct ChatStore {
     /// Providers whose session list should be read once more after that.
     refresh_again: HashSet<HarnessKind>,
 }
+
+/// Kept by a tab for as long as it shows a conversation.
+pub struct Watched;
 
 /// Where a finished connection attempt is reported.
 type ConnectWaiter = smol::channel::Sender<Result<Arc<dyn Harness>, String>>;
@@ -613,6 +624,10 @@ impl ChatStore {
             filter,
             attaching: HashSet::new(),
             dormant: HashSet::new(),
+            used: HashMap::new(),
+            warmed: HashSet::new(),
+            rested: HashSet::new(),
+            watched: HashMap::new(),
             asked_activity: None,
             syncing: HashSet::new(),
             sync_again: HashSet::new(),
@@ -701,6 +716,7 @@ impl ChatStore {
     /// running, preparing or snoozed until a time.
     pub fn tick(&mut self, cx: &mut Context<Self>) {
         self.restart_outdated(cx);
+        self.rest_idle(cx);
         let now = when::unix_now();
         let mut changed = false;
         // Only touch SQLite when a timed snooze is actually due.
