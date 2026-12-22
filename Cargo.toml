@@ -13,6 +13,7 @@ members = [
     "crates/relay-client",
     "crates/sessions",
     "crates/settings",
+    "crates/terminal",
 ]
 # The relay is its own service and workspace: see relay/Cargo.toml.
 exclude = ["relay"]
@@ -30,6 +31,7 @@ default-members = [
     "crates/relay-client",
     "crates/sessions",
     "crates/settings",
+    "crates/terminal",
 ]
 resolver = "3"
 
@@ -53,6 +55,7 @@ projects = { path = "crates/projects" }
 relay-client = { path = "crates/relay-client" }
 sessions = { path = "crates/sessions" }
 settings = { path = "crates/settings" }
+terminal = { path = "crates/terminal" }
 # Where state.json lives (the user's config folder).
 dirs = "6"
 # Reads .gitignore rules for the file tree.
@@ -116,6 +119,7 @@ persist.workspace = true
 projects.workspace = true
 sessions.workspace = true
 settings.workspace = true
+terminal.workspace = true
 relay-client.workspace = true
 # GPUI + gpui-base + gpui-component + default icons, pinned together.
 # `syntect` gives ~200 languages of syntax highlighting without C grammar builds.
