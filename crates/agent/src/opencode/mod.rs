@@ -48,10 +48,10 @@ pub use self::data::{
     transcript_items,
 };
 use self::events::{EventStream, Lineage, permission_request, question};
-use self::own_tools::OwnTools;
 pub use self::events::{
     job_activity, map_event, map_stream_event, map_update, parse_sse_line, shell_activity,
 };
+use self::own_tools::OwnTools;
 use self::wire::{array_of, encode_query, parse_json, text_of};
 
 /// A connection to the OpenCode server.
@@ -711,6 +711,44 @@ fn service_url(output: &str) -> Option<String> {
         .map(str::trim)
         .find(|line| line.starts_with("http://") || line.starts_with("https://"))
         .map(|line| line.trim_end_matches('/').to_string())
+}
+
+/// The background service OpenCode's programs share. It keeps running the
+/// version it was started with after OpenCode is updated, and OpenCode's
+/// desktop app may be the one that started it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServiceState {
+    /// The version it runs.
+    pub version: String,
+    /// How many sessions are working in it, whoever they belong to.
+    pub active: usize,
+}
+
+/// The shared service as it is now; `None` when it isn't running.
+pub fn service_state() -> Result<Option<ServiceState>, HarnessError> {
+    let Some(base) = service_url(&opencode_cli(&["service", "status"])?) else {
+        return Ok(None);
+    };
+    let password = opencode_cli(&["service", "get", "password"])
+        .ok()
+        .map(|output| output.trim().to_string())
+        .filter(|password| !password.is_empty());
+    let service = OpenCodeHarness::new(base, password);
+    let info = service.get_json("/api/info")?;
+    let active = service.get_json("/api/session/active")?;
+    Ok(Some(ServiceState {
+        version: text_of(info.get("version")).unwrap_or_default().to_string(),
+        active: active
+            .get("data")
+            .and_then(Value::as_object)
+            .map_or(0, |sessions| sessions.len()),
+    }))
+}
+
+/// Starts the shared service again, on the version installed now. Ends
+/// whatever is working in it.
+pub fn restart_service() -> Result<(), HarnessError> {
+    opencode_cli(&["service", "restart"]).map(|_| ())
 }
 
 /// Runs the user's `opencode` CLI and returns its standard output. The

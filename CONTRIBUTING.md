@@ -43,7 +43,9 @@ The relay is its own workspace: `cargo test --manifest-path relay/Cargo.toml`.
 
 [`AGENTS.md`](AGENTS.md) has the code map and all the rules. These come first:
 
-1. **No telemetry, and no new network call the user didn't ask for.** If a
+1. **No telemetry, and no new network call the user didn't ask for.** The one
+   exception is the check for agent updates, which is on by default and can be
+   turned off; it is not a precedent. If a
    change stores or sends something new, update [PRIVACY.md](PRIVACY.md) in
    the same pull request.
 2. **No built-in credentials.** No GitHub App, client ID or key, not even for

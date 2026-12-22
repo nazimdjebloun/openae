@@ -29,6 +29,7 @@ use crate::git::repo_store::RepoStore;
 use crate::git::source_control::SourceControl;
 use crate::perf;
 use crate::project_store::ProjectStore;
+use crate::provider_updates::ProviderUpdates;
 use crate::settings_store::SettingsStore;
 use crate::tab::{self};
 use crate::ui::{self, OpenAeDockSkin, color, size, text};
@@ -124,6 +125,8 @@ pub struct Workspace {
     chats_list: Entity<SessionList>,
     /// How many conversations wait for the user's answer.
     chats_waiting: usize,
+    /// Newer versions of the agents, for the rail.
+    updates: Entity<ProviderUpdates>,
     /// Every repo of the workspace, the opened folder's first.
     repos: Vec<repos::RepoSlot>,
     selected_repo: usize,
@@ -303,6 +306,12 @@ impl Workspace {
                 None => ChatStore::new(root.clone()),
             })
         });
+        let updates = ProviderUpdates::shared(&settings, cx);
+        updates.update(cx, |updates, cx| updates.track(&chats, cx));
+        let updates_changed = cx.observe(&updates, |_, _, cx| cx.notify());
+        let updates_done = cx.subscribe_in(&updates, window, |_, _, event, window, cx| {
+            crate::provider_updates::notice::outcome(event, window, cx);
+        });
         let provider_prefs = settings_snapshot.providers.clone();
         let default_chat = settings_snapshot.default_chat.clone();
         chats.update(cx, |store, cx| {
@@ -436,6 +445,7 @@ impl Workspace {
             chats,
             chats_list,
             chats_waiting: 0,
+            updates,
             repos,
             selected_repo,
             repo_search: None,
@@ -471,6 +481,8 @@ impl Workspace {
                 appearance_changed,
                 chats_events,
                 chats_asking,
+                updates_changed,
+                updates_done,
             ],
         };
         match saved {

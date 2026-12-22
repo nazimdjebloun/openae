@@ -1,0 +1,210 @@
+//! Keeping the user's agent programs up to date: the version installed, the
+//! newest one there is, and the agent's own updater.
+//!
+//! openAE never downloads or replaces an agent itself. [`latest`] asks the
+//! public npm registry, where all three publish their versions, and
+//! [`update`] runs the program's own update command.
+
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+pub use semver::Version;
+use serde_json::Value;
+
+mod run;
+
+use run::run;
+
+/// How long a program may take to say its version.
+const VERSION_TIMEOUT: Duration = Duration::from_secs(30);
+/// How long an updater may take: they download a few hundred megabytes.
+const UPDATE_TIMEOUT: Duration = Duration::from_secs(20 * 60);
+
+/// An agent program openAE drives.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Agent {
+    /// Anthropic's Claude Code.
+    Claude,
+    /// OpenAI's Codex.
+    Codex,
+    /// OpenCode.
+    OpenCode,
+}
+
+/// The copy of an agent openAE runs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Installed {
+    /// The program itself.
+    pub path: PathBuf,
+    /// The version it says it is.
+    pub version: Version,
+}
+
+impl Agent {
+    /// The command it is started with.
+    pub fn program(self) -> &'static str {
+        match self {
+            Self::Claude => "claude",
+            Self::Codex => "codex",
+            Self::OpenCode => "opencode",
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Claude => "Claude Code",
+            Self::Codex => "Codex",
+            Self::OpenCode => "OpenCode",
+        }
+    }
+
+    /// Its package on npm. OpenCode changed its name with version 2.
+    fn package(self, installed: &Installed) -> &'static str {
+        match self {
+            Self::Claude => "@anthropic-ai/claude-code",
+            Self::Codex => "@openai/codex",
+            Self::OpenCode if installed.version.major < 2 => "opencode-ai",
+            Self::OpenCode => "@opencode/cli",
+        }
+    }
+
+    /// Which of the package's releases the user follows. Only Claude Code
+    /// has a slower channel to choose.
+    fn channel(self, installed: &Installed) -> &'static str {
+        if self == Self::Claude && follows_stable(&installed.path) {
+            "stable"
+        } else {
+            "latest"
+        }
+    }
+}
+
+impl Installed {
+    fn is_under(&self, folder: &str) -> bool {
+        let real = std::fs::canonicalize(&self.path).unwrap_or_else(|_| self.path.clone());
+        [&self.path, &real]
+            .into_iter()
+            .any(|path| path.components().any(|part| part.as_os_str() == folder))
+    }
+
+    /// Whether the updater can put the new version in place while the
+    /// program runs. Claude Code's own installer moves the old one aside; a
+    /// package manager on Windows can't replace a program in use.
+    pub fn updates_while_running(&self) -> bool {
+        !cfg!(windows) || !self.is_under("node_modules")
+    }
+}
+
+/// The copy of `agent` openAE would start now; `None` when there is none.
+pub fn installed(agent: Agent) -> Result<Option<Installed>, String> {
+    let Some(path) = host::process::find_program(agent.program()) else {
+        return Ok(None);
+    };
+    let said = run(&path, &["--version"], VERSION_TIMEOUT)?;
+    let version = version_in(&said.stdout).ok_or_else(|| {
+        format!(
+            "{} didn't say which version it is: {}",
+            path.display(),
+            said.last_words()
+        )
+    })?;
+    Ok(Some(Installed { path, version }))
+}
+
+/// The newest version of `agent` on the channel the user follows. Asks the
+/// npm registry; the request names the package and openAE, nothing more.
+pub fn latest(agent: Agent, installed: &Installed) -> Result<Version, String> {
+    let package = agent.package(installed);
+    let url = format!("https://registry.npmjs.org/-/package/{package}/dist-tags");
+    let mut response = client()
+        .get(&url)
+        .call()
+        .map_err(|error| format!("Couldn't ask npm for {}'s versions: {error}", agent.name()))?;
+    let tags: Value = response
+        .body_mut()
+        .read_json()
+        .map_err(|error| format!("npm's answer about {} wasn't clear: {error}", agent.name()))?;
+    tags.get(agent.channel(installed))
+        .and_then(Value::as_str)
+        .and_then(|version| Version::parse(version).ok())
+        .ok_or_else(|| format!("npm named no current version of {}.", agent.name()))
+}
+
+/// Runs the agent's own updater, then looks which version openAE would
+/// start now. An updater that changed another copy, or nothing, is an error.
+pub fn update(agent: Agent, before: &Installed) -> Result<Installed, String> {
+    let mut args = match agent {
+        Agent::Claude | Agent::Codex => vec!["update"],
+        Agent::OpenCode => vec!["upgrade"],
+    };
+    // With several copies installed, OpenCode has to be told which package
+    // manager this one came from.
+    if agent == Agent::OpenCode {
+        if before.is_under(".bun") {
+            args.extend(["--method", "bun"]);
+        } else if before.is_under("pnpm") {
+            args.extend(["--method", "pnpm"]);
+        }
+    }
+    let said = run(&before.path, &args, UPDATE_TIMEOUT)?;
+    if !said.success {
+        return Err(format!(
+            "{}'s updater failed: {}",
+            agent.name(),
+            said.last_words()
+        ));
+    }
+    let after = installed(agent)?.ok_or_else(|| {
+        format!(
+            "{} was updated, but openAE can't find it any more. Restart openAE so it sees the new \
+             location.",
+            agent.name()
+        )
+    })?;
+    if after.version <= before.version {
+        return Err(format!(
+            "{}'s updater finished, but {} is still version {}. It said: {}",
+            agent.name(),
+            after.path.display(),
+            after.version,
+            said.last_words()
+        ));
+    }
+    Ok(after)
+}
+
+/// The version in what a program printed, such as `codex-cli 0.179.0`.
+fn version_in(text: &str) -> Option<Version> {
+    text.split_whitespace()
+        .find_map(|word| Version::parse(word.trim_start_matches('v')).ok())
+}
+
+/// Whether Claude Code is on its `stable` channel: chosen in its settings,
+/// or because Homebrew's plain `claude-code` only carries that one.
+fn follows_stable(program: &Path) -> bool {
+    let real = std::fs::canonicalize(program).unwrap_or_else(|_| program.to_path_buf());
+    let mut parts = real.components().map(|part| part.as_os_str());
+    if parts.any(|part| part == "Caskroom") {
+        return parts.next().is_some_and(|cask| cask == "claude-code");
+    }
+    let dir = std::env::var_os("CLAUDE_CONFIG_DIR")
+        .map(PathBuf::from)
+        .or_else(|| dirs::home_dir().map(|home| home.join(".claude")));
+    dir.and_then(|dir| std::fs::read_to_string(dir.join("settings.json")).ok())
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+        .is_some_and(|settings| {
+            settings.get("autoUpdatesChannel").and_then(Value::as_str) == Some("stable")
+        })
+}
+
+fn client() -> ureq::Agent {
+    let tls = ureq::tls::TlsConfig::builder()
+        .root_certs(ureq::tls::RootCerts::PlatformVerifier)
+        .build();
+    ureq::Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(20)))
+        .user_agent("openAE")
+        .tls_config(tls)
+        .build()
+        .into()
+}

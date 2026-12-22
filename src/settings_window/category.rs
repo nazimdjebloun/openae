@@ -66,7 +66,9 @@ impl Category {
     pub(super) fn summary(self) -> &'static str {
         match self {
             Self::General => "Appearance, layout, fonts and what openAE does at startup.",
-            Self::Providers => "Agent harnesses, accounts, default models and usage access.",
+            Self::Providers => {
+                "Agent harnesses, versions, accounts, default models and usage access."
+            }
             Self::Themes => "Appearance, your saved themes, presets and every color.",
             Self::Files => {
                 "The sidebar and explorer: size, build folders, sorting and opening files."

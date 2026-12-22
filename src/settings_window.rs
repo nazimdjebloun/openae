@@ -27,6 +27,7 @@ use gpui_kit::{
 use crate::chat::store::HarnessKind;
 use crate::github::account::{AccountChanged, GitHubAccount};
 use crate::provider_store::ProviderStore;
+use crate::provider_updates::ProviderUpdates;
 use crate::settings_store::SettingsStore;
 use crate::ui::tokens::radius;
 use crate::ui::window_effects;
@@ -48,6 +49,7 @@ mod terminal;
 mod tests;
 mod theme_editor;
 mod themes;
+mod updates;
 
 /// Opens the settings window over `parent`, centered on it. The window is
 /// modal: the workspace takes no input until it closes.
@@ -109,6 +111,8 @@ pub struct SettingsWindow {
     account: Entity<GitHubAccount>,
     /// The app-wide provider accounts and live model catalogs.
     provider_store: Entity<ProviderStore>,
+    /// The agents' versions, and newer ones.
+    updates: Entity<ProviderUpdates>,
     /// Search fields for each provider's expandable model list, in
     /// `HarnessKind::ALL` order.
     provider_searches: Vec<Entity<InputState>>,
@@ -304,6 +308,9 @@ impl SettingsWindow {
                 })
             })
             .collect();
+        let updates = ProviderUpdates::shared(&settings, cx);
+        updates.update(cx, |updates, cx| updates.reread(cx));
+        let updates_changed = cx.observe(&updates, |_, _, cx| cx.notify());
         let provider_store_changed = cx.observe(&provider_store, |_, _, cx| cx.notify());
         // "Search settings" filters the nav and the General page's rows.
         let search_changed = cx.subscribe(&search, |_, _, event: &InputEvent, cx| {
@@ -335,6 +342,7 @@ impl SettingsWindow {
             settings,
             account,
             provider_store,
+            updates,
             provider_searches,
             provider_models_open: [false; 3],
             provider_errors_open: [false; 3],
@@ -358,6 +366,7 @@ impl SettingsWindow {
                     settings_changed,
                     account_changed,
                     provider_store_changed,
+                    updates_changed,
                     appearance_changed,
                     activation,
                     search_changed,

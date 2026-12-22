@@ -172,6 +172,19 @@ impl ProviderStore {
         }
     }
 
+    /// A provider's program was updated: its models may be others now. Left
+    /// alone when nobody has looked at them yet.
+    pub(crate) fn program_changed(kind: HarnessKind, cx: &mut App) {
+        let Some(store) = cx.try_global::<GlobalProviders>().map(|it| it.0.clone()) else {
+            return;
+        };
+        store.update(cx, |store, cx| {
+            if store.info(kind).loaded {
+                store.load(kind, cx);
+            }
+        });
+    }
+
     /// Re-reads one provider's account and model catalog.
     pub fn refresh(&mut self, kind: HarnessKind, cx: &mut Context<Self>) {
         self.load(kind, cx);

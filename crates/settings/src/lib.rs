@@ -171,6 +171,10 @@ pub struct Settings {
     /// the ones they open.
     #[serde(default)]
     pub agents_use_browser: bool,
+    /// Ask npm for newer versions of the agents, at launch and once a day.
+    /// On unless turned off.
+    #[serde(default = "yes")]
+    pub check_agent_updates: bool,
 }
 
 fn yes() -> bool {
@@ -220,6 +224,7 @@ impl Default for Settings {
             terminal_icon_font: String::new(),
             agents_use_terminals: false,
             agents_use_browser: false,
+            check_agent_updates: true,
         }
     }
 }

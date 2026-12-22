@@ -9,8 +9,8 @@
 //! coral, OpenCode's grey/white glyph, OpenAI's black or white blossom)
 //! instead of being repainted. The marks are sized optically to match.
 
-use gpui_kit::Img;
-use gpui_kit::{Pixels, px};
+use gpui_kit::prelude::*;
+use gpui_kit::{Div, Img, Pixels, div, px};
 
 use crate::chat::store::HarnessKind;
 use crate::ui::components::svg_image;
@@ -94,6 +94,18 @@ impl Harness {
             Self::Codex => size * 1.95,
         };
         svg_image(self.logo_path(runtime::palette().appearance), size)
+    }
+
+    /// The mark in a square every harness fills alike, for lists where the
+    /// names line up beside it.
+    pub fn mark(self) -> Div {
+        div()
+            .size(px(24.))
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(self.logo(px(20.)))
     }
 }
 

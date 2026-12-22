@@ -215,6 +215,11 @@ impl Workspace {
                     .bg(color::separator()),
             )
             .child(self.project_rail(cx))
+            .children(crate::provider_updates::menu::rail(
+                &self.updates,
+                self.rail_tooltip_key,
+                cx,
+            ))
             .child(
                 ui::rail_button(
                     "rail-usage",

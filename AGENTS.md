@@ -12,7 +12,8 @@ Write the name as `openAE`, also at the start of a sentence. In the UI, draw it 
 
 openAE is open source, private and secure. Every change must keep these true:
 
-- **No telemetry.** No analytics, crash reports or update checks. Any new network call must be something the user asked for, and must be added to `PRIVACY.md` in the same change. So must anything new that is stored.
+- **No telemetry.** No analytics or crash reports. Any new network call must be something the user asked for, and must be added to `PRIVACY.md` in the same change. So must anything new that is stored.
+- **One exception, on by default: the agent update check.** openAE asks npm for the newest versions of the user's agents at launch and once a day. It sends the package's name and `openAE` as the user agent, and the user can turn it off. Installing always takes a click. This is not a precedent: any other call the user didn't ask for stays out.
 - **No shared credentials.** openAE ships no GitHub App, client id, key or secret. Each user signs in with a token they made, or with their own GitHub App through `OPENAE_GITHUB_CLIENT_ID`. Never add a built-in one.
 - **Tokens stay in the OS keychain.** Never in a file, a log, an error message or the state folder.
 - **Data stays on the machine.** Conversations, settings and layouts live in the state folder.
@@ -31,7 +32,7 @@ openAE is open source, private and secure. Every change must keep these true:
 
 ## Code map
 
-- `src/` — the GPUI desktop application (`app` package, binary `openae`): workspace shell and views, with a thin `main.rs`. Views are grouped by feature: `editor/` (the file tab), `files/` (the file tree view and watcher), `git/` (Git views and the repo store), `github/`, `chat/` (`panel/` the tab, `store/` conversations and provider connections, `sessions/` the sidebar list, `ui/` its widgets), `terminals/` (terminals and their tab), `browser/` (web pages and their tab), `agent_tools/` (what openAE offers agents: terminals and the browser), `workspace/` (the shell), `gallery/` (the design-system tab), plus the design system in `ui/`. A large module is a `foo.rs` with children in `foo/`.
+- `src/` — the GPUI desktop application (`app` package, binary `openae`): workspace shell and views, with a thin `main.rs`. Views are grouped by feature: `editor/` (the file tab), `files/` (the file tree view and watcher), `git/` (Git views and the repo store), `github/`, `chat/` (`panel/` the tab, `store/` conversations and provider connections, `sessions/` the sidebar list, `ui/` its widgets), `terminals/` (terminals and their tab), `browser/` (web pages and their tab), `agent_tools/` (what openAE offers agents: terminals and the browser), `provider_updates/` (agent updates: the store, the rail's icon and its list), `workspace/` (the shell), `gallery/` (the design-system tab), plus the design system in `ui/`. A large module is a `foo.rs` with children in `foo/`.
 - `crates/` — headless logic crates with no GPUI dependency:
   - `files-core/` — decoding, open documents, the file tree model, watcher debouncing.
   - `git/` — local Git reads and repository snapshots (gix), HEAD diffs, plus the `git` CLI writes.
@@ -43,6 +44,7 @@ openAE is open source, private and secure. Every change must keep these true:
   - `browser/` — a Chromium without a window over a private pipe: getting it, its pages, their pictures, input, and the outline an agent reads. Its tests need `OPENAE_TEST_BROWSER`, the path of a `chrome-headless-shell`.
   - `host/` — running other programs (hidden window, stopping a process tree) and the log file `openae.log`.
   - `agent-usage/` — reads Claude Code, Codex and OpenCode subscription usage limits using the sign-ins their CLIs already store.
+  - `agent-updates/` — which version of each agent is installed and which is newest, and running the agent's own updater.
   - `forge/`, `github/` — the forge trait/types and the GitHub REST implementation, sign-in and token storage.
   - `relay-client/` — openAE's end of the live-updates relay.
 - `relay/` — a separate Cargo workspace holding the relay service (`relay/relay`) and its protocol crate (`relay/protocol`).

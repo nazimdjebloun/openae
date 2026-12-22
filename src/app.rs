@@ -107,6 +107,8 @@ pub fn run() {
             crate::perf::span(|| "theme".into(), || crate::ui::theme::install(cx));
             crate::editor::highlight::warm_up(cx);
             crate::commands::init(cx);
+            crate::provider_updates::ProviderUpdates::shared(&settings, cx)
+                .update(cx, |updates, cx| updates.start(cx));
 
             // Quitting on the last window closing is ours to call (below),
             // not GPUI's automatic quit: that one fires on any moment with

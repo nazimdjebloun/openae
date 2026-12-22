@@ -18,6 +18,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+use host::process::ProgramStamp;
+
 use agent::events::{
     AgentError, AgentEvent, AgentKindRef, Catalog, ErrorCategory, FormValue, HeldRequest,
     ModeAccess, ModelRef, NoticeLevel, PermissionDecision, PermissionRequest, Question,
@@ -66,6 +68,15 @@ impl HarnessKind {
             Self::OpenCode => "opencode",
             Self::Claude => "claude",
             Self::Codex => "codex",
+        }
+    }
+
+    /// Its program, for updates.
+    pub(crate) fn agent(self) -> agent_updates::Agent {
+        match self {
+            Self::OpenCode => agent_updates::Agent::OpenCode,
+            Self::Claude => agent_updates::Agent::Claude,
+            Self::Codex => agent_updates::Agent::Codex,
         }
     }
 
@@ -435,6 +446,13 @@ pub struct ChatStore {
     /// Every connected provider, kept so chats from one keep working while
     /// another is active.
     harnesses: HashMap<HarnessKind, Arc<dyn Harness>>,
+    /// Providers being updated: none of them starts until that is over.
+    held: HashSet<HarnessKind>,
+    /// Which program each connected provider was started from.
+    programs: HashMap<HarnessKind, ProgramStamp>,
+    /// Providers to start again once nothing works in them, because their
+    /// program was updated.
+    outdated: HashSet<HarnessKind>,
     /// Who waits for a provider being connected.
     connect_waiters: HashMap<HarnessKind, Vec<ConnectWaiter>>,
     capabilities: HashMap<HarnessKind, Capabilities>,
@@ -542,6 +560,9 @@ impl ChatStore {
             default_chat: None,
             provider_prefs: ProviderPreferences::default(),
             harnesses: HashMap::new(),
+            held: HashSet::new(),
+            programs: HashMap::new(),
+            outdated: HashSet::new(),
             connect_waiters: HashMap::new(),
             capabilities: HashMap::new(),
             unsupported_discovery: HashSet::new(),
@@ -647,6 +668,7 @@ impl ChatStore {
     /// One tick: expires timed snoozes and repaints while anything is
     /// running, preparing or snoozed until a time.
     pub fn tick(&mut self, cx: &mut Context<Self>) {
+        self.restart_outdated(cx);
         let now = when::unix_now();
         let mut changed = false;
         // Only touch SQLite when a timed snooze is actually due.

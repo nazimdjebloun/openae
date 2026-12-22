@@ -4,7 +4,9 @@
 
 openAE is a program that runs on your computer. The openAE project does not
 collect, receive or sell any data about you. There is no openAE account, no
-openAE server, no telemetry, no crash reporting and no update check.
+openAE server, no telemetry and no crash reporting. openAE doesn't check for
+updates of itself. It does check for updates of your agents, and that is **on
+by default**: see [Agent updates](#what-leaves-your-computer) below.
 
 This page describes what the code does today. openAE is a pre-release and
 changes quickly; a change to what is stored or sent must update this page in
@@ -49,8 +51,18 @@ the sign-ins they already have.
 | Your Git remotes | What Git sends for a fetch, pull or push | When you do one. Git repositories with a remote are also fetched in the background, every 3 minutes unless you change it or turn it off in Settings |
 | GitHub | Your token, and requests for the repositories you look at; what you write or change there | Only after you sign in. While signed in, openAE also checks for news about once a minute |
 | Anthropic, OpenAI or OpenCode, for usage limits | The agent's own sign-in token | Only for providers you allow |
+| npm (registry.npmjs.org), for agent updates | A plain request naming the agent's package and openAE. Like any site, npm sees your IP address | **On by default:** when openAE starts and once a day, for each agent that is installed and switched on. Also when you press Check now |
+| The agent's own download servers, for an update | Whatever that agent's updater sends | Only when you press Update |
 | Google's download server (storage.googleapis.com) | A plain request for the browser, about 130 MB | Once, when you press Download in a browser tab or in Settings → Browser, and again when a later version of openAE uses a newer one |
 | The pages open in browser tabs | What any browser sends | When you open one, or an agent does. An agent is asked before it visits a site that isn't on your computer |
+
+**Agent updates.** The first check happens the first time openAE starts,
+without asking you. Turn the check off in Settings → Providers. An update runs the agent's own update command, such as
+`claude update`; openAE downloads nothing itself. Some of those updaters report
+more than openAE does: OpenCode's, for example, sends the version you have. The
+agents can also check for updates on their own, which their own settings
+control. openAE keeps, in `settings.json`, your choice and any version you
+skipped.
 
 **Terminals.** What a terminal prints is kept in memory while it is open and
 never saved by openAE. Agents can read the terminals they open, and what you

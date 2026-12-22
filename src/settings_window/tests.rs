@@ -145,6 +145,10 @@ fn provider_page_lists_every_provider_and_edits_its_settings(cx: &mut TestAppCon
     });
     cx.run_until_parked();
 
+    // Tall enough to have every card on show: only those can be clicked.
+    cx.simulate_resize(gpui_kit::size(gpui_kit::px(1000.), gpui_kit::px(2000.)));
+    cx.run_until_parked();
+
     // Every card exposes both switches and the View all button.
     cx.update(|window, cx| {
         window.render_frame(cx);

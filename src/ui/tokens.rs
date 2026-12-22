@@ -465,6 +465,10 @@ pub mod size {
     pub fn rail_dot() -> Pixels {
         px(7.)
     }
+    /// The number on a rail button that counts something.
+    pub fn rail_count() -> Pixels {
+        px(14.)
+    }
     /// The bar beside the selected rail button, at the window's edge.
     pub fn rail_mark() -> Pixels {
         px(18.)

@@ -82,7 +82,11 @@ a tab like any other, so you arrange your work the way you need it:
 
 ## Privacy and security
 
-- **No telemetry.** No analytics, crash reports or update checks.
+- **No telemetry.** No analytics or crash reports.
+- **One automatic check, on by default.** At launch and once a day, openAE asks
+  npm for the newest version of the agents you use. npm sees your IP address
+  and that openAE is asking. Turn it off in Settings → Providers. Updates
+  install only when you click.
 - **No middleman.** openAE has no server. It talks straight to the services
   you connect.
 - **Your own GitHub sign-in.** openAE ships no shared GitHub app or key. You
@@ -94,8 +98,8 @@ a tab like any other, so you arrange your work the way you need it:
   conversation, and an agent's requests wait for your answer.
 - **Open source.** All of the above can be checked in the code.
 
-openAE connects only to your Git remotes, to GitHub once you sign in, to your
-AI providers' usage pages if you allow it, and to the pages you or your agents
+openAE connects only to your Git remotes, to npm for the check above, to GitHub
+once you sign in, to your AI providers' usage pages if you allow it, and to the pages you or your agents
 open in the browser, which you download first if you want it. The agents are separate
 programs: what you send them goes to their providers, as it does in a
 terminal. Conversations are stored unencrypted in your user folder.

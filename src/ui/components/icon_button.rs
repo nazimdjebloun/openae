@@ -12,8 +12,8 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Icon, Sizable as _, h_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Div, ElementId, Hsla, IntoElement, RenderOnce, Rgba, Role,
-    SharedString, Stateful, TestSupportExt as _, Window, div, px,
+    AnyElement, App, ClickEvent, Div, ElementId, FontWeight, Hsla, IntoElement, RenderOnce, Rgba,
+    Role, SharedString, Stateful, TestSupportExt as _, Window, div, px,
 };
 
 use super::interaction::pressed_fill;
@@ -281,6 +281,25 @@ pub fn rail_dot(tint: Rgba) -> Div {
         .size(size::rail_dot())
         .rounded_full()
         .bg(tint)
+}
+
+/// How many, in the corner of a rail button.
+pub fn rail_count(count: usize) -> Div {
+    div()
+        .absolute()
+        .top(px(2.))
+        .right(px(2.))
+        .size(size::rail_count())
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .bg(color::accent())
+        .text_size(px(10.))
+        .line_height(size::rail_count())
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(color::on_accent())
+        .child(count.to_string())
 }
 
 /// The rail's square: `content` centered, the hover and selected fills, and a

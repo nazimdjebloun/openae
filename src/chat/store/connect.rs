@@ -74,6 +74,7 @@ impl ChatStore {
         if !self.provider_enabled(kind)
             || self.harnesses.contains_key(&kind)
             || self.connecting.contains(&kind)
+            || self.held.contains(&kind)
         {
             return;
         }
@@ -86,9 +87,17 @@ impl ChatStore {
         }
         cx.spawn(async move |this, cx| {
             let (tools, asks) = crate::agent_tools::toolbox();
-            let connected = smol::unblock(move || kind.start(Some(tools))).await;
+            let (program, connected) = smol::unblock(move || {
+                let program = host::process::program_stamp(kind.agent().program());
+                (program, kind.start(Some(tools)))
+            })
+            .await;
             this.update(cx, |this, cx| {
                 this.connecting.remove(&kind);
+                match program {
+                    Some(program) => this.programs.insert(kind, program),
+                    None => this.programs.remove(&kind),
+                };
                 match connected {
                     Ok(harness) => {
                         crate::agent_tools::serve(kind, asks, cx);
@@ -278,6 +287,79 @@ impl ChatStore {
     /// the CLI currently offers (account plan and model list can change).
     pub fn refresh_catalog(&mut self, kind: HarnessKind, cx: &mut Context<Self>) {
         self.load_catalog(kind, cx);
+        // OpenCode's models come from its service, whichever program is
+        // installed.
+        if kind == HarnessKind::OpenCode {
+            return;
+        }
+        let Some(started_from) = self.programs.get(&kind).cloned() else {
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            let now =
+                smol::unblock(move || host::process::program_stamp(kind.agent().program())).await;
+            if now.is_some_and(|now| now != started_from) {
+                this.update(cx, |this, cx| this.restart_when_idle(kind, cx))
+                    .ok();
+            }
+        })
+        .detach();
+    }
+
+    /// Whether something in this project works on `kind`, or is about to.
+    pub(crate) fn busy_with(&self, kind: HarnessKind) -> bool {
+        self.connecting.contains(&kind)
+            || self
+                .live
+                .values()
+                .any(|live| live.harness == kind && live.working())
+            || self
+                .queued_sends
+                .keys()
+                .chain(&self.creating)
+                .chain(&self.applying)
+                .any(|id| self.live.get(id).is_none_or(|live| live.harness == kind))
+    }
+
+    /// Lets go of `kind` while its program is updated. What is sent
+    /// meanwhile waits for [`Self::release_provider`]. The caller drops the harness
+    /// away from the UI thread: that ends its processes.
+    pub(crate) fn hold_provider(&mut self, kind: HarnessKind) -> Option<Arc<dyn Harness>> {
+        self.held.insert(kind);
+        self.outdated.remove(&kind);
+        self.harnesses.remove(&kind)
+    }
+
+    /// The update is over: connects `kind` again, on what is installed now.
+    pub(crate) fn release_provider(&mut self, kind: HarnessKind, cx: &mut Context<Self>) {
+        if self.held.remove(&kind) {
+            self.ensure_provider_connected(kind, cx);
+        }
+    }
+
+    /// Starts `kind` again on the program installed now, as soon as none of
+    /// its replies is under way. Its chats carry on where they were.
+    pub(crate) fn restart_when_idle(&mut self, kind: HarnessKind, cx: &mut Context<Self>) {
+        if self.harnesses.contains_key(&kind) {
+            self.outdated.insert(kind);
+            self.restart_outdated(cx);
+        }
+    }
+
+    pub(super) fn restart_outdated(&mut self, cx: &mut Context<Self>) {
+        let idle: Vec<HarnessKind> = self
+            .outdated
+            .iter()
+            .copied()
+            .filter(|kind| !self.busy_with(*kind))
+            .collect();
+        for kind in idle {
+            self.outdated.remove(&kind);
+            if let Some(harness) = self.harnesses.remove(&kind) {
+                retire(harness);
+            }
+            self.ensure_provider_connected(kind, cx);
+        }
     }
 
     /// Providers whose capabilities are known and do not support session

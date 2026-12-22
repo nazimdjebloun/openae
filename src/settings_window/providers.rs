@@ -13,6 +13,7 @@ use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::ButtonVariants as _;
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::scroll::ScrollableElement as _;
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
@@ -26,6 +27,7 @@ use super::controls::row_label;
 use crate::chat::store::HarnessKind;
 use crate::chat::ui::brand::Harness;
 use crate::provider_store::{ProviderInfo, ProviderStore, model_preference};
+use crate::provider_updates::menu;
 use crate::ui::tokens::{radius, size, space, text};
 use crate::ui::{self, color, motion, wash_chip};
 
@@ -53,6 +55,7 @@ impl SettingsWindow {
             .collect();
         let provider_store = self.provider_store.clone();
         let mut page = vec![
+            self.updates_group(cx),
             h_flex()
                 .w_full()
                 .items_center()
@@ -103,7 +106,7 @@ impl SettingsWindow {
         info: ProviderInfo,
         cx: &mut Context<Self>,
     ) -> Div {
-        let header = self.provider_header(kind, &preference);
+        let header = self.provider_header(kind, &preference, cx);
         let account_row = card_row(
             "Account",
             "Email signed in through this provider's CLI.",
@@ -133,8 +136,26 @@ impl SettingsWindow {
         card.child(divider()).child(usage_row)
     }
 
-    fn provider_header(&self, kind: HarnessKind, preference: &ProviderPreference) -> Div {
+    fn provider_header(
+        &self,
+        kind: HarnessKind,
+        preference: &ProviderPreference,
+        cx: &Context<Self>,
+    ) -> Div {
         let enabled = preference.enabled;
+        let (version, path) = if enabled {
+            self.version_words(kind, cx)
+        } else {
+            (None, None)
+        };
+        let subtitle: SharedString = match version {
+            Some(version) => format!("{} · {version}", provider_subtitle(kind)).into(),
+            None => provider_subtitle(kind).into(),
+        };
+        let update = enabled.then(|| self.update_action(kind, cx)).flatten();
+        let problem = enabled
+            .then(|| menu::problem(&self.updates, kind, cx))
+            .flatten();
         let settings = self.settings.clone();
         let enable_id = format!("provider-enabled-{}", kind.id());
         let enable_switch = ui::switch(enable_id, enabled, format!("Enable {}", kind.label()))
@@ -174,7 +195,11 @@ impl SettingsWindow {
             .py(space::s3())
             .gap(space::s3())
             .items_center()
-            .child(provider_logo(kind, enabled))
+            .child(
+                Harness::from(kind)
+                    .mark()
+                    .when(!enabled, |mark| mark.opacity(0.5)),
+            )
             .child(
                 v_flex()
                     .flex_1()
@@ -192,13 +217,26 @@ impl SettingsWindow {
                             .child(kind.label()),
                     )
                     .child(
-                        div()
-                            .text_size(text::xs())
-                            .text_color(color::text_tertiary())
-                            .truncate()
-                            .child(provider_subtitle(kind)),
-                    ),
+                        h_flex().child(
+                            div()
+                                .id(SharedString::from(format!(
+                                    "provider-version-{}",
+                                    kind.id()
+                                )))
+                                .text_size(text::xs())
+                                .text_color(color::text_tertiary())
+                                .truncate()
+                                .when_some(path, |line, path| {
+                                    line.tooltip(move |window, cx| {
+                                        Tooltip::new(path.clone()).build(window, cx)
+                                    })
+                                })
+                                .child(subtitle),
+                        ),
+                    )
+                    .children(problem),
             )
+            .children(update)
             .children(reset)
             .child(
                 div()
@@ -933,21 +971,6 @@ fn divider() -> Div {
         .w_full()
         .flex_shrink_0()
         .bg(color::separator())
-}
-
-fn provider_logo(kind: HarnessKind, enabled: bool) -> Div {
-    div()
-        .size(px(38.))
-        .flex_shrink_0()
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(radius::MD)
-        .bg(color::sunken())
-        .border_1()
-        .border_color(color::separator())
-        .when(!enabled, |tile| tile.opacity(0.5))
-        .child(Harness::from(kind).logo(px(20.)))
 }
 
 fn provider_subtitle(kind: HarnessKind) -> &'static str {

@@ -2,6 +2,7 @@
 members = [
     ".",
     "crates/agent",
+    "crates/agent-updates",
     "crates/agent-usage",
     "crates/browser",
     "crates/files-core",
@@ -21,6 +22,7 @@ exclude = ["relay"]
 default-members = [
     ".",
     "crates/agent",
+    "crates/agent-updates",
     "crates/agent-usage",
     "crates/browser",
     "crates/files-core",
@@ -46,6 +48,7 @@ publish = false
 # One place for versions shared by the crates.
 [workspace.dependencies]
 agent = { path = "crates/agent" }
+agent-updates = { path = "crates/agent-updates" }
 agent-usage = { path = "crates/agent-usage" }
 browser = { path = "crates/browser" }
 files-core = { path = "crates/files-core" }
@@ -112,6 +115,7 @@ workspace = true
 
 [dependencies]
 agent.workspace = true
+agent-updates.workspace = true
 agent-usage.workspace = true
 files-core.workspace = true
 forge.workspace = true

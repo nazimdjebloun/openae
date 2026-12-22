@@ -435,10 +435,14 @@ impl Workspace {
         let working = self.chats.read(cx).busy();
         // The app ends with its last window, and every terminal with it.
         let elsewhere = cx.windows().len() <= 1 && terminals::list::busy_elsewhere(&self.root, cx);
-        if (unsaved == 0 && !working && !elsewhere) || self.closing {
+        let updating = cx.windows().len() <= 1 && self.updates.read(cx).installing();
+        if (unsaved == 0 && !working && !elsewhere && !updating) || self.closing {
             return true;
         }
         let lost = match (working, unsaved) {
+            _ if updating => {
+                "An agent is being updated. Closing openAE now can leave the update half done."
+            }
             (true, 0) => "An agent is still working in this project. Closing stops it.",
             (true, _) => {
                 "An agent is still working in this project, and some tabs hold something you \

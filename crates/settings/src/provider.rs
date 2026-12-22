@@ -42,6 +42,8 @@ pub struct ProviderPreference {
     pub pinned_models: BTreeSet<ProviderModelPreference>,
     /// Models hidden from new chats and shown dimmed in the provider's list.
     pub disabled_models: BTreeSet<ProviderModelPreference>,
+    /// The newest version the user didn't want, so it isn't offered again.
+    pub skipped_update: Option<String>,
 }
 
 impl Default for ProviderPreference {
@@ -52,6 +54,7 @@ impl Default for ProviderPreference {
             model: None,
             pinned_models: BTreeSet::new(),
             disabled_models: BTreeSet::new(),
+            skipped_update: None,
         }
     }
 }

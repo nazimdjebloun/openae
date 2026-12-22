@@ -12,6 +12,7 @@ mod workspace;
 mod background_write;
 mod project_store;
 mod provider_store;
+mod provider_updates;
 mod settings_store;
 
 // Features shown in the window.
