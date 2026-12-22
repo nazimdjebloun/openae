@@ -19,7 +19,7 @@ use gpui_kit::{App, AsyncApp, Entity, Global, SharedString, Task};
 use serde_json::{Value, json};
 
 use super::terminals::{ending, text};
-use super::{Caller, Owner, TabLink};
+use super::{Caller, Owner, Place, TabLink};
 use crate::browser::live::{Room, WebPage};
 use crate::browser::{engine, list};
 use crate::chat::store::{ChatEvent, ChatStore};
@@ -123,10 +123,7 @@ pub(super) fn specs() -> Vec<ToolSpec> {
                     "type": "string",
                     "description": "Such as \"localhost:3000\", \"https://example.com\" or \"docs/index.html\"."
                 },
-                "beside": {
-                    "type": "boolean",
-                    "description": "Show it next to this chat, so the user sees both. Use it when they want to watch. Otherwise it is a tab in the background."
-                }
+                "where": Place::input()
             }),
             &["address"],
         ),
@@ -293,15 +290,8 @@ pub(super) fn specs() -> Vec<ToolSpec> {
         tool(
             "browser_show",
             "Show a page",
-            "Moves the tab of a page that is open: next to this chat, so the user sees both, or \
-             back to a tab like the others.",
-            json!({
-                "where": {
-                    "type": "string",
-                    "enum": super::PLACES,
-                    "description": "\"beside\" this chat, or a \"tab\" in the background."
-                }
-            }),
+            "Moves the tab of a page that is open.",
+            json!({ "where": Place::input() }),
             &["page", "where"],
         ),
         tool(
@@ -568,6 +558,7 @@ fn open(
     cx: &mut Context<ChatStore>,
 ) -> Result<Task<ToolAnswer>, String> {
     let url = destination(caller, arguments)?;
+    let wanted = Place::read(arguments)?;
     let mine: Vec<_> = list::of(&caller.root, cx)
         .into_iter()
         .filter(|page| {
@@ -582,14 +573,21 @@ fn open(
         page.page().is_some() && page.state().problem.is_some()
     });
     if let Some(page) = failed.cloned() {
-        if super::beside(caller, arguments).is_some() {
-            move_tab(caller, &page, true, cx);
-        }
-        let beside = page.read(cx).beside().is_some();
+        let place = match wanted {
+            Some(place) => {
+                move_tab(caller, &page, place, cx);
+                place
+            }
+            None => page
+                .read(cx)
+                .place()
+                .map(|(_, place)| *place)
+                .unwrap_or_default(),
+        };
         let caller = caller.clone();
         return Ok(cx.spawn(async move |_, cx| {
             let answer = do_work(caller, page, Work::Go(url), agreed, cx).await;
-            super::placed(answer, beside, "browser_show")
+            super::placed(answer, place, "browser_show")
         }));
     }
     if mine.len() >= MOST {
@@ -602,9 +600,8 @@ fn open(
         chat: caller.chat.clone(),
     };
     let page = list::open(caller.root.clone(), None, owner, cx);
-    let beside = super::beside(caller, arguments);
-    let is_beside = beside.is_some();
-    page.update(cx, |page, _| page.set_beside(beside));
+    let place = wanted.unwrap_or_default();
+    page.update(cx, |page, _| page.set_place(&caller.conversation, place));
     let ready = matches!(
         engine::browser(cx).read(cx).setup(),
         engine::Setup::Ready(_)
@@ -623,7 +620,7 @@ fn open(
     let caller = caller.clone();
     Ok(cx.spawn(async move |_, cx| {
         let answer = do_work(caller, page, Work::Go(url), agreed, cx).await;
-        super::placed(answer, is_beside, "browser_show")
+        super::placed(answer, place, "browser_show")
     }))
 }
 
@@ -633,20 +630,20 @@ fn show(
     cx: &mut Context<ChatStore>,
 ) -> Result<Task<ToolAnswer>, String> {
     let (page, _) = find(caller, arguments, cx)?;
-    let beside = super::to_beside(arguments)?;
-    move_tab(caller, &page, beside, cx);
-    Ok(Task::ready(super::moved(beside)))
+    let place = Place::read(arguments)?.ok_or("Give \"where\".")?;
+    move_tab(caller, &page, place, cx);
+    Ok(Task::ready(ToolAnswer::text(place.words())))
 }
 
-fn move_tab(caller: &Caller, page: &Entity<WebPage>, beside: bool, cx: &mut Context<ChatStore>) {
+fn move_tab(caller: &Caller, page: &Entity<WebPage>, place: Place, cx: &mut Context<ChatStore>) {
     let id = page.update(cx, |page, _| {
-        page.set_beside(beside.then(|| caller.conversation.clone()));
+        page.set_place(&caller.conversation, place);
         page.id().clone()
     });
     cx.emit(ChatEvent::TabMoved {
         conversation_id: caller.conversation.clone(),
         tab: TabLink::Page(id),
-        beside,
+        place,
     });
 }
 

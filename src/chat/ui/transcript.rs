@@ -27,8 +27,8 @@ use gpui_kit::component::text::{TextView, TextViewStyle};
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, ElementId, FontWeight, Overflow, Pixels, SharedString, Window, div, px, relative,
-    rems,
+    AnyElement, App, ElementId, FontWeight, Overflow, Pixels, SharedString, Window, div, px,
+    relative, rems,
 };
 
 use crate::chat::store::NoticeLine;
@@ -223,6 +223,20 @@ pub fn agent_message(text: &str) -> AnyElement {
 /// The same markdown response under a caller-supplied stable element id, so
 /// a streaming response keeps its layout state across deltas.
 pub fn agent_message_with_id(id: impl Into<ElementId>, text: &str) -> AnyElement {
+    message(markdown_view(id, text.to_owned(), CODE_LINE))
+}
+
+/// The same, with `follow` given the address of a link that is clicked.
+pub fn agent_reply(
+    id: impl Into<ElementId>,
+    text: &str,
+    follow: impl Fn(&str, &mut App) + Send + Sync + 'static,
+) -> AnyElement {
+    let view = markdown_view(id, text.to_owned(), CODE_LINE);
+    message(view.on_link_click(move |link, _, _, cx| follow(link, cx)))
+}
+
+fn message(view: TextView) -> AnyElement {
     div()
         .w_full()
         .min_w_0()
@@ -231,7 +245,7 @@ pub fn agent_message_with_id(id: impl Into<ElementId>, text: &str) -> AnyElement
         .line_height(relative(1.7))
         .text_color(color::text())
         .child(
-            charts::drawn(markdown_view(id, text.to_owned(), CODE_LINE))
+            charts::drawn(view)
                 .text_size(text::base())
                 .line_height(relative(1.7))
                 .text_color(color::text()),

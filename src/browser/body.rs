@@ -7,7 +7,7 @@ use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, Bounds, Corners, DispatchPhase, ElementInputHandler, HitboxBehavior, MouseButton,
+    AnyElement, Bounds, DispatchPhase, ElementInputHandler, HitboxBehavior, MouseButton,
     MouseMoveEvent, MouseUpEvent, Pixels, SharedString, Window, canvas, div, outline, point, px,
     relative, size,
 };
@@ -250,33 +250,19 @@ impl BrowserPanel {
                 (picture.zip(place), hitbox)
             },
             move |area, (picture, hitbox), window, cx| {
-                let (focus, pressed, pointer, console) = {
+                let (focus, pressed, pointer) = {
                     let this = this.read(cx);
-                    (
-                        this.focus.clone(),
-                        this.pressed.is_some(),
-                        this.pointer,
-                        this.console,
-                    )
+                    (this.focus.clone(), this.pressed.is_some(), this.pointer)
                 };
                 window.handle_input(&focus, ElementInputHandler::new(area, this.clone()), cx);
                 window.set_cursor_style(pointer, &hitbox);
                 if let Some((picture, drawn)) = picture {
-                    // The tab's card has round corners at the bottom.
                     let filling = drawn.area.origin == area.origin;
-                    let round = if filling && !console {
-                        radius::card()
-                    } else {
-                        px(0.)
-                    };
                     let _ = window.paint_image(
                         drawn.area.intersect(&area),
                         drawn.area,
-                        Corners {
-                            bottom_left: round,
-                            bottom_right: round,
-                            ..Corners::default()
-                        },
+                        // Square where the page meets another pane.
+                        ui::main_card_corners(drawn.area.intersect(&area)),
                         picture,
                         0,
                         false,

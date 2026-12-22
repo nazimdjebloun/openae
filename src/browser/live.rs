@@ -13,7 +13,7 @@ use image::{Frame, RgbaImage};
 
 use super::engine::{Setup, browser as the_browser};
 use super::list;
-use crate::agent_tools::{Given, Owner};
+use crate::agent_tools::{Given, Owner, Place};
 use crate::ui::tokens::browser as look;
 
 /// How long a new size has to last before the page takes it.
@@ -99,8 +99,8 @@ pub(crate) struct WebPage {
     shared: Option<bool>,
     /// The chats the user sent it to.
     given: Given,
-    /// The conversation whose chat its tab shows beside.
-    beside: Option<String>,
+    /// Where an agent wants its tab, and the conversation that is for.
+    place: Option<(String, Place)>,
     /// Where to go first.
     address: Option<Url>,
     page: Option<Arc<Page>>,
@@ -134,7 +134,7 @@ impl WebPage {
             owner,
             shared: None,
             given: Given::default(),
-            beside: None,
+            place: None,
             address,
             page: None,
             opening: None,
@@ -177,13 +177,13 @@ impl WebPage {
         self.shared
     }
 
-    /// The conversation its tab goes beside, if an agent asked for that.
-    pub(crate) fn beside(&self) -> Option<&str> {
-        self.beside.as_deref()
+    /// Where an agent wants its tab, and the conversation that is for.
+    pub(crate) fn place(&self) -> Option<&(String, Place)> {
+        self.place.as_ref()
     }
 
-    pub(crate) fn set_beside(&mut self, conversation: Option<String>) {
-        self.beside = conversation;
+    pub(crate) fn set_place(&mut self, conversation: &str, place: Place) {
+        self.place = Some((conversation.to_owned(), place));
     }
 
     /// The chats the user sent it to.

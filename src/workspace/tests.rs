@@ -586,7 +586,9 @@ fn a_file_listed_in_chat_opens_in_a_split_pane_and_close_all_closes_chat_tabs(
 }
 
 #[gpui_kit::test]
-fn an_agent_opens_a_page_beside_its_chat_or_behind_it(cx: &mut TestAppContext) {
+fn an_agent_puts_pages_beside_its_chat_below_or_behind_it(cx: &mut TestAppContext) {
+    use crate::agent_tools::Place;
+
     let (workspace, cx, _dir) = open_repo_workspace(cx, &[("a.txt", "a\n")]);
     let chats = read(&workspace, cx, |ws, _| ws.chats.clone());
     let conversation = cx.update(|_, cx| {
@@ -603,7 +605,28 @@ fn an_agent_opens_a_page_beside_its_chat_or_behind_it(cx: &mut TestAppContext) {
     cx.run_until_parked();
     let chat = read(&workspace, cx, |ws, _| ws.active_panel);
 
-    let mut open = |beside: bool| {
+    // Each page is known by its number, as all have the same name.
+    let numbered = |cx: &mut VisualTestContext| -> Vec<Vec<usize>> {
+        read(&workspace, cx, |ws, cx| {
+            let pages = crate::browser::list::of(&ws.root, cx);
+            let number = |panel: &gpui_kit::component::dock::PanelId| {
+                pages.iter().position(|page| {
+                    let link = crate::agent_tools::TabLink::Page(page.read(cx).id().clone());
+                    ws.linked_tab(&link, cx) == Some(*panel)
+                })
+            };
+            ws.panes(cx)
+                .iter()
+                .map(|pane| {
+                    pane.panels
+                        .iter()
+                        .map(|panel| number(panel).map_or(0, |n| n + 1))
+                })
+                .map(Iterator::collect)
+                .collect()
+        })
+    };
+    let mut open = |place: Place| {
         cx.update(|window, cx| {
             workspace.update(cx, |workspace, cx| {
                 let owner = crate::agent_tools::Owner::Agent {
@@ -612,45 +635,42 @@ fn an_agent_opens_a_page_beside_its_chat_or_behind_it(cx: &mut TestAppContext) {
                 };
                 let root = workspace.root.clone();
                 let page = crate::browser::list::open(root, None, owner, cx);
-                if beside {
-                    page.update(cx, |page, _| page.set_beside(Some(conversation.clone())));
-                }
+                page.update(cx, |page, _| page.set_place(&conversation, place));
                 workspace.adopt_pages(window, cx);
             });
         });
         cx.run_until_parked();
         // The user stays where they were.
         assert_eq!(read(&workspace, cx, |ws, _| ws.active_panel), chat);
-        layout(&workspace, cx)
+        numbered(cx)
     };
-    assert_eq!(open(false), [["Chat", "New page"]]);
-    assert_eq!(open(true), [vec!["Chat", "New page"], vec!["New page"]]);
-    // The next one goes there too.
-    assert_eq!(
-        open(true),
-        [vec!["Chat", "New page"], vec!["New page", "New page"]]
-    );
+    assert_eq!(open(Place::Tab), [vec![0, 1]]);
+    // With nothing beside the chat, below is under the chat itself.
+    assert_eq!(open(Place::Below), [vec![0, 1], vec![2]]);
+    // Beside is still beside, not in that pane.
+    assert_eq!(open(Place::Beside), [vec![0, 1], vec![3], vec![2]]);
 
-    // One that is open moves there and back, and the user still stays.
-    let first = cx.update(|_, cx| {
-        let root = workspace.read(cx).root.clone();
-        let pages = crate::browser::list::of(&root, cx);
-        crate::agent_tools::TabLink::Page(pages[0].read(cx).id().clone())
-    });
-    let mut show = |beside: bool| {
+    // One that is open moves too, and the user still stays.
+    let mut show = |number: usize, place: Place| {
         cx.update(|window, cx| {
             workspace.update(cx, |workspace, cx| {
-                workspace.move_agents_tab(&first, &conversation, beside, window, cx);
+                let pages = crate::browser::list::of(&workspace.root, cx);
+                let id = pages[number - 1].read(cx).id().clone();
+                let link = crate::agent_tools::TabLink::Page(id);
+                workspace.move_agents_tab(&link, &conversation, place, window, cx);
             });
         });
         cx.run_until_parked();
         assert_eq!(read(&workspace, cx, |ws, _| ws.active_panel), chat);
-        layout(&workspace, cx)
+        numbered(cx)
     };
-    let page = "New page";
-    assert_eq!(show(true), [vec!["Chat"], vec![page, page, page]]);
-    assert_eq!(show(true), [vec!["Chat"], vec![page, page, page]]);
-    assert_eq!(show(false), [vec!["Chat", page], vec![page, page]]);
+    assert_eq!(show(2, Place::Beside), [vec![0, 1], vec![3, 2]]);
+    assert_eq!(show(1, Place::Below), [vec![0], vec![3, 2], vec![1]]);
+    // Asked again, it stays.
+    assert_eq!(show(1, Place::Below), [vec![0], vec![3, 2], vec![1]]);
+    assert_eq!(show(2, Place::Below), [vec![0], vec![3], vec![1, 2]]);
+    assert_eq!(show(1, Place::Beside), [vec![0], vec![3, 1], vec![2]]);
+    assert_eq!(show(3, Place::Tab), [vec![0, 3], vec![1], vec![2]]);
     cx.update(|_, cx| crate::browser::list::clear(cx));
 }
 

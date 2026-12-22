@@ -11,7 +11,7 @@ use settings::Settings;
 use terminal::Launch;
 
 use super::{serve, toolbox};
-use crate::agent_tools::{Owner, TabLink};
+use crate::agent_tools::{Owner, Place, TabLink};
 use crate::chat::store::{ChatStore, HarnessKind};
 use crate::terminals::list;
 
@@ -228,7 +228,8 @@ async fn a_terminal_sent_to_a_chat_is_for_that_chat_until_taken_back(cx: &mut Te
     let place = json!({ "terminal": id, "where": "beside" });
     assert!(agents.call("one", "terminal_show", place, cx).0);
     terminal.read_with(cx, |terminal, _| {
-        assert_eq!(terminal.beside(), Some("chat-one"));
+        let place = ("chat-one".to_owned(), Place::Beside);
+        assert_eq!(terminal.place(), Some(&place));
     });
 
     terminal.update(cx, |terminal, cx| terminal.share(false, cx));

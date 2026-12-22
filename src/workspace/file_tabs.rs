@@ -5,11 +5,14 @@ use std::sync::Arc;
 
 use files_core::file_content::MAX_PREVIEW_BYTES;
 use git::{FileVersion, read_file_text};
-use gpui_kit::component::dock::{BasePanelView, InsertTarget, NodeId, PanelId};
+use gpui_kit::component::Placement;
+use gpui_kit::component::dock::{
+    BasePanelView, DockPlacement, InsertTarget, NodeId, PaneRef, PanelId,
+};
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Entity, Window};
+use gpui_kit::{App, Axis, Entity, Window};
 
-use crate::agent_tools::TabLink;
+use crate::agent_tools::{Place, TabLink};
 use crate::chat::ChatPanel;
 use crate::git::diff_panel::{DiffSource, DiffTarget};
 use crate::perf;
@@ -90,13 +93,7 @@ impl Workspace {
         let copy_id = panel.panel_id(cx);
         self.add_panel(panel, Some(pane.node), window, cx);
         self.dock.update(cx, |dock, cx| {
-            dock.split_at(
-                pane.node,
-                copy_id,
-                gpui_kit::component::Placement::Right,
-                window,
-                cx,
-            );
+            dock.split_at(pane.node, copy_id, Placement::Right, window, cx);
         });
         self.activate(copy_id, window, cx);
         self.goto_line_in_active(line, window, cx);
@@ -198,39 +195,40 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> PanelId {
         let id = panel.panel_id(cx);
-        let beside = self.pane_beside(chat, cx);
+        let beside = self.pane_beside(chat, cx, &|_| true);
         self.add_panel(panel, beside.or(chat), window, cx);
         if let (None, Some(chat)) = (beside, chat) {
             self.dock.update(cx, |dock, cx| {
-                dock.split_at(chat, id, gpui_kit::component::Placement::Right, window, cx);
+                dock.split_at(chat, id, Placement::Right, window, cx);
             });
         }
         id
     }
 
-    /// Adds a tab an agent opened, without taking the user from theirs. With
-    /// `beside`, it shows next to that chat, when the chat is open here.
+    /// Adds a tab an agent opened, without taking the user from theirs. It
+    /// goes where the agent wants it, when that chat is open here.
     pub(super) fn add_agents_tab(
         &mut self,
         panel: Arc<dyn BasePanelView>,
-        beside: Option<&str>,
+        place: Option<(String, Place)>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let before = self.active_panel;
-        let chat = beside.and_then(|conversation| self.chat_pane(conversation, cx));
-        match chat {
-            Some((_, chat)) => {
-                let id = self.put_beside(panel, Some(chat.node), window, cx);
-                self.select(id, window, cx);
-            }
-            None => {
-                let pane = self.active_pane(cx).map(|pane| pane.node);
-                self.add_panel(panel, pane, window, cx);
+        let id = panel.panel_id(cx);
+        let place = place.filter(|(chat, _)| self.chat_pane(chat, cx).is_some());
+        let pane = match &place {
+            Some((chat, _)) => self.chat_pane(chat, cx).map(|(_, pane)| pane),
+            None => self.active_pane(cx),
+        };
+        self.add_panel(panel, pane.as_ref().map(|pane| pane.node), window, cx);
+        for shown in [pane.and_then(|pane| pane.displayed()), before] {
+            if let Some(shown) = shown {
+                self.select(shown, window, cx);
             }
         }
-        if let Some(before) = before {
-            self.select(before, window, cx);
+        if let Some((chat, place)) = place {
+            self.place_tab(id, &chat, place, window, cx);
         }
     }
 
@@ -247,19 +245,29 @@ impl Workspace {
         panes.find(|pane| pane.panels.contains(&panel))
     }
 
-    /// Moves an open tab next to the chat of `conversation`, or behind it,
-    /// as its agent asked. The user stays where they are.
+    /// Moves an open tab where the agent of `conversation` wants it. The user
+    /// stays where they are.
     pub(super) fn move_agents_tab(
         &mut self,
         tab: &TabLink,
         conversation: &str,
-        beside: bool,
+        place: Place,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(panel) = self.linked_tab(tab, cx) else {
-            return;
-        };
+        if let Some(panel) = self.linked_tab(tab, cx) {
+            self.place_tab(panel, conversation, place, window, cx);
+        }
+    }
+
+    fn place_tab(
+        &mut self,
+        panel: PanelId,
+        conversation: &str,
+        place: Place,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let (Some((chat, chat_pane)), Some(pane)) =
             (self.chat_pane(conversation, cx), self.pane_of(panel, cx))
         else {
@@ -267,28 +275,83 @@ impl Workspace {
         };
         let before = self.active_panel;
         let together = pane.node == chat_pane.node;
-        if beside && together {
-            match self.pane_beside(Some(chat_pane.node), cx) {
-                Some(node) => self.move_tab(panel, node, true, window, cx),
-                None => self.dock.update(cx, |dock, cx| {
-                    let right = gpui_kit::component::Placement::Right;
-                    dock.split_at(chat_pane.node, panel, right, window, cx);
-                }),
+        let chats_column = self.column(chat_pane.node, cx);
+        // Next to the chat, not under or over it, and there without `panel`.
+        let beside = self.pane_beside(Some(chat_pane.node), cx, &|other| {
+            !chats_column.contains(&other.node) && other.panels != [panel]
+        });
+        match place {
+            Place::Tab if !together => self.move_tab(panel, chat_pane.node, false, window, cx),
+            Place::Tab => {}
+            Place::Beside => {
+                let column = self.column(pane.node, cx);
+                let there = !chats_column.contains(&pane.node) && column[0] == pane.node;
+                match beside {
+                    _ if there => {}
+                    Some(node) => self.move_tab(panel, node, true, window, cx),
+                    None => self.split_off(panel, chat_pane.node, Placement::Right, window, cx),
+                }
             }
-        } else if !beside && !together {
-            self.move_tab(panel, chat_pane.node, false, window, cx);
+            Place::Below => {
+                let over = beside.unwrap_or(chat_pane.node);
+                let column = self.column(over, cx);
+                let under = column.iter().skip_while(|node| **node != over).nth(1);
+                match under {
+                    Some(under) if *under == pane.node => {}
+                    Some(under) => self.move_tab(panel, *under, true, window, cx),
+                    None => self.split_off(panel, over, Placement::Bottom, window, cx),
+                }
+            }
         }
         // Its old place shows the chat, not whichever tab was next to it.
         if together && chat_pane.displayed() == Some(panel) {
             self.select(chat, window, cx);
         }
-        if beside {
+        if place != Place::Tab {
             self.select(panel, window, cx);
         }
         match before {
-            Some(before) if beside || before != panel => self.select(before, window, cx),
+            Some(before) if place != Place::Tab || before != panel => {
+                self.select(before, window, cx);
+            }
             _ => self.select(chat, window, cx),
         }
+    }
+
+    /// The panes stacked with the one at `node`, from the top, or that one
+    /// alone.
+    fn column(&self, node: NodeId, cx: &App) -> Vec<NodeId> {
+        let mut column = vec![node];
+        if let Some(tree) = self.dock.read(cx).layout(DockPlacement::Center) {
+            tree.root().walk(&mut |split| {
+                if let PaneRef::Split { axis, children, .. } = split.kind()
+                    && axis == Axis::Vertical
+                    && children.iter().any(|child| child.id() == node)
+                {
+                    column.clear();
+                    for child in children {
+                        child.walk(&mut |inner| {
+                            if matches!(inner.kind(), PaneRef::Tabs { .. }) {
+                                column.push(inner.id());
+                            }
+                        });
+                    }
+                }
+            });
+        }
+        column
+    }
+
+    fn split_off(
+        &self,
+        panel: PanelId,
+        node: NodeId,
+        side: Placement,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.dock
+            .update(cx, |dock, cx| dock.split_at(node, panel, side, window, cx));
     }
 
     fn move_tab(
@@ -309,13 +372,19 @@ impl Workspace {
     }
 
     /// The pane to put a chat's files in, when there is one besides the
-    /// chat's own: the nearest one after it that shows files, else before
+    /// chat's own that `may` be used: the nearest one after it that shows files, else before
     /// it, else one without a chat in it.
-    fn pane_beside(&self, chat: Option<NodeId>, cx: &App) -> Option<NodeId> {
+    fn pane_beside(
+        &self,
+        chat: Option<NodeId>,
+        cx: &App,
+        may: &dyn Fn(&Pane) -> bool,
+    ) -> Option<NodeId> {
         let mut panes = self.panes(cx);
         let at = panes.iter().position(|pane| Some(pane.node) == chat)?;
         let before = panes.drain(..at).rev().collect::<Vec<_>>();
-        let others = panes.into_iter().skip(1).chain(before).collect::<Vec<_>>();
+        let others = panes.into_iter().skip(1).chain(before);
+        let others = others.filter(|pane| may(pane)).collect::<Vec<_>>();
         let shows_files = |pane: &&Pane| {
             pane.panels.iter().any(|panel| {
                 matches!(

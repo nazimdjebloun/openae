@@ -14,8 +14,12 @@
 //! squircle's fuller corners, so nothing a child draws can spill past the
 //! shape.
 
+use std::cell::Cell;
+
 use gpui_kit::prelude::*;
-use gpui_kit::{Bounds, Div, Path, PathBuilder, Pixels, Point, Window, canvas, div, point, px};
+use gpui_kit::{
+    Bounds, Corners, Div, Path, PathBuilder, Pixels, Point, Window, canvas, div, point, px,
+};
 
 use crate::ui::tokens::{color, radius};
 
@@ -46,6 +50,47 @@ pub fn card() -> Div {
             .absolute()
             .inset_0(),
         )
+}
+
+thread_local! {
+    /// Where the content card is, as of the last frame.
+    static MAIN: Cell<Bounds<Pixels>> = Cell::default();
+}
+
+/// The card that holds the tabs. It says where it is, for
+/// [`main_card_corners`].
+pub fn main_card() -> Div {
+    card().child(
+        canvas(|bounds, _, _| MAIN.set(bounds), |_, (), _, _| {})
+            .absolute()
+            .inset_0(),
+    )
+}
+
+/// The corners of something solid drawn over `area` of the content card:
+/// round where they lie in the card's own, so nothing shows past it, and
+/// square everywhere else, such as along another pane.
+pub fn main_card_corners(area: Bounds<Pixels>) -> Corners<Pixels> {
+    corners_in(MAIN.get(), area, radius::card())
+}
+
+fn corners_in(card: Bounds<Pixels>, area: Bounds<Pixels>, round: Pixels) -> Corners<Pixels> {
+    let near = |a: Pixels, b: Pixels| (a - b).abs() < px(2.);
+    let (left, right) = (
+        near(area.left(), card.left()),
+        near(area.right(), card.right()),
+    );
+    let (top, bottom) = (
+        near(area.top(), card.top()),
+        near(area.bottom(), card.bottom()),
+    );
+    let corner = |on: bool| if on { round } else { px(0.) };
+    Corners {
+        top_left: corner(top && left),
+        top_right: corner(top && right),
+        bottom_right: corner(bottom && right),
+        bottom_left: corner(bottom && left),
+    }
 }
 
 /// Paints the card's glass fill and hairline edge as one superellipse.
@@ -158,5 +203,25 @@ fn corner(
         steps.rev().collect()
     } else {
         steps.collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::size;
+
+    use super::*;
+
+    #[test]
+    fn only_the_cards_own_corners_are_round() {
+        let card = Bounds::new(point(px(0.), px(0.)), size(px(100.), px(100.)));
+        let half = Bounds::new(point(px(50.), px(20.)), size(px(50.), px(80.)));
+        let corners = corners_in(card, half, px(9.));
+        assert_eq!(corners.bottom_right, px(9.));
+        assert_eq!(corners.bottom_left, px(0.));
+        assert_eq!(corners.top_right, px(0.));
+        // With something under it, none are.
+        let above = Bounds::new(point(px(50.), px(20.)), size(px(50.), px(30.)));
+        assert_eq!(corners_in(card, above, px(9.)), Corners::default());
     }
 }

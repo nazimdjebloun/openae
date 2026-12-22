@@ -67,7 +67,7 @@ pub use note::{note, note_error, note_line};
 pub use section_header::section_header;
 pub use side_panel::{SLIDE, SidePanelState, side_panel, side_panel_header};
 pub use skeleton::skeleton;
-pub use surface::card;
+pub use surface::{card, main_card, main_card_corners};
 pub use tabs::{TabEnd, tab, tab_strip};
 pub use text_prompt::{PromptField, alert, alert_error, confirm, text_prompt};
 pub use wordmark::wordmark;

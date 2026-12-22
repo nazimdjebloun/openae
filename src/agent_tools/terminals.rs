@@ -15,7 +15,7 @@ use parking_lot::Mutex;
 use serde_json::{Value, json};
 use terminal::{Reader, Session, keys};
 
-use super::{Caller, TabLink};
+use super::{Caller, Place, TabLink};
 use crate::agent_tools::Owner;
 use crate::chat::store::{ChatEvent, ChatStore};
 use crate::terminals::{Terminal, list};
@@ -79,10 +79,7 @@ pub(super) fn specs() -> Vec<ToolSpec> {
                         "type": "string",
                         "description": "A short name for its tab, such as \"dev server\"."
                     },
-                    "beside": {
-                        "type": "boolean",
-                        "description": "Show it next to this chat, so the user sees both. Use it when they want to watch. Otherwise it is a tab in the background."
-                    }
+                    "where": Place::input()
                 }
             }),
         },
@@ -153,17 +150,12 @@ pub(super) fn specs() -> Vec<ToolSpec> {
         ToolSpec {
             name: "terminal_show",
             title: "Show a terminal",
-            description: "Moves the tab of a terminal that is open: next to this chat, so the \
-                user sees both, or back to a tab like the others.",
+            description: "Moves the tab of a terminal that is open.",
             input: json!({
                 "type": "object",
                 "properties": {
                     "terminal": terminal,
-                    "where": {
-                        "type": "string",
-                        "enum": super::PLACES,
-                        "description": "\"beside\" this chat, or a \"tab\" in the background."
-                    }
+                    "where": Place::input()
                 },
                 "required": ["terminal", "where"]
             }),
@@ -304,17 +296,17 @@ fn show(
     cx: &mut Context<ChatStore>,
 ) -> Result<Task<ToolAnswer>, String> {
     let (terminal, _) = find(caller, arguments, cx)?;
-    let beside = super::to_beside(arguments)?;
+    let place = Place::read(arguments)?.ok_or("Give \"where\".")?;
     let id = terminal.update(cx, |terminal, _| {
-        terminal.set_beside(beside.then(|| caller.conversation.clone()));
+        terminal.set_place(&caller.conversation, place);
         terminal.id().clone()
     });
     cx.emit(ChatEvent::TabMoved {
         conversation_id: caller.conversation.clone(),
         tab: TabLink::Terminal(id),
-        beside,
+        place,
     });
-    Ok(Task::ready(super::moved(beside)))
+    Ok(Task::ready(ToolAnswer::text(place.words())))
 }
 
 fn open(
@@ -324,6 +316,7 @@ fn open(
 ) -> Result<Task<ToolAnswer>, String> {
     let folder = folder(caller, arguments)?;
     let command = command(arguments)?;
+    let place = Place::read(arguments)?.unwrap_or_default();
     let mine = list::of(&caller.root, cx)
         .iter()
         .filter(|terminal| owned(terminal.read(cx), caller))
@@ -345,7 +338,7 @@ fn open(
     let terminal = list::open(caller.root.clone(), launch, owner, cx);
     let reader = terminal.update(cx, |terminal, cx| {
         let reader = terminal.typing(&caller.conversation);
-        terminal.set_beside(super::beside(caller, arguments));
+        terminal.set_place(&caller.conversation, place);
         terminal.set_name(name.map(SharedString::from));
         match &command {
             Some(command) => {
@@ -357,10 +350,9 @@ fn open(
         }
         reader
     });
-    let beside = terminal.read(cx).beside().is_some();
     cx.emit(ChatEvent::TerminalOpened);
     let settled = settle(&terminal, reader, cx);
-    Ok(cx.spawn(async move |_, _| super::placed(settled.await, beside, "terminal_show")))
+    Ok(cx.spawn(async move |_, _| super::placed(settled.await, place, "terminal_show")))
 }
 
 fn read(caller: &Caller, arguments: &Value, cx: &mut App) -> Result<Task<ToolAnswer>, String> {

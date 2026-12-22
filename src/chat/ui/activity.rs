@@ -444,7 +444,7 @@ pub fn listed_file(root: &Path, text: &str) -> Option<(PathBuf, Option<u32>)> {
     None
 }
 
-fn resolve_mention(root: &Path, token: &str) -> Option<(PathBuf, Option<u32>)> {
+pub(super) fn resolve_mention(root: &Path, token: &str) -> Option<(PathBuf, Option<u32>)> {
     let token = token.trim_end_matches(['.', ',', ';', ':']);
     if token.is_empty() {
         return None;
@@ -494,6 +494,10 @@ fn parse_line(suffix: &str) -> Option<u32> {
 
 fn resolve_path(root: &Path, candidate: &str) -> Option<PathBuf> {
     if candidate.is_empty() || candidate.starts_with('-') {
+        return None;
+    }
+    // Only asking whether a network path exists signs in to that computer.
+    if cfg!(windows) && (candidate.starts_with(r"\\") || candidate.starts_with("//")) {
         return None;
     }
     let path = Path::new(candidate);

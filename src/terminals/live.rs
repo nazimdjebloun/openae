@@ -12,7 +12,7 @@ use gpui_kit::{ClipboardItem, EventEmitter, SharedString, Task};
 use parking_lot::Mutex;
 use terminal::{GridSize, Launch, Reader, Session, Signal, Signals};
 
-use crate::agent_tools::{Given, Owner};
+use crate::agent_tools::{Given, Owner, Place};
 
 /// How long after output the running program is looked up. Also how often a
 /// terminal that isn't on show hears about output.
@@ -38,8 +38,8 @@ pub(crate) struct Terminal {
     shared: Option<bool>,
     /// The chats the user sent it to.
     given: Given,
-    /// The conversation whose chat its tab shows beside.
-    beside: Option<String>,
+    /// Where an agent wants its tab, and the conversation that is for.
+    place: Option<(String, Place)>,
     /// How far each chat's agent has read.
     readers: HashMap<String, Arc<Mutex<Reader>>>,
     /// How far each had read when it last typed, until it reads on.
@@ -75,7 +75,7 @@ impl Terminal {
             name: None,
             shared: None,
             given: Given::default(),
-            beside: None,
+            place: None,
             readers: HashMap::new(),
             typed_at: HashMap::new(),
             closed: false,
@@ -126,13 +126,13 @@ impl Terminal {
         self.shared
     }
 
-    /// The conversation its tab goes beside, if an agent asked for that.
-    pub(crate) fn beside(&self) -> Option<&str> {
-        self.beside.as_deref()
+    /// Where an agent wants its tab, and the conversation that is for.
+    pub(crate) fn place(&self) -> Option<&(String, Place)> {
+        self.place.as_ref()
     }
 
-    pub(crate) fn set_beside(&mut self, conversation: Option<String>) {
-        self.beside = conversation;
+    pub(crate) fn set_place(&mut self, conversation: &str, place: Place) {
+        self.place = Some((conversation.to_owned(), place));
     }
 
     /// The chats the user sent it to.

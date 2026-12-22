@@ -28,14 +28,30 @@ pub(crate) enum TabLink {
     File(PathBuf),
 }
 
+/// The link to the file at `path`.
+pub(crate) fn file_address(path: &Path) -> Option<String> {
+    let url = Url::from_file_path(path).ok()?;
+    Some(format!("{FILE}{}", url.path()))
+}
+
+/// The file a link names, never one on another computer.
+pub(crate) fn file_at(link: &str) -> Option<PathBuf> {
+    let path = link.strip_prefix(FILE)?;
+    if !path.starts_with('/') || path.starts_with("//") {
+        return None;
+    }
+    let url = Url::parse(&format!("file://{path}")).ok()?;
+    url.to_file_path().ok()
+}
+
 impl fmt::Display for TabLink {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Terminal(id) => write!(f, "{TERMINAL}{id}"),
             Self::Page(id) => write!(f, "{PAGE}{id}"),
-            Self::File(path) => match Url::from_file_path(path) {
-                Ok(url) => write!(f, "{FILE}{}", url.path()),
-                Err(()) => write!(f, "{}", path.display()),
+            Self::File(path) => match file_address(path) {
+                Some(address) => f.write_str(&address),
+                None => write!(f, "{}", path.display()),
             },
         }
     }
@@ -53,13 +69,7 @@ impl TabLink {
         if let Some(rest) = link.strip_prefix(PAGE) {
             return id(rest).map(Self::Page);
         }
-        let path = link.strip_prefix(FILE)?;
-        // Two slashes would name another computer.
-        if !path.starts_with('/') || path.starts_with("//") {
-            return None;
-        }
-        let url = Url::parse(&format!("file://{path}")).ok()?;
-        url.to_file_path().ok().map(Self::File)
+        file_at(link).map(Self::File)
     }
 
     /// The links `text` is made of. Empty when it holds anything else, so

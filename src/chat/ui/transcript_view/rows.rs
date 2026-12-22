@@ -4,6 +4,7 @@
 //! What runs moves: its glyph, and a light over its words. What is over
 //! rests, and plays its ending only for a reader who was there.
 
+use std::collections::HashMap;
 use std::path::Path;
 use std::rc::Rc;
 
@@ -13,7 +14,7 @@ use gpui_kit::{
     AnimationExt as _, AnyElement, App, SharedString, WeakEntity, Window, div, ease_out_quint, px,
 };
 
-use super::links::{Links, open_picture};
+use super::links::{Links, follow, open_picture, text_key};
 use super::{Clocks, Opened, TranscriptEvent, TranscriptView};
 use crate::chat::ui::COLUMN_WIDTH;
 use crate::chat::ui::steps::{MARK, quiet_time, step, step_line};
@@ -25,6 +26,8 @@ use crate::when;
 mod agents;
 mod tools;
 
+pub(super) use tools::open_listed_file;
+
 /// The hover group of one reply.
 const REPLY: &str = "reply";
 
@@ -35,6 +38,8 @@ pub(super) struct RowView {
     pub(super) root: Rc<Path>,
     pub(super) opened: Rc<Opened>,
     pub(super) links: Rc<Links>,
+    /// Replies with their files as links.
+    pub(super) replies: Rc<HashMap<u64, Option<SharedString>>>,
     pub(super) clocks: Rc<Clocks>,
     /// When the running turn started, Unix seconds.
     pub(super) turn_since: Option<i64>,
@@ -58,24 +63,25 @@ impl RowView {
             .overflow_hidden()
             .px(space::s4());
         let column = match row {
-            ChatRow::User { text } => column
-                .pt(space::s3())
-                .pb(space::s3())
-                .child(transcript::user_message(
-                    format!("sent-{index}"),
-                    text,
-                    {
+            ChatRow::User { text } => {
+                column
+                    .pt(space::s3())
+                    .pb(space::s3())
+                    .child(transcript::user_message(format!("sent-{index}"), text, {
                         let view = self.view.clone();
                         move |at, window, cx| open_picture(&view, index, 0, at, window, cx)
-                    },
-                )),
+                    }))
+            }
             ChatRow::Assistant { text, streaming } => {
                 let body = if *streaming && text.len() > 1500 {
                     transcript::streaming_plain_text(text)
                 } else {
-                    transcript::agent_message_with_id(
+                    let linked = self.replies.get(&text_key(text)).cloned().flatten();
+                    let view = self.view.clone();
+                    transcript::agent_reply(
                         SharedString::from(format!("agent-row-{index}")),
-                        text,
+                        linked.as_deref().unwrap_or(text),
+                        move |link, cx| follow(&view, link, cx),
                     )
                 };
                 if *streaming {

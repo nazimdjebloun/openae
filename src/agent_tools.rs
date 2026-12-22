@@ -11,7 +11,7 @@ use std::sync::Arc;
 use agent::{Consent, ToolAnswer, ToolContent, ToolSpec, Toolbox};
 use gpui_kit::prelude::*;
 use gpui_kit::{SharedString, Task};
-use serde_json::Value;
+use serde_json::{Value, json};
 use smol::channel::{Receiver, Sender};
 
 use crate::chat::store::{ChatStore, HarnessKind};
@@ -23,7 +23,7 @@ mod terminals;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use links::TabLink;
+pub(crate) use links::{TabLink, file_address, file_at};
 pub(crate) use sharing::{Given, Owner, sharing_line};
 
 /// The answer to a call nobody is left to make.
@@ -112,40 +112,56 @@ impl Toolbox for AppTools {
     }
 }
 
-/// The chat what a call opens goes next to, when it is to.
-fn beside(caller: &Caller, arguments: &Value) -> Option<String> {
-    let beside = arguments.get("beside").and_then(Value::as_bool) == Some(true);
-    beside.then(|| caller.conversation.clone())
+/// Where an agent wants a tab.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum Place {
+    /// With its chat's own tab, behind it.
+    #[default]
+    Tab,
+    /// Next to its chat, both on show.
+    Beside,
+    /// Under what is next to its chat, or under the chat itself.
+    Below,
 }
 
-/// The places a tab can be shown, as agents name them.
-const PLACES: [&str; 2] = ["beside", "tab"];
-
-/// Whether a call wants a tab next to its chat, or as a tab like the others.
-fn to_beside(arguments: &Value) -> Result<bool, String> {
-    match terminals::text(arguments, "where") {
-        Some("beside") => Ok(true),
-        Some("tab") => Ok(false),
-        _ => Err("Give \"where\": \"beside\" or \"tab\".".to_owned()),
+impl Place {
+    /// How a tool takes one.
+    fn input() -> Value {
+        json!({
+            "type": "string",
+            "enum": ["tab", "beside", "below"],
+            "description": "\"beside\" puts it next to this chat, so the user sees both; \
+                \"below\" under what is beside the chat, such as a terminal under a page; \
+                \"tab\" makes it a tab in the background."
+        })
     }
-}
 
-/// What an agent is told after it moved a tab.
-fn moved(beside: bool) -> ToolAnswer {
-    ToolAnswer::text(if beside {
-        "Its tab goes beside this chat, where the user sees both."
-    } else {
-        "It is a tab behind this chat now."
-    })
+    /// The one a call asks for, if it does.
+    fn read(arguments: &Value) -> Result<Option<Self>, String> {
+        match terminals::text(arguments, "where") {
+            Some("tab") => Ok(Some(Self::Tab)),
+            Some("beside") => Ok(Some(Self::Beside)),
+            Some("below") => Ok(Some(Self::Below)),
+            Some(_) => Err("\"where\" is \"tab\", \"beside\" or \"below\".".to_owned()),
+            None => Ok(None),
+        }
+    }
+
+    fn words(self) -> &'static str {
+        match self {
+            Self::Tab => "Its tab is in the background, behind this chat.",
+            Self::Beside => "Its tab is beside this chat.",
+            Self::Below => "Its tab is below what is beside this chat.",
+        }
+    }
 }
 
 /// `answer` saying where the tab of what was just opened is, under its first
 /// line: what follows it may be a page's or a program's own words.
-fn placed(mut answer: ToolAnswer, beside: bool, show: &str) -> ToolAnswer {
-    let place = if beside {
-        "Its tab is beside this chat.".to_owned()
-    } else {
-        format!("Its tab is in the background. {show} puts it beside this chat.")
+fn placed(mut answer: ToolAnswer, place: Place, show: &str) -> ToolAnswer {
+    let place = match place {
+        Place::Tab => format!("{} {show} can put it beside the chat.", place.words()),
+        place => place.words().to_owned(),
     };
     if let Some(ToolContent::Text(text)) = answer.content.first_mut() {
         let line = text.find('\n').unwrap_or(text.len());

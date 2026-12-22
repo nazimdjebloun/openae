@@ -453,6 +453,7 @@ impl Render for TranscriptView {
             root: self.store.read(cx).root().into(),
             opened: self.opened.clone(),
             links: self.links.found(),
+            replies: self.links.replies(),
             clocks: self.clocks.clone(),
             turn_since,
             retry_at,

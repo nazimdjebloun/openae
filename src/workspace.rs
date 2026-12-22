@@ -343,8 +343,8 @@ impl Workspace {
                 ChatEvent::TabMoved {
                     conversation_id,
                     tab,
-                    beside,
-                } => this.move_agents_tab(tab, conversation_id, *beside, window, cx),
+                    place,
+                } => this.move_agents_tab(tab, conversation_id, *place, window, cx),
                 ChatEvent::Changed
                 | ChatEvent::TranscriptUpdated { .. }
                 | ChatEvent::ShowActivity { .. }
@@ -612,7 +612,7 @@ impl Render for Workspace {
             .size_full()
             .key_context(crate::commands::CONTEXT)
             .track_focus(&self.focus);
-        let main = ui::card()
+        let main = ui::main_card()
             .flex_1()
             .min_w_0()
             .h_full()

@@ -477,7 +477,7 @@ fn tool_output(index: usize, at: usize, tool: &ActivityTool) -> AnyElement {
         .into_any_element()
 }
 
-fn open_listed_file(
+pub(in crate::chat::ui::transcript_view) fn open_listed_file(
     view: &WeakEntity<TranscriptView>,
     path: PathBuf,
     line: Option<u32>,
