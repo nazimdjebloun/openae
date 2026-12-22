@@ -472,10 +472,8 @@ fn place(area: Bounds<Pixels>, points: gpui_kit::Size<Pixels>, room: Room) -> Dr
         };
     }
     let margin = look::margin();
-    let fits = |room: Pixels, needs: Pixels| (room - margin * 2.).max(px(1.)) / needs.max(px(1.));
-    let factor = fits(area.size.width, points.width)
-        .min(fits(area.size.height, points.height))
-        .min(1.);
+    let sides = |size: gpui_kit::Size<Pixels>| (size.width.into(), size.height.into());
+    let factor = room.factor(sides(area.size), sides(points));
     let shown = size(points.width * factor, points.height * factor);
     let left = ((area.size.width - shown.width) / 2.).max(margin);
     Drawn {

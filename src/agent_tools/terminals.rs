@@ -305,6 +305,7 @@ fn open(
     let launch = list::launch_in(folder, cx);
     let terminal = list::open(caller.root.clone(), launch, owner, cx);
     let reader = terminal.update(cx, |terminal, cx| {
+        let reader = terminal.typing(&caller.conversation);
         terminal.set_name(name.map(SharedString::from));
         match &command {
             Some(command) => {
@@ -314,7 +315,7 @@ fn open(
             }
             None => terminal.start(cx),
         }
-        terminal.reader(&caller.conversation)
+        reader
     });
     cx.emit(ChatEvent::TerminalOpened);
     Ok(settle(&terminal, reader, cx))
@@ -326,7 +327,10 @@ fn read(caller: &Caller, arguments: &Value, cx: &mut App) -> Result<Task<ToolAns
         .get("last")
         .and_then(Value::as_u64)
         .map(|last| usize::try_from(last).unwrap_or(usize::MAX));
-    let reader = terminal.update(cx, |terminal, _| terminal.reader(&caller.conversation));
+    let reader = terminal.update(cx, |terminal, _| {
+        terminal.typed_at(&caller.conversation);
+        terminal.reader(&caller.conversation)
+    });
     let terminal = terminal.downgrade();
     Ok(cx.spawn(async move |cx| report(&terminal, &reader, last, None, cx).await))
 }
@@ -338,6 +342,7 @@ fn write(caller: &Caller, arguments: &Value, cx: &mut App) -> Result<Task<ToolAn
         return Err("Its shell has ended. Open a new terminal instead.".to_owned());
     }
     let reader = terminal.update(cx, |terminal, cx| {
+        let reader = terminal.typing(&caller.conversation);
         if let Some(text) = &typing.text {
             terminal.paste(text, cx);
         }
@@ -348,7 +353,7 @@ fn write(caller: &Caller, arguments: &Value, cx: &mut App) -> Result<Task<ToolAn
         if !pressed.is_empty() {
             terminal.write(pressed, cx);
         }
-        terminal.reader(&caller.conversation)
+        reader
     });
     Ok(settle(&terminal, reader, cx))
 }
@@ -363,7 +368,13 @@ fn wait(caller: &Caller, arguments: &Value, cx: &mut App) -> Result<Task<ToolAns
         .and_then(Value::as_u64)
         .unwrap_or(WAIT)
         .clamp(1, MOST_WAIT);
-    let reader = terminal.update(cx, |terminal, _| terminal.reader(&caller.conversation));
+    // The text may have come with the answer to what was typed.
+    let (reader, typed_at) = terminal.update(cx, |terminal, _| {
+        (
+            terminal.reader(&caller.conversation),
+            terminal.typed_at(&caller.conversation),
+        )
+    });
     let terminal = terminal.downgrade();
     Ok(cx.spawn(async move |cx| {
         let started = Instant::now();
@@ -374,15 +385,24 @@ fn wait(caller: &Caller, arguments: &Value, cx: &mut App) -> Result<Task<ToolAns
                 break None;
             };
             if let Some(session) = state.session {
-                let (reader, text) = (reader.clone(), text.clone());
-                let waits_for_text = text.is_some();
-                let came = cx
+                // Read on copies, so what came is still unread.
+                let unread = reader.lock().clone();
+                let (typed_at, wanted) = (typed_at.clone(), text.clone());
+                let (came, before) = cx
                     .background_executor()
-                    .spawn(async move { has_come(&session, &reader, text.as_deref()) })
+                    .spawn(async move {
+                        let wanted = wanted.as_deref();
+                        let came = has_come(&session, unread, wanted);
+                        let before = |place| has_come(&session, place, wanted);
+                        (came, !came && typed_at.is_some_and(before))
+                    })
                     .await;
                 // A program just typed takes a moment to start.
-                if came && (waits_for_text || started.elapsed() >= QUIET) {
+                if came && (text.is_some() || started.elapsed() >= QUIET) {
                     break None;
+                }
+                if let Some(text) = text.as_ref().filter(|_| before) {
+                    break Some(format!("\"{text}\" came before, in what you have read."));
                 }
             }
             if started.elapsed() >= Duration::from_secs(seconds) {
@@ -396,15 +416,13 @@ fn wait(caller: &Caller, arguments: &Value, cx: &mut App) -> Result<Task<ToolAns
     }))
 }
 
-/// Whether what `terminal_wait` waits for is there: `text` in what the agent
-/// hasn't read, or without one, the end of the program.
-fn has_come(session: &Session, reader: &Mutex<Reader>, text: Option<&str>) -> bool {
+/// Whether what `terminal_wait` waits for is there: `text` in what came after
+/// `place`, or without one, the end of the program.
+fn has_come(session: &Session, mut place: Reader, text: Option<&str>) -> bool {
     let Some(text) = text else {
         return session.running().is_none();
     };
-    // Read on a copy, so what came is still unread.
-    let mut ahead = reader.lock().clone();
-    ahead.read(session).iter().any(|line| line.contains(text))
+    place.read(session).iter().any(|line| line.contains(text))
 }
 
 /// What waiting looks at.

@@ -14,7 +14,7 @@ base64 = "0.22"
 futures.workspace = true
 host.workspace = true
 # Decodes the pictures Chromium sends of a page.
-zune-jpeg = "0.5"
+png = "0.18"
 parking_lot.workspace = true
 serde_json.workspace = true
 sha2 = "0.11"

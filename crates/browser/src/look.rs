@@ -291,9 +291,23 @@ impl Page {
 
     /// A picture of what is in view, as PNG in base64.
     pub async fn photograph(&self) -> Result<String, Trouble> {
-        let mut taken = self
-            .ask("Page.captureScreenshot", json!({ "format": "png" }))
-            .await?;
+        let mut wanted = json!({ "format": "png" });
+        // A device's page is drawn as small as its tab shows it. That is no
+        // reason to give small print here.
+        let scale = self.scale();
+        if scale < 1. {
+            let room = self.viewport();
+            let place = self.ask("Page.getLayoutMetrics", json!({})).await?;
+            let view = &place["cssVisualViewport"];
+            wanted["clip"] = json!({
+                "x": view["pageX"],
+                "y": view["pageY"],
+                "width": room.width,
+                "height": room.height,
+                "scale": 1. / scale,
+            });
+        }
+        let mut taken = self.ask("Page.captureScreenshot", wanted).await?;
         match taken["data"].take() {
             Value::String(data) => Ok(data),
             _ => Err(Trouble::Silent),

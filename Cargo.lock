@@ -1015,6 +1015,7 @@ dependencies = [
  "futures",
  "host",
  "parking_lot 0.12.5",
+ "png",
  "serde_json",
  "sha2",
  "smol",
@@ -1022,7 +1023,6 @@ dependencies = [
  "url",
  "windows 0.62.2",
  "zip",
- "zune-jpeg",
 ]
 
 [[package]]

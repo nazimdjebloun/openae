@@ -14,6 +14,7 @@ use image::{Frame, RgbaImage};
 use super::engine::{Setup, browser as the_browser};
 use super::list;
 use crate::agent_tools::Owner;
+use crate::ui::tokens::browser as look;
 
 /// How long a new size has to last before the page takes it.
 const SETTLE: Duration = Duration::from_millis(60);
@@ -65,6 +66,17 @@ impl Room {
             Self::Tablet => Some((820, 1180)),
             Self::Desktop => Some((1440, 900)),
         }
+    }
+
+    /// How much smaller than it is a page of `points` is shown in a tab with
+    /// `room`. Never enlarged.
+    pub(super) fn factor(self, room: (f32, f32), points: (f32, f32)) -> f32 {
+        if self == Self::Fill {
+            return 1.;
+        }
+        let margin = f32::from(look::margin());
+        let fits = |room: f32, needs: f32| (room.floor() - margin * 2.).max(1.) / needs.max(1.);
+        fits(room.0, points.0).min(fits(room.1, points.1)).min(1.)
     }
 }
 
@@ -445,8 +457,14 @@ impl WebPage {
 
     /// The size the page has, or is about to.
     pub(crate) fn viewport(&self) -> Viewport {
-        let (width, height, scale) = self.tab_room.unwrap_or((1280, 800, 1.));
-        let (width, height) = self.room.size().unwrap_or((width, height));
+        let (mut width, mut height, mut scale) = self.tab_room.unwrap_or((1280, 800, 1.));
+        if let Some(device) = self.room.size() {
+            // Drawn at the size it is shown: shrinking a picture of it blurs
+            // the text.
+            let points = |(across, down): (u32, u32)| (across as f32, down as f32);
+            scale *= f64::from(self.room.factor(points((width, height)), points(device)));
+            (width, height) = device;
+        }
         Viewport {
             width: width.max(1),
             height: height.max(1),

@@ -7,7 +7,11 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use browser::{Button, DialogKind, Engine, Held, Level, Page, Signal, Signals, Viewport, address};
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
+use browser::{
+    Button, DialogKind, Engine, Held, Level, Page, Picture, Signal, Signals, Viewport, address,
+};
 
 const PAGE: &str = r#"<!doctype html><title>Shop</title>
 <h1>Orders</h1>
@@ -244,6 +248,24 @@ fn pictures_come_while_watched_and_typing_shows() {
             on.page.picture().filter(|picture| picture.width == 390)
         })
         .await;
+
+        // Drawn at the size it is shown, and photographed at its own.
+        let laptop = Viewport {
+            width: 1440,
+            height: 900,
+            scale: 0.5,
+            mobile: false,
+        };
+        on.page.fit(laptop).await.expect("fitted");
+        until("a small picture", || {
+            let small = |picture: &Picture| (picture.width, picture.height) == (720, 450);
+            on.page.picture().filter(small)
+        })
+        .await;
+        let photograph = on.page.photograph().await.expect("a photograph");
+        let photograph = STANDARD.decode(photograph).expect("base64");
+        assert_eq!(photograph[16..20], 1440_u32.to_be_bytes());
+        assert_eq!(photograph[20..24], 900_u32.to_be_bytes());
     });
 }
 

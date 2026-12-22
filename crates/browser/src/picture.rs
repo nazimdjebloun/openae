@@ -1,16 +1,14 @@
 //! The pictures of a page. Only the newest counts: one that is not looked at
 //! in time is thrown away.
 
+use std::io::Cursor;
 use std::sync::Arc;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use parking_lot::Mutex;
+use png::{ColorType, Transformations};
 use serde_json::Value;
-use zune_jpeg::JpegDecoder;
-use zune_jpeg::zune_core::bytestream::ZCursor;
-use zune_jpeg::zune_core::colorspace::ColorSpace;
-use zune_jpeg::zune_core::options::DecoderOptions;
 
 /// A page as it looked at one moment.
 #[derive(Clone)]
@@ -94,14 +92,46 @@ impl Pictures {
 }
 
 fn read(data: &str) -> Option<Picture> {
-    let jpeg = STANDARD.decode(data).ok()?;
-    let options = DecoderOptions::default().jpeg_set_out_colorspace(ColorSpace::BGRA);
-    let mut decoder = JpegDecoder::new_with_options(ZCursor::new(jpeg), options);
-    let bgra = decoder.decode().ok()?;
-    let (width, height) = decoder.dimensions()?;
+    let file = STANDARD.decode(data).ok()?;
+    let mut decoder = png::Decoder::new(Cursor::new(file));
+    decoder.set_transformations(Transformations::normalize_to_color8() | Transformations::ALPHA);
+    let mut reader = decoder.read_info().ok()?;
+    let mut bgra = vec![0; reader.output_buffer_size()?];
+    let info = reader.next_frame(&mut bgra).ok()?;
+    if info.color_type != ColorType::Rgba {
+        return None;
+    }
+    let (pixels, _) = bgra.as_chunks_mut::<4>();
+    for pixel in pixels {
+        pixel.swap(0, 2);
+    }
     Some(Picture {
-        width: u32::try_from(width).ok()?,
-        height: u32::try_from(height).ok()?,
+        width: info.width,
+        height: info.height,
         bgra,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_picture_keeps_its_colors() {
+        // With and without transparency: Chromium sends either.
+        for (color, pixels) in [
+            (ColorType::Rgb, vec![1, 2, 3, 200, 100, 50]),
+            (ColorType::Rgba, vec![1, 2, 3, 255, 200, 100, 50, 255]),
+        ] {
+            let mut file = Vec::new();
+            let mut encoder = png::Encoder::new(&mut file, 2, 1);
+            encoder.set_color(color);
+            let mut writer = encoder.write_header().expect("a header");
+            writer.write_image_data(&pixels).expect("the pixels");
+            writer.finish().expect("an end");
+            let picture = read(&STANDARD.encode(&file)).expect("a picture");
+            assert_eq!((picture.width, picture.height), (2, 1));
+            assert_eq!(picture.bgra, [3, 2, 1, 255, 50, 100, 200, 255]);
+        }
+    }
 }

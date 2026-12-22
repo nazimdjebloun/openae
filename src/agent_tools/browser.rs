@@ -82,7 +82,7 @@ pub(super) fn specs() -> Vec<ToolSpec> {
     let size = json!({
         "type": "string",
         "enum": ["fill", "phone", "tablet", "desktop"],
-        "description": "The room the page gets: a device's size, or all its tab has, which is the default."
+        "description": "A device's size, or \"fill\" for all the room its tab has."
     });
     let tool = |name, title, description, more: Value, required: &[&str]| {
         let mut properties = json!({});
@@ -122,8 +122,7 @@ pub(super) fn specs() -> Vec<ToolSpec> {
                 "address": {
                     "type": "string",
                     "description": "Such as \"localhost:3000\", \"https://example.com\" or \"docs/index.html\"."
-                },
-                "size": size,
+                }
             }),
             &["address"],
         ),
@@ -282,7 +281,8 @@ pub(super) fn specs() -> Vec<ToolSpec> {
         tool(
             "browser_resize",
             "Resize a page",
-            "Shows a page at a device's size, to test its layout.",
+            "Shows a page at a device's size, to test its layout there. Pages fill their tab \
+             otherwise: put it back to \"fill\" when you are done.",
             json!({ "size": size }),
             &["page", "size"],
         ),
@@ -551,15 +551,26 @@ fn open(
     cx: &mut Context<ChatStore>,
 ) -> Result<Task<ToolAnswer>, String> {
     let url = destination(caller, arguments)?;
-    let room = room(arguments)?;
-    let mine = list::of(&caller.root, cx)
-        .iter()
+    let mine: Vec<_> = list::of(&caller.root, cx)
+        .into_iter()
         .filter(|page| {
             let owner = page.read(cx).owner();
             *owner != Owner::User && owner.lets_in(&caller.conversation, false)
         })
-        .count();
-    if mine >= MOST {
+        .collect();
+    // One that got nowhere, such as before the server was up, is used again
+    // instead of leaving its tab behind.
+    let failed = mine.iter().find(|page| {
+        let page = page.read(cx);
+        page.page().is_some() && page.state().problem.is_some()
+    });
+    if let Some(page) = failed {
+        let (caller, page) = (caller.clone(), page.clone());
+        return Ok(cx.spawn(async move |_, cx| {
+            do_work(caller, page, Work::Go(url), agreed, cx).await
+        }));
+    }
+    if mine.len() >= MOST {
         return Err(format!(
             "This chat has {MOST} pages open. Close one with browser_close first."
         ));
@@ -569,7 +580,6 @@ fn open(
         chat: caller.chat.clone(),
     };
     let page = list::open(caller.root.clone(), None, owner, cx);
-    page.update(cx, |page, cx| page.set_room(room, cx));
     let ready = matches!(
         engine::browser(cx).read(cx).setup(),
         engine::Setup::Ready(_)
@@ -1025,6 +1035,7 @@ async fn report(
     });
     if let Some(problem) = &state.problem {
         words.push(format!("It didn't open: {problem}"));
+        words.push("Its tab is still there. browser_navigate tries again in it.".to_owned());
         return ToolAnswer::failed(words.join("\n"));
     }
     if state.loading {

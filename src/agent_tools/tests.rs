@@ -112,6 +112,16 @@ async fn an_agent_runs_reads_and_closes_its_own_terminal(cx: &mut TestAppContext
     assert!(text.contains("\"numbers\""), "{text}");
     let id = id_in(&text);
 
+    // Waiting for what came with that answer already doesn't wait in vain,
+    // and only counts it once.
+    if text.contains("first2") {
+        let wait = json!({ "terminal": id, "for": "first2", "seconds": 1 });
+        let (_, before) = agents.call("one", "terminal_wait", wait.clone(), cx);
+        assert!(before.contains("came before"), "{before}");
+        let (_, again) = agents.call("one", "terminal_wait", wait, cx);
+        assert!(again.contains("did not come"), "{again}");
+    }
+
     let found = agents.call(
         "one",
         "terminal_wait",
@@ -361,6 +371,17 @@ async fn an_agent_works_a_page_by_its_outline(cx: &mut TestAppContext) {
         crate::browser::engine::browser(cx)
             .update(cx, |browser, _| browser.use_for_test(program.into()));
     });
+    // Nothing answers yet, so its tab is used again.
+    let off = std::net::TcpListener::bind("127.0.0.1:0")
+        .and_then(|port| port.local_addr())
+        .expect("a port");
+    let (ok, failed) = agents.call(
+        "one",
+        "browser_open",
+        json!({ "address": off.to_string() }),
+        cx,
+    );
+    assert!(!ok && failed.contains("Its tab is still there"), "{failed}");
     let (ok, text) = agents.call(
         "one",
         "browser_open",
@@ -370,6 +391,7 @@ async fn an_agent_works_a_page_by_its_outline(cx: &mut TestAppContext) {
     assert!(ok, "{text}");
     assert!(text.contains("\"Shop\" at index.html"), "{text}");
     let id = id_in(&text);
+    assert_eq!(id, id_in(&failed), "a second tab was opened");
     let number = |of: &str| -> u64 {
         let line = text.lines().find(|line| line.contains(of)).expect(of);
         let (_, rest) = line.split_once('[').expect("a number");

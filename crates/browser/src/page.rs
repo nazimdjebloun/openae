@@ -408,8 +408,9 @@ impl Page {
         let scale = self.scale();
         let pixels = |points: u32| (f64::from(points) * scale).ceil() as u32;
         let params = json!({
-            "format": "jpeg",
-            "quality": 80,
+            // Without loss: text in a JPEG is blurred, and Chromium makes these
+            // as fast.
+            "format": "png",
             "maxWidth": pixels(room.width),
             "maxHeight": pixels(room.height),
         });

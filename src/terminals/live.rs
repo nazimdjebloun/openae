@@ -38,6 +38,8 @@ pub(crate) struct Terminal {
     shared: Option<bool>,
     /// How far each chat's agent has read.
     readers: HashMap<String, Arc<Mutex<Reader>>>,
+    /// How far each had read when it last typed, until it reads on.
+    typed_at: HashMap<String, Reader>,
     /// It was closed, so its tab goes too.
     closed: bool,
     session: Option<Arc<Session>>,
@@ -69,6 +71,7 @@ impl Terminal {
             name: None,
             shared: None,
             readers: HashMap::new(),
+            typed_at: HashMap::new(),
             closed: false,
             session: None,
             starting: None,
@@ -128,6 +131,20 @@ impl Terminal {
             .entry(conversation.to_owned())
             .or_default()
             .clone()
+    }
+
+    /// The same, as that agent types.
+    pub(crate) fn typing(&mut self, conversation: &str) -> Arc<Mutex<Reader>> {
+        let reader = self.reader(conversation);
+        self.typed_at
+            .insert(conversation.to_owned(), reader.lock().clone());
+        reader
+    }
+
+    /// How far that agent had read when it last typed, if it hasn't read or
+    /// waited since.
+    pub(crate) fn typed_at(&mut self, conversation: &str) -> Option<Reader> {
+        self.typed_at.remove(conversation)
     }
 
     /// Whether its tab has nothing left to show: it was closed, or the user
