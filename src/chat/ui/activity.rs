@@ -570,6 +570,7 @@ fn own_words(name: &str) -> Option<OwnWords> {
             "Waited for a terminal",
         ),
         "terminal_close" => words("Closing a terminal", "", "Closed a terminal"),
+        "terminal_show" => words("Showing a terminal", "", "Showed a terminal"),
         "browser_list" => words("Listing pages", "", "Listed pages"),
         "browser_open" => words("Opening a page", "Opening", "Opened a page"),
         "browser_navigate" => words("Going to a page", "Going to", "Went to a page"),
@@ -587,6 +588,7 @@ fn own_words(name: &str) -> Option<OwnWords> {
         "browser_run" => words("Running a script", "", "Ran a script on a page"),
         "browser_dialog" => words("Answering a page", "", "Answered a page"),
         "browser_resize" => words("Resizing a page", "", "Resized a page"),
+        "browser_show" => words("Showing a page", "", "Showed a page"),
         "browser_close" => words("Closing a page", "", "Closed a page"),
         _ => None,
     }

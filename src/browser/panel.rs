@@ -119,7 +119,8 @@ impl TabPanel for BrowserPanel {
 
     fn tab_trailing(&self, cx: &App) -> Option<AnyElement> {
         let page = self.page.read(cx);
-        let agents = *page.owner() != Owner::User || list::shared(page, cx);
+        let agents =
+            *page.owner() != Owner::User || !page.given().is_empty() || list::shared(page, cx);
         agents.then(|| {
             Icon::new(IconName::Bot)
                 .size(size::icon_sm())
@@ -395,7 +396,8 @@ impl BrowserPanel {
     fn more_menu(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let page = self.page.read(cx);
         let yours = *page.owner() == Owner::User;
-        let shared = list::shared(page, cx);
+        let given = !page.given().is_empty();
+        let shared = given || (yours && list::shared(page, cx));
         let url = page.url();
         let this = cx.weak_entity();
         ui::icon_menu_button("browser-more", IconName::Ellipsis, "More", cx).dropdown_menu(
@@ -415,7 +417,7 @@ impl BrowserPanel {
                         );
                     }
                 }
-                if yours {
+                if yours || given {
                     let this = this.clone();
                     let words = if shared {
                         "Keep agents out of this page"
@@ -438,6 +440,7 @@ impl Render for BrowserPanel {
         let sharing = sharing_line(
             page.owner(),
             page.shared(),
+            page.given(),
             "Agents can see this page, and use it.",
             cx.listener(|this, _, _, cx| this.share(false, cx)),
         );

@@ -70,6 +70,9 @@ a tab like any other, so you arrange your work the way you need it:
   and take pictures, to test their own work. You are asked before they visit a
   site that isn't on your computer. It has no history, no passwords and no
   accounts; it is there to look and test.
+- **Hand a tab to an agent.** Right-click a file, terminal or browser tab and
+  add it to a chat, or copy its link and paste it in one. That chat's agent
+  works in that very tab, and you can take it back at any time.
 - **Git.** Stage files or single lines, commit, branch, stash, sync, merge,
   rebase, and read history, diffs and blame.
 - **GitHub.** Pull requests with reviews and checks, issues, CI runs with

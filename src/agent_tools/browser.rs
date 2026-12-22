@@ -19,7 +19,7 @@ use gpui_kit::{App, AsyncApp, Entity, Global, SharedString, Task};
 use serde_json::{Value, json};
 
 use super::terminals::{ending, text};
-use super::{Caller, Owner};
+use super::{Caller, Owner, TabLink};
 use crate::browser::live::{Room, WebPage};
 use crate::browser::{engine, list};
 use crate::chat::store::{ChatEvent, ChatStore};
@@ -291,6 +291,20 @@ pub(super) fn specs() -> Vec<ToolSpec> {
             &["page", "size"],
         ),
         tool(
+            "browser_show",
+            "Show a page",
+            "Moves the tab of a page that is open: next to this chat, so the user sees both, or \
+             back to a tab like the others.",
+            json!({
+                "where": {
+                    "type": "string",
+                    "enum": super::PLACES,
+                    "description": "\"beside\" this chat, or a \"tab\" in the background."
+                }
+            }),
+            &["page", "where"],
+        ),
+        tool(
             "browser_close",
             "Close a page",
             "Closes a page and its tab. Close the ones you opened when you no longer need them, \
@@ -340,7 +354,7 @@ pub(super) fn consent(caller: &Caller, tool: &str, arguments: &Value, cx: &mut A
 }
 
 fn asks(caller: &Caller, tool: &str, arguments: &Value, cx: &App) -> Result<Consent, String> {
-    if tool == "browser_list" {
+    if tool == "browser_list" || tool == "browser_show" {
         return Ok(Consent::Free);
     }
     if tool == "browser_close" {
@@ -350,7 +364,7 @@ fn asks(caller: &Caller, tool: &str, arguments: &Value, cx: &App) -> Result<Cons
         } else {
             Consent::Ask {
                 title: format!(
-                    "Close your browser page \u{201c}{}\u{201d}?",
+                    "Close the browser page \u{201c}{}\u{201d}?",
                     page.read(cx).label()
                 ),
                 detail: Vec::new(),
@@ -433,7 +447,8 @@ pub(super) fn remember(caller: &Caller, tool: &str, arguments: &Value, cx: &mut 
 /// `None` for an empty page, and for what is about no page.
 fn about(caller: &Caller, tool: &str, arguments: &Value, cx: &App) -> Result<Option<Url>, String> {
     match tool {
-        "browser_list" => return Ok(None),
+        // Where a tab is has nothing to do with what is on it.
+        "browser_list" | "browser_show" => return Ok(None),
         "browser_open" => return destination(caller, arguments).map(Some),
         _ => {}
     }
@@ -473,7 +488,7 @@ fn find(caller: &Caller, arguments: &Value, cx: &App) -> Result<(Entity<WebPage>
         .filter(|page| list::open_to(page.read(cx), &caller.conversation, cx))
         .find(|page| page.read(cx).handle() == id)
         .map(|page| {
-            let own = *page.read(cx).owner() != Owner::User;
+            let own = page.read(cx).owner().lets_in(&caller.conversation, false);
             (page, own)
         })
         .ok_or_else(|| {
@@ -506,6 +521,7 @@ pub(super) fn call(
     let done = match tool {
         "browser_list" => Ok(Task::ready(listed(caller, cx))),
         "browser_open" => open(caller, arguments, agreed, cx),
+        "browser_show" => show(caller, arguments, cx),
         "browser_close" => find(caller, arguments, cx).map(|(page, _)| {
             list::end(&page, cx);
             Task::ready(ToolAnswer::text("Closed."))
@@ -529,10 +545,7 @@ fn listed(caller: &Caller, cx: &App) -> ToolAnswer {
             hidden |= *page.owner() == Owner::User;
             continue;
         }
-        let whose = match page.owner() {
-            Owner::Agent { .. } => "yours",
-            Owner::User => "the user's",
-        };
+        let whose = page.owner().whose(&caller.conversation);
         lines.push(format!("{}, {whose}", described(page)));
     }
     if lines.is_empty() {
@@ -540,8 +553,8 @@ fn listed(caller: &Caller, cx: &App) -> ToolAnswer {
     }
     if hidden {
         lines.push(
-            "The user has pages they don't share with you. They can share one from the menu in \
-             its toolbar."
+            "The user has pages they don't share with you. They can: with a right-click on one's \
+             tab, \"Add to chat\"."
                 .to_owned(),
         );
     }
@@ -559,7 +572,7 @@ fn open(
         .into_iter()
         .filter(|page| {
             let owner = page.read(cx).owner();
-            *owner != Owner::User && owner.lets_in(&caller.conversation, false)
+            owner.lets_in(&caller.conversation, false)
         })
         .collect();
     // One that got nowhere, such as before the server was up, is used again
@@ -568,11 +581,16 @@ fn open(
         let page = page.read(cx);
         page.page().is_some() && page.state().problem.is_some()
     });
-    if let Some(page) = failed {
-        let (caller, page) = (caller.clone(), page.clone());
-        return Ok(
-            cx.spawn(async move |_, cx| do_work(caller, page, Work::Go(url), agreed, cx).await)
-        );
+    if let Some(page) = failed.cloned() {
+        if super::beside(caller, arguments).is_some() {
+            move_tab(caller, &page, true, cx);
+        }
+        let beside = page.read(cx).beside().is_some();
+        let caller = caller.clone();
+        return Ok(cx.spawn(async move |_, cx| {
+            let answer = do_work(caller, page, Work::Go(url), agreed, cx).await;
+            super::placed(answer, beside, "browser_show")
+        }));
     }
     if mine.len() >= MOST {
         return Err(format!(
@@ -584,9 +602,9 @@ fn open(
         chat: caller.chat.clone(),
     };
     let page = list::open(caller.root.clone(), None, owner, cx);
-    if super::beside(arguments) {
-        page.update(cx, |page, _| page.show_beside());
-    }
+    let beside = super::beside(caller, arguments);
+    let is_beside = beside.is_some();
+    page.update(cx, |page, _| page.set_beside(beside));
     let ready = matches!(
         engine::browser(cx).read(cx).setup(),
         engine::Setup::Ready(_)
@@ -603,7 +621,33 @@ fn open(
     }
     cx.emit(ChatEvent::PageOpened);
     let caller = caller.clone();
-    Ok(cx.spawn(async move |_, cx| do_work(caller, page, Work::Go(url), agreed, cx).await))
+    Ok(cx.spawn(async move |_, cx| {
+        let answer = do_work(caller, page, Work::Go(url), agreed, cx).await;
+        super::placed(answer, is_beside, "browser_show")
+    }))
+}
+
+fn show(
+    caller: &Caller,
+    arguments: &Value,
+    cx: &mut Context<ChatStore>,
+) -> Result<Task<ToolAnswer>, String> {
+    let (page, _) = find(caller, arguments, cx)?;
+    let beside = super::to_beside(arguments)?;
+    move_tab(caller, &page, beside, cx);
+    Ok(Task::ready(super::moved(beside)))
+}
+
+fn move_tab(caller: &Caller, page: &Entity<WebPage>, beside: bool, cx: &mut Context<ChatStore>) {
+    let id = page.update(cx, |page, _| {
+        page.set_beside(beside.then(|| caller.conversation.clone()));
+        page.id().clone()
+    });
+    cx.emit(ChatEvent::TabMoved {
+        conversation_id: caller.conversation.clone(),
+        tab: TabLink::Page(id),
+        beside,
+    });
 }
 
 fn room(arguments: &Value) -> Result<Room, String> {

@@ -62,7 +62,7 @@ impl Workspace {
             if shown.is_some() {
                 continue;
             }
-            let beside = terminal.read(cx).beside();
+            let beside = terminal.read(cx).beside().map(str::to_owned);
             let panel = self.terminal_panel(terminal, window, cx);
             let panel = std::sync::Arc::new(panel);
             self.add_agents_tab(panel, beside.as_deref(), window, cx);

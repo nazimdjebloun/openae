@@ -84,7 +84,7 @@ pub(crate) fn shared(page: &WebPage, cx: &App) -> bool {
 
 /// Whether the agent of `conversation` may see and use `page`.
 pub(crate) fn open_to(page: &WebPage, conversation: &str, cx: &App) -> bool {
-    page.owner().lets_in(conversation, shared(page, cx))
+    page.given().has(conversation) || page.owner().lets_in(conversation, shared(page, cx))
 }
 
 /// Lets go of a page: it closes once its tab is gone too.

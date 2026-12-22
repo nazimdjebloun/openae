@@ -11,7 +11,7 @@ use settings::Settings;
 use terminal::Launch;
 
 use super::{serve, toolbox};
-use crate::agent_tools::Owner;
+use crate::agent_tools::{Owner, TabLink};
 use crate::chat::store::{ChatStore, HarnessKind};
 use crate::terminals::list;
 
@@ -202,6 +202,37 @@ async fn the_users_terminal_is_theirs_until_they_share_it(cx: &mut TestAppContex
         agents.consent("one", "terminal_close", json!({ "terminal": id }), cx),
         Consent::Ask { .. }
     ));
+}
+
+#[gpui_kit::test]
+async fn a_terminal_sent_to_a_chat_is_for_that_chat_until_taken_back(cx: &mut TestAppContext) {
+    let agents = agents(cx);
+    let root = root_of(&agents, cx);
+    let terminal = cx.update(|cx| {
+        let launch = Launch::in_folder(root.clone());
+        let terminal = list::open(root.clone(), launch, Owner::User, cx);
+        let link = TabLink::Terminal(terminal.read(cx).id().clone());
+        link.give(&root, "chat-one", &"One".into(), cx);
+        terminal
+    });
+    let id = terminal.read_with(cx, |terminal, _| terminal.handle());
+    let this = json!({ "terminal": id });
+    let (_, seen) = agents.call("one", "terminal_list", json!({}), cx);
+    assert!(seen.contains("the user's"), "{seen}");
+    for tool in ["terminal_close", "terminal_write"] {
+        let asked = agents.consent("one", tool, json!({ "terminal": id, "text": "ls" }), cx);
+        assert!(matches!(asked, Consent::Ask { .. }), "{tool}: {asked:?}");
+    }
+    assert!(!agents.call("two", "terminal_read", this.clone(), cx).0);
+
+    let place = json!({ "terminal": id, "where": "beside" });
+    assert!(agents.call("one", "terminal_show", place, cx).0);
+    terminal.read_with(cx, |terminal, _| {
+        assert_eq!(terminal.beside(), Some("chat-one"));
+    });
+
+    terminal.update(cx, |terminal, cx| terminal.share(false, cx));
+    assert!(!agents.call("one", "terminal_read", this, cx).0);
 }
 
 #[gpui_kit::test]

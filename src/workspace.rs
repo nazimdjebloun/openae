@@ -46,6 +46,7 @@ mod rendering;
 mod repos;
 mod sidebar;
 mod status;
+mod tab_menu;
 mod terminal_tabs;
 #[cfg(test)]
 mod tests;
@@ -139,6 +140,10 @@ pub struct Workspace {
     /// The tab the user last turned to. Its pane is the active pane, where
     /// files open and tab commands act.
     active_panel: Option<PanelId>,
+    /// The chat tab the user last turned to, which other tabs are added to.
+    last_chat: Option<PanelId>,
+    /// The open menu of a tab.
+    tab_menu: Option<tab_menu::TabMenu>,
     /// Held by the workspace root, so commands reach it even when nothing
     /// inside has focus.
     focus: FocusHandle,
@@ -240,12 +245,20 @@ impl Workspace {
         let documents = cx.new(|_| Documents::new());
         let weak = cx.weak_entity();
         let dock = cx.new(|cx| {
-            let mut dock = DockArea::new("panes", Some(1), window, cx).with_renderer(
-                OpenAeDockSkin::new(tab::face, move |panel, window, cx| {
-                    weak.update(cx, |this, cx| this.close_panel(panel, window, cx))
-                        .ok();
-                }),
-            );
+            let menu_weak = weak.clone();
+            let mut dock =
+                DockArea::new("panes", Some(1), window, cx).with_renderer(OpenAeDockSkin::new(
+                    tab::face,
+                    move |panel, window, cx| {
+                        weak.update(cx, |this, cx| this.close_panel(panel, window, cx))
+                            .ok();
+                    },
+                    move |panel, at, window, cx| {
+                        menu_weak
+                            .update(cx, |this, cx| this.open_tab_menu(panel, at, window, cx))
+                            .ok();
+                    },
+                ));
             dock.set_center_emptiable(true, window, cx);
             dock
         });
@@ -327,6 +340,11 @@ impl Workspace {
                 }
                 ChatEvent::TerminalOpened => this.adopt_terminals(window, cx),
                 ChatEvent::PageOpened => this.adopt_pages(window, cx),
+                ChatEvent::TabMoved {
+                    conversation_id,
+                    tab,
+                    beside,
+                } => this.move_agents_tab(tab, conversation_id, *beside, window, cx),
                 ChatEvent::Changed
                 | ChatEvent::TranscriptUpdated { .. }
                 | ChatEvent::ShowActivity { .. }
@@ -431,6 +449,8 @@ impl Workspace {
             },
             inline_blame: settings_snapshot.inline_blame_default,
             active_panel: None,
+            last_chat: None,
+            tab_menu: None,
             focus,
             palette: None,
             persist: persist::Persistence {
@@ -669,5 +689,10 @@ impl Render for Workspace {
             .text_size(text::base())
             .child(self.title_bar(cx))
             .child(body)
+            .children(
+                self.tab_menu
+                    .as_ref()
+                    .map(|open| ui::menu_at(&open.menu, open.at, window)),
+            )
     }
 }

@@ -54,15 +54,18 @@ the sign-ins they already have.
 
 **Terminals.** What a terminal prints is kept in memory while it is open and
 never saved by openAE. Agents can read the terminals they open, and what you
-type in those. They can read yours only if you share one or turn that on in
-Settings → Terminal. What an agent reads goes to its AI provider.
+type in those. They can read yours only if you share one, send its tab to a
+chat, or turn that on in Settings → Terminal. A tab you send is for that
+chat's agent alone, until you press Stop sharing or close it. What an agent
+reads goes to its AI provider.
 
 **Browser.** Browser tabs run in a Chromium of openAE's own, apart from the
 browser you use. Its reporting, syncing and background updates are turned off.
 Cookies and sign-ins are kept in memory and forgotten when openAE closes; there
 is no history, and pages can't save files. Agents have sign-ins of their own
-and don't see yours. They can use your tabs only if you share one or turn that
-on in Settings → Browser. What an agent reads on a page, and the pictures it
+and don't see yours. They can use your tabs only if you share one, send it to a
+chat, or turn that on in Settings → Browser. In a tab of yours an agent has your
+sign-ins. What an agent reads on a page, and the pictures it
 takes, go to its AI provider.
 
 **The agents are separate programs.** What you write to them, and the files

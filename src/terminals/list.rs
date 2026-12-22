@@ -46,9 +46,11 @@ pub(crate) fn launch_in(folder: PathBuf, cx: &App) -> Launch {
 }
 
 /// Whether the agent of `conversation` may see and use `terminal`: its own
-/// always, the user's when they share it, and another chat's never.
+/// and one the user sent it always, the user's when they share it, and
+/// another chat's never.
 pub(crate) fn open_to(terminal: &Terminal, conversation: &str, cx: &App) -> bool {
-    terminal.owner().lets_in(conversation, shared(terminal, cx))
+    terminal.given().has(conversation)
+        || terminal.owner().lets_in(conversation, shared(terminal, cx))
 }
 
 /// Whether the user shares `terminal`, one of their own, with agents.

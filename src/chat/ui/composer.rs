@@ -26,9 +26,11 @@ use crate::ui::pictures::{self, Picture, thumbnail};
 use crate::ui::runtime::mix;
 use crate::ui::tokens::{color, radius, size, space, text};
 
-/// A file riding along with the message, as the composer's card shows it.
+/// A file or an open tab riding along with the message, as the composer's
+/// card shows it.
 #[derive(Clone)]
 pub struct Attachment {
+    /// The file, or for a tab what stands for it.
     pub path: std::path::PathBuf,
     pub name: SharedString,
     /// A short line under the name: the size, or a folder's contents.
@@ -45,6 +47,10 @@ pub enum AttachmentKind {
     Spreadsheet,
     Code,
     Text,
+    /// An open terminal.
+    Terminal,
+    /// An open browser page.
+    Page,
 }
 
 impl AttachmentKind {
@@ -87,6 +93,8 @@ impl AttachmentKind {
             Self::Spreadsheet => "Spreadsheet",
             Self::Code => "Code",
             Self::Text => "Text",
+            Self::Terminal => "Terminal",
+            Self::Page => "Browser page",
         }
     }
 
@@ -97,6 +105,8 @@ impl AttachmentKind {
             Self::Folder => IconName::Folder,
             Self::Spreadsheet => IconName::FileSpreadsheet,
             Self::Code => IconName::FileCode,
+            Self::Terminal => IconName::SquareTerminal,
+            Self::Page => IconName::Globe,
         }
     }
 
@@ -108,6 +118,8 @@ impl AttachmentKind {
             Self::Spreadsheet => color::success().into(),
             Self::Code => color::accent().into(),
             Self::Text => color::text_secondary().into(),
+            Self::Terminal => color::success().into(),
+            Self::Page => color::info().into(),
         }
     }
 }

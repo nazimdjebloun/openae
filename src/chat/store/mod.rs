@@ -199,6 +199,13 @@ pub enum ChatEvent {
     TerminalOpened,
     /// An agent opened a browser page, which needs a tab.
     PageOpened,
+    /// An agent wants an open tab beside its chat, or back among the others.
+    TabMoved {
+        /// The openAE conversation it works in.
+        conversation_id: String,
+        tab: crate::agent_tools::TabLink,
+        beside: bool,
+    },
 }
 
 /// How many canonical messages a conversation opens with. Older messages

@@ -13,7 +13,7 @@ use image::{Frame, RgbaImage};
 
 use super::engine::{Setup, browser as the_browser};
 use super::list;
-use crate::agent_tools::Owner;
+use crate::agent_tools::{Given, Owner};
 use crate::ui::tokens::browser as look;
 
 /// How long a new size has to last before the page takes it.
@@ -97,8 +97,10 @@ pub(crate) struct WebPage {
     owner: Owner,
     /// Whether agents may use this one, when the user said so for it alone.
     shared: Option<bool>,
-    /// Its tab shows beside the chat of the agent that opened it.
-    beside: bool,
+    /// The chats the user sent it to.
+    given: Given,
+    /// The conversation whose chat its tab shows beside.
+    beside: Option<String>,
     /// Where to go first.
     address: Option<Url>,
     page: Option<Arc<Page>>,
@@ -131,7 +133,8 @@ impl WebPage {
             root,
             owner,
             shared: None,
-            beside: false,
+            given: Given::default(),
+            beside: None,
             address,
             page: None,
             opening: None,
@@ -174,21 +177,31 @@ impl WebPage {
         self.shared
     }
 
-    /// The agent that opened it wants it beside their chat.
-    pub(crate) fn show_beside(&mut self) {
-        self.beside = true;
+    /// The conversation its tab goes beside, if an agent asked for that.
+    pub(crate) fn beside(&self) -> Option<&str> {
+        self.beside.as_deref()
     }
 
-    /// The conversation its tab goes beside, if that was asked for.
-    pub(crate) fn beside(&self) -> Option<String> {
-        match &self.owner {
-            Owner::Agent { conversation, .. } if self.beside => Some(conversation.clone()),
-            _ => None,
-        }
+    pub(crate) fn set_beside(&mut self, conversation: Option<String>) {
+        self.beside = conversation;
     }
 
-    pub(super) fn share(&mut self, shared: bool, cx: &mut Context<Self>) {
+    /// The chats the user sent it to.
+    pub(crate) fn given(&self) -> &Given {
+        &self.given
+    }
+
+    /// The user sent it to the agent of `conversation`, called `chat`.
+    pub(crate) fn give(&mut self, conversation: &str, chat: &SharedString, cx: &mut Context<Self>) {
+        self.given.to(conversation, chat);
+        cx.notify();
+    }
+
+    pub(crate) fn share(&mut self, shared: bool, cx: &mut Context<Self>) {
         self.shared = Some(shared);
+        if !shared {
+            self.given.clear();
+        }
         cx.notify();
     }
 
@@ -353,10 +366,11 @@ impl WebPage {
             Signal::Opened(page, signals) => {
                 let id = list::new_id(cx);
                 let (root, owner) = (self.root.clone(), self.owner.clone());
-                let shared = self.shared;
+                let (shared, given) = (self.shared, self.given.clone());
                 let new = cx.new(|cx| {
                     let mut new = Self::new(id, root, None, owner);
                     new.shared = shared;
+                    new.given = given;
                     new.adopt(page, signals, cx);
                     new
                 });

@@ -1,4 +1,5 @@
 use super::*;
+use crate::agent_tools::TabLink;
 
 /// The display name of the provider a handoff targets.
 pub(super) fn destination_label(provider_id: &str) -> String {
@@ -13,6 +14,8 @@ pub(super) fn destination_label(provider_id: &str) -> String {
 pub(crate) struct Attached {
     pub(super) chip: chat_ui::composer::Attachment,
     pub(super) line: String,
+    /// The open tab it is, when it isn't a file.
+    pub(super) tab: Option<TabLink>,
 }
 
 impl Attached {
@@ -25,6 +28,7 @@ impl Attached {
             .unwrap_or_else(|| path.display().to_string());
         Self {
             line: format!("- {}", path.display()),
+            tab: None,
             chip: Attachment {
                 name: name.into(),
                 detail: SharedString::default(),
@@ -32,6 +36,33 @@ impl Attached {
                 path,
             },
         }
+    }
+
+    /// The chip for an open tab of the project at `root`, which `link` names.
+    /// `None` when it isn't open there.
+    pub(super) fn tab(link: TabLink, root: &std::path::Path, cx: &App) -> Option<Self> {
+        use chat_ui::composer::{Attachment, AttachmentKind};
+        let tab = link.open_tab(root, cx)?;
+        let kind = if tab.page {
+            AttachmentKind::Page
+        } else {
+            AttachmentKind::Terminal
+        };
+        let detail = if tab.signed_in {
+            "Page, with your sign-ins"
+        } else {
+            kind.label()
+        };
+        Some(Self {
+            line: chat_ui::sent::tab_line(&tab.handle, kind, &tab.name),
+            chip: Attachment {
+                path: link.to_string().into(),
+                name: tab.name.into(),
+                detail: detail.into(),
+                kind,
+            },
+            tab: Some(link),
+        })
     }
 
     /// [`Self::named`] with its size, or for a folder what is inside: the

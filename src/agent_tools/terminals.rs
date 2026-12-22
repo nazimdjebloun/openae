@@ -15,7 +15,7 @@ use parking_lot::Mutex;
 use serde_json::{Value, json};
 use terminal::{Reader, Session, keys};
 
-use super::Caller;
+use super::{Caller, TabLink};
 use crate::agent_tools::Owner;
 use crate::chat::store::{ChatEvent, ChatStore};
 use crate::terminals::{Terminal, list};
@@ -151,6 +151,24 @@ pub(super) fn specs() -> Vec<ToolSpec> {
             }),
         },
         ToolSpec {
+            name: "terminal_show",
+            title: "Show a terminal",
+            description: "Moves the tab of a terminal that is open: next to this chat, so the \
+                user sees both, or back to a tab like the others.",
+            input: json!({
+                "type": "object",
+                "properties": {
+                    "terminal": terminal,
+                    "where": {
+                        "type": "string",
+                        "enum": super::PLACES,
+                        "description": "\"beside\" this chat, or a \"tab\" in the background."
+                    }
+                },
+                "required": ["terminal", "where"]
+            }),
+        },
+        ToolSpec {
             name: "terminal_close",
             title: "Close a terminal",
             description: "Closes a terminal, which stops what runs in it. Close the ones you \
@@ -217,7 +235,7 @@ fn asks(caller: &Caller, tool: &str, arguments: &Value, cx: &App) -> Result<Cons
                     .collect(),
             }
         }
-        "terminal_list" | "terminal_read" | "terminal_wait" => Consent::Free,
+        "terminal_list" | "terminal_read" | "terminal_wait" | "terminal_show" => Consent::Free,
         _ => return Err(no_such(tool)),
     })
 }
@@ -241,6 +259,7 @@ pub(super) fn call(
         "terminal_read" => read(caller, arguments, cx),
         "terminal_write" => write(caller, arguments, cx),
         "terminal_wait" => wait(caller, arguments, cx),
+        "terminal_show" => show(caller, arguments, cx),
         "terminal_close" => find(caller, arguments, cx).map(|(terminal, _)| {
             list::end(&terminal, cx);
             Task::ready(ToolAnswer::text("Closed."))
@@ -259,10 +278,7 @@ fn listed(caller: &Caller, cx: &App) -> ToolAnswer {
             hidden |= *terminal.owner() == Owner::User;
             continue;
         }
-        let whose = match terminal.owner() {
-            Owner::Agent { .. } => "yours",
-            Owner::User => "the user's",
-        };
+        let whose = terminal.owner().whose(&caller.conversation);
         lines.push(format!(
             "{}, {whose}, in {}",
             described(terminal, terminal.running()),
@@ -274,12 +290,31 @@ fn listed(caller: &Caller, cx: &App) -> ToolAnswer {
     }
     if hidden {
         lines.push(
-            "The user has terminals they don't share with you. They can share one from its \
-             right-click menu."
+            "The user has terminals they don't share with you. They can: with a right-click on \
+             one's tab, \"Add to chat\"."
                 .to_owned(),
         );
     }
     ToolAnswer::text(lines.join("\n"))
+}
+
+fn show(
+    caller: &Caller,
+    arguments: &Value,
+    cx: &mut Context<ChatStore>,
+) -> Result<Task<ToolAnswer>, String> {
+    let (terminal, _) = find(caller, arguments, cx)?;
+    let beside = super::to_beside(arguments)?;
+    let id = terminal.update(cx, |terminal, _| {
+        terminal.set_beside(beside.then(|| caller.conversation.clone()));
+        terminal.id().clone()
+    });
+    cx.emit(ChatEvent::TabMoved {
+        conversation_id: caller.conversation.clone(),
+        tab: TabLink::Terminal(id),
+        beside,
+    });
+    Ok(Task::ready(super::moved(beside)))
 }
 
 fn open(
@@ -310,9 +345,7 @@ fn open(
     let terminal = list::open(caller.root.clone(), launch, owner, cx);
     let reader = terminal.update(cx, |terminal, cx| {
         let reader = terminal.typing(&caller.conversation);
-        if super::beside(arguments) {
-            terminal.show_beside();
-        }
+        terminal.set_beside(super::beside(caller, arguments));
         terminal.set_name(name.map(SharedString::from));
         match &command {
             Some(command) => {
@@ -324,8 +357,10 @@ fn open(
         }
         reader
     });
+    let beside = terminal.read(cx).beside().is_some();
     cx.emit(ChatEvent::TerminalOpened);
-    Ok(settle(&terminal, reader, cx))
+    let settled = settle(&terminal, reader, cx);
+    Ok(cx.spawn(async move |_, _| super::placed(settled.await, beside, "terminal_show")))
 }
 
 fn read(caller: &Caller, arguments: &Value, cx: &mut App) -> Result<Task<ToolAnswer>, String> {

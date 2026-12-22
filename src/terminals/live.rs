@@ -12,7 +12,7 @@ use gpui_kit::{ClipboardItem, EventEmitter, SharedString, Task};
 use parking_lot::Mutex;
 use terminal::{GridSize, Launch, Reader, Session, Signal, Signals};
 
-use crate::agent_tools::Owner;
+use crate::agent_tools::{Given, Owner};
 
 /// How long after output the running program is looked up. Also how often a
 /// terminal that isn't on show hears about output.
@@ -36,8 +36,10 @@ pub(crate) struct Terminal {
     name: Option<SharedString>,
     /// Whether agents may use this one, when the user said so for it alone.
     shared: Option<bool>,
-    /// Its tab shows beside the chat of the agent that opened it.
-    beside: bool,
+    /// The chats the user sent it to.
+    given: Given,
+    /// The conversation whose chat its tab shows beside.
+    beside: Option<String>,
     /// How far each chat's agent has read.
     readers: HashMap<String, Arc<Mutex<Reader>>>,
     /// How far each had read when it last typed, until it reads on.
@@ -72,7 +74,8 @@ impl Terminal {
             owner,
             name: None,
             shared: None,
-            beside: false,
+            given: Given::default(),
+            beside: None,
             readers: HashMap::new(),
             typed_at: HashMap::new(),
             closed: false,
@@ -123,21 +126,31 @@ impl Terminal {
         self.shared
     }
 
-    /// The agent that opened it wants it beside their chat.
-    pub(crate) fn show_beside(&mut self) {
-        self.beside = true;
+    /// The conversation its tab goes beside, if an agent asked for that.
+    pub(crate) fn beside(&self) -> Option<&str> {
+        self.beside.as_deref()
     }
 
-    /// The conversation its tab goes beside, if that was asked for.
-    pub(crate) fn beside(&self) -> Option<String> {
-        match &self.owner {
-            Owner::Agent { conversation, .. } if self.beside => Some(conversation.clone()),
-            _ => None,
-        }
+    pub(crate) fn set_beside(&mut self, conversation: Option<String>) {
+        self.beside = conversation;
     }
 
-    pub(super) fn share(&mut self, shared: bool, cx: &mut Context<Self>) {
+    /// The chats the user sent it to.
+    pub(crate) fn given(&self) -> &Given {
+        &self.given
+    }
+
+    /// The user sent it to the agent of `conversation`, called `chat`.
+    pub(crate) fn give(&mut self, conversation: &str, chat: &SharedString, cx: &mut Context<Self>) {
+        self.given.to(conversation, chat);
+        cx.notify();
+    }
+
+    pub(crate) fn share(&mut self, shared: bool, cx: &mut Context<Self>) {
         self.shared = Some(shared);
+        if !shared {
+            self.given.clear();
+        }
         cx.notify();
     }
 
@@ -219,6 +232,14 @@ impl Terminal {
             .clone()
             .or_else(|| self.title.clone())
             .unwrap_or_else(|| self.launch.shell_name().into())
+    }
+
+    /// A name for it that nothing printed in it chose.
+    pub(crate) fn plain_name(&self) -> String {
+        self.name
+            .as_ref()
+            .or(self.running.as_ref())
+            .map_or_else(|| self.launch.shell_name(), ToString::to_string)
     }
 
     /// Makes the screen this big, starting the shell if it hasn't been.

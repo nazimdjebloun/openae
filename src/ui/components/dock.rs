@@ -4,6 +4,7 @@
 //! highlight. `DockArea` owns the layout, the drag geometry and the drops;
 //! this only draws.
 
+use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -17,8 +18,8 @@ use gpui_kit::component::{IconName, h_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AbsoluteLength, AnyElement, AnyView, App, Div, EntityId, MouseButton, ScrollHandle,
-    SharedString, Stateful, StyleRefinement, Window, div, px,
+    AbsoluteLength, AnyElement, AnyView, App, Div, ElementId, EntityId, MouseButton, Pixels, Point,
+    ScrollHandle, SharedString, Stateful, StyleRefinement, Window, div, px,
 };
 
 use super::icon_button::icon_button;
@@ -34,11 +35,17 @@ pub type TabFace =
 /// workspace's to do: a tab may hold something unsaved.
 pub type CloseTab = Rc<dyn Fn(PanelId, &mut Window, &mut App)>;
 
+/// What a right-click on a tab asks for: its menu, at the pointer.
+pub type TabMenu = Rc<dyn Fn(PanelId, Point<Pixels>, &mut Window, &mut App)>;
+
 /// Renders a `DockArea` and every pane in it.
 #[derive(Clone)]
 pub struct OpenAeDockSkin {
     face: TabFace,
     close: CloseTab,
+    menu: TabMenu,
+    /// Bumped as a menu opens, to drop the tooltip of the tab under it.
+    menus: Rc<Cell<usize>>,
 }
 
 impl OpenAeDockSkin {
@@ -46,10 +53,13 @@ impl OpenAeDockSkin {
         face: impl Fn(&Arc<dyn BasePanelView>, &App) -> (SharedString, AnyElement, Option<AnyElement>)
         + 'static,
         close: impl Fn(PanelId, &mut Window, &mut App) + 'static,
+        menu: impl Fn(PanelId, Point<Pixels>, &mut Window, &mut App) + 'static,
     ) -> Rc<Self> {
         Rc::new(Self {
             face: Rc::new(face),
             close: Rc::new(close),
+            menu: Rc::new(menu),
+            menus: Rc::default(),
         })
     }
 }
@@ -193,7 +203,7 @@ impl TabGroupRenderer for OpenAeDockSkin {
 
 impl OpenAeDockSkin {
     /// The tab for the panel at `ix`: click to show it, middle-click or its
-    /// close button to close it, drag it to move it, or drop another tab on
+    /// close button to close it, right-click for its menu, drag it to move it, or drop another tab on
     /// it to put that one in front.
     fn render_tab(
         &self,
@@ -233,7 +243,8 @@ impl OpenAeDockSkin {
             always: close_always,
         };
 
-        tab(("tab", ix), label, selected, icon, end)
+        let id = (ElementId::from(("tab", ix)), self.menus.get().to_string());
+        tab(id, label, selected, icon, end)
             .on_click({
                 let group = group.clone();
                 move |_, window, cx| group.select_tab(ix, window, cx)
@@ -243,6 +254,14 @@ impl OpenAeDockSkin {
                 move |_, window, cx| {
                     cx.stop_propagation();
                     close(panel_id, window, cx);
+                }
+            })
+            .on_mouse_down(MouseButton::Right, {
+                let (menu, menus) = (self.menu.clone(), self.menus.clone());
+                move |event, window, cx| {
+                    cx.stop_propagation();
+                    menus.set(menus.get() + 1);
+                    menu(panel_id, event.position, window, cx);
                 }
             })
             .when_some(drag, |tab, drag| {

@@ -613,7 +613,7 @@ fn an_agent_opens_a_page_beside_its_chat_or_behind_it(cx: &mut TestAppContext) {
                 let root = workspace.root.clone();
                 let page = crate::browser::list::open(root, None, owner, cx);
                 if beside {
-                    page.update(cx, |page, _| page.show_beside());
+                    page.update(cx, |page, _| page.set_beside(Some(conversation.clone())));
                 }
                 workspace.adopt_pages(window, cx);
             });
@@ -630,6 +630,27 @@ fn an_agent_opens_a_page_beside_its_chat_or_behind_it(cx: &mut TestAppContext) {
         open(true),
         [vec!["Chat", "New page"], vec!["New page", "New page"]]
     );
+
+    // One that is open moves there and back, and the user still stays.
+    let first = cx.update(|_, cx| {
+        let root = workspace.read(cx).root.clone();
+        let pages = crate::browser::list::of(&root, cx);
+        crate::agent_tools::TabLink::Page(pages[0].read(cx).id().clone())
+    });
+    let mut show = |beside: bool| {
+        cx.update(|window, cx| {
+            workspace.update(cx, |workspace, cx| {
+                workspace.move_agents_tab(&first, &conversation, beside, window, cx);
+            });
+        });
+        cx.run_until_parked();
+        assert_eq!(read(&workspace, cx, |ws, _| ws.active_panel), chat);
+        layout(&workspace, cx)
+    };
+    let page = "New page";
+    assert_eq!(show(true), [vec!["Chat"], vec![page, page, page]]);
+    assert_eq!(show(true), [vec!["Chat"], vec![page, page, page]]);
+    assert_eq!(show(false), [vec!["Chat", page], vec![page, page]]);
     cx.update(|_, cx| crate::browser::list::clear(cx));
 }
 

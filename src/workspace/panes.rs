@@ -1,5 +1,6 @@
 //! Pane and tab management for the workspace dock.
 
+use std::any::TypeId;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -13,6 +14,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{App, Entity, EventEmitter, Window};
 
 use crate::browser::{self, BrowserPanel, WebPage};
+use crate::chat::ChatPanel;
 use crate::editor::file_panel::FilePanel;
 use crate::gallery::Gallery;
 use crate::git::diff_panel::{DiffPanel, DiffTarget};
@@ -186,7 +188,11 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let id = PanelId::from(panel.entity_id());
+        let is_chat = TypeId::of::<P>() == TypeId::of::<ChatPanel>();
         cx.subscribe(panel, move |this, _, _: &TabActivated, cx| {
+            if is_chat {
+                this.last_chat = Some(id);
+            }
             if this.active_panel != Some(id) {
                 this.active_panel = Some(id);
                 // The pane's shown tab may have changed too.

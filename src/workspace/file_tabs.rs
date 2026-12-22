@@ -5,10 +5,11 @@ use std::sync::Arc;
 
 use files_core::file_content::MAX_PREVIEW_BYTES;
 use git::{FileVersion, read_file_text};
-use gpui_kit::component::dock::{BasePanelView, NodeId, PanelId};
+use gpui_kit::component::dock::{BasePanelView, InsertTarget, NodeId, PanelId};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Entity, Window};
 
+use crate::agent_tools::TabLink;
 use crate::chat::ChatPanel;
 use crate::git::diff_panel::{DiffSource, DiffTarget};
 use crate::perf;
@@ -217,15 +218,9 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let before = self.active_panel;
-        let chat = beside.and_then(|conversation| {
-            let chat = self.find_tab(cx, |chat: &ChatPanel| {
-                chat.conversation_id() == conversation
-            })?;
-            let mut panes = self.panes(cx).into_iter();
-            panes.find(|pane| pane.panels.contains(&chat))
-        });
+        let chat = beside.and_then(|conversation| self.chat_pane(conversation, cx));
         match chat {
-            Some(chat) => {
+            Some((_, chat)) => {
                 let id = self.put_beside(panel, Some(chat.node), window, cx);
                 self.select(id, window, cx);
             }
@@ -237,6 +232,80 @@ impl Workspace {
         if let Some(before) = before {
             self.select(before, window, cx);
         }
+    }
+
+    /// The open chat of `conversation`, and the pane it is in.
+    fn chat_pane(&self, conversation: &str, cx: &App) -> Option<(PanelId, Pane)> {
+        let chat = self.find_tab(cx, |chat: &ChatPanel| {
+            chat.conversation_id() == conversation
+        })?;
+        Some((chat, self.pane_of(chat, cx)?))
+    }
+
+    fn pane_of(&self, panel: PanelId, cx: &App) -> Option<Pane> {
+        let mut panes = self.panes(cx).into_iter();
+        panes.find(|pane| pane.panels.contains(&panel))
+    }
+
+    /// Moves an open tab next to the chat of `conversation`, or behind it,
+    /// as its agent asked. The user stays where they are.
+    pub(super) fn move_agents_tab(
+        &mut self,
+        tab: &TabLink,
+        conversation: &str,
+        beside: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(panel) = self.linked_tab(tab, cx) else {
+            return;
+        };
+        let (Some((chat, chat_pane)), Some(pane)) =
+            (self.chat_pane(conversation, cx), self.pane_of(panel, cx))
+        else {
+            return;
+        };
+        let before = self.active_panel;
+        let together = pane.node == chat_pane.node;
+        if beside && together {
+            match self.pane_beside(Some(chat_pane.node), cx) {
+                Some(node) => self.move_tab(panel, node, true, window, cx),
+                None => self.dock.update(cx, |dock, cx| {
+                    let right = gpui_kit::component::Placement::Right;
+                    dock.split_at(chat_pane.node, panel, right, window, cx);
+                }),
+            }
+        } else if !beside && !together {
+            self.move_tab(panel, chat_pane.node, false, window, cx);
+        }
+        // Its old place shows the chat, not whichever tab was next to it.
+        if together && chat_pane.displayed() == Some(panel) {
+            self.select(chat, window, cx);
+        }
+        if beside {
+            self.select(panel, window, cx);
+        }
+        match before {
+            Some(before) if beside || before != panel => self.select(before, window, cx),
+            _ => self.select(chat, window, cx),
+        }
+    }
+
+    fn move_tab(
+        &self,
+        panel: PanelId,
+        node: NodeId,
+        activate: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let target = InsertTarget::Tabs {
+            node,
+            ix: None,
+            activate,
+        };
+        self.dock
+            .update(cx, |dock, cx| dock.move_panel(panel, target, window, cx));
     }
 
     /// The pane to put a chat's files in, when there is one besides the

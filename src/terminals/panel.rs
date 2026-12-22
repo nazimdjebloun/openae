@@ -204,7 +204,8 @@ impl TerminalPanel {
             .is_some_and(|session| session.selected().is_some());
         let terminal = self.terminal.read(cx);
         let yours = *terminal.owner() == Owner::User;
-        let shared = list::shared(terminal, cx);
+        let given = !terminal.given().is_empty();
+        let shared = given || (yours && list::shared(terminal, cx));
         let menu = cx.new(|cx| {
             let mut menu = ActionMenu::new(cx);
             if selected {
@@ -232,7 +233,7 @@ impl TerminalPanel {
                     "Clear",
                     run(|this, cx| this.clear_screen(cx)),
                 );
-            if yours && shared {
+            if shared {
                 menu = menu.action(
                     IconName::EyeOff,
                     "Keep agents out of this terminal",
@@ -269,6 +270,7 @@ impl TerminalPanel {
         sharing_line(
             terminal.owner(),
             terminal.shared(),
+            terminal.given(),
             "Agents can read this terminal, and type in it when you allow it.",
             cx.listener(|this, _, _, cx| this.share(false, cx)),
         )
@@ -463,7 +465,7 @@ impl Render for TerminalPanel {
 
 /// Whether an agent can read `terminal` right now.
 fn reached(terminal: &Terminal, cx: &App) -> bool {
-    *terminal.owner() != Owner::User || list::shared(terminal, cx)
+    *terminal.owner() != Owner::User || !terminal.given().is_empty() || list::shared(terminal, cx)
 }
 
 /// The scrollback, for the scrollbar: it asks for places in pixels, and the

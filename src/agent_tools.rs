@@ -8,7 +8,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use agent::{Consent, ToolAnswer, ToolSpec, Toolbox};
+use agent::{Consent, ToolAnswer, ToolContent, ToolSpec, Toolbox};
 use gpui_kit::prelude::*;
 use gpui_kit::{SharedString, Task};
 use serde_json::Value;
@@ -17,12 +17,14 @@ use smol::channel::{Receiver, Sender};
 use crate::chat::store::{ChatStore, HarnessKind};
 
 mod browser;
+mod links;
 mod sharing;
 mod terminals;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use sharing::{Owner, sharing_line};
+pub(crate) use links::TabLink;
+pub(crate) use sharing::{Given, Owner, sharing_line};
 
 /// The answer to a call nobody is left to make.
 const GONE: &str = "The project was closed in openAE.";
@@ -110,9 +112,46 @@ impl Toolbox for AppTools {
     }
 }
 
-/// Whether what a call opens goes next to its chat.
-fn beside(arguments: &serde_json::Value) -> bool {
-    arguments.get("beside").and_then(|beside| beside.as_bool()) == Some(true)
+/// The chat what a call opens goes next to, when it is to.
+fn beside(caller: &Caller, arguments: &Value) -> Option<String> {
+    let beside = arguments.get("beside").and_then(Value::as_bool) == Some(true);
+    beside.then(|| caller.conversation.clone())
+}
+
+/// The places a tab can be shown, as agents name them.
+const PLACES: [&str; 2] = ["beside", "tab"];
+
+/// Whether a call wants a tab next to its chat, or as a tab like the others.
+fn to_beside(arguments: &Value) -> Result<bool, String> {
+    match terminals::text(arguments, "where") {
+        Some("beside") => Ok(true),
+        Some("tab") => Ok(false),
+        _ => Err("Give \"where\": \"beside\" or \"tab\".".to_owned()),
+    }
+}
+
+/// What an agent is told after it moved a tab.
+fn moved(beside: bool) -> ToolAnswer {
+    ToolAnswer::text(if beside {
+        "Its tab goes beside this chat, where the user sees both."
+    } else {
+        "It is a tab behind this chat now."
+    })
+}
+
+/// `answer` saying where the tab of what was just opened is, under its first
+/// line: what follows it may be a page's or a program's own words.
+fn placed(mut answer: ToolAnswer, beside: bool, show: &str) -> ToolAnswer {
+    let place = if beside {
+        "Its tab is beside this chat.".to_owned()
+    } else {
+        format!("Its tab is in the background. {show} puts it beside this chat.")
+    };
+    if let Some(ToolContent::Text(text)) = answer.content.first_mut() {
+        let line = text.find('\n').unwrap_or(text.len());
+        text.insert_str(line, &format!("\n{place}"));
+    }
+    answer
 }
 
 /// Answers what `kind`'s agents ask until the connection ends.
@@ -144,6 +183,9 @@ fn answer(caller: Option<Caller>, asked: Asked, cx: &mut Context<ChatStore>) {
             let _ = reply.try_send(consent);
         }
         Reply::Answer(reply) => {
+            if let Some(caller) = &caller {
+                links::rename(caller, cx);
+            }
             let given = match caller {
                 Some(caller) if web => browser::call(&caller, &asked.tool, &asked.arguments, cx),
                 Some(caller) => terminals::call(&caller, &asked.tool, &asked.arguments, cx),

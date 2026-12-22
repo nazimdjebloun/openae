@@ -505,3 +505,74 @@ fn activity_panel_missing_selection_shows_a_dead_end_and_escape_closes(cx: &mut 
         assert_eq!(panel.activity.selected, None);
     });
 }
+
+#[gpui_kit::test]
+fn a_pasted_link_becomes_the_tab_and_only_counts_once_sent(cx: &mut TestAppContext) {
+    use crate::agent_tools::Owner;
+    use crate::terminals::list;
+    use gpui_kit::ClipboardItem;
+
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::ui::theme::install(cx);
+    });
+    let root = std::path::PathBuf::from(".");
+    let store = cx.new(|_| ChatStore::new(root.clone()));
+    store.update(cx, |store, cx| {
+        let hello = TranscriptEntry::User {
+            text: "Hello".to_owned(),
+        };
+        store.push_entry_for_test("chat", hello, cx);
+    });
+    let built = Rc::new(RefCell::new(None));
+    let built_in_window = built.clone();
+    let panel_store = store.clone();
+    let (_, cx) = cx.add_window_view(move |window, cx| {
+        let panel =
+            cx.new(|cx| ChatPanel::new(panel_store, "chat".into(), "Chat".into(), window, cx));
+        *built_in_window.borrow_mut() = Some(panel.clone());
+        gpui_kit::component::Root::new(panel, window, cx)
+    });
+    let panel = built.borrow_mut().take().expect("the panel was built");
+    let terminal = cx.update(|_, cx| {
+        let launch = terminal::Launch::in_folder(root.clone());
+        list::open(root.clone(), launch, Owner::User, cx)
+    });
+    let link = terminal.read_with(cx, |terminal, _| TabLink::Terminal(terminal.id().clone()));
+    let paste = |text: String, cx: &mut gpui_kit::VisualTestContext| {
+        cx.update(|window, cx| {
+            cx.write_to_clipboard(ClipboardItem::new_string(text));
+            let focus = panel.read(cx).focus.clone();
+            window.focus(&focus, cx);
+        });
+        cx.run_until_parked();
+        cx.dispatch_action(Paste);
+        cx.run_until_parked();
+    };
+    paste(link.to_string(), cx);
+    paste(link.to_string(), cx);
+    panel.read_with(cx, |panel, cx| {
+        assert_eq!(panel.attachments.len(), 1);
+        assert_eq!(panel.input.read(cx).value(), "");
+    });
+    terminal.read_with(cx, |terminal, _| assert!(terminal.given().is_empty()));
+
+    // Among other words it is only words.
+    paste(format!("see {link}"), cx);
+    panel.read_with(cx, |panel, cx| {
+        assert_eq!(panel.attachments.len(), 1);
+        assert_eq!(panel.input.read(cx).value(), format!("see {link}"));
+    });
+
+    cx.update(|_, cx| panel.update(cx, |panel, cx| panel.give_tabs(cx)));
+    terminal.read_with(cx, |terminal, _| assert!(terminal.given().has("chat")));
+
+    // A tab closed meanwhile leaves the message instead of going out.
+    cx.update(|window, cx| {
+        list::end(&terminal, cx);
+        panel.update(cx, |panel, cx| {
+            assert!(!panel.tabs_still_open(window, cx));
+            assert!(panel.attachments.is_empty());
+        });
+    });
+}

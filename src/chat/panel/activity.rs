@@ -20,7 +20,6 @@ mod tray;
 use std::collections::HashSet;
 
 use agent::activity::ActivityInfo;
-use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::notification::Notification;
 use gpui_kit::{
     AnimationExt as _, Global, MouseMoveEvent, MouseUpEvent, ScrollHandle, Window, canvas,

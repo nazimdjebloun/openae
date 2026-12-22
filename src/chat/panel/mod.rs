@@ -15,9 +15,10 @@ use agent::events::{
 };
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::dock::{BasePanel, PanelEvent, PanelInfo, PanelState};
-use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
+use gpui_kit::component::input::{InputEvent, InputState, Paste, TextareaState};
+use gpui_kit::component::notification::Notification;
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{Icon, h_flex, v_flex};
+use gpui_kit::component::{Icon, WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::prelude::*;
 use gpui_kit::{
@@ -27,6 +28,7 @@ use gpui_kit::{
 };
 use sessions::{ExecutionRecord, ExecutionState, HandoffRecord, HandoffState};
 
+use crate::agent_tools::TabLink;
 use crate::chat::drafts::{self, Draft};
 use crate::chat::store::{ChatEvent, ChatStore, HarnessKind, LiveSession};
 use crate::chat::ui::brand::{Harness, display_model_name};
@@ -260,30 +262,28 @@ impl ChatPanel {
         if text.is_empty() && self.attachments.is_empty() {
             return;
         }
+        if !self.tabs_still_open(window, cx) {
+            return;
+        }
         // Attachments ride along as paths in the prompt: the agent runs
         // locally in this project, so absolute paths (and a folder's
-        // listing) are something it can open or read.
-        let prompt = if self.attachments.is_empty() {
-            text
-        } else {
-            let manifest = self
-                .attachments
-                .iter()
+        // listing) are something it can open or read. Tabs go by the names
+        // its tools have for them.
+        let lines = |tabs: bool| -> Vec<&str> {
+            let attached = self.attachments.iter();
+            attached
+                .filter(|attached| attached.tab.is_some() == tabs)
                 .map(|attached| attached.line.as_str())
-                .collect::<Vec<_>>()
-                .join("\n");
-            if text.is_empty() {
-                format!("Attached files:\n{manifest}")
-            } else {
-                format!("{text}\n\nAttached files:\n{manifest}")
-            }
+                .collect()
         };
+        let prompt = chat_ui::sent::with_lists(&text, &lines(false), &lines(true));
         let accepted = self
             .store
             .update(cx, |store, cx| store.send(conversation_id, prompt, cx));
         if !accepted {
             return;
         }
+        self.give_tabs(cx);
         self.attachments.clear();
         self.input.update(cx, |input, cx| {
             input.set_value("", window, cx);
@@ -291,6 +291,95 @@ impl ChatPanel {
         self.keep_draft(cx);
         self.transcript
             .update(cx, |view, cx| view.scroll_to_latest(cx));
+    }
+
+    /// Whether the tabs that would go out are open. One that was closed
+    /// leaves the message, and the user sees that before it is sent.
+    fn tabs_still_open(&mut self, window: &mut gpui_kit::Window, cx: &mut Context<Self>) -> bool {
+        let root = self.store.read(cx).root().to_path_buf();
+        let mut closed = Vec::new();
+        self.attachments.retain_mut(|attached| {
+            let Some(tab) = &attached.tab else {
+                return true;
+            };
+            let now = Attached::tab(tab.clone(), &root, cx);
+            if now.is_none() {
+                closed.push(attached.chip.name.clone());
+            }
+            // It may show something else by now.
+            now.map(|now| *attached = now).is_some()
+        });
+        if closed.is_empty() {
+            return true;
+        }
+        self.keep_draft(cx);
+        cx.notify();
+        let words = format!(
+            "{} was closed, so it was taken out of your message. Send it again if that's fine.",
+            closed.join(", ")
+        );
+        window.push_notification(Notification::warning(words).autohide(true), cx);
+        false
+    }
+
+    /// Lets this chat's agent use the tabs that were just sent to it.
+    fn give_tabs(&self, cx: &mut Context<Self>) {
+        let store = self.store.read(cx);
+        let root = store.root().to_path_buf();
+        let chat = store
+            .live(&self.conversation_id)
+            .map_or_else(|| self.title.clone(), |live| live.title.clone().into());
+        for tab in self
+            .attachments
+            .iter()
+            .filter_map(|attached| attached.tab.as_ref())
+        {
+            tab.give(&root, &self.conversation_id, &chat, cx);
+        }
+    }
+
+    /// Puts what `links` name in the message being written: files as files,
+    /// and open tabs for its agent to use once it is sent.
+    pub(crate) fn add_links(
+        &mut self,
+        links: Vec<TabLink>,
+        window: &mut gpui_kit::Window,
+        cx: &mut Context<Self>,
+    ) {
+        let root = self.store.read(cx).root().to_path_buf();
+        let mut files = Vec::new();
+        let mut missing = false;
+        for link in links {
+            if let TabLink::File(path) = link {
+                files.push(path);
+                continue;
+            }
+            let Some(attached) = Attached::tab(link, &root, cx) else {
+                missing = true;
+                continue;
+            };
+            let there = |other: &Attached| other.chip.path == attached.chip.path;
+            if self.attachments.len() < MAX_ATTACHMENTS && !self.attachments.iter().any(there) {
+                self.attachments.push(attached);
+            }
+        }
+        self.add_attachments(files, cx);
+        self.keep_draft(cx);
+        cx.notify();
+        if missing {
+            let words = "That tab was closed, or belongs to another project.";
+            window.push_notification(Notification::warning(words).autohide(true), cx);
+        }
+    }
+
+    /// Copied links to tabs are pasted as the tabs themselves.
+    fn paste_links(&mut self, _: &Paste, window: &mut gpui_kit::Window, cx: &mut Context<Self>) {
+        let copied = cx.read_from_clipboard().and_then(|copied| copied.text());
+        let links = TabLink::read_all(&copied.unwrap_or_default());
+        if !links.is_empty() {
+            cx.stop_propagation();
+            self.add_links(links, window, cx);
+        }
     }
 
     /// Asks for files and folders to attach to the next message.
@@ -651,6 +740,7 @@ impl Render for ChatPanel {
         let note = mode_picker.read(cx).note(cx);
         let composer = div()
             .id("chat-composer-drop")
+            .capture_action(cx.listener(Self::paste_links))
             // Files or folders dropped on the composer attach to the next
             // message, like picking them with the paperclip.
             .on_drop::<ExternalPaths>({
