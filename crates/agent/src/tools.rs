@@ -16,6 +16,12 @@ use serde_json::{Value, json};
 /// What the tools are called together, in front of each one's name.
 pub const SERVER: &str = "openae";
 
+/// How to use the tools, for agents whose app passes this on.
+const GUIDE: &str = "These are the terminals and browser pages of openAE, the app the user talks \
+    to you in. The user sees them as tabs. When you tell the user about one, use its name or say \
+    \"the terminal\" or \"the page\": the user sees neither tool names, their arguments, nor ids \
+    such as p1 or t1.";
+
 /// One tool, as an agent sees it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ToolSpec {
@@ -161,6 +167,7 @@ pub(crate) fn mcp_reply(toolbox: &dyn Toolbox, session: &str, message: &Value) -
                 .unwrap_or_else(|| json!("2025-06-18")),
             "capabilities": { "tools": {} },
             "serverInfo": { "name": SERVER, "version": env!("CARGO_PKG_VERSION") },
+            "instructions": GUIDE,
         }),
         "tools/list" => json!({
             "tools": toolbox.tools().iter().map(|tool| json!({

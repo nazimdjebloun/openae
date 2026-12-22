@@ -306,7 +306,7 @@ fn show(
         tab: TabLink::Terminal(id),
         place,
     });
-    Ok(Task::ready(ToolAnswer::text(place.words())))
+    Ok(Task::ready(place.moved()))
 }
 
 fn open(

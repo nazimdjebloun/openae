@@ -632,7 +632,7 @@ fn show(
     let (page, _) = find(caller, arguments, cx)?;
     let place = Place::read(arguments)?.ok_or("Give \"where\".")?;
     move_tab(caller, &page, place, cx);
-    Ok(Task::ready(ToolAnswer::text(place.words())))
+    Ok(Task::ready(place.moved()))
 }
 
 fn move_tab(caller: &Caller, page: &Entity<WebPage>, place: Place, cx: &mut Context<ChatStore>) {

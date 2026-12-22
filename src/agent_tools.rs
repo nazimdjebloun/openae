@@ -29,6 +29,11 @@ pub(crate) use sharing::{Given, Owner, sharing_line};
 /// The answer to a call nobody is left to make.
 const GONE: &str = "The project was closed in openAE.";
 
+/// Said with what a call did, for the reply the agent writes next. Left to
+/// themselves, some explain to the user which tool they called, and how.
+const PLAINLY: &str = "(In your reply, say this in everyday words: the user sees neither tool \
+     names nor ids such as p1 or t1.)";
+
 /// Something a provider wants to know or have done.
 pub(crate) struct Asked {
     session: String,
@@ -154,6 +159,11 @@ impl Place {
             Self::Below => "Its tab is below what is beside this chat.",
         }
     }
+
+    /// The answer to a call that moved a tab here.
+    fn moved(self) -> ToolAnswer {
+        ToolAnswer::text(format!("{}\n{PLAINLY}", self.words()))
+    }
 }
 
 /// `answer` saying where the tab of what was just opened is, under its first
@@ -165,7 +175,7 @@ fn placed(mut answer: ToolAnswer, place: Place, show: &str) -> ToolAnswer {
     };
     if let Some(ToolContent::Text(text)) = answer.content.first_mut() {
         let line = text.find('\n').unwrap_or(text.len());
-        text.insert_str(line, &format!("\n{place}"));
+        text.insert_str(line, &format!("\n{place}\n{PLAINLY}"));
     }
     answer
 }
