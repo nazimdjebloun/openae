@@ -58,6 +58,8 @@ pub(crate) struct Caller {
     pub(crate) conversation: String,
     /// What the chat is called.
     pub(crate) chat: SharedString,
+    /// The user let the chat's agent do anything without asking.
+    pub(crate) allow_all: bool,
 }
 
 /// The provider's end.
@@ -202,8 +204,19 @@ fn answer(caller: Option<Caller>, asked: Asked, cx: &mut Context<ChatStore>) {
     match asked.reply {
         Reply::Consent(reply) => {
             let consent = match caller {
-                Some(caller) if web => browser::consent(&caller, &asked.tool, &asked.arguments, cx),
-                Some(caller) => terminals::consent(&caller, &asked.tool, &asked.arguments, cx),
+                Some(caller) => {
+                    let consent = if web {
+                        browser::consent(&caller, &asked.tool, &asked.arguments, cx)
+                    } else {
+                        terminals::consent(&caller, &asked.tool, &asked.arguments, cx)
+                    };
+                    match consent {
+                        // They said yes to all of it with the chat's mode.
+                        // What openAE refuses stays refused.
+                        Consent::Ask { .. } if caller.allow_all => Consent::Free,
+                        consent => consent,
+                    }
+                }
                 None => Consent::Refused(NO_CHAT.to_owned()),
             };
             let _ = reply.try_send(consent);

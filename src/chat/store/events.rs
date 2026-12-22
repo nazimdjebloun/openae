@@ -122,6 +122,7 @@ impl ChatStore {
             .unwrap_or_default();
         Some(crate::agent_tools::Caller {
             root: self.root.clone(),
+            allow_all: self.allows_all(&conversation),
             conversation,
             chat: title.into(),
         })

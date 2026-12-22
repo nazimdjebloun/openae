@@ -1,5 +1,5 @@
 use std::collections::BTreeSet;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read as _, Write};
 use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
@@ -79,10 +79,10 @@ pub fn efforts_from_initialize(response: &Value) -> Vec<ModelEfforts> {
 }
 
 /// Everything the pickers offer, from an `initialize` response.
-pub(super) fn catalog_from_initialize(response: &Value) -> Catalog {
+pub(super) fn catalog_from_initialize(response: &Value, modes: Vec<AgentKindRef>) -> Catalog {
     let models = models_from_initialize(response);
     Catalog {
-        agents: agent_modes(),
+        agents: modes,
         // Claude lists "no choice" as a model of its own.
         default_model: models
             .iter()
@@ -96,7 +96,10 @@ pub(super) fn catalog_from_initialize(response: &Value) -> Catalog {
 /// Asks a short-lived `claude` process for its `initialize` catalog without
 /// creating a persisted session, so the picker has real models before the
 /// first chat starts.
-pub(super) fn fetch_catalog(directory: Option<&Path>) -> Result<Catalog, HarnessError> {
+pub(super) fn fetch_catalog(
+    directory: Option<&Path>,
+    modes: Vec<AgentKindRef>,
+) -> Result<Catalog, HarnessError> {
     let mut command = host::process::command("claude");
     command
         .arg("--output-format")
@@ -195,7 +198,7 @@ pub(super) fn fetch_catalog(directory: Option<&Path>) -> Result<Catalog, Harness
         }
     };
     let response = outcome?;
-    let catalog = catalog_from_initialize(&response);
+    let catalog = catalog_from_initialize(&response, modes);
     if catalog.models.is_empty() {
         return Err(HarnessError::BadResponse(
             "Claude reported no models".to_string(),
@@ -204,10 +207,15 @@ pub(super) fn fetch_catalog(directory: Option<&Path>) -> Result<Catalog, Harness
     Ok(catalog)
 }
 
-/// Claude Code's permission modes, the default first. Running with every
-/// check off is not offered: the CLI only allows it when it was started
-/// with a flag that says so for the whole session.
-const MODES: [(&str, &str, &str, ModeAccess); 5] = [
+/// How long `claude --help` may take.
+const HELP_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// The mode with every check off.
+const ALLOW_ALL: &str = "bypassPermissions";
+
+/// Permission modes openAE has words for, the default first. Which of them
+/// are offered is up to the installed `claude` ([`ModeOffer::read`]).
+const KNOWN_MODES: [(&str, &str, &str, ModeAccess); 6] = [
     (
         "default",
         "Ask first",
@@ -227,6 +235,12 @@ const MODES: [(&str, &str, &str, ModeAccess); 5] = [
         ModeAccess::Auto,
     ),
     (
+        ALLOW_ALL,
+        "Allow all",
+        "Edits and runs anything without asking",
+        ModeAccess::Full,
+    ),
+    (
         "plan",
         "Plan",
         "Reads and plans without changing anything",
@@ -240,21 +254,161 @@ const MODES: [(&str, &str, &str, ModeAccess); 5] = [
     ),
 ];
 
-pub(super) fn agent_modes() -> Vec<AgentKindRef> {
-    MODES
-        .into_iter()
-        .map(|(id, name, description, access)| AgentKindRef {
-            id: id.to_string(),
-            name: name.to_string(),
-            description: description.to_string(),
-            access: Some(access),
-        })
-        .collect()
+/// The permission modes the installed `claude` takes. It lists them only in
+/// its help.
+#[derive(Debug, Clone)]
+pub(super) struct ModeOffer {
+    ids: Vec<String>,
+    /// It has a flag that lets a session switch to [`ALLOW_ALL`] later on.
+    allow_all_flag: bool,
 }
 
-/// Whether `id` is a mode openAE may start a session with.
-pub(super) fn is_mode(id: &str) -> bool {
-    MODES.iter().any(|(mode, ..)| *mode == id)
+impl Default for ModeOffer {
+    /// What every `claude` openAE works with has, for when it can't be
+    /// asked.
+    fn default() -> Self {
+        let modes = KNOWN_MODES.into_iter().map(|(id, ..)| id);
+        Self {
+            ids: modes
+                .filter(|id| *id != ALLOW_ALL)
+                .map(str::to_string)
+                .collect(),
+            allow_all_flag: false,
+        }
+    }
+}
+
+impl ModeOffer {
+    /// Asks the installed `claude`.
+    pub(super) fn read() -> Result<Self, HarnessError> {
+        let mut offer = Self::from_help(&help()?).ok_or_else(|| {
+            HarnessError::BadResponse("claude --help names no permission modes".to_string())
+        })?;
+        // It ends at once when it is started that way as root.
+        if is_root() {
+            offer.ids.retain(|id| id != ALLOW_ALL);
+            offer.allow_all_flag = false;
+        }
+        Ok(offer)
+    }
+
+    /// The modes in the text of `claude --help`, which has them as
+    /// `--permission-mode <mode> ... (choices: "acceptEdits", ...)`, broken
+    /// over lines wherever they end.
+    fn from_help(help: &str) -> Option<Self> {
+        let (_, option) = help.split_once("--permission-mode")?;
+        let end = option.find("\n  -").unwrap_or(option.len());
+        let (_, choices) = option[..end].split_once("choices:")?;
+        let choices = choices.split(')').next()?;
+        let mut ids: Vec<String> = Vec::new();
+        for id in choices.split('"').skip(1).step_by(2) {
+            // The newer name for the same mode; what a session reports is
+            // still called "default" here.
+            let id = if id == "manual" { "default" } else { id };
+            if !id.is_empty() && !ids.iter().any(|known| known == id) {
+                ids.push(id.to_string());
+            }
+        }
+        (!ids.is_empty()).then(|| Self {
+            ids,
+            allow_all_flag: help.contains("--allow-dangerously-skip-permissions"),
+        })
+    }
+
+    /// Whether a session can be started in mode `id`.
+    pub(super) fn has(&self, id: &str) -> bool {
+        self.ids.iter().any(|known| known == id)
+    }
+
+    /// Whether a session has to be told at its start that it may be switched
+    /// to the mode with every check off. Being told changes nothing by
+    /// itself.
+    pub(super) fn needs_allow_all_flag(&self) -> bool {
+        self.allow_all_flag && self.has(ALLOW_ALL)
+    }
+
+    /// The modes for the picker: those openAE knows in its own order, then
+    /// any newer ones under the name `claude` gives them.
+    pub(super) fn modes(&self) -> Vec<AgentKindRef> {
+        let known = KNOWN_MODES.into_iter().filter(|(id, ..)| self.has(id)).map(
+            |(id, name, description, access)| AgentKindRef {
+                id: id.to_string(),
+                name: name.to_string(),
+                description: description.to_string(),
+                access: Some(access),
+            },
+        );
+        let newer = self
+            .ids
+            .iter()
+            .filter(|id| !KNOWN_MODES.iter().any(|(known, ..)| known == id))
+            .map(|id| AgentKindRef {
+                id: id.clone(),
+                name: spelled_out(id),
+                description: String::new(),
+                access: None,
+            });
+        known.chain(newer).collect()
+    }
+}
+
+/// `acceptEdits` as "Accept edits".
+fn spelled_out(id: &str) -> String {
+    let mut name = String::new();
+    for (index, letter) in id.chars().enumerate() {
+        if index == 0 {
+            name.extend(letter.to_uppercase());
+        } else if letter.is_uppercase() {
+            name.push(' ');
+            name.extend(letter.to_lowercase());
+        } else {
+            name.push(letter);
+        }
+    }
+    name
+}
+
+/// The text of `claude --help`.
+fn help() -> Result<String, HarnessError> {
+    let mut child = host::process::command("claude")
+        .arg("--help")
+        .env_remove("CLAUDECODE")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|error| HarnessError::Unreachable(format!("failed to start claude: {error}")))?;
+    let stdout = child.stdout.take();
+    let (tx, rx) = crossbeam_channel::bounded(1);
+    let reader = std::thread::Builder::new()
+        .name("openae-agent-claude-help".to_string())
+        .spawn(move || {
+            let mut text = String::new();
+            if let Some(mut stdout) = stdout {
+                let _ = stdout.read_to_string(&mut text);
+            }
+            let _ = tx.send(text);
+        });
+    let text = match reader {
+        Ok(_) => rx.recv_timeout(HELP_TIMEOUT).map_err(|error| {
+            HarnessError::Unreachable(format!("claude --help did not answer: {error}"))
+        }),
+        Err(error) => Err(HarnessError::Unreachable(format!(
+            "failed to start the Claude help reader: {error}"
+        ))),
+    };
+    let _ = child.kill();
+    let _ = child.wait();
+    text
+}
+
+/// Whether openAE runs as root, on systems that have one.
+fn is_root() -> bool {
+    cfg!(unix)
+        && host::process::command("id")
+            .arg("-u")
+            .output()
+            .is_ok_and(|output| output.stdout.trim_ascii() == b"0")
 }
 
 #[cfg(test)]

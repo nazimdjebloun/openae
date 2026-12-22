@@ -54,7 +54,7 @@ the sign-ins they already have.
 | npm (registry.npmjs.org), for agent updates | A plain request naming the agent's package and openAE. Like any site, npm sees your IP address | **On by default:** when openAE starts and once a day, for each agent that is installed and switched on. Also when you press Check now |
 | The agent's own download servers, for an update | Whatever that agent's updater sends | Only when you press Update |
 | Google's download server (storage.googleapis.com) | A plain request for the browser, about 130 MB | Once, when you press Download in a browser tab or in Settings → Browser, and again when a later version of openAE uses a newer one |
-| The pages open in browser tabs | What any browser sends | When you open one, or an agent does. An agent is asked before it visits a site that isn't on your computer |
+| The pages open in browser tabs | What any browser sends | When you open one, or an agent does. In a chat that is allowed everything, which new chats are unless you change it in Settings → Providers, an agent visits sites without asking. In any other, you are asked before it visits one that isn't on your computer |
 
 **Agent updates.** The first check happens the first time openAE starts,
 without asking you. Turn the check off in Settings → Providers. An update runs the agent's own update command, such as

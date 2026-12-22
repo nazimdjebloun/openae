@@ -155,7 +155,7 @@ impl SettingsWindow {
                     ),
                     row(
                         "Agents can use my terminals",
-                        "They read freely and ask before typing.",
+                        "They read freely. Whether they ask before typing is up to the chat's permissions.",
                         self.with_reset(
                             "reset-agents-use-terminals",
                             current.agents_use_terminals != defaults.agents_use_terminals,

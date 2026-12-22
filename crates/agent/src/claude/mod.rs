@@ -53,7 +53,7 @@ pub use self::transcript::{
 };
 pub use self::wire::parse_line;
 
-use self::catalog::catalog_from_initialize;
+use self::catalog::{ModeOffer, catalog_from_initialize};
 use self::session::{
     Held, HeldReply, SessionShared, SessionState, claude_command, control_request, new_session_id,
     run_session_reader, run_stderr_reader, send_control_success, settle, stop_session,
@@ -113,6 +113,8 @@ pub struct ClaudeHarness {
     /// two processes on one conversation.
     starting: Mutex<HashMap<String, Arc<Mutex<()>>>>,
     catalog: Mutex<KnownCatalog>,
+    /// The permission modes `claude` takes, and which `claude` said so.
+    modes: Mutex<Option<(Option<ProgramStamp>, ModeOffer)>>,
     directories: Mutex<HashMap<String, PathBuf>>,
     last_directory: Mutex<Option<PathBuf>>,
     tools: Option<Arc<dyn Toolbox>>,
@@ -151,6 +153,7 @@ impl ClaudeHarness {
             sessions: Mutex::new(HashMap::new()),
             starting: Mutex::new(HashMap::new()),
             catalog: Mutex::new(KnownCatalog::default()),
+            modes: Mutex::new(None),
             directories: Mutex::new(HashMap::new()),
             last_directory: Mutex::new(None),
             tools: None,
@@ -162,6 +165,34 @@ impl ClaudeHarness {
     pub fn with_tools(mut self, tools: Arc<dyn Toolbox>) -> Self {
         self.tools = Some(tools);
         self
+    }
+
+    /// The permission modes of the `claude` installed now, asked for once
+    /// for each version of it.
+    fn mode_offer(&self, program: Option<&ProgramStamp>) -> ModeOffer {
+        // Held while asking, so callers side by side ask once.
+        let mut known = self.modes.lock();
+        if let Some((from, offer)) = &*known
+            && from.as_ref() == program
+        {
+            return offer.clone();
+        }
+        match ModeOffer::read() {
+            Ok(offer) => {
+                *known = Some((program.cloned(), offer.clone()));
+                offer
+            }
+            Err(error) => {
+                host::log::warn(
+                    "agent",
+                    format_args!("couldn't read Claude's permission modes: {error}"),
+                );
+                known
+                    .as_ref()
+                    .map(|(_, offer)| offer.clone())
+                    .unwrap_or_default()
+            }
+        }
     }
 
     /// Starts the process of one session and waits for its handshake.
@@ -176,7 +207,9 @@ impl ClaudeHarness {
         // message is on disk; until then it starts over under the same id.
         let resume = !fresh || self.session_file(session_id).is_some();
         let program = host::process::program_stamp("claude");
-        let mut child = claude_command(directory, session_id, resume, setup, self.tools.is_some())
+        let offer = self.mode_offer(program.as_ref());
+        let own_tools = self.tools.is_some();
+        let mut child = claude_command(directory, session_id, resume, setup, &offer, own_tools)
             .spawn()
             .map_err(|error| {
                 HarnessError::Unreachable(format!("failed to start claude: {error}"))
@@ -231,7 +264,7 @@ impl ClaudeHarness {
         );
         match init {
             Ok(response) => {
-                let catalog = catalog_from_initialize(&response);
+                let catalog = catalog_from_initialize(&response, offer.modes());
                 if !catalog.models.is_empty() {
                     *self.catalog.lock() = KnownCatalog::new(catalog, program);
                 }
@@ -386,7 +419,8 @@ impl Harness for ClaudeHarness {
             .lock()
             .clone()
             .or_else(|| std::env::current_dir().ok());
-        match catalog::fetch_catalog(directory.as_deref()) {
+        let modes = self.mode_offer(program.as_ref()).modes();
+        match catalog::fetch_catalog(directory.as_deref(), modes) {
             Ok(catalog) => {
                 *self.catalog.lock() = KnownCatalog::new(catalog.clone(), program);
                 Ok(catalog)

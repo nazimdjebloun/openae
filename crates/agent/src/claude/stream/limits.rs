@@ -10,16 +10,13 @@ use crate::events::{
 
 pub(super) fn map_system(message: &Value) -> Vec<AgentEvent> {
     match text_of(message.get("subtype")).unwrap_or_default() {
-        "init" => vec![AgentEvent::TurnStarted],
+        // Says the mode too: a company's rules can turn down the one the
+        // session was started with.
+        "init" => std::iter::once(AgentEvent::TurnStarted)
+            .chain(mode_reported(message))
+            .collect(),
         // Approving a plan, for one, changes the mode without openAE asking.
-        "status" => text_of(message.get("permissionMode"))
-            .map(|mode| {
-                vec![AgentEvent::ModeChanged {
-                    // The CLI's newer name for the same mode.
-                    mode: if mode == "manual" { "default" } else { mode }.to_string(),
-                }]
-            })
-            .unwrap_or_default(),
+        "status" => mode_reported(message).into_iter().collect(),
         "api_retry" => vec![retry_event(message)],
         "session_state_changed" => match text_of(message.get("state")) {
             Some("running") => vec![AgentEvent::StatusChanged(SessionLiveStatus::Running)],
@@ -41,6 +38,13 @@ pub(super) fn map_system(message: &Value) -> Vec<AgentEvent> {
             .unwrap_or_default(),
         _ => Vec::new(),
     }
+}
+
+fn mode_reported(message: &Value) -> Option<AgentEvent> {
+    text_of(message.get("permissionMode")).map(|mode| AgentEvent::ModeChanged {
+        // The CLI's newer name for the same mode.
+        mode: if mode == "manual" { "default" } else { mode }.to_string(),
+    })
 }
 
 /// Maps one `system/api_retry` message: the attempt, the error category,

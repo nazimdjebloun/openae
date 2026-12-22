@@ -24,7 +24,7 @@ use agent::events::{
     AgentError, AgentEvent, AgentKindRef, Catalog, ErrorCategory, FormValue, HeldRequest,
     ModeAccess, ModelRef, NoticeLevel, PermissionDecision, PermissionRequest, Question,
     SessionLiveStatus, SessionRef, SessionSummary, SessionUpdate, TokenCounts, TranscriptEntry,
-    TurnOutcome, Usage, classify_error,
+    TurnOutcome, Usage, classify_error, mode_for_new_chats,
 };
 use agent::{
     Capabilities, ClaudeHarness, CodexHarness, Harness, HarnessError, OpenCodeHarness,

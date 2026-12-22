@@ -42,7 +42,7 @@ fn face(access: Option<ModeAccess>) -> (IconName, Rgba) {
 }
 
 /// Agents are often named in lowercase ("build"); a label is not.
-fn mode_name(mode: &AgentKindRef) -> SharedString {
+pub(crate) fn mode_name(mode: &AgentKindRef) -> SharedString {
     let mut chars = mode.name.chars();
     chars
         .next()

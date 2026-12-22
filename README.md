@@ -64,11 +64,11 @@ a tab like any other, so you arrange your work the way you need it:
 - **Terminals.** Your own shell in a tab, with the icons prompts use built
   in. Agents can open terminals too, for a dev server or a program that
   needs answers: you see them work, can type in them, and are asked before
-  they run anything. They can't see your terminals unless you share them.
+  they run anything unless you let the chat do everything. They can't see your terminals unless you share them.
 - **Browser.** Open what you build in a tab, at a phone's or a laptop's size,
   with its console. Agents can open pages, read them, click and fill them in,
   and take pictures, to test their own work. You are asked before they visit a
-  site that isn't on your computer. It has no history, no passwords and no
+  site that isn't on your computer, unless you let the chat do everything. It has no history, no passwords and no
   accounts; it is there to look and test.
 - **Hand a tab to an agent.** Right-click a file, terminal or browser tab and
   add it to a chat, or copy its link and paste it in one. That chat's agent
@@ -95,7 +95,9 @@ a tab like any other, so you arrange your work the way you need it:
 - **Your data stays with you.** Conversations, settings and layouts are kept
   in a folder on your computer.
 - **You decide what agents may do.** You pick the permission mode for each
-  conversation, and an agent's requests wait for your answer.
+  conversation, from the ones its provider has. New chats start in the mode
+  that never asks; choose another for each provider in Settings → Providers.
+  In every other mode an agent's requests wait for your answer.
 - **Open source.** All of the above can be checked in the code.
 
 openAE connects only to your Git remotes, to npm for the check above, to GitHub

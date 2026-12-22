@@ -10,6 +10,7 @@ use super::calls::SendTarget;
 use super::helpers::{
     hold_request, model_spec_from_ref, native_key, remember_when_said, resume_execution,
 };
+use super::modes::new_chat_mode;
 use super::*;
 
 impl ChatStore {
@@ -54,6 +55,7 @@ impl ChatStore {
     /// none or a turn is running.
     pub fn send_again(&mut self, conversation_id: &str, cx: &mut Context<Self>) -> bool {
         match self.last_message(conversation_id) {
+            Some(_) if self.turn_active(conversation_id) => false,
             Some(text) => self.send(conversation_id, text, cx),
             None => false,
         }
@@ -410,29 +412,56 @@ impl ChatStore {
         let Some(harness) = self.harness_for(kind) else {
             return self.queue_until_connected(conversation_id, kind, text, cx);
         };
+        let to_start_in = self.mode_to_start_in(conversation_id);
+        // Sent before the provider's modes were read: they are asked for on
+        // the way.
+        let ask_modes = to_start_in.is_none() && setup.mode.is_none() && existing.is_none();
+        let default_mode = self.provider_prefs.get(kind.id()).mode;
+        if let Some(mode) = to_start_in {
+            setup.mode = mode;
+        }
         self.creating.insert(conversation_id.to_owned());
         let id = conversation_id.to_owned();
         let root = self.root.clone();
         let model = setup.model.clone();
         self.provider_call(
             harness,
-            move |harness| match existing {
-                Some(native) => {
-                    let session = SessionRef {
-                        provider_session_id: native,
-                    };
-                    harness.attach(&session, &setup)?;
-                    if let Some(model) = &setup.model {
-                        harness.set_model(&session, model)?;
-                    }
-                    Ok(session)
+            move |harness| {
+                if ask_modes
+                    && let Some(catalog) = harness
+                        .catalog()
+                        .log_err("chat", "read the provider's permission modes")
+                {
+                    setup.mode = new_chat_mode(&catalog, default_mode.as_deref());
                 }
-                None => harness.create_session(&root, &setup),
+                let session = match existing {
+                    Some(native) => {
+                        let session = SessionRef {
+                            provider_session_id: native,
+                        };
+                        harness.attach(&session, &setup)?;
+                        if let Some(model) = &setup.model {
+                            harness.set_model(&session, model)?;
+                        }
+                        session
+                    }
+                    None => harness.create_session(&root, &setup)?,
+                };
+                Ok((session, setup.mode))
             },
             move |this, created, cx| {
                 this.creating.remove(&id);
                 let session = match created {
-                    Ok(session) => session,
+                    Ok((session, mode)) => {
+                        // Kept with the conversation: a later change of the
+                        // default is for the chats after it.
+                        if let Some(live) = this.live.get_mut(&id)
+                            && live.agent.is_none()
+                        {
+                            live.agent = mode;
+                        }
+                        session
+                    }
                     Err(error) => {
                         this.report(&id, "Couldn't start the agent session", error, cx);
                         this.return_text(&id, text, cx);

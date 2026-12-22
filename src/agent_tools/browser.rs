@@ -316,7 +316,8 @@ fn free(caller: &Caller, url: Option<&Url>, cx: &App) -> bool {
     let Some(url) = url else {
         return true;
     };
-    address::is_local(url)
+    caller.allow_all
+        || address::is_local(url)
         || cx
             .try_global::<Agreed>()
             .and_then(|agreed| agreed.sites.get(&caller.conversation))
@@ -327,7 +328,7 @@ fn free(caller: &Caller, url: Option<&Url>, cx: &App) -> bool {
 /// computer for good, so for those agreeing to the site isn't enough.
 fn may(caller: &Caller, tool: &str, url: Option<&Url>, cx: &App) -> bool {
     match url {
-        Some(url) if tool == "browser_upload" => address::is_local(url),
+        Some(url) if tool == "browser_upload" => caller.allow_all || address::is_local(url),
         url => free(caller, url, cx),
     }
 }

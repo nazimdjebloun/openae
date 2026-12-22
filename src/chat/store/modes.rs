@@ -42,6 +42,7 @@ impl ChatStore {
             self.mode_after_switch(conversation_id, provider)
         } else {
             self.current_mode(conversation_id)
+                .or_else(|| self.mode_to_start_in(conversation_id)?)
         };
         let current = modes
             .iter()
@@ -232,6 +233,36 @@ impl ChatStore {
             .and_then(|live| live.agent.clone())
     }
 
+    /// The mode the first message of a conversation starts its session in,
+    /// when none was picked for it: the default from settings. The inner
+    /// `None` leaves it to the provider, whose own default that is; the
+    /// outer one means the conversation has started already, and keeps what
+    /// it started with, or the provider's modes aren't known yet.
+    pub(super) fn mode_to_start_in(&self, conversation_id: &str) -> Option<Option<String>> {
+        let live = self.live.get(conversation_id)?;
+        let started = live.native_session_id.is_some() || !live.entries.is_empty();
+        if started || live.agent.is_some() {
+            return None;
+        }
+        let picked = self.provider_prefs.get(live.harness.id()).mode;
+        let catalog = self.catalogs.get(&live.harness)?;
+        Some(new_chat_mode(catalog, picked.as_deref()))
+    }
+
+    /// Whether the user let the conversation's agent do anything without
+    /// asking.
+    pub(super) fn allows_all(&self, conversation_id: &str) -> bool {
+        let kind = self.harness_of_conversation(conversation_id);
+        let Some(catalog) = self.catalogs.get(&kind) else {
+            return false;
+        };
+        let mode = match self.current_mode(conversation_id) {
+            Some(id) => catalog.agents.iter().find(|mode| mode.id == id),
+            None => catalog.agents.first(),
+        };
+        mode.is_some_and(|mode| mode.access == Some(ModeAccess::Full))
+    }
+
     /// How much the conversation's picked mode allows. `None` when nothing
     /// was picked, or its provider can't say.
     pub(super) fn picked_access(&self, conversation_id: &str) -> Option<ModeAccess> {
@@ -316,4 +347,12 @@ impl ChatStore {
             .set_conversation_effort(conversation_id, effort, when::unix_now())
             .log_err("chat", "store the reasoning effort");
     }
+}
+
+/// The mode to start a new chat in. `None` when that is what the provider
+/// starts in anyway: OpenCode's own configuration can name the agent.
+pub(super) fn new_chat_mode(catalog: &Catalog, picked: Option<&str>) -> Option<String> {
+    let mode = mode_for_new_chats(&catalog.agents, picked)?;
+    let own_default = catalog.agents.first().map(|first| &first.id) == Some(&mode.id);
+    (picked.is_some() || !own_default).then(|| mode.id.clone())
 }

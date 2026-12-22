@@ -532,8 +532,17 @@ impl Harness for CodexHarness {
                 .find(|model| model.model_id == default)
                 .cloned()
         });
+        // A Codex too old to be asked offers them all.
+        let directory = std::env::current_dir().unwrap_or_default();
+        let profiles = self
+            .rpc(
+                "permissionProfile/list",
+                Some(json!({ "cwd": directory.to_string_lossy() })),
+            )
+            .ok();
+        let requirements = self.rpc("configRequirements/read", None).ok();
         Ok(Catalog {
-            agents: presets::modes(),
+            agents: presets::modes(profiles.as_ref(), requirements.as_ref()),
             default_model,
             models: cache.models,
             efforts: cache.efforts,

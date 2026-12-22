@@ -11,6 +11,7 @@ use agent::events::ModelRef;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::ButtonVariants as _;
+use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::tooltip::Tooltip;
@@ -26,6 +27,7 @@ use super::SettingsWindow;
 use super::controls::row_label;
 use crate::chat::store::HarnessKind;
 use crate::chat::ui::brand::Harness;
+use crate::chat::ui::mode_picker::mode_name;
 use crate::provider_store::{ProviderInfo, ProviderStore, model_preference};
 use crate::provider_updates::menu;
 use crate::ui::tokens::{radius, size, space, text};
@@ -113,6 +115,11 @@ impl SettingsWindow {
             self.account_control(&info),
         );
         let default_row = self.default_model_row(index, kind, &preference, &info, cx);
+        let mode_row = card_row(
+            "Default permissions",
+            "What agents in new chats may do without asking you.",
+            self.default_mode_control(kind, &preference, &info),
+        );
         let usage_row = self.usage_row(kind, preference.allow_usage);
 
         let expandable = self.provider_models_open[index];
@@ -133,7 +140,10 @@ impl SettingsWindow {
                 card.child(divider())
                     .child(self.models_panel(index, kind, &preference, &info, cx));
         }
-        card.child(divider()).child(usage_row)
+        card.child(divider())
+            .child(mode_row)
+            .child(divider())
+            .child(usage_row)
     }
 
     fn provider_header(
@@ -279,6 +289,58 @@ impl SettingsWindow {
             .text_size(text::sm())
             .text_color(color::text_tertiary())
             .child(label)
+            .into_any_element()
+    }
+
+    /// The permission mode new chats start in, picked from those the provider
+    /// has.
+    fn default_mode_control(
+        &self,
+        kind: HarnessKind,
+        preference: &ProviderPreference,
+        info: &ProviderInfo,
+    ) -> AnyElement {
+        let Some(chosen) = info.default_mode(preference).cloned() else {
+            return div()
+                .text_size(text::sm())
+                .text_color(color::text_tertiary())
+                .child(if info.loading {
+                    "Loading\u{2026}"
+                } else {
+                    "Unavailable"
+                })
+                .into_any_element();
+        };
+        let modes = info.modes.clone();
+        // Picking what is used anyway is no choice to remember.
+        let unasked = info
+            .default_mode(&ProviderPreference::default())
+            .map(|mode| mode.id.clone());
+        let settings = self.settings.clone();
+        Button::new(format!("provider-mode-{}", kind.id()))
+            .label(mode_name(&chosen))
+            .small()
+            .secondary()
+            .dropdown_caret(true)
+            .dropdown_menu(move |menu, _, _| {
+                modes.iter().fold(menu, |menu, mode| {
+                    let settings = settings.clone();
+                    let picked = Some(mode.id.clone()).filter(|id| Some(id) != unasked.as_ref());
+                    menu.item(
+                        PopupMenuItem::new(mode_name(mode))
+                            .checked(mode.id == chosen.id)
+                            .on_click(move |_, _, cx| {
+                                settings.update(cx, |store, cx| {
+                                    store.update_settings(cx, |settings| {
+                                        settings.update_provider(kind.id(), |preference| {
+                                            preference.mode.clone_from(&picked);
+                                        });
+                                    });
+                                });
+                            }),
+                    )
+                })
+            })
             .into_any_element()
     }
 

@@ -6,7 +6,7 @@
 //! a background thread so opening the page never blocks on a CLI.
 
 use agent::ProviderAccount;
-use agent::events::{ModelEfforts, ModelRef};
+use agent::events::{AgentKindRef, Catalog, ModelEfforts, ModelRef, mode_for_new_chats};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, Global, SharedString};
 use settings::{ProviderModelPreference, ProviderPreference};
@@ -25,6 +25,9 @@ pub struct ProviderInfo {
     pub models: Vec<ModelRef>,
     /// The effort levels of the models that have them.
     pub efforts: Vec<ModelEfforts>,
+    /// The permission modes the provider currently offers, its own default
+    /// first.
+    pub modes: Vec<AgentKindRef>,
     /// A load is running right now.
     pub loading: bool,
     /// At least one load finished, so the page need not load it again.
@@ -91,6 +94,12 @@ impl ProviderInfo {
             .filter(|levels| !levels.is_empty())
     }
 
+    /// The permission mode new chats start in, once the provider said which
+    /// it has.
+    pub fn default_mode(&self, preference: &ProviderPreference) -> Option<&AgentKindRef> {
+        mode_for_new_chats(&self.modes, preference.mode.as_deref())
+    }
+
     /// The label for the default-model row: the chosen model's display name,
     /// the provider's own default, or a saved id whose model is no longer
     /// offered.
@@ -127,7 +136,7 @@ fn model_base_name(model: &ModelRef) -> &str {
 
 struct ProviderLoad {
     account: ProviderAccount,
-    catalog: Result<(Vec<ModelRef>, Vec<ModelEfforts>), String>,
+    catalog: Result<Catalog, String>,
 }
 
 /// The app-wide provider store, created and loaded on first use.
@@ -207,9 +216,10 @@ impl ProviderStore {
                 info.loading = false;
                 info.loaded = true;
                 match loaded.catalog {
-                    Ok((models, efforts)) => {
-                        info.models = models;
-                        info.efforts = efforts;
+                    Ok(catalog) => {
+                        info.models = catalog.models;
+                        info.efforts = catalog.efforts;
+                        info.modes = catalog.agents;
                         info.error = None;
                     }
                     Err(error) => {
@@ -235,6 +245,7 @@ impl ProviderStore {
             account,
             models,
             efforts: Vec::new(),
+            modes: Vec::new(),
             loading: false,
             loaded: true,
             error: None,
@@ -259,7 +270,6 @@ fn load_provider(kind: HarnessKind) -> ProviderLoad {
     let catalog = kind
         .start(None)
         .and_then(|harness| harness.catalog())
-        .map(|catalog| (catalog.models, catalog.efforts))
         .map_err(|error| error.to_string());
     ProviderLoad { account, catalog }
 }
@@ -269,7 +279,7 @@ fn load_provider(kind: HarnessKind) -> ProviderLoad {
 fn load_provider(_kind: HarnessKind) -> ProviderLoad {
     ProviderLoad {
         account: ProviderAccount::default(),
-        catalog: Ok((Vec::new(), Vec::new())),
+        catalog: Ok(Catalog::default()),
     }
 }
 

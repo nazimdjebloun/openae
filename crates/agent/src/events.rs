@@ -744,6 +744,23 @@ pub struct Catalog {
     pub default_model: Option<ModelRef>,
 }
 
+/// The mode new chats start in, out of a provider's `modes`: the one the user
+/// picked for them in settings, or else the one that never asks. The
+/// provider's default when it has no such mode, or no longer has the picked
+/// one: that must not become one that allows more.
+pub fn mode_for_new_chats<'a>(
+    modes: &'a [AgentKindRef],
+    picked: Option<&str>,
+) -> Option<&'a AgentKindRef> {
+    let wanted = match picked {
+        Some(picked) => modes.iter().find(|mode| mode.id == picked),
+        None => modes
+            .iter()
+            .find(|mode| mode.access == Some(ModeAccess::Full)),
+    };
+    wanted.or_else(|| modes.first())
+}
+
 impl Catalog {
     /// The effort levels `model` accepts, or nothing when it has none.
     pub fn efforts_for(&self, model: &ModelRef) -> Option<&ModelEfforts> {
@@ -764,8 +781,12 @@ impl Catalog {
         };
         // Agents whose permissions the user configured themselves are left to
         // that configuration; only a read-only choice is carried over.
+        // The same goes for a provider that allows everything to begin with:
+        // it has no way to ask first, and read-only would be a different
+        // choice.
         let default = self.agents.first()?;
-        if default.access.is_none() && access > ModeAccess::ReadOnly {
+        if matches!(default.access, None | Some(ModeAccess::Full)) && access > ModeAccess::ReadOnly
+        {
             return Some(default);
         }
         let mut best: Option<&AgentKindRef> = None;

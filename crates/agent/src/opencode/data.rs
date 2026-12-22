@@ -315,12 +315,53 @@ pub fn agent_catalog(response: &Value) -> Vec<AgentKindRef> {
                 description: text_of(agent.get("description"))
                     .unwrap_or_default()
                     .to_string(),
-                // OpenCode's own plan agent never edits. What any other
-                // agent may do is up to the user's configuration.
-                access: (id == "plan").then_some(ModeAccess::ReadOnly),
+                access: access_of(id, agent),
             })
         })
         .collect()
+}
+
+/// How much an agent may do, from the rules OpenCode reports for it. The user
+/// can configure each of them, so `None` when they add up to none of the
+/// kinds openAE has words for.
+fn access_of(id: &str, agent: &Value) -> Option<ModeAccess> {
+    let Some(rules) = array_of(agent, "permissions") else {
+        // OpenCode's own plan agent never edits.
+        return (id == "plan").then_some(ModeAccess::ReadOnly);
+    };
+    // The last rule for everything an action can be about decides. `None`
+    // when some of it is treated otherwise after that.
+    let effect = |action: &str| {
+        let mut general = None;
+        let mut even = true;
+        for rule in rules {
+            if !matches!(text_of(rule.get("action")), Some(on) if on == "*" || on == action) {
+                continue;
+            }
+            let says = text_of(rule.get("effect"));
+            if text_of(rule.get("resource")) == Some("*") {
+                general = says;
+                even = true;
+            } else if says != general {
+                even = false;
+            }
+        }
+        (general, even)
+    };
+    match (
+        effect("edit"),
+        effect("shell"),
+        effect("external_directory"),
+    ) {
+        // It may still write its plan down.
+        ((Some("deny"), _), ..) => Some(ModeAccess::ReadOnly),
+        ((Some("ask"), _), ..) => Some(ModeAccess::Ask),
+        ((Some("allow"), true), (Some("allow"), true), (Some("allow"), true)) => {
+            Some(ModeAccess::Full)
+        }
+        ((Some("allow"), true), (Some("ask"), _), _) => Some(ModeAccess::Edits),
+        _ => None,
+    }
 }
 
 /// Reads an `/api/model` response into the models a session can use.

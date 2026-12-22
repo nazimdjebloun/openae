@@ -9,7 +9,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use parking_lot::Mutex;
 use serde_json::{Value, json};
 
-use super::catalog::is_mode;
+use super::catalog::ModeOffer;
 use super::stream::{StreamMapper, permission_from_can_use_tool, question_from_ask_user_question};
 use super::wire::{parse_line, text_of, truncate};
 use crate::events::{
@@ -118,6 +118,7 @@ pub(super) fn claude_command(
     session_id: &str,
     resume: bool,
     setup: &SessionSetup,
+    offer: &ModeOffer,
     own_tools: bool,
 ) -> Command {
     let mut command = host::process::command("claude");
@@ -140,9 +141,12 @@ pub(super) fn claude_command(
             setup
                 .mode
                 .as_deref()
-                .filter(|mode| is_mode(mode))
+                .filter(|mode| offer.has(mode))
                 .unwrap_or("default"),
         );
+    if offer.needs_allow_all_flag() {
+        command.arg("--allow-dangerously-skip-permissions");
+    }
     // "default" is the picker's name for no choice, not a model.
     if let Some(model) = &setup.model
         && !model.model_id.is_empty()
