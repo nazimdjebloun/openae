@@ -311,6 +311,11 @@ impl BrowserPanel {
         let (back, forward, loading) = (state.can_go_back, state.can_go_forward, state.loading);
         let empty = page.url().is_none();
         let errors = page.errors();
+        let site = match page.url() {
+            Some(url) if url.scheme() == "https" => IconName::Lock,
+            Some(url) if url.scheme() == "file" => IconName::File,
+            _ => IconName::Globe,
+        };
         let away = |on: bool, button: ui::IconButton| {
             // A way that isn't there is still shown, but faint.
             div().when(!on, |way| way.opacity(0.35)).child(button)
@@ -339,7 +344,10 @@ impl BrowserPanel {
             .children((errors > 0).then(|| ui::count_pill(errors, color::danger())));
         h_flex()
             .flex_shrink_0()
-            .h(size::toolbar())
+            // As tall as a chat's header, so that the line under it carries on
+            // from the chat beside it.
+            .h(size::chat_header())
+            .items_center()
             .px(space::s2())
             .gap(space::s1())
             .border_b_1()
@@ -360,7 +368,13 @@ impl BrowserPanel {
                     .flex_1()
                     .min_w_0()
                     .px(space::s1())
-                    .child(ui::field_with(&self.address, cx, |input| input.xsmall())),
+                    .child(ui::field_with(&self.address, cx, |input| {
+                        input.small().prefix(
+                            Icon::new(site)
+                                .size(size::chat_icon_xs())
+                                .text_color(color::text_tertiary()),
+                        )
+                    })),
             )
             .child(self.room_menu(cx))
             .child(console)

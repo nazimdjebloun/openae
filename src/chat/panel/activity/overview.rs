@@ -1,7 +1,8 @@
-//! All activities: what runs as cards by kind, what is over under them.
+//! All activities: what runs as cards by kind, and at the bottom what is
+//! over, in a drawer that opens upwards.
 
 use agent::activity::{ActivityInfo, ActivityKind, ActivityStatus};
-use gpui_kit::component::scroll::ScrollableElement as _;
+use gpui_kit::component::scroll::{ScrollableElement as _, Scrollbar, ScrollbarMode};
 use gpui_kit::{AnimationExt as _, Role, Window};
 
 use super::super::*;
@@ -10,6 +11,9 @@ use crate::chat::ui::activity_monitor::{progress_bar, step_mark};
 use crate::chat::ui::transcript::AgentStep;
 use crate::ui::glyph::{once, swap};
 use crate::ui::{SegmentItem, segmented_control};
+
+/// How much of the tab's height the list of what is over takes at most.
+const OVER_SHARE: f32 = 0.42;
 
 /// Which activities the overview lists.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -95,32 +99,80 @@ impl Page {
                 self.rows(kind.as_persisted(), &running, first, window, cx)
             }));
         }
-        let over: Vec<&ActivityInfo> = activities
+        let running = if sections.is_empty() {
+            blank(
+                Glyph::Agents(3),
+                "Nothing running",
+                "What has finished is listed below.",
+            )
+        } else {
+            v_flex()
+                .id("activity-overview-scroll")
+                .size_full()
+                .min_w_0()
+                .overflow_y_scrollbar()
+                .p(space::s3())
+                .gap(space::s3())
+                .children(sections)
+                .into_any_element()
+        };
+        let mut over: Vec<&ActivityInfo> = activities
             .iter()
             .filter(|activity| activity.status.is_terminal() && filter.takes(activity.kind))
             .collect();
-        if !over.is_empty() {
-            let title = Section::new("over", "Finished").count(over.len());
-            sections.push(self.section(title, window, cx, |window, cx| {
-                self.rows("over", &over, at, window, cx)
-            }));
-        }
+        // What ended last is what there is to look at.
+        over.sort_by_key(|activity| {
+            std::cmp::Reverse(activity.completed_at_ms.or(activity.started_at_ms))
+        });
         v_flex()
             .size_full()
             .min_h_0()
             .children((filters.len() > 2).then(|| self.filters(filters, picked, activities)))
-            .child(
-                v_flex()
-                    .id("activity-overview-scroll")
-                    .flex_1()
-                    .min_h_0()
-                    .w_full()
-                    .min_w_0()
-                    .overflow_y_scrollbar()
-                    .p(space::s3())
-                    .gap(space::s3())
-                    .children(sections),
-            )
+            .child(div().flex_1().min_h_0().w_full().min_w_0().child(running))
+            .children((!over.is_empty()).then(|| self.over(&over, at, window, cx)))
+            .into_any_element()
+    }
+
+    /// What is over, at the bottom of the panel: its title stays put, and the
+    /// list opens up from it to a part of the height and scrolls by itself.
+    fn over(
+        &self,
+        over: &[&ActivityInfo],
+        first: usize,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> AnyElement {
+        let title = Section::new("over", "Finished").count(over.len());
+        let scrollbar = Scrollbar::vertical(&self.over)
+            .viewport_from_layout()
+            .mode(ScrollbarMode::Scrolling);
+        let list = self.section(title, window, cx, |window, cx| {
+            div()
+                .relative()
+                .w_full()
+                .min_w_0()
+                .child(
+                    div()
+                        .id("activity-over-scroll")
+                        .w_full()
+                        .min_w_0()
+                        .max_h(self.tall * OVER_SHARE)
+                        .overflow_y_scroll()
+                        .track_scroll(&self.over)
+                        .child(self.rows("over", over, first, window, cx)),
+                )
+                .child(div().absolute().inset_0().child(scrollbar))
+                .into_any_element()
+        });
+        div()
+            .flex_shrink_0()
+            .w_full()
+            .min_w_0()
+            .px(space::s3())
+            .py(space::s2())
+            .border_t_1()
+            .border_color(color::border_subtle())
+            .child(list)
             .into_any_element()
     }
 

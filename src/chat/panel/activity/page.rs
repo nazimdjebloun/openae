@@ -13,6 +13,10 @@ pub(super) struct Page {
     pub(super) now: i64,
     pub(super) filter: Filter,
     pub(super) flipped: HashSet<&'static str>,
+    /// Where the list of what is over is scrolled to.
+    pub(super) over: ScrollHandle,
+    /// How tall the chat's tab is.
+    pub(super) tall: Pixels,
     pub(super) console: ScrollHandle,
 }
 

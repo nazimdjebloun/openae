@@ -72,6 +72,9 @@ fn doing_about(name: &str, about: Option<&str>, summary: &str) -> (Glyph, String
     if is_tool_search(name) {
         return (Glyph::Search, "Looking for tools".to_owned());
     }
+    if is_code(name) {
+        return (Glyph::Run, "Running some code".to_owned());
+    }
     let (summary, _) = split_marks(summary);
     let line = one_line(summary);
     let kind = glyph_of(name, category, &line);
@@ -170,6 +173,11 @@ impl ActivityTool {
         ok: Option<bool>,
         turn_active: bool,
     ) -> Self {
+        let name = if looked_for_tools(&name, &summary) {
+            "tool_search".to_owned()
+        } else {
+            name
+        };
         let (category, verb) = classify_tool(&name);
         let (about, rest) = split_asked(&summary);
         let (words, images) = split_marks(rest);
@@ -208,8 +216,14 @@ impl ActivityTool {
             return String::new();
         }
         let summary = one_line(&self.summary);
-        if !summary.is_empty() {
+        // Data is for the agent as well; it shows once the row is opened.
+        let data =
+            (is_code(&self.name) || self.category == ToolCategory::Other) && is_json(&summary);
+        if !summary.is_empty() && !data {
             return summary;
+        }
+        if is_code(&self.name) {
+            return String::new();
         }
         if !self.verb.eq_ignore_ascii_case(&self.name) {
             one_line(&humanize_tool(&self.name))
@@ -517,7 +531,7 @@ pub fn humanize_tool(name: &str) -> String {
         .strip_prefix("mcp__")
         .and_then(|it| it.split_once("__"))
     {
-        Some((server, tool)) if !tool.is_empty() => (tool, Some(server)),
+        Some((server, tool)) if !tool.is_empty() => (tool, Some(plain_server(server))),
         _ => (name, None),
     };
     let mut words = String::new();
@@ -544,6 +558,20 @@ pub fn humanize_tool(name: &str) -> String {
     }
 }
 
+/// A server's name without the random letters some apps put after it.
+fn plain_server(name: &str) -> &str {
+    match name.rsplit_once('-') {
+        Some((plain, tail))
+            if !plain.is_empty()
+                && tail.len() >= 12
+                && tail.bytes().all(|byte| byte.is_ascii_hexdigit()) =>
+        {
+            plain
+        }
+        _ => name,
+    }
+}
+
 /// How a call of one of openAE's own tools reads.
 struct OwnWords {
     doing: &'static str,
@@ -553,8 +581,9 @@ struct OwnWords {
     done: &'static str,
 }
 
-/// The words for one of openAE's own tools. Claude Code puts the server's
-/// name in front of a tool's, and Codex doesn't.
+/// The words for one of openAE's own tools, or of the browser OpenCode comes
+/// with. Claude Code puts the server's name in front of a tool's, and Codex
+/// doesn't.
 fn own_words(name: &str) -> Option<OwnWords> {
     let words = |doing, doing_it, done| {
         Some(OwnWords {
@@ -563,7 +592,8 @@ fn own_words(name: &str) -> Option<OwnWords> {
             done,
         })
     };
-    match agent::tools::own_tool(name).unwrap_or(name) {
+    let own = agent::tools::own_tool(name).or_else(|| agent::tools::browser_twin(name));
+    match own.unwrap_or(name) {
         "terminal_list" => words("Listing terminals", "", "Listed terminals"),
         "terminal_open" => words("Opening a terminal", "Starting", "Opened a terminal"),
         "terminal_read" => words("Reading a terminal", "", "Read a terminal"),
@@ -604,6 +634,26 @@ fn is_tool_search(name: &str) -> bool {
     matches!(name, "ToolSearch" | "tool_search")
 }
 
+/// Whether the call is a piece of code OpenCode's agent ran, which called no
+/// tool worth naming instead.
+fn is_code(name: &str) -> bool {
+    name == "execute"
+}
+
+/// Whether a piece of code only looked for tools, told from what it found.
+/// Chats kept from before this was said by name have it so.
+fn looked_for_tools(name: &str, found: &str) -> bool {
+    const LISTS: [&str; 3] = [r#"{"items":["#, r#"["tools."#, r#"[{"path":"tools."#];
+    is_code(name) && LISTS.iter().any(|list| found.starts_with(list))
+}
+
+/// Whether a line is JSON, or the start of some.
+fn is_json(line: &str) -> bool {
+    let mut letters = line.chars().filter(|ch| !ch.is_whitespace());
+    matches!(letters.next(), Some('{' | '['))
+        && matches!(letters.next(), Some('"' | '{' | '[' | '}' | ']'))
+}
+
 /// Maps a provider tool name to its summary category and compact row verb.
 fn classify_tool(name: &str) -> (ToolCategory, String) {
     let lower = name.to_ascii_lowercase();
@@ -615,7 +665,7 @@ fn classify_tool(name: &str) -> (ToolCategory, String) {
     let exact = |word: &str| compact == word;
 
     if let Some(words) = own_words(&lower) {
-        let category = if lower.contains("browser_") {
+        let category = if lower.contains("browser_") || lower.contains("mcp__browser__") {
             ToolCategory::Browser
         } else {
             ToolCategory::Terminal
@@ -624,6 +674,12 @@ fn classify_tool(name: &str) -> (ToolCategory, String) {
     }
     if is_tool_search(name) {
         return (ToolCategory::Other, "Looked for tools".to_owned());
+    }
+    if is_code(name) {
+        return (ToolCategory::Run, "Ran some code".to_owned());
+    }
+    if exact("subagent") || exact("agent") {
+        return (ToolCategory::Other, "Started an agent".to_owned());
     }
     // Reasoning/todo helpers are called as tools; keep them as generic tools
     // with a quiet verb rather than misclassifying "todoread" as a file read.
@@ -798,6 +854,25 @@ mod tests {
         assert_eq!(row("mcp__openae__browser_click", json).1, "Blog | go-auth");
         assert_eq!(row("mcp__openae__browser_click", r#"{"a":[1]}"#).1, "");
         assert_eq!(row("ToolSearch", "{}").0, "Looked for tools");
+        // What a chat from before kept of the same in OpenCode.
+        let found = r#"{"items":[{"path":"tools.openae.browser_resize","description":"Sh…"#;
+        let kept = ActivityTool::new(
+            "a".into(),
+            "execute".into(),
+            found.into(),
+            Some(true),
+            false,
+        );
+        assert_eq!(
+            (kept.verb.as_str(), kept.row_detail().as_str()),
+            ("Looked for tools", "")
+        );
+        let theirs = "[about: localhost:3000]\n{\"id\":1}";
+        let (verb, about, _) = row("mcp__browser__tabs_open", theirs);
+        assert_eq!(
+            (verb.as_str(), about.as_str()),
+            ("Opened a page", "localhost:3000")
+        );
     }
 
     #[test]

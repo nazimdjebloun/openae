@@ -9,7 +9,7 @@ use std::time::Duration;
 use parking_lot::Mutex;
 use serde_json::Value;
 
-use super::data::{code_call, content_summary, input_summary, own_call, usage};
+use super::data::{code_call, content_summary, input_summary, input_words, own_call, usage};
 use super::wire::{num_of, text_field, text_of};
 use crate::activity::{
     ActivityInfo, ActivityKind, ActivityProgress, ActivityStatus, ActivityToolCall,
@@ -615,17 +615,17 @@ pub fn map_event(event: &Value) -> Option<AgentEvent> {
         "session.tool.progress" => {
             let id = text_field(data, "id").unwrap_or_default().to_string();
             let metadata = data.and_then(|data| data.get("metadata"));
-            Some(match own_call(metadata) {
-                Some((name, summary)) => AgentEvent::ToolStarted {
+            match own_call(metadata) {
+                Some((name, summary)) => Some(AgentEvent::ToolStarted {
                     id,
                     title: Some(name),
                     summary,
-                },
-                None => AgentEvent::ToolProgress {
-                    id,
-                    summary: metadata.map_or_else(String::new, input_summary),
-                },
-            })
+                }),
+                // Without words in it, what the call was about stays.
+                None => metadata
+                    .and_then(input_words)
+                    .map(|summary| AgentEvent::ToolProgress { id, summary }),
+            }
         }
         "session.tool.success" => Some(AgentEvent::ToolCompleted {
             id: text_field(data, "id").unwrap_or_default().to_string(),

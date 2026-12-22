@@ -52,6 +52,10 @@ pub(super) struct ActivityPanel {
     filter: Filter,
     /// Sections turned from how they start.
     flipped: HashSet<&'static str>,
+    /// Where the list of what is over is scrolled to.
+    over: ScrollHandle,
+    /// How tall the tab is.
+    tall: Pixels,
     /// Counts page turns; `forward` says which way the last one went.
     turn: usize,
     forward: bool,
@@ -73,6 +77,8 @@ impl ActivityPanel {
             leaving: None,
             filter: Filter::All,
             flipped: HashSet::new(),
+            over: ScrollHandle::new(),
+            tall: px(600.),
             turn: 0,
             forward: true,
             console: ScrollHandle::new(),
@@ -229,13 +235,16 @@ impl ChatPanel {
         )
     }
 
-    /// Tells the panel how wide the tab is, which decides whether it floats.
+    /// Tells the panel how wide the tab is, which decides whether it floats,
+    /// and how tall, which limits what is over.
     pub(super) fn activity_room(cx: &mut Context<Self>) -> AnyElement {
         let view = cx.weak_entity();
         canvas(
             move |bounds, _, cx| {
                 view.update(cx, |this, cx| {
-                    if this.activity.side.set_room(bounds.size.width) {
+                    let taller = this.activity.tall != bounds.size.height;
+                    this.activity.tall = bounds.size.height;
+                    if this.activity.side.set_room(bounds.size.width) || taller {
                         cx.notify();
                     }
                 })
@@ -277,6 +286,8 @@ impl ChatPanel {
             now: now_ms(),
             filter: self.activity.filter,
             flipped: self.activity.flipped.clone(),
+            over: self.activity.over.clone(),
+            tall: self.activity.tall,
             console: self.activity.console.clone(),
         }
     }

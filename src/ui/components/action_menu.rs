@@ -244,7 +244,8 @@ impl ActionMenu {
                 .flex_shrink_0()
                 .flex()
                 .items_center()
-                .child(div().h(px(1.)).w_full().bg(color::border_subtle()))
+                // A hairline can't be told from the menu's own fill.
+                .child(div().h(px(1.)).w_full().bg(color::separator()))
                 .into_any_element(),
             Entry::Action {
                 icon,
@@ -394,16 +395,12 @@ pub fn menu_at(menu: &Entity<ActionMenu>, at: Point<Pixels>, window: &Window) ->
     let viewport = window.viewport_size();
     deferred(
         anchored().position(point(px(0.), px(0.))).child(
-            div()
-                .w(viewport.width)
-                .h(viewport.height)
-                .occlude()
-                .child(
-                    anchored()
-                        .position(at)
-                        .snap_to_window_with_margin(px(8.))
-                        .child(menu.clone()),
-                ),
+            div().w(viewport.width).h(viewport.height).occlude().child(
+                anchored()
+                    .position(at)
+                    .snap_to_window_with_margin(px(8.))
+                    .child(menu.clone()),
+            ),
         ),
     )
     .with_priority(1)

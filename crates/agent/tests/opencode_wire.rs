@@ -518,10 +518,21 @@ fn code_that_calls_openaes_tools_is_shown_as_them() {
             summary: "[about: a.html]".into(),
         })
     );
-    assert!(matches!(
-        progress("openaether.open"),
-        Some(AgentEvent::ToolProgress { .. })
-    ));
+    // Other servers' tools go by their own names, and looking for some is
+    // said as that.
+    let named = |tool: &str| match progress(tool) {
+        Some(AgentEvent::ToolStarted { title, .. }) => title,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(
+        named("openaether.open").as_deref(),
+        Some("mcp__openaether__open")
+    );
+    assert_eq!(
+        named("browser.tabs.open").as_deref(),
+        Some("mcp__browser__tabs_open")
+    );
+    assert_eq!(named("search").as_deref(), Some("tool_search"));
     // Known from its code before it runs: what it does, not what it looks at
     // afterwards.
     let called = |code: &str| {
@@ -542,6 +553,8 @@ fn code_that_calls_openaes_tools_is_shown_as_them() {
         (title.as_deref(), summary.as_str()),
         (Some("tool_search"), "")
     );
+    let (title, _) = called("return await tools.search({ query: \"browser\" });");
+    assert_eq!(title.as_deref(), Some("tool_search"));
     let (title, summary) = called("return 1 + 1;");
     assert_eq!((title, summary.as_str()), (None, "return 1 + 1;"));
 }

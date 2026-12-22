@@ -130,27 +130,33 @@ fn assistant_items(message: &Value, id: Option<&str>) -> Vec<TranscriptItem> {
         })
 }
 
-/// The openAE tool a piece of code called, and what with. OpenCode's agents
-/// call tools of other servers from code; a piece that did nothing else but
-/// look for them is shown as the call that tells the most.
+/// The tool a piece of code called, and what with. OpenCode's agents call the
+/// tools of other servers, openAE among them, from code. A piece that made
+/// several calls is shown as the one that tells the most, and one that only
+/// looked for tools as that.
 pub(super) fn own_call(metadata: Option<&Value>) -> Option<(String, String)> {
     let calls = metadata?.get("toolCalls")?.as_array()?;
-    let mut told: Option<(u8, &str, Option<&Value>)> = None;
+    let mut told: Option<(u8, String, Option<&Value>)> = None;
+    let mut searched = false;
     for call in calls {
         let tool = text_of(call.get("tool"))?;
-        if tool == "search" {
+        searched |= tool == "search";
+        // `openae.browser_open`, or `browser.tabs.open`.
+        let Some((server, tool)) = tool.split_once('.') else {
             continue;
-        }
-        let tool = tool.strip_prefix(crate::tools::SERVER)?.strip_prefix('.')?;
-        let weight = crate::asked::weight(tool);
-        if told.is_none_or(|(most, ..)| weight >= most) {
-            told = Some((weight, tool, call.get("input")));
+        };
+        let name = format!("mcp__{server}__{}", tool.replace('.', "_"));
+        let like = crate::tools::own_tool(&name).or_else(|| crate::tools::browser_twin(&name));
+        let weight = crate::asked::weight(like.unwrap_or(tool));
+        if told.as_ref().is_none_or(|(most, ..)| weight >= *most) {
+            told = Some((weight, name, call.get("input")));
         }
     }
-    let (_, tool, input) = told?;
-    let name = crate::tools::full_name(tool);
-    let asked = crate::asked::asked(&name, input.unwrap_or(&Value::Null))?;
-    Some((name, asked))
+    let Some((_, name, input)) = told else {
+        return searched.then(|| (TOOL_SEARCH.to_owned(), String::new()));
+    };
+    let asked = crate::asked::asked(&name, input.unwrap_or(&Value::Null));
+    Some((name, asked.unwrap_or_default()))
 }
 
 /// The same from the code itself, before it runs: which tool it will call,
@@ -226,6 +232,15 @@ pub(super) fn usage(data: Option<&Value>) -> Usage {
 /// A short human line for a tool call's input: the interesting string
 /// field when there is one, else the compact JSON, truncated.
 pub(super) fn input_summary(input: &Value) -> String {
+    input_words(input).unwrap_or_else(|| match serde_json::to_string(input) {
+        Ok(text) => truncate(&text, 160),
+        Err(_) => String::new(),
+    })
+}
+
+/// The interesting field of a tool call's input, or of what it says while it
+/// runs, if there is one.
+pub(super) fn input_words(input: &Value) -> Option<String> {
     let interesting = [
         "command",
         "cmd",
@@ -245,13 +260,10 @@ pub(super) fn input_summary(input: &Value) -> String {
             } else {
                 160
             };
-            return truncate(value, max);
+            return Some(truncate(value, max));
         }
     }
-    match serde_json::to_string(input) {
-        Ok(text) => truncate(&text, 160),
-        Err(_) => String::new(),
-    }
+    None
 }
 
 /// A short human line for a tool call's result: its text pieces joined, with

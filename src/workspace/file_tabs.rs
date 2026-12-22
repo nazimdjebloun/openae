@@ -214,7 +214,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let before = self.active_panel;
+        let before = self.shown_tab(cx);
         let id = panel.panel_id(cx);
         let place = place.filter(|(chat, _)| self.chat_pane(chat, cx).is_some());
         let pane = match &place {
@@ -222,14 +222,19 @@ impl Workspace {
             None => self.active_pane(cx),
         };
         self.add_panel(panel, pane.as_ref().map(|pane| pane.node), window, cx);
-        for shown in [pane.and_then(|pane| pane.displayed()), before] {
-            if let Some(shown) = shown {
-                self.select(shown, window, cx);
-            }
+        let shown = [pane.and_then(|pane| pane.displayed()), before];
+        for shown in shown.into_iter().flatten() {
+            self.select(shown, window, cx);
         }
         if let Some((chat, place)) = place {
             self.place_tab(id, &chat, place, window, cx);
         }
+    }
+
+    /// What the active pane shows. That can be another tab than the last one
+    /// that had the keyboard.
+    fn shown_tab(&self, cx: &App) -> Option<PanelId> {
+        self.active_pane(cx).and_then(|pane| pane.displayed())
     }
 
     /// The open chat of `conversation`, and the pane it is in.
@@ -273,7 +278,7 @@ impl Workspace {
         else {
             return;
         };
-        let before = self.active_panel;
+        let before = self.shown_tab(cx);
         let together = pane.node == chat_pane.node;
         let chats_column = self.column(chat_pane.node, cx);
         // Next to the chat, not under or over it, and there without `panel`.

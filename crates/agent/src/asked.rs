@@ -4,7 +4,7 @@
 
 use serde_json::Value;
 
-use crate::tools::own_tool;
+use crate::tools::{browser_twin, own_tool};
 
 const MARK: &str = "[about: ";
 
@@ -12,9 +12,9 @@ const MARK: &str = "[about: ";
 const MOST: usize = 160;
 
 /// The line for a call of `name` with `input`. `None` when the tool isn't
-/// one of openAE's.
+/// one of openAE's, or like one of them.
 pub(crate) fn asked(name: &str, input: &Value) -> Option<String> {
-    let tool = own_tool(name)?;
+    let tool = own_tool(name).or_else(|| browser_twin(name))?;
     let read;
     let input = match input {
         // Some send what they pass as text.
@@ -55,7 +55,9 @@ pub(crate) fn weight(tool: &str) -> u8 {
         "terminal_list" | "browser_list" | "browser_console" | "browser_network" => 0,
         "terminal_read" | "terminal_wait" | "browser_read" | "browser_wait"
         | "browser_screenshot" => 1,
-        _ => 2,
+        // Mostly to read something off the page.
+        "browser_run" => 2,
+        _ => 3,
     }
 }
 
@@ -84,18 +86,20 @@ fn words(tool: &str, input: &Value) -> String {
             Some(typed.chain(pressed).collect::<Vec<_>>().join(" "))
         }
         "terminal_wait" => text("for").map(quoted),
-        "browser_open" | "browser_navigate" => text("address").map(|address| {
-            match address.as_str() {
-                "back" => "the page before",
-                "forward" => "the page after",
-                "reload" => "the same page again",
-                address => address
-                    .trim_start_matches("https://")
-                    .trim_start_matches("http://")
-                    .trim_end_matches('/'),
-            }
-            .to_owned()
-        }),
+        "browser_open" | "browser_navigate" => {
+            text("address").or_else(|| text("url")).map(|address| {
+                match address.as_str() {
+                    "back" => "the page before",
+                    "forward" => "the page after",
+                    "reload" => "the same page again",
+                    address => address
+                        .trim_start_matches("https://")
+                        .trim_start_matches("http://")
+                        .trim_end_matches('/'),
+                }
+                .to_owned()
+            })
+        }
         "browser_wait" => text("for")
             .map(quoted)
             .or_else(|| text("gone").map(|gone| format!("\"{gone}\" to go"))),

@@ -110,6 +110,34 @@ pub fn own_tool(action: &str) -> Option<&str> {
         .strip_prefix("__")
 }
 
+/// The one of openAE's browser tools that does what a tool of an agent's own
+/// browser does. OpenCode comes with one, whose tools are `browser.click` and
+/// the like; the chat has the same words for both.
+pub fn browser_twin(action: &str) -> Option<&'static str> {
+    Some(match action.strip_prefix("mcp__browser__")? {
+        "tabs_open" | "open" => "browser_open",
+        "tabs_list" => "browser_list",
+        "tabs_close" | "close" => "browser_close",
+        "tabs_select" | "tabs_focus" => "browser_show",
+        "navigate" | "back" | "forward" | "reload" => "browser_navigate",
+        "snapshot" | "read" | "text" => "browser_read",
+        "click" => "browser_click",
+        "fill" | "type" | "select" => "browser_fill",
+        "press" => "browser_press",
+        "hover" => "browser_hover",
+        "scroll" => "browser_scroll",
+        "wait" => "browser_wait",
+        "screenshot" => "browser_screenshot",
+        "console" => "browser_console",
+        "network" => "browser_network",
+        "evaluate" => "browser_run",
+        "upload" => "browser_upload",
+        "resize" => "browser_resize",
+        "dialog" => "browser_dialog",
+        _ => return None,
+    })
+}
+
 /// The full name of one of openAE's tools, as permission requests carry it.
 pub fn full_name(tool: &str) -> String {
     format!("mcp__{SERVER}__{tool}")
