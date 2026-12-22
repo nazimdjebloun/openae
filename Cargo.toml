@@ -3,6 +3,7 @@ members = [
     ".",
     "crates/agent",
     "crates/agent-usage",
+    "crates/browser",
     "crates/files-core",
     "crates/forge",
     "crates/git",
@@ -21,6 +22,7 @@ default-members = [
     ".",
     "crates/agent",
     "crates/agent-usage",
+    "crates/browser",
     "crates/files-core",
     "crates/forge",
     "crates/git",
@@ -45,6 +47,7 @@ publish = false
 [workspace.dependencies]
 agent = { path = "crates/agent" }
 agent-usage = { path = "crates/agent-usage" }
+browser = { path = "crates/browser" }
 files-core = { path = "crates/files-core" }
 forge = { path = "crates/forge" }
 git = { path = "crates/git" }

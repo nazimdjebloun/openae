@@ -1,0 +1,31 @@
+[package]
+name = "browser"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "openAE's browser with no UI: a Chromium without a window, driven over a private pipe, and the pictures of its pages"
+
+[lints]
+workspace = true
+
+[dependencies]
+base64 = "0.22"
+futures.workspace = true
+host.workspace = true
+# Decodes the pictures Chromium sends of a page.
+zune-jpeg = "0.5"
+parking_lot.workspace = true
+serde_json.workspace = true
+sha2 = "0.11"
+smol.workspace = true
+ureq = { version = "3", default-features = false, features = ["rustls", "platform-verifier"] }
+url = "2"
+# Unpacks the browser's download.
+zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = ["Win32_Foundation"] }
+
+[dev-dependencies]
+assert_fs.workspace = true
