@@ -16,6 +16,8 @@ pub struct Launch {
     /// Arguments for [`Launch::shell`]. Without any it gets the ones it
     /// usually needs.
     pub args: Vec<String>,
+    /// How many lines are kept above the screen, when not as many as usual.
+    pub scrollback: Option<usize>,
 }
 
 impl Launch {

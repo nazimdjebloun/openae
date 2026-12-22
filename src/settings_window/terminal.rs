@@ -6,7 +6,7 @@ use std::path::Path;
 use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::prelude::*;
 use gpui_kit::{App, ClickEvent, Div, SharedString, Window};
-use settings::Settings;
+use settings::{Scrollback, Settings};
 use terminal::Launch;
 
 use super::controls::{group, row, searching};
@@ -154,6 +154,19 @@ impl SettingsWindow {
                         ),
                     ),
                     row(
+                        "History",
+                        "How far back new terminals scroll. More lines take more memory.",
+                        self.with_reset(
+                            "reset-terminal-scrollback",
+                            current.terminal_scrollback != defaults.terminal_scrollback,
+                            self.scrollback_menu(current.terminal_scrollback),
+                            |settings: &mut Settings| {
+                                settings.terminal_scrollback = Scrollback::default();
+                            },
+                            cx,
+                        ),
+                    ),
+                    row(
                         "Agents can use my terminals",
                         "They read freely. Whether they ask before typing is up to the chat's permissions.",
                         self.with_reset(
@@ -216,6 +229,31 @@ impl SettingsWindow {
                 installed
                     .into_iter()
                     .fold(menu, |menu, font| menu.item(item(font)))
+            })
+    }
+
+    fn scrollback_menu(&self, chosen: Scrollback) -> Button {
+        let settings = self.settings.clone();
+        Button::new("terminal-scrollback")
+            .label(chosen.label())
+            .small()
+            .secondary()
+            .dropdown_caret(true)
+            .dropdown_menu(move |menu, _, _| {
+                Scrollback::ALL.into_iter().fold(menu, |menu, length| {
+                    let settings = settings.clone();
+                    menu.item(
+                        PopupMenuItem::new(length.label())
+                            .checked(length == chosen)
+                            .on_click(move |_, _, cx| {
+                                settings.update(cx, |store, cx| {
+                                    store.update_settings(cx, |settings| {
+                                        settings.terminal_scrollback = length;
+                                    });
+                                });
+                            }),
+                    )
+                })
             })
     }
 

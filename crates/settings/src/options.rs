@@ -163,6 +163,46 @@ impl AutoFetchPref {
     }
 }
 
+/// How many lines a terminal keeps above its screen.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Scrollback {
+    /// 1,000 lines.
+    Short,
+    /// 5,000 lines.
+    #[default]
+    Usual,
+    /// 10,000 lines.
+    Long,
+    /// 50,000 lines.
+    Longest,
+}
+
+impl Scrollback {
+    /// Every choice, shortest first.
+    pub const ALL: [Self; 4] = [Self::Short, Self::Usual, Self::Long, Self::Longest];
+
+    /// The number of lines.
+    pub fn lines(self) -> usize {
+        match self {
+            Self::Short => 1_000,
+            Self::Usual => 5_000,
+            Self::Long => 10_000,
+            Self::Longest => 50_000,
+        }
+    }
+
+    /// What to call it.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Short => "1,000 lines",
+            Self::Usual => "5,000 lines",
+            Self::Long => "10,000 lines",
+            Self::Longest => "50,000 lines",
+        }
+    }
+}
+
 /// How the explorer orders each folder's entries. Folders always come
 /// first; this chooses the order within each kind.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]

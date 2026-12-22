@@ -22,8 +22,9 @@ use crate::frame::Frame;
 use crate::running::ShellProcess;
 use crate::{Launch, links, mouse, text};
 
-/// Lines kept above the screen.
-const SCROLLBACK: usize = 10_000;
+/// Lines kept above the screen, unless the launch says otherwise. Each takes
+/// some 24 bytes for every column.
+const SCROLLBACK: usize = 5_000;
 
 /// Something a session wants its owner to know.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -221,7 +222,8 @@ impl Session {
     ///
     /// When the pseudoterminal or the shell can't be started.
     pub fn start(launch: &Launch, size: GridSize) -> io::Result<(Self, Signals)> {
-        let (mut session, signals) = Self::offline(size);
+        let lines = launch.scrollback.unwrap_or(SCROLLBACK);
+        let (mut session, signals) = Self::keeping(lines, size);
         crate::running::let_ctrl_c_through();
         let pty = tty::new(&launch.options(), size.window(), 0)?;
         session.process = ShellProcess::of(&pty);
@@ -235,6 +237,10 @@ impl Session {
 
     /// A screen with no shell behind it, fed by [`Session::feed`].
     pub fn offline(size: GridSize) -> (Self, Signals) {
+        Self::keeping(SCROLLBACK, size)
+    }
+
+    fn keeping(lines: usize, size: GridSize) -> (Self, Signals) {
         let (sender, signals) = unbounded();
         let grey = |level| Rgb {
             r: level,
@@ -250,7 +256,7 @@ impl Session {
             colors: Mutex::new([grey(220), grey(20)]),
         });
         let config = Config {
-            scrolling_history: SCROLLBACK,
+            scrolling_history: lines,
             ..Config::default()
         };
         let term = Term::new(config, &size, Proxy(shared.clone()));

@@ -167,6 +167,9 @@ pub struct Settings {
     /// Empty for the one openAE ships.
     #[serde(default)]
     pub terminal_icon_font: String,
+    /// How many lines new terminals keep above their screen.
+    #[serde(default)]
+    pub terminal_scrollback: Scrollback,
     /// Agents may read the user's terminals, and ask to type in them. They
     /// can always use the ones they open.
     #[serde(default)]
@@ -227,6 +230,7 @@ impl Default for Settings {
             show_design_system: false,
             terminal_shell: String::new(),
             terminal_icon_font: String::new(),
+            terminal_scrollback: Scrollback::default(),
             agents_use_terminals: false,
             agents_use_browser: false,
             check_agent_updates: true,

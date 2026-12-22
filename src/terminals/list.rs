@@ -21,6 +21,8 @@ struct Terminals {
     run: Option<u128>,
     /// The program new ones run, when the user chose one.
     shell: Option<String>,
+    /// How many lines new ones keep.
+    scrollback: Option<usize>,
     /// Agents may use the user's terminals.
     shared: bool,
 }
@@ -32,15 +34,16 @@ pub(crate) fn apply(settings: &Settings, cx: &mut App) {
     let shell = settings.terminal_shell.trim();
     let all = cx.default_global::<Terminals>();
     all.shell = (!shell.is_empty()).then(|| shell.to_owned());
+    all.scrollback = Some(settings.terminal_scrollback.lines());
     all.shared = settings.agents_use_terminals;
 }
 
 /// A shell in `folder`: the one chosen in settings, or the user's own.
 pub(crate) fn launch_in(folder: PathBuf, cx: &App) -> Launch {
+    let chosen = cx.try_global::<Terminals>();
     Launch {
-        shell: cx
-            .try_global::<Terminals>()
-            .and_then(|terminals| terminals.shell.clone()),
+        shell: chosen.and_then(|terminals| terminals.shell.clone()),
+        scrollback: chosen.and_then(|terminals| terminals.scrollback),
         ..Launch::in_folder(folder)
     }
 }
