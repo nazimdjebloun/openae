@@ -146,6 +146,10 @@ impl Motion {
                     .px(space::s3())
                     .gap(space::s2())
                     .items_center()
+                    // Inside the card's border: clipping is square, so the
+                    // hover fill has to have the card's corners itself.
+                    .rounded_t(radius::LG - px(1.))
+                    .when(!self.open, |row| row.rounded_b(radius::LG - px(1.)))
                     .cursor_pointer()
                     .hover(|row| row.bg(color::hover()))
                     .active(|row| row.bg(color::pressed()))
