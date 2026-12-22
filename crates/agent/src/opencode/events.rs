@@ -9,7 +9,7 @@ use std::time::Duration;
 use parking_lot::Mutex;
 use serde_json::Value;
 
-use super::data::{content_summary, input_summary, usage};
+use super::data::{content_summary, input_summary, own_call, usage};
 use super::wire::{num_of, text_field, text_of};
 use crate::activity::{
     ActivityInfo, ActivityKind, ActivityProgress, ActivityStatus, ActivityToolCall,
@@ -22,7 +22,7 @@ use crate::events::{
 
 /// How long to wait before each try to reopen a dropped event stream.
 /// After the last one the connection counts as lost.
-const RECONNECT_DELAYS: [Duration; 5] = [
+pub(super) const RECONNECT_DELAYS: [Duration; 5] = [
     Duration::from_millis(500),
     Duration::from_secs(1),
     Duration::from_secs(2),
@@ -63,7 +63,7 @@ impl Lineage {
             Some("permission.asked") => text_field(data, "id"),
             Some("form.created") => text_field(data.and_then(|data| data.get("form")), "id"),
             Some("permission.replied" | "form.replied" | "form.cancelled") => {
-                if let Some(id) = text_field(data, "id") {
+                if let Some(id) = answered(data) {
                     self.askers.remove(id);
                 }
                 None
@@ -209,6 +209,12 @@ pub fn parse_sse_line(line: &str) -> Option<Value> {
         return None;
     }
     serde_json::from_str(payload).ok()
+}
+
+/// The held request an event says was answered. Permissions name it
+/// differently from forms.
+fn answered(data: Option<&Value>) -> Option<&str> {
+    text_field(data, "requestID").or_else(|| text_field(data, "id"))
 }
 
 /// The session an event belongs to, when the wire says so. Form events
@@ -601,12 +607,21 @@ pub fn map_event(event: &Value) -> Option<AgentEvent> {
                 .and_then(|data| data.get("input"))
                 .map_or_else(String::new, input_summary),
         }),
-        "session.tool.progress" => Some(AgentEvent::ToolProgress {
-            id: text_field(data, "id").unwrap_or_default().to_string(),
-            summary: data
-                .and_then(|data| data.get("metadata"))
-                .map_or_else(String::new, input_summary),
-        }),
+        "session.tool.progress" => {
+            let id = text_field(data, "id").unwrap_or_default().to_string();
+            let metadata = data.and_then(|data| data.get("metadata"));
+            Some(match own_call(metadata) {
+                Some((name, summary)) => AgentEvent::ToolStarted {
+                    id,
+                    title: Some(name),
+                    summary,
+                },
+                None => AgentEvent::ToolProgress {
+                    id,
+                    summary: metadata.map_or_else(String::new, input_summary),
+                },
+            })
+        }
         "session.tool.success" => Some(AgentEvent::ToolCompleted {
             id: text_field(data, "id").unwrap_or_default().to_string(),
             ok: true,
@@ -621,7 +636,7 @@ pub fn map_event(event: &Value) -> Option<AgentEvent> {
         }),
         "permission.asked" => permission_request(data).map(AgentEvent::PermissionAsked),
         "permission.replied" => {
-            text_field(data, "id").map(|id| AgentEvent::PermissionSettled { id: id.to_string() })
+            answered(data).map(|id| AgentEvent::PermissionSettled { id: id.to_string() })
         }
         "form.created" => {
             question(data.and_then(|data| data.get("form"))).map(AgentEvent::QuestionAsked)

@@ -491,3 +491,35 @@ fn a_child_session_text_delta_becomes_subagent_output_not_transcript() {
     );
     assert!(unsubscribed.is_empty());
 }
+
+#[test]
+fn an_answered_permission_settles_its_card() {
+    let answered = event(
+        r#"{"type":"permission.replied","data":{"sessionID":"ses_1","requestID":"per_1","reply":"once"}}"#,
+    );
+    assert_eq!(
+        map_event(&answered),
+        Some(AgentEvent::PermissionSettled { id: "per_1".into() })
+    );
+}
+
+#[test]
+fn code_that_calls_openaes_tools_is_shown_as_them() {
+    let progress = |tool: &str| {
+        map_event(&event(&format!(
+            r#"{{"type":"session.tool.progress","data":{{"sessionID":"ses_1","id":"call_1","metadata":{{"toolCalls":[{{"tool":"{tool}","status":"running","input":{{"path":"a.html"}}}}]}}}}}}"#
+        )))
+    };
+    assert_eq!(
+        progress("openae.browser_open"),
+        Some(AgentEvent::ToolStarted {
+            id: "call_1".into(),
+            title: Some("mcp__openae__browser_open".into()),
+            summary: "a.html".into(),
+        })
+    );
+    assert!(matches!(
+        progress("openaether.open"),
+        Some(AgentEvent::ToolProgress { .. })
+    ));
+}

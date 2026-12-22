@@ -1,10 +1,11 @@
 //! Tools openAE itself gives to agents, such as its terminals.
 //!
 //! The app implements [`Toolbox`]; each provider offers it to its agent over
-//! the pipe it already talks on, so there is no port to connect to and a
+//! the connection it already has, so there is no port to connect to and a
 //! call always says which session made it. Claude Code speaks the Model
-//! Context Protocol inside its control messages ([`mcp_reply`]); Codex takes
-//! the tools when a thread starts.
+//! Context Protocol inside its control messages ([`mcp_reply`]), and OpenCode
+//! over a socket openAE opens to it; Codex takes the tools when a thread
+//! starts.
 //!
 //! Whether the user has to agree to a call is the toolbox's to say
 //! ([`Toolbox::consent`]), and the provider's permission mode is applied on
@@ -115,9 +116,10 @@ pub fn full_name(tool: &str) -> String {
 }
 
 /// Whether agreeing to `action` can cover the rest of the session. Typing
-/// into a terminal can do anything, so each time is asked on its own.
+/// into a terminal can do anything, and files given to a site are out of the
+/// user's hands, so each time is asked on its own.
 pub fn can_remember(action: &str) -> bool {
-    !own_tool(action).is_some_and(|tool| tool.starts_with("terminal_"))
+    !own_tool(action).is_some_and(|tool| tool.starts_with("terminal_") || tool == "browser_upload")
 }
 
 /// Answers one Model Context Protocol message from `session`.
@@ -146,18 +148,7 @@ pub(crate) fn mcp_reply(toolbox: &dyn Toolbox, session: &str, message: &Value) -
                 .and_then(Value::as_str)
                 .unwrap_or_default();
             let arguments = params.get("arguments").cloned().unwrap_or(json!({}));
-            let answer = toolbox.call(session, tool, &arguments);
-            let content: Vec<Value> = answer
-                .content
-                .into_iter()
-                .map(|content| match content {
-                    ToolContent::Text(text) => json!({ "type": "text", "text": text }),
-                    ToolContent::Image { mime, base64 } => {
-                        json!({ "type": "image", "mimeType": mime, "data": base64 })
-                    }
-                })
-                .collect();
-            json!({ "content": content, "isError": answer.failed })
+            mcp_answer(toolbox.call(session, tool, &arguments))
         }
         method if method == "ping" || method.starts_with("notifications/") => json!({}),
         method => {
@@ -168,7 +159,27 @@ pub(crate) fn mcp_reply(toolbox: &dyn Toolbox, session: &str, message: &Value) -
             });
         }
     };
+    mcp_result(&id, result)
+}
+
+/// The message that answers request `id` with `result`.
+pub(crate) fn mcp_result(id: &Value, result: Value) -> Value {
     json!({ "jsonrpc": "2.0", "id": id, "result": result })
+}
+
+/// What a call came to, as the protocol says it.
+pub(crate) fn mcp_answer(answer: ToolAnswer) -> Value {
+    let content: Vec<Value> = answer
+        .content
+        .into_iter()
+        .map(|content| match content {
+            ToolContent::Text(text) => json!({ "type": "text", "text": text }),
+            ToolContent::Image { mime, base64 } => {
+                json!({ "type": "image", "mimeType": mime, "data": base64 })
+            }
+        })
+        .collect();
+    json!({ "content": content, "isError": answer.failed })
 }
 
 #[cfg(test)]
@@ -217,6 +228,7 @@ mod tests {
     #[test]
     fn typing_in_a_terminal_is_asked_every_time() {
         assert!(!can_remember("mcp__openae__terminal_write"));
+        assert!(!can_remember("mcp__openae__browser_upload"));
         assert!(can_remember("mcp__openae__browser_open"));
         assert!(can_remember("Bash"));
         assert_eq!(own_tool("mcp__other__terminal_write"), None);

@@ -24,3 +24,5 @@ parking_lot.workspace = true
 ureq = { version = "3", default-features = false, features = ["rustls", "json"] }
 # The shared OpenCode service authenticates requests with HTTP Basic.
 base64 = "0.22"
+# openAE offers its own tools to OpenCode over a WebSocket on this machine.
+tungstenite = { version = "0.28", default-features = false, features = ["handshake"] }

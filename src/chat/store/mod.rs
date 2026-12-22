@@ -95,7 +95,13 @@ impl HarnessKind {
         tools: Option<Arc<dyn Toolbox>>,
     ) -> Result<Arc<dyn Harness>, HarnessError> {
         Ok(match self {
-            Self::OpenCode => Arc::new(OpenCodeHarness::discover()?),
+            Self::OpenCode => {
+                let harness = OpenCodeHarness::discover()?;
+                Arc::new(match tools {
+                    Some(tools) => harness.with_tools(tools),
+                    None => harness,
+                })
+            }
             Self::Claude => {
                 let harness = ClaudeHarness::start()?;
                 Arc::new(match tools {

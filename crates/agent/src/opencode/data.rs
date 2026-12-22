@@ -130,6 +130,24 @@ fn assistant_items(message: &Value, id: Option<&str>) -> Vec<TranscriptItem> {
         })
 }
 
+/// The openAE tool a piece of code called, and what with. OpenCode's agents
+/// call tools of other servers from code; a piece that did nothing else is
+/// shown as the last tool it called.
+pub(super) fn own_call(metadata: Option<&Value>) -> Option<(String, String)> {
+    let calls = metadata?.get("toolCalls")?.as_array()?;
+    let mut last = None;
+    for call in calls {
+        let tool = text_of(call.get("tool"))?
+            .strip_prefix(crate::tools::SERVER)?
+            .strip_prefix('.')?;
+        last = Some((
+            crate::tools::full_name(tool),
+            call.get("input").map_or_else(String::new, input_summary),
+        ));
+    }
+    last
+}
+
 /// One tool part of an assistant transcript message.
 fn tool_entry(part: &Value) -> Option<TranscriptEntry> {
     let id = text_of(part.get("id"))?.to_string();
@@ -143,9 +161,12 @@ fn tool_entry(part: &Value) -> Option<TranscriptEntry> {
         "error" => Some(false),
         _ => None,
     };
-    let asked = state
-        .and_then(|state| state.get("input"))
-        .map_or_else(String::new, input_summary);
+    let (name, asked) = own_call(state.and_then(|state| state.get("metadata")))
+        .or_else(|| own_call(part.get("metadata")))
+        .unwrap_or_else(|| {
+            let input = state.and_then(|state| state.get("input"));
+            (name, input.map_or_else(String::new, input_summary))
+        });
     let result = state
         .and_then(|state| state.get("content"))
         .map_or_else(String::new, content_summary);

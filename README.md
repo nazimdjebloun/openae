@@ -61,16 +61,15 @@ a tab like any other, so you arrange your work the way you need it:
   with its own models and permission modes. You see every tool call, answer
   permission requests in place, follow subagents and background tasks, and can
   hand a conversation from one agent to another.
-- **Terminals.** Your own shell in a tab, with the icons prompts use
-  built in. Claude Code and Codex can open
-  terminals too, for a dev server or a program that needs answers: you see
-  them work, can type in them, and are asked before they run anything. They
-  can't see your terminals unless you share them.
+- **Terminals.** Your own shell in a tab, with the icons prompts use built
+  in. Agents can open terminals too, for a dev server or a program that
+  needs answers: you see them work, can type in them, and are asked before
+  they run anything. They can't see your terminals unless you share them.
 - **Browser.** Open what you build in a tab, at a phone's or a laptop's size,
-  with its console. Claude Code and Codex can open pages, read them, click and
-  fill them in, and take pictures, to test their own work. You are asked
-  before they visit a site that isn't on your computer. It has no history, no
-  passwords and no accounts; it is there to look and test.
+  with its console. Agents can open pages, read them, click and fill them in,
+  and take pictures, to test their own work. You are asked before they visit a
+  site that isn't on your computer. It has no history, no passwords and no
+  accounts; it is there to look and test.
 - **Git.** Stage files or single lines, commit, branch, stash, sync, merge,
   rebase, and read history, diffs and blame.
 - **GitHub.** Pull requests with reviews and checks, issues, CI runs with

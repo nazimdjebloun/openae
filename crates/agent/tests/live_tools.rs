@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use agent::events::ModelRef;
+use agent::opencode::OpenCodeHarness;
 use agent::{
     AgentEvent, ClaudeHarness, CodexHarness, Consent, Harness, PermissionDecision, SessionSetup,
     ToolAnswer, ToolSpec, Toolbox,
@@ -118,5 +119,23 @@ fn codex_uses_openaes_tools() {
     let harness = CodexHarness::start()
         .expect("codex")
         .with_tools(tools.clone());
+    uses_the_tool(&harness, &tools, None);
+}
+
+/// Uses the server `OPENAE_TEST_OPENCODE` names, with the password in
+/// `OPENAE_TEST_OPENCODE_PASSWORD`, or else the user's own.
+#[test]
+#[ignore = "talks to OpenCode on the user's account"]
+fn opencode_uses_openaes_tools() {
+    let tools = Arc::new(Secret::default());
+    let harness = match std::env::var("OPENAE_TEST_OPENCODE") {
+        Ok(base) => {
+            let password = std::env::var("OPENAE_TEST_OPENCODE_PASSWORD").ok();
+            OpenCodeHarness::connect_with_password(base, password)
+        }
+        Err(_) => OpenCodeHarness::discover(),
+    }
+    .expect("opencode")
+    .with_tools(tools.clone());
     uses_the_tool(&harness, &tools, None);
 }

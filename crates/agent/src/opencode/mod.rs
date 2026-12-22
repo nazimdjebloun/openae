@@ -15,8 +15,8 @@
 //! same session again later, replaying its history with `transcript`.
 //!
 //! The wire work is split by concern: [`events`] maps the event stream,
-//! [`data`] reads the session and transcript payloads, and [`wire`]
-//! holds the small JSON helpers they share.
+//! [`data`] reads the session and transcript payloads, [`own_tools`] offers
+//! openAE's own tools, and [`wire`] holds the small JSON helpers they share.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -35,9 +35,11 @@ use crate::events::{
     TranscriptEntry, TranscriptItem,
 };
 use crate::harness::{Capabilities, Harness, HarnessError, SessionSetup};
+use crate::tools::Toolbox;
 
 mod data;
 mod events;
+mod own_tools;
 mod wire;
 
 use self::data::transcript_items as parse_transcript_items;
@@ -46,6 +48,7 @@ pub use self::data::{
     transcript_items,
 };
 use self::events::{EventStream, Lineage, permission_request, question};
+use self::own_tools::OwnTools;
 pub use self::events::{
     job_activity, map_event, map_stream_event, map_update, parse_sse_line, shell_activity,
 };
@@ -69,11 +72,16 @@ pub struct OpenCodeHarness {
     /// Which sessions are subagents of which, and who asked what.
     lineage: Arc<Mutex<Lineage>>,
     stop: Arc<AtomicBool>,
+    /// openAE's own tools, when it offers any.
+    tools: Option<Arc<OwnTools>>,
 }
 
 impl Drop for OpenCodeHarness {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
+        if let Some(tools) = &self.tools {
+            tools.close();
+        }
     }
 }
 
@@ -173,7 +181,23 @@ impl OpenCodeHarness {
             directory: Mutex::new(None),
             lineage: Arc::new(Mutex::new(Lineage::default())),
             stop: Arc::new(AtomicBool::new(false)),
+            tools: None,
         }
+    }
+
+    /// Gives the agents `tools` in the chats openAE opens from now on.
+    pub fn with_tools(mut self, tools: Arc<dyn Toolbox>) -> Self {
+        self.tools = Some(Arc::new(OwnTools {
+            toolbox: tools,
+            base: self.base.clone(),
+            auth: self.auth.clone(),
+            tx: self.tx.clone(),
+            subscribed: self.subscribed.clone(),
+            lineage: self.lineage.clone(),
+            stop: self.stop.clone(),
+            state: Mutex::default(),
+        }));
+        self
     }
 
     fn spawn_event_stream(&self) -> Result<(), HarnessError> {
@@ -341,6 +365,9 @@ impl Harness for OpenCodeHarness {
             "/api/session",
             Some(json!({ "location": { "directory": directory } })),
         )?;
+        if let Some(tools) = &self.tools {
+            tools.offer(&directory);
+        }
         let id = response
             .get("data")
             .and_then(|data| data.get("id"))
@@ -371,6 +398,14 @@ impl Harness for OpenCodeHarness {
         self.subscribed
             .lock()
             .insert(session.provider_session_id.clone());
+        if let Some(tools) = &self.tools {
+            let path = format!("/api/session/{}", session.provider_session_id);
+            let info = self.get_json(&path).unwrap_or_default();
+            // Without its folder the chat only misses the tools.
+            if let Some(folder) = text_of(info.pointer("/data/location/directory")) {
+                tools.offer(folder);
+            }
+        }
         // Re-report the jobs this session already has, so a reattached
         // panel (or one reopened after an openAE restart) shows genuinely
         // running work instead of waiting for the next job event. A
@@ -449,6 +484,9 @@ impl Harness for OpenCodeHarness {
                 .filter_map(|form| question(Some(form)))
                 .map(HeldRequest::Question),
         );
+        if let Some(tools) = &self.tools {
+            held.extend(tools.held(id));
+        }
         Ok(held)
     }
 
@@ -482,6 +520,11 @@ impl Harness for OpenCodeHarness {
         request_id: &str,
         decision: PermissionDecision,
     ) -> Result<(), HarnessError> {
+        if let Some(tools) = &self.tools
+            && tools.decide(request_id, decision)
+        {
+            return Ok(());
+        }
         let decision = match decision {
             PermissionDecision::AllowOnce => "once",
             PermissionDecision::AllowAlways => "always",
