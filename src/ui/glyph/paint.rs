@@ -151,6 +151,28 @@ pub(super) fn paint(kind: Glyph, t: f32, pen: &mut Pen) {
             let caret = if blink < 0.55 { 1. } else { 0.12 };
             pen.line((8., 5.6 + dy), (8., 8.6 + dy), STROKE, caret);
         }
+        Glyph::Permission => {
+            let turned = 0.3 * (bump(t - 0.1, 0.09) + bump(t - 0.27, 0.09));
+            let (sin, cos) = (turned - TAU / 8.).sin_cos();
+            // `along` the key from the middle of its bow, and `aside` of it.
+            let at = |along: f32, aside: f32| {
+                (
+                    5.3 + along * cos - aside * sin,
+                    10.7 + along * sin + aside * cos,
+                )
+            };
+            const BOW: f32 = 2.8;
+            let bow: Vec<_> = (0..=20)
+                .map(|step| {
+                    let (y, x) = (step as f32 / 20. * TAU).sin_cos();
+                    at(BOW * x, BOW * y)
+                })
+                .collect();
+            pen.trace(&bow, 1., STROKE, 0.95);
+            pen.line(at(BOW, 0.), at(10.4, 0.), STROKE, 0.95);
+            pen.line(at(10.2, 0.), at(10.2, 2.5), STROKE, 0.95);
+            pen.line(at(7.2, 0.), at(7.2, 2.), STROKE, 0.95);
+        }
         Glyph::Limit(left) => {
             pen.arc(5.9, 0., 1., STROKE, 0.2);
             pen.arc(5.9, 0., left.clamp(0.02, 1.), STROKE, 0.95);
@@ -208,7 +230,7 @@ fn running_arc(pen: &mut Pen, t: f32, radius: f32, width: f32) {
 }
 
 /// The short way from `b` to `a` on a loop of length 1.
-fn around(a: f32, b: f32) -> f32 {
+pub(super) fn around(a: f32, b: f32) -> f32 {
     (a - b + 0.5).rem_euclid(1.) - 0.5
 }
 

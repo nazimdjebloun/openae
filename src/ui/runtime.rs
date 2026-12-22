@@ -121,6 +121,8 @@ pub struct Palette {
     pub warning: Rgba,
     pub danger: Rgba,
     pub info: Rgba,
+    /// An agent asking for permission, told apart from one with a question.
+    pub permission: Rgba,
     pub scrollbar: Rgba,
     pub scrollbar_hover: Rgba,
     // Git status.
@@ -545,6 +547,7 @@ impl Palette {
             warning: hex(0xe9b44cff),
             danger: hex(0xe5736bff),
             info: hex(0x6db3e8ff),
+            permission: hex(0xc4a2f2ff),
             scrollbar: hex(0xffffff1f),
             scrollbar_hover: hex(0xffffff38),
             git_modified: hex(0xe2c08dff),
@@ -601,6 +604,7 @@ impl Palette {
             palette.warning = hex(0x9c6508ff);
             palette.danger = hex(0xcf3238ff);
             palette.info = hex(0x1f6fb4ff);
+            palette.permission = hex(0x7a48bdff);
             palette.scrollbar = hex(0x00000026);
             palette.scrollbar_hover = hex(0x00000040);
             palette.git_modified = hex(0x9a6b1fff);

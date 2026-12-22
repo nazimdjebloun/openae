@@ -246,6 +246,11 @@ pub mod color {
         runtime::palette().info
     }
 
+    /// An agent asking for permission; a question is [`info`].
+    pub fn permission() -> Rgba {
+        runtime::palette().permission
+    }
+
     /// Scrollbar thumb at rest and under the pointer.
     pub fn scrollbar() -> Rgba {
         runtime::palette().scrollbar

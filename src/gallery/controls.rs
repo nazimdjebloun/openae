@@ -38,7 +38,8 @@ type Tint = fn() -> Rgba;
 /// The states a chip with a moving mark shows.
 const CHIP_STATES: &[(Glyph, Tint, &str)] = &[
     (Glyph::Spin, color::accent, "Working"),
-    (Glyph::Ask, color::info, "Needs you"),
+    (Glyph::Permission, color::permission, "Needs permission"),
+    (Glyph::Ask, color::info, "Has a question"),
     (Glyph::Limit(0.35), color::warning, "Limit hit"),
     (Glyph::Error, color::danger, "Failed"),
     (Glyph::Done, color::success, "Done"),

@@ -17,10 +17,12 @@ use std::time::Duration;
 use gpui_kit::prelude::*;
 use gpui_kit::{Animation, AnimationExt as _, AnyElement, Div, ElementId, Rgba, div, px};
 
+mod board;
 mod motion;
 mod paint;
 mod pen;
 
+pub use board::{Board, board};
 pub use motion::{bump, on, once, pop, quick, shake, shimmer, snap, still, swap};
 pub use pen::{check, drawing};
 
@@ -64,6 +66,8 @@ pub enum Glyph {
     Waiting,
     /// A speech bubble with a blinking caret: your turn to type.
     Ask,
+    /// A key that tries the lock twice, then rests: your yes is needed.
+    Permission,
     /// A clock, with this share of the wait still to go.
     Limit(f32),
     /// A mark that gives a short shake now and then.
@@ -101,7 +105,7 @@ impl Glyph {
             Self::Agents(_) => 1100,
             Self::Spin => 1400,
             Self::Waiting => 1700,
-            Self::Ask => 2400,
+            Self::Ask | Self::Permission => 2400,
             Self::Limit(_) => 12_000,
             Self::Error => 3000,
             Self::Queued => 2000,
@@ -144,6 +148,7 @@ impl Glyph {
             Self::Ping => 20,
             Self::Terminal => 21,
             Self::Browser => 22,
+            Self::Permission => 23,
         }
     }
 

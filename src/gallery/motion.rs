@@ -52,7 +52,8 @@ impl Motion {
     fn states() -> Vec<AnyElement> {
         [
             (Glyph::Waiting, color::text_secondary(), "Waiting on agents"),
-            (Glyph::Ask, color::info(), "Needs your input"),
+            (Glyph::Permission, color::permission(), "Needs permission"),
+            (Glyph::Ask, color::info(), "Has a question"),
             (Glyph::Limit(0.35), color::warning(), "Limit hit"),
             (Glyph::Error, color::danger(), "Error"),
             (Glyph::Queued, color::text_tertiary(), "Queued"),
