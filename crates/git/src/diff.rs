@@ -162,31 +162,32 @@ fn shrink_header(header: &str, cut: usize) -> Option<String> {
     Some(format!("@@ -{} +{} @@{after}", shrink(old)?, shrink(new)?))
 }
 
-/// The rows a patch with every unchanged line as context shows once the
-/// viewer keeps `context` lines around each change: the hunk heading, the
-/// changed lines, the kept ones, and one row per folded run.
-pub fn shown_patch_rows(patch: &str, context: usize) -> usize {
-    let changed: Vec<bool> = patch
+/// The rows a patch with every unchanged line as context shows under its
+/// hunk heading once the viewer keeps `context` lines around each change:
+/// the text of each changed or kept line, and `None` for each folded run.
+pub fn shown_patch_rows(patch: &str, context: usize) -> Vec<Option<&str>> {
+    let lines: Vec<&str> = patch
         .lines()
         .skip_while(|line| !line.starts_with("@@"))
         .filter(|line| !line.starts_with("@@") && !line.starts_with('\\'))
-        .map(|line| line.starts_with('+') || line.starts_with('-'))
         .collect();
-    let mut near = vec![false; changed.len()];
-    for (ix, _) in changed.iter().enumerate().filter(|(_, changed)| **changed) {
+    let mut near = vec![false; lines.len()];
+    for (ix, _) in lines
+        .iter()
+        .enumerate()
+        .filter(|(_, line)| line.starts_with(['+', '-']))
+    {
         let from = ix.saturating_sub(context);
-        let to = (ix + context + 1).min(changed.len());
+        let to = (ix + context + 1).min(lines.len());
         near[from..to].iter_mut().for_each(|near| *near = true);
     }
-    let mut rows = 1;
-    let mut folding = false;
-    for near in near {
+    let mut rows = Vec::new();
+    for (line, near) in lines.into_iter().zip(near) {
         if near {
-            rows += 1;
-            folding = false;
-        } else if !folding {
-            rows += 1;
-            folding = true;
+            // Without its sign; an empty context line may have lost it.
+            rows.push(Some(line.get(1..).unwrap_or_default()));
+        } else if rows.last() != Some(&None) {
+            rows.push(None);
         }
     }
     rows

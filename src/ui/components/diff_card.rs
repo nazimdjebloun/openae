@@ -3,9 +3,10 @@
 //!
 //! The head names the file and counts its lines. Opening the card unfolds
 //! the diff under it, in a box that scrolls on its own once it is tall,
-//! with a bar that steps through the changes. What a panel's cards show,
-//! and which are open, is a [`DiffCards`]; a folded card keeps its diff, so
-//! it opens again at once.
+//! with a bar that steps through the changes. Long lines wrap, so nothing
+//! scrolls sideways and no scrollbar lies over the code. What a panel's
+//! cards show, and which are open, is a [`DiffCards`]; a folded card keeps
+//! its diff, so it opens again at once.
 
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -14,12 +15,12 @@ use git::diff::{PatchLine, patch_lines, shown_patch_rows, trim_patch_tail};
 use git::git_status::FileStatus;
 use gpui_kit::component::diff::{Diff, DiffFile, DiffMode, DiffState};
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnimationExt as _, AnyElement, App, Div, Entity, FontWeight, IntoElement, Role, SharedString,
-    Window, div, ease_out_quint, linear_color_stop, linear_gradient, px,
+    AnimationExt as _, AnyElement, App, Div, Entity, Font, FontWeight, IntoElement, Pixels, Role,
+    SharedString, TextRun, Window, canvas, div, ease_out_quint, px,
 };
 
 use super::counts::line_counts;
@@ -40,6 +41,8 @@ const CONTEXT: usize = 3;
 const LINE: f32 = 21.;
 const MIN_DIFF: f32 = 64.;
 const MAX_DIFF: f32 = 360.;
+/// What the diff widget draws for a tab.
+const TAB: &str = "    ";
 /// The room kept for a diff still being read.
 const READING: f32 = 104.;
 /// "Expand all" opens at most this many cards, as each one is a diff.
@@ -51,7 +54,8 @@ pub const MAX_EXPANDED: usize = 40;
 pub struct PatchRead {
     files: Vec<DiffFile>,
     lines: Vec<PatchLine>,
-    rows: usize,
+    /// The text of each row under the hunk heading; none for a fold.
+    rows: Vec<Option<SharedString>>,
     tail: usize,
 }
 
@@ -66,7 +70,10 @@ impl PatchRead {
         Ok((!files.is_empty()).then(|| Self {
             files,
             lines: patch_lines(&patch),
-            rows: shown_patch_rows(&patch, CONTEXT),
+            rows: shown_patch_rows(&patch, CONTEXT)
+                .into_iter()
+                .map(|text| text.map(|text| text.replace('\t', TAB).into()))
+                .collect(),
             tail,
         }))
     }
@@ -77,9 +84,13 @@ impl PatchRead {
 pub struct FileDiff {
     state: Entity<DiffState>,
     changes: Rc<[DiffChange]>,
-    height: f32,
-    /// Taller than its box, so it scrolls.
-    clipped: bool,
+    /// The rows it shows before any line wraps, the hunk heading included.
+    rows: usize,
+    /// The text of those rows, to tell which wrap; empty when the diff
+    /// fills its box without that.
+    texts: Rc<[SharedString]>,
+    /// The highest line number, which sets how wide the numbers are.
+    last_line: usize,
     /// Unchanged lines after the last change, left out of the diff.
     tail: usize,
 }
@@ -106,7 +117,12 @@ impl DiffBody {
             Ok(None) => return Self::Note("No line changes (a mode or rename only).".into()),
             Err(err) => return Self::Note(format!("Can't show this diff: {err}").into()),
         };
-        let natural = LINE * read.rows as f32 + 6.;
+        let rows = read.rows.len() + 1;
+        let texts = if rows_height(rows) < MAX_DIFF {
+            read.rows.into_iter().flatten().collect()
+        } else {
+            Rc::default()
+        };
         let path = read
             .files
             .first()
@@ -123,11 +139,67 @@ impl DiffBody {
         });
         Self::Diff(FileDiff {
             state,
+            last_line: read
+                .lines
+                .iter()
+                .flat_map(|line| [line.old, line.new])
+                .flatten()
+                .max()
+                .unwrap_or(1),
             changes: DiffChange::all(path, &read.lines),
-            height: natural.clamp(MIN_DIFF, MAX_DIFF),
-            clipped: natural > MAX_DIFF,
+            rows,
+            texts,
             tail: read.tail,
         })
+    }
+}
+
+/// How tall `rows` diff rows are.
+fn rows_height(rows: usize) -> f32 {
+    LINE * rows as f32 + 6.
+}
+
+impl FileDiff {
+    /// The height of its box when the diff is `width` wide: room for every
+    /// row, up to the most a card shows. Before the first layout the width
+    /// is zero, and no line is taken to wrap.
+    fn height(&self, width: Pixels, window: &Window, cx: &App) -> f32 {
+        let theme = cx.theme();
+        let rem = window.rem_size();
+        let size = rem * (f32::from(theme.mono_font_size) / 16.);
+        // What the widget leaves a line: its width without the two columns
+        // of line numbers, the sign and the row's own padding.
+        let digits = self.last_line.max(1).ilog10() + 1;
+        let numbers = size * 0.7 * digits as f32 + rem;
+        let room = width - numbers * 2. - rem * 2.;
+        let mut rows = self.rows;
+        if room > px(0.) {
+            let font = Font {
+                family: theme.mono_font_family.clone(),
+                ..Font::default()
+            };
+            for text in self.texts.iter().filter(|text| !text.is_empty()) {
+                let run = TextRun {
+                    len: text.len(),
+                    font: font.clone(),
+                    color: theme.foreground,
+                    background_color: None,
+                    underline: None,
+                    strikethrough: None,
+                };
+                let shaped =
+                    window
+                        .text_system()
+                        .shape_text(text.clone(), size, &[run], Some(room), None);
+                rows += shaped.map_or(0, |lines| {
+                    lines
+                        .iter()
+                        .map(|line| line.wrap_boundaries().len())
+                        .sum::<usize>()
+                });
+            }
+        }
+        rows_height(rows).clamp(MIN_DIFF, MAX_DIFF)
     }
 }
 
@@ -466,30 +538,32 @@ fn card_body(
                     None => widget,
                 }
             };
-            let view = diff_view(&diff.state, false, false, decorate, window, cx);
+            let width =
+                window.use_keyed_state(("diff-card-width", diff.state.entity_id()), cx, |_, _| {
+                    px(0.)
+                });
+            let height = diff.height(*width.read(cx), window, cx);
+            let view = diff_view(&diff.state, false, true, decorate, window, cx);
             let content = div()
                 .relative()
                 .size_full()
-                .child(view.into_any_element())
-                // There is more below: it fades out rather than stops.
-                .when(diff.clipped, |content| {
-                    content.child(
-                        div()
-                            .absolute()
-                            .left_0()
-                            .right(px(10.))
-                            .bottom_0()
-                            .h(px(28.))
-                            .bg(linear_gradient(
-                                0.,
-                                linear_color_stop(color::panel(), 0.),
-                                linear_color_stop(color::panel().opacity(0.), 1.),
-                            )),
+                .child(view)
+                .child(
+                    canvas(
+                        move |bounds, window, cx| {
+                            if *width.read(cx) != bounds.size.width {
+                                width.update(cx, |width, _| *width = bounds.size.width);
+                                window.on_next_frame(|window, _| window.refresh());
+                            }
+                        },
+                        |_, _, _, _| {},
                     )
-                })
+                    .absolute()
+                    .size_full(),
+                )
                 .into_any_element();
             let steps = DiffSteps::new(&diff.state, &diff.changes, at).tail(diff.tail);
-            (diff.height, content, Some(steps))
+            (height, content, Some(steps))
         }
     };
     v_flex()
