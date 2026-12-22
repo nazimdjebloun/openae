@@ -109,8 +109,10 @@ pub struct RepoStore {
     lfs: Option<git::LfsStatus>,
     /// The running LFS read.
     lfs_read: Option<Task<()>>,
-    /// Lines added and removed per changed file, read after each status.
+    /// Lines added and removed per changed file, read when they are shown.
     line_counts: Option<Arc<git::LineCounts>>,
+    /// The status changed since they were read.
+    counts_due: bool,
     /// The running line-count read.
     counts_read: Option<Task<()>>,
     remove: Remove,
@@ -154,6 +156,7 @@ impl RepoStore {
             lfs: None,
             lfs_read: None,
             line_counts: None,
+            counts_due: false,
             counts_read: None,
             #[cfg(not(test))]
             remove: to_trash,
@@ -292,9 +295,14 @@ impl RepoStore {
         self.line_counts.as_ref()
     }
 
-    /// Counts the changed files' lines again (the status changed). A read
-    /// still running is dropped: its counts would be stale.
-    pub(crate) fn read_line_counts(&mut self, cx: &mut Context<Self>) {
+    /// Counts the changed files' lines again if the status changed since. For
+    /// a view that shows them, each time it draws: git reads every changed
+    /// file for this, which is wasted while nobody looks. A read still running
+    /// is dropped: its counts would be stale.
+    pub(crate) fn show_line_counts(&mut self, cx: &mut Context<Self>) {
+        if !std::mem::take(&mut self.counts_due) {
+            return;
+        }
         let (Some(workdir), Some(status)) = (
             self.info.as_ref().and_then(|info| info.workdir.clone()),
             self.status.clone(),

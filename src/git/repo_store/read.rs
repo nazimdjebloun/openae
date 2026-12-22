@@ -148,7 +148,7 @@ impl RepoStore {
             cx.notify();
         }
         if changed.status {
-            self.read_line_counts(cx);
+            self.counts_due = true;
         }
         if full {
             self.read_lfs(cx);

@@ -122,6 +122,9 @@ pub(super) fn operation_text(operation: Operation) -> &'static str {
 
 impl Render for SourceControl {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.view == View::Changes {
+            self.repo.update(cx, |store, cx| store.show_line_counts(cx));
+        }
         let store = self.repo.read(cx);
         let error = store.error();
         let Some(info) = store.info().cloned() else {
@@ -159,18 +162,22 @@ impl Render for SourceControl {
             .when(changes, |panel| panel.child(self.commit_box.clone()))
             .when(self.view == View::Stashes && self.totals.1 > 0, |panel| {
                 panel.child(
-                    div().flex_shrink_0().mx(size::panel_inset()).mb(space::s1()).child(
-                        Button::new("scm-stash-changes")
-                            .label("Stash changes…")
-                            .icon(gpui_kit::assets::IconName::Archive)
-                            .ghost()
-                            .small()
-                            .w_full()
-                            .disabled(self.totals.0 == 0)
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.stash_changes(window, cx);
-                            })),
-                    ),
+                    div()
+                        .flex_shrink_0()
+                        .mx(size::panel_inset())
+                        .mb(space::s1())
+                        .child(
+                            Button::new("scm-stash-changes")
+                                .label("Stash changes…")
+                                .icon(gpui_kit::assets::IconName::Archive)
+                                .ghost()
+                                .small()
+                                .w_full()
+                                .disabled(self.totals.0 == 0)
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.stash_changes(window, cx);
+                                })),
+                        ),
                 )
             })
             .child(
