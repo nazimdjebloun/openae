@@ -6,6 +6,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Entity, Global, SharedString};
+use settings::Settings;
 use terminal::Launch;
 
 use super::live::{Owner, Terminal};
@@ -17,9 +18,51 @@ struct Terminals {
     opened: usize,
     /// Tells this run's ids from those an earlier run saved in a layout.
     run: Option<u128>,
+    /// The program new ones run, when the user chose one.
+    shell: Option<String>,
+    /// Agents may use the user's terminals.
+    shared: bool,
 }
 
 impl Global for Terminals {}
+
+/// Takes what the settings say about terminals.
+pub(crate) fn apply(settings: &Settings, cx: &mut App) {
+    let shell = settings.terminal_shell.trim();
+    let all = cx.default_global::<Terminals>();
+    all.shell = (!shell.is_empty()).then(|| shell.to_owned());
+    all.shared = settings.agents_use_terminals;
+}
+
+/// A shell in `folder`: the one chosen in settings, or the user's own.
+pub(crate) fn launch_in(folder: PathBuf, cx: &App) -> Launch {
+    Launch {
+        shell: cx
+            .try_global::<Terminals>()
+            .and_then(|terminals| terminals.shell.clone()),
+        ..Launch::in_folder(folder)
+    }
+}
+
+/// Whether the agent of `conversation` may see and use `terminal`: its own
+/// always, the user's when they share it, and another chat's never.
+pub(crate) fn open_to(terminal: &Terminal, conversation: &str, cx: &App) -> bool {
+    match terminal.owner() {
+        Owner::Agent {
+            conversation: owner,
+            ..
+        } => owner == conversation,
+        Owner::User => shared(terminal, cx),
+    }
+}
+
+/// Whether the user shares `terminal`, one of their own, with agents.
+pub(crate) fn shared(terminal: &Terminal, cx: &App) -> bool {
+    terminal.shared().unwrap_or_else(|| {
+        cx.try_global::<Terminals>()
+            .is_some_and(|terminals| terminals.shared)
+    })
+}
 
 /// Opens a terminal for the project at `root`. It shows nowhere until a tab
 /// is made for it.
@@ -63,6 +106,13 @@ pub(crate) fn close(id: &str, cx: &mut App) {
         return;
     };
     cx.default_global::<Terminals>().open.remove(at);
+}
+
+/// Ends a terminal and has its tab close, wherever that is.
+pub(crate) fn end(terminal: &Entity<Terminal>, cx: &mut App) {
+    let id = terminal.read(cx).id().clone();
+    terminal.update(cx, Terminal::end);
+    close(&id, cx);
 }
 
 /// Ends every terminal of the project at `root`: its window is closing.

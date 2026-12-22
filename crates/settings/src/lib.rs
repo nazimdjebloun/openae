@@ -157,6 +157,10 @@ pub struct Settings {
     /// The program new terminals run. Empty for the user's own shell.
     #[serde(default)]
     pub terminal_shell: String,
+    /// Agents may read the user's terminals, and ask to type in them. They
+    /// can always use the ones they open.
+    #[serde(default)]
+    pub agents_use_terminals: bool,
 }
 
 fn yes() -> bool {
@@ -203,6 +207,7 @@ impl Default for Settings {
             default_chat: None,
             show_design_system: false,
             terminal_shell: String::new(),
+            agents_use_terminals: false,
         }
     }
 }

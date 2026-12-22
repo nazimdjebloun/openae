@@ -6,20 +6,9 @@ use std::path::PathBuf;
 use gpui_kit::component::dock::PanelId;
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Entity, Window};
-use terminal::Launch;
 
 use super::Workspace;
-use crate::settings_store::SettingsStore;
 use crate::terminals::{Owner, Terminal, TerminalAsks, TerminalPanel, list};
-
-/// A shell in `folder`: the one chosen in settings, or the user's own.
-pub(super) fn launch_in(folder: PathBuf, settings: &Entity<SettingsStore>, cx: &App) -> Launch {
-    let shell = settings.read(cx).settings().terminal_shell.clone();
-    Launch {
-        shell: Some(shell).filter(|shell| !shell.trim().is_empty()),
-        ..Launch::in_folder(folder)
-    }
-}
 
 impl Workspace {
     /// Opens a terminal in the project's folder.
@@ -33,7 +22,7 @@ impl Workspace {
     }
 
     pub(super) fn start_terminal(&self, folder: PathBuf, cx: &mut App) -> Entity<Terminal> {
-        let launch = launch_in(folder, &self.settings, cx);
+        let launch = list::launch_in(folder, cx);
         list::open(self.root.clone(), launch, Owner::User, cx)
     }
 

@@ -85,11 +85,15 @@ impl ChatStore {
             return;
         }
         cx.spawn(async move |this, cx| {
-            let connected = smol::unblock(move || kind.start()).await;
+            let (tools, asks) = crate::agent_tools::toolbox();
+            let connected = smol::unblock(move || kind.start(Some(tools))).await;
             this.update(cx, |this, cx| {
                 this.connecting.remove(&kind);
                 match connected {
-                    Ok(harness) => this.connection_made(kind, harness, cx),
+                    Ok(harness) => {
+                        crate::agent_tools::serve(kind, asks, cx);
+                        this.connection_made(kind, harness, cx);
+                    }
                     Err(error) => this.fail(kind, error.to_string(), cx),
                 }
             })

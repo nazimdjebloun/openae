@@ -1,6 +1,7 @@
 //! One running terminal: its shell, and what a tab or an agent wants to know
 //! about it.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -8,7 +9,8 @@ use std::time::Duration;
 use futures::StreamExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::{ClipboardItem, EventEmitter, SharedString, Task};
-use terminal::{GridSize, Launch, Session, Signal, Signals};
+use parking_lot::Mutex;
+use terminal::{GridSize, Launch, Reader, Session, Signal, Signals};
 
 /// How long after output the running program is looked up. Also how often a
 /// terminal that isn't on show hears about output.
@@ -22,6 +24,13 @@ const UNSEEN: (u16, u16) = (120, 30);
 pub(crate) enum Owner {
     /// The user.
     User,
+    /// The agent of a chat.
+    Agent {
+        /// The openAE conversation it works in.
+        conversation: String,
+        /// What the chat was called then.
+        chat: SharedString,
+    },
 }
 
 /// The shell ended.
@@ -35,6 +44,14 @@ pub(crate) struct Terminal {
     root: PathBuf,
     launch: Launch,
     owner: Owner,
+    /// What the agent that opened it calls it.
+    name: Option<SharedString>,
+    /// Whether agents may use this one, when the user said so for it alone.
+    shared: Option<bool>,
+    /// How far each chat's agent has read.
+    readers: HashMap<String, Arc<Mutex<Reader>>>,
+    /// It was closed, so its tab goes too.
+    closed: bool,
     session: Option<Arc<Session>>,
     starting: Option<Task<()>>,
     /// Why the shell couldn't be started.
@@ -61,6 +78,10 @@ impl Terminal {
             root,
             launch,
             owner,
+            name: None,
+            shared: None,
+            readers: HashMap::new(),
+            closed: false,
             session: None,
             starting: None,
             problem: None,
@@ -90,6 +111,53 @@ impl Terminal {
 
     pub(crate) fn owner(&self) -> &Owner {
         &self.owner
+    }
+
+    /// The short name agents know it by, such as `t3`.
+    pub(crate) fn handle(&self) -> String {
+        let number = self.id.rsplit('-').next().unwrap_or_default();
+        format!("t{number}")
+    }
+
+    pub(crate) fn set_name(&mut self, name: Option<SharedString>) {
+        self.name = name;
+    }
+
+    /// The user's say on whether agents may use this terminal, if they gave
+    /// one for it alone.
+    pub(crate) fn shared(&self) -> Option<bool> {
+        self.shared
+    }
+
+    pub(super) fn share(&mut self, shared: bool, cx: &mut Context<Self>) {
+        self.shared = Some(shared);
+        cx.notify();
+    }
+
+    /// How far the agent of `conversation` has read.
+    pub(crate) fn reader(&mut self, conversation: &str) -> Arc<Mutex<Reader>> {
+        self.readers
+            .entry(conversation.to_owned())
+            .or_default()
+            .clone()
+    }
+
+    /// Whether its tab has nothing left to show: it was closed, or the user
+    /// ended its shell. What an agent ran stays, so it can be read.
+    pub(super) fn done_with(&self) -> bool {
+        self.closed || (self.owner == Owner::User && self.exit == Some(Some(0)))
+    }
+
+    /// Stops the shell and has its tab close.
+    pub(super) fn end(&mut self, cx: &mut Context<Self>) {
+        self.closed = true;
+        self.session = None;
+        self.starting = None;
+        self.signals = None;
+        self.look = None;
+        self.running = None;
+        cx.emit(Ended);
+        cx.notify();
     }
 
     /// The shell, once it has started.
@@ -123,10 +191,12 @@ impl Terminal {
         }
     }
 
-    /// Its tab's label: the title its program set, or the shell's name.
+    /// Its tab's label: the name an agent gave it, the title its program
+    /// set, or the shell's name.
     pub(crate) fn label(&self) -> SharedString {
-        self.title
+        self.name
             .clone()
+            .or_else(|| self.title.clone())
             .unwrap_or_else(|| self.launch.shell_name().into())
     }
 
@@ -141,7 +211,11 @@ impl Terminal {
 
     /// Starts the shell, unless it has been already.
     pub(crate) fn start(&mut self, cx: &mut Context<Self>) {
-        if self.session.is_some() || self.starting.is_some() || self.problem.is_some() {
+        if self.session.is_some()
+            || self.starting.is_some()
+            || self.problem.is_some()
+            || self.closed
+        {
             return;
         }
         let (launch, size) = (self.launch.clone(), self.size);

@@ -41,6 +41,9 @@ want.
   App of its own.
 - **Agents are held to their permission mode**, and their requests wait for
   your answer.
+- **Agents use openAE's terminals over a private pipe**, not a port another
+  program could reach. You are shown the exact text before it is typed, unless
+  the conversation is in a mode that doesn't ask.
 - **Few connections.** [PRIVACY.md](PRIVACY.md) lists every one.
 
 ## What it does not protect against

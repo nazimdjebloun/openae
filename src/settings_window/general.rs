@@ -710,6 +710,9 @@ impl SettingsWindow {
             themes: before.themes.clone(),
             // Set on the About page.
             show_design_system: before.show_design_system,
+            // Set on the Terminal page.
+            terminal_shell: before.terminal_shell.clone(),
+            agents_use_terminals: before.agents_use_terminals,
             ..Settings::default()
         };
         self.apply_general_state(defaults, window, cx);

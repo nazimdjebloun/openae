@@ -24,7 +24,7 @@
 </p>
 
 openAE is a native desktop app where **everything is a tab**: agent chats,
-files, diffs, pull requests, issues and CI runs. Open as many as you like and
+terminals, files, diffs, pull requests, issues and CI runs. Open as many as you like and
 put them side by side. It runs the Claude Code, Codex and OpenCode programs you
 already have, with your own accounts. There is no openAE account and no
 openAE server.
@@ -50,6 +50,7 @@ a tab like any other, so you arrange your work the way you need it:
 | Opens as a tab | |
 | --- | --- |
 | **Agents** | Chats with Claude Code, Codex and OpenCode |
+| **Terminals** | Yours, and the ones agents open |
 | **Code** | Files, diffs, history, merges and rebases |
 | **GitHub** | Pull requests and their files, issues, CI runs |
 
@@ -59,6 +60,10 @@ a tab like any other, so you arrange your work the way you need it:
   with its own models and permission modes. You see every tool call, answer
   permission requests in place, follow subagents and background tasks, and can
   hand a conversation from one agent to another.
+- **Terminals.** Your own shell in a tab. Claude Code and Codex can open
+  terminals too, for a dev server or a program that needs answers: you see
+  them work, can type in them, and are asked before they run anything. They
+  can't see your terminals unless you share them.
 - **Git.** Stage files or single lines, commit, branch, stash, sync, merge,
   rebase, and read history, diffs and blame.
 - **GitHub.** Pull requests with reviews and checks, issues, CI runs with

@@ -201,7 +201,7 @@ impl Workspace {
                 Arc::new(cx.new(|cx| ChatPanel::new(chats.clone(), id, title.into(), window, cx)));
             panel
         });
-        let (root, settings) = (self.root.clone(), self.settings.clone());
+        let root = self.root.clone();
         register_panel(cx, "terminal", move |context, window, cx| {
             // Still running when the window only went to another project;
             // after a restart, a new shell in the same folder.
@@ -215,7 +215,7 @@ impl Workspace {
                 let folder = saved_folder(&info)
                     .filter(|folder| folder.is_dir())
                     .unwrap_or_else(|| root.clone());
-                let launch = super::terminal_tabs::launch_in(folder, &settings, cx);
+                let launch = list::launch_in(folder, cx);
                 list::open(root.clone(), launch, Owner::User, cx)
             });
             let panel: Arc<dyn BasePanelView> =

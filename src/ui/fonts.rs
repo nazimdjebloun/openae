@@ -122,6 +122,24 @@ pub fn resolve_code(name: &str) -> &'static str {
         .unwrap_or("Courier New")
 }
 
+/// An installed font with the icons that shell prompts use ("Nerd Fonts"),
+/// when there is one. Those whose icons are one cell wide come first.
+pub fn icons() -> Option<&'static str> {
+    const ENDINGS: [&str; 5] = [
+        "symbols nerd font mono",
+        "nerd font mono",
+        " nfm",
+        "nerd font",
+        " nf",
+    ];
+    ENDINGS.iter().find_map(|ending| {
+        all()
+            .iter()
+            .copied()
+            .find(|name| name.to_ascii_lowercase().ends_with(ending))
+    })
+}
+
 /// The interface fonts a dropdown offers, with the current choice first when
 /// it is not installed any more.
 pub fn ui_choices(current: &str) -> Vec<&'static str> {

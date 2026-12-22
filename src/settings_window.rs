@@ -6,7 +6,7 @@
 //! Every page edits [`SettingsStore`] live; every change shows at once in
 //! the workspace and is saved in the background. Only categories with real
 //! settings are listed: General, Providers, Themes, Files, Source control,
-//! GitHub, Keybindings (read-only) and About.
+//! GitHub, Terminal, Keybindings (read-only) and About.
 
 pub use self::category::Category;
 use crate::ui::Button;
@@ -42,6 +42,7 @@ mod keybindings;
 mod pages;
 mod providers;
 mod source_control;
+mod terminal;
 #[cfg(test)]
 mod tests;
 mod theme_editor;
@@ -126,6 +127,8 @@ pub struct SettingsWindow {
     /// The default-model dropdown, and what it lists now.
     default_model: Entity<default_chat::ModelSelect>,
     default_model_options: Vec<(HarnessKind, Vec<default_chat::ModelOption>)>,
+    /// The shells on this machine, once they were looked for.
+    shells: Vec<terminal::Shell>,
     /// Set once closing starts, so losing focus as it goes no longer dims
     /// the app window (see [`window_effects::mirror_activation_to_owner`]).
     closing: bool,
@@ -143,6 +146,18 @@ impl SettingsWindow {
     ) -> Self {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
+        let shells = cx
+            .background_executor()
+            .spawn(async { terminal::installed_shells() });
+        cx.spawn(async move |this, cx| {
+            let shells = shells.await;
+            this.update(cx, |this, cx| {
+                this.shells = shells;
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search settings"));
         let current = settings.read(cx).settings().clone();
         let opacity_value = f32::from(current.opacity);
@@ -338,6 +353,7 @@ impl SettingsWindow {
             card_gap,
             default_model,
             default_model_options: Vec::new(),
+            shells: Vec::new(),
             closing: false,
             _subscriptions: {
                 let mut subscriptions = vec![
@@ -549,6 +565,9 @@ impl SettingsWindow {
                                     column.children(self.source_control_page(window, cx))
                                 }
                                 Category::GitHub => column.child(self.github(cx)),
+                                Category::Terminal => {
+                                    column.children(self.terminal_page(window, cx))
+                                }
                                 Category::Keybindings => {
                                     column.children(self.keybindings_page(&query))
                                 }

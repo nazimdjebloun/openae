@@ -55,7 +55,7 @@ impl ChatPanel {
         let Some(request) = live.and_then(|live| live.pending_permission()) else {
             return;
         };
-        if decision == PermissionDecision::AllowAlways && is_plan(request) {
+        if decision == PermissionDecision::AllowAlways && !can_remember(request) {
             return;
         }
         cx.stop_propagation();
@@ -65,6 +65,12 @@ impl ChatPanel {
 
 fn is_plan(request: &PermissionRequest) -> bool {
     request.action == "ExitPlanMode"
+}
+
+/// Whether a yes can cover the rest of the session. A plan is approved once,
+/// and what is typed in a terminal is read each time.
+fn can_remember(request: &PermissionRequest) -> bool {
+    !is_plan(request) && agent::tools::can_remember(&request.action)
 }
 
 /// The permission card: what the agent wants, and the three answers. With
@@ -93,8 +99,8 @@ pub(super) fn permission_card(
             .on_click(answer(PermissionDecision::Deny))
             .into_any_element(),
     ];
-    // A plan is approved once; there is nothing to remember.
-    if !plan {
+    let remember = can_remember(request);
+    if remember {
         answers.push(
             Button::new("permission-always")
                 .label("Allow for this session")
@@ -128,6 +134,8 @@ pub(super) fn permission_card(
     }
     let hint = if plan {
         "Alt+Y start · Alt+N keep planning"
+    } else if !remember {
+        "Alt+Y allow · Alt+N deny"
     } else {
         "Alt+Y allow · Alt+S session · Alt+N deny"
     };

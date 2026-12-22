@@ -26,6 +26,7 @@ use agent::events::{
 };
 use agent::{
     Capabilities, ClaudeHarness, CodexHarness, Harness, HarnessError, OpenCodeHarness, SessionSetup,
+    Toolbox,
 };
 use gpui_kit::prelude::*;
 use gpui_kit::{EventEmitter, SharedString, Task};
@@ -88,12 +89,28 @@ impl HarnessKind {
     }
 
     /// Starts the harness. Blocking - call it on an `smol::unblock` thread.
-    pub(crate) fn start(self) -> Result<Arc<dyn Harness>, HarnessError> {
-        match self {
-            Self::OpenCode => OpenCodeHarness::discover().map(|harness| Arc::new(harness) as _),
-            Self::Claude => ClaudeHarness::start().map(|harness| Arc::new(harness) as _),
-            Self::Codex => CodexHarness::start().map(|harness| Arc::new(harness) as _),
-        }
+    /// Its agents get `tools`, where the provider can take them.
+    pub(crate) fn start(
+        self,
+        tools: Option<Arc<dyn Toolbox>>,
+    ) -> Result<Arc<dyn Harness>, HarnessError> {
+        Ok(match self {
+            Self::OpenCode => Arc::new(OpenCodeHarness::discover()?),
+            Self::Claude => {
+                let harness = ClaudeHarness::start()?;
+                Arc::new(match tools {
+                    Some(tools) => harness.with_tools(tools),
+                    None => harness,
+                })
+            }
+            Self::Codex => {
+                let harness = CodexHarness::start()?;
+                Arc::new(match tools {
+                    Some(tools) => harness.with_tools(tools),
+                    None => harness,
+                })
+            }
+        })
     }
 }
 
@@ -172,6 +189,8 @@ pub enum ChatEvent {
         /// The agent changed the file, so what changed is shown.
         edited: bool,
     },
+    /// An agent opened a terminal, which needs a tab.
+    TerminalOpened,
 }
 
 /// How many canonical messages a conversation opens with. Older messages

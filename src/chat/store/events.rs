@@ -95,6 +95,38 @@ impl ChatStore {
             .map(|live| live.conversation_id.clone())
     }
 
+    /// Ties a provider's session to a chat, as starting one does.
+    #[cfg(test)]
+    pub(crate) fn link_for_test(&mut self, kind: HarnessKind, native: &str, conversation: &str) {
+        self.native_index
+            .insert(native_key(Some(kind), native), conversation.to_owned());
+    }
+
+    /// The chat that session `native` of `kind` works for, to answer a tool
+    /// call it made.
+    pub(crate) fn caller(
+        &mut self,
+        kind: HarnessKind,
+        native: &str,
+    ) -> Option<crate::agent_tools::Caller> {
+        let conversation = self.conversation_for_update(kind, native)?;
+        let title = self
+            .live
+            .get(&conversation)
+            .map(|live| live.title.clone())
+            .or_else(|| {
+                let mut rows = self.conversations.iter();
+                rows.find(|row| row.record.id == conversation)
+                    .map(|row| row.record.title.clone())
+            })
+            .unwrap_or_default();
+        Some(crate::agent_tools::Caller {
+            root: self.root.clone(),
+            conversation,
+            chat: title.into(),
+        })
+    }
+
     /// Applies a coalesced batch of wire updates and notifies once per
     /// concern.
     pub(super) fn apply_batch(

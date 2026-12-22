@@ -2,8 +2,8 @@
 //! same-looking text shaped once and placed on its column.
 
 use gpui_kit::{
-    App, Bounds, Font, FontFeatures, FontStyle, FontWeight, Hsla, Pixels, Point, Rgba,
-    SharedString, StrikethroughStyle, TextAlign, TextRun, UnderlineStyle, Window, fill, font,
+    App, Bounds, Font, FontFallbacks, FontFeatures, FontStyle, FontWeight, Hsla, Pixels, Point,
+    Rgba, SharedString, StrikethroughStyle, TextAlign, TextRun, UnderlineStyle, Window, fill, font,
     outline, point, px, size,
 };
 use terminal::{Cursor, CursorShape, Frame, GridSize, Ink, Segment, Style};
@@ -28,6 +28,8 @@ impl Cell {
         let font = Font {
             // Ligatures would pull characters off their columns.
             features: FontFeatures::disable_ligatures(),
+            fallbacks: crate::ui::fonts::icons()
+                .map(|icons| FontFallbacks::from_fonts(vec![icons.to_owned()])),
             ..font(crate::ui::fonts::code())
         };
         let font_size = px(crate::ui::runtime::with(|runtime| runtime.code_font_size));

@@ -428,6 +428,20 @@ pub fn humanize_tool(name: &str) -> String {
     words
 }
 
+/// What one of openAE's own tools did. Claude Code puts the server's name in
+/// front of a tool's, and Codex doesn't.
+fn own_tool_words(name: &str) -> Option<&'static str> {
+    Some(match agent::tools::own_tool(name).unwrap_or(name) {
+        "terminal_list" => "Listed terminals",
+        "terminal_open" => "Opened a terminal",
+        "terminal_read" => "Read a terminal",
+        "terminal_write" => "Typed in a terminal",
+        "terminal_wait" => "Waited for a terminal",
+        "terminal_close" => "Closed a terminal",
+        _ => return None,
+    })
+}
+
 /// Maps a provider tool name to its summary category and compact row verb.
 fn classify_tool(name: &str) -> (ToolCategory, String) {
     let lower = name.to_ascii_lowercase();
@@ -438,6 +452,9 @@ fn classify_tool(name: &str) -> (ToolCategory, String) {
     let starts = |prefix: &str| compact.starts_with(prefix);
     let exact = |word: &str| compact == word;
 
+    if let Some(words) = own_tool_words(&lower) {
+        return (ToolCategory::Other, words.to_owned());
+    }
     // Reasoning/todo helpers are called as tools; keep them as generic tools
     // with a quiet verb rather than misclassifying "todoread" as a file read.
     if starts("skill") || starts("task") || starts("todo") || starts("plan") {

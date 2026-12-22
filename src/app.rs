@@ -102,6 +102,7 @@ pub fn run() {
             // until they arrive.
             projects.update(cx, |store, cx| store.resolve_icons(cx));
             crate::ui::runtime::apply(&snapshot, false);
+            crate::terminals::list::apply(&snapshot, cx);
             crate::perf::span(|| "theme".into(), || crate::ui::theme::install(cx));
             crate::editor::highlight::warm_up(cx);
             crate::commands::init(cx);

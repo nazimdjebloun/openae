@@ -73,12 +73,10 @@ impl Reader {
             return 0;
         };
         // The lines before the last one don't change once written. The last
-        // may have grown.
+        // may be anything by now: a prompt has parts on its right, so what is
+        // typed lands in the middle of it.
         let follows = |end: usize| {
-            end >= before.len()
-                && end < lines.len()
-                && lines[end - before.len()..end] == *before
-                && lines[end].starts_with(last.as_str())
+            end >= before.len() && end < lines.len() && lines[end - before.len()..end] == *before
         };
         // Where it was, or further up because old lines fell off the top.
         let from = self.count.saturating_sub(1);
@@ -107,6 +105,21 @@ mod tests {
         assert_eq!(
             reader.advance(lines(&["a", "b", "> ls", "file"])),
             lines(&["> ls", "file"])
+        );
+    }
+
+    #[test]
+    fn a_reader_keeps_its_place_when_a_prompt_has_a_right_side() {
+        let mut reader = Reader::default();
+        reader.advance(lines(&["out", "~ >        12:00"]));
+        assert_eq!(
+            reader.advance(lines(&[
+                "out",
+                "~ > ls     12:00",
+                "file",
+                "~ >        12:01"
+            ])),
+            lines(&["~ > ls     12:00", "file", "~ >        12:01"])
         );
     }
 

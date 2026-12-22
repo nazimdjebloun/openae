@@ -13,7 +13,8 @@ pub struct Launch {
     /// The shell to run. `None` is the user's own: PowerShell on Windows,
     /// `$SHELL` elsewhere.
     pub shell: Option<String>,
-    /// Arguments for [`Launch::shell`].
+    /// Arguments for [`Launch::shell`]. Without any it gets the ones it
+    /// usually needs.
     pub args: Vec<String>,
 }
 
@@ -42,6 +43,7 @@ impl Launch {
 
     pub(crate) fn options(&self) -> tty::Options {
         let shell = match &self.shell {
+            Some(program) if self.args.is_empty() => Some((program.clone(), usual_args(program))),
             Some(program) => Some((program.clone(), self.args.clone())),
             None => default_shell(),
         };
@@ -73,6 +75,20 @@ fn command_word(program: String) -> String {
     }
 }
 
+/// What a shell is started with to be used by hand: PowerShell without its
+/// banner, and Git Bash as a login shell, or it finds none of its programs.
+fn usual_args(program: &str) -> Vec<String> {
+    let name = std::path::Path::new(program)
+        .file_stem()
+        .map(|name| name.to_string_lossy().to_ascii_lowercase());
+    let args: &[&str] = match name.as_deref() {
+        Some("pwsh" | "powershell") => &["-NoLogo"],
+        Some("bash") if cfg!(windows) => &["--login", "-i"],
+        _ => &[],
+    };
+    args.iter().map(|arg| (*arg).to_owned()).collect()
+}
+
 /// The newest PowerShell on this machine.
 #[cfg(windows)]
 fn default_shell() -> Option<(String, Vec<String>)> {
@@ -80,10 +96,9 @@ fn default_shell() -> Option<(String, Vec<String>)> {
         .into_iter()
         .find_map(host::process::find_program)
         .map(|path| {
-            (
-                path.to_string_lossy().into_owned(),
-                vec!["-NoLogo".to_owned()],
-            )
+            let program = path.to_string_lossy().into_owned();
+            let args = usual_args(&program);
+            (program, args)
         })
 }
 

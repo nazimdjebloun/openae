@@ -244,7 +244,7 @@ fn load_provider(kind: HarnessKind) -> ProviderLoad {
         HarnessKind::Codex => agent::account::codex_account(),
     };
     let catalog = kind
-        .start()
+        .start(None)
         .and_then(|harness| harness.catalog())
         .map(|catalog| (catalog.models, catalog.efforts))
         .map_err(|error| error.to_string());

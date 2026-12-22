@@ -1,0 +1,137 @@
+//! What openAE itself offers its agents: terminals.
+//!
+//! A provider calls [`AppTools`] from its own threads. Each call travels to
+//! the UI thread, where terminals live, and its answer travels back; the
+//! provider's thread waits meanwhile. The store of the chat's project
+//! answers ([`serve`]), as it knows which chat a session belongs to.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use agent::{Consent, ToolAnswer, ToolSpec, Toolbox};
+use gpui_kit::prelude::*;
+use gpui_kit::{SharedString, Task};
+use serde_json::Value;
+use smol::channel::{Receiver, Sender};
+
+use crate::chat::store::{ChatStore, HarnessKind};
+
+mod terminals;
+#[cfg(test)]
+mod tests;
+
+/// The answer to a call nobody is left to make.
+const GONE: &str = "The project was closed in openAE.";
+
+/// Something a provider wants to know or have done.
+pub(crate) struct Asked {
+    session: String,
+    tool: String,
+    arguments: Value,
+    reply: Reply,
+}
+
+enum Reply {
+    Consent(Sender<Consent>),
+    Answer(Sender<ToolAnswer>),
+}
+
+/// The chat a call comes from.
+#[derive(Debug, Clone)]
+pub(crate) struct Caller {
+    /// Its project's folder.
+    pub(crate) root: PathBuf,
+    /// The openAE conversation.
+    pub(crate) conversation: String,
+    /// What the chat is called.
+    pub(crate) chat: SharedString,
+}
+
+/// The provider's end.
+struct AppTools(Sender<Asked>);
+
+/// The tools for one connection to a provider, and what is asked of them.
+pub(crate) fn toolbox() -> (Arc<dyn Toolbox>, Receiver<Asked>) {
+    let (tx, rx) = smol::channel::unbounded();
+    (Arc::new(AppTools(tx)), rx)
+}
+
+impl AppTools {
+    fn ask<T>(
+        &self,
+        session: &str,
+        tool: &str,
+        arguments: &Value,
+        reply: impl FnOnce(Sender<T>) -> Reply,
+    ) -> Option<T> {
+        let (tx, rx) = smol::channel::bounded(1);
+        self.0
+            .try_send(Asked {
+                session: session.to_owned(),
+                tool: tool.to_owned(),
+                arguments: arguments.clone(),
+                reply: reply(tx),
+            })
+            .ok()?;
+        rx.recv_blocking().ok()
+    }
+}
+
+impl Toolbox for AppTools {
+    fn tools(&self) -> Vec<ToolSpec> {
+        terminals::specs()
+    }
+
+    fn consent(&self, session: &str, tool: &str, arguments: &Value) -> Consent {
+        self.ask(session, tool, arguments, Reply::Consent)
+            .unwrap_or_else(|| Consent::Refused(GONE.to_owned()))
+    }
+
+    /// Nothing done in a terminal is allowed ahead of time.
+    fn remember(&self, _: &str, _: &str, _: &Value) {}
+
+    fn call(&self, session: &str, tool: &str, arguments: &Value) -> ToolAnswer {
+        self.ask(session, tool, arguments, Reply::Answer)
+            .unwrap_or_else(|| ToolAnswer::failed(GONE))
+    }
+}
+
+/// Answers what `kind`'s agents ask until the connection ends.
+pub(crate) fn serve(kind: HarnessKind, asks: Receiver<Asked>, cx: &mut Context<ChatStore>) {
+    cx.spawn(async move |this, cx| {
+        while let Ok(asked) = asks.recv().await {
+            let answered = this.update(cx, |store, cx| {
+                let caller = store.caller(kind, &asked.session);
+                answer(caller, asked, cx);
+            });
+            if answered.is_err() {
+                break;
+            }
+        }
+    })
+    .detach();
+}
+
+fn answer(caller: Option<Caller>, asked: Asked, cx: &mut Context<ChatStore>) {
+    const NO_CHAT: &str = "openAE doesn't know this session's chat.";
+    match asked.reply {
+        Reply::Consent(reply) => {
+            let consent = match caller {
+                Some(caller) => terminals::consent(&caller, &asked.tool, &asked.arguments, cx),
+                None => Consent::Refused(NO_CHAT.to_owned()),
+            };
+            let _ = reply.try_send(consent);
+        }
+        Reply::Answer(reply) => {
+            let given = match caller {
+                Some(caller) => terminals::call(&caller, &asked.tool, &asked.arguments, cx),
+                None => Task::ready(ToolAnswer::failed(NO_CHAT)),
+            };
+            cx.background_executor()
+                .spawn(async move {
+                    let _ = reply.try_send(given.await);
+                })
+                .detach();
+        }
+    }
+}

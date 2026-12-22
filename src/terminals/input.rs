@@ -1,7 +1,7 @@
 //! Keys, text and the mouse, on their way to a terminal.
 
 use std::ops::Range;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
@@ -40,17 +40,20 @@ fn button(button: MouseButton) -> Option<Button> {
     }
 }
 
-/// `path` as it can be typed into a shell.
-fn shell_word(path: &PathBuf) -> String {
+/// `path` as it can be typed into a shell, quoted unless it is plain: a name
+/// may hold what a shell would run.
+fn shell_word(path: &Path) -> String {
     let path = path.to_string_lossy();
-    if path.contains([' ', '(', ')', '&', '\'', ';']) {
-        if cfg!(windows) {
-            format!("\"{path}\"")
-        } else {
-            format!("'{}'", path.replace('\'', r"'\''"))
-        }
-    } else {
+    let plain = |ch: char| ch.is_alphanumeric() || r"/\:._-~+@%,".contains(ch);
+    if path.chars().all(plain) {
         path.into_owned()
+    } else if cfg!(windows) && !path.contains(['$', '`']) {
+        format!("\"{path}\"")
+    } else if cfg!(windows) {
+        // PowerShell reads `$` inside double quotes.
+        format!("'{}'", path.replace('\'', "''"))
+    } else {
+        format!("'{}'", path.replace('\'', r"'\''"))
     }
 }
 
@@ -125,7 +128,7 @@ impl TerminalPanel {
 
     /// Types the paths of files dropped on the terminal.
     pub(super) fn drop_files(&mut self, paths: &[PathBuf], cx: &mut Context<Self>) {
-        let words: Vec<String> = paths.iter().map(shell_word).collect();
+        let words: Vec<String> = paths.iter().map(|path| shell_word(path)).collect();
         self.terminal
             .update(cx, |terminal, cx| terminal.paste(&words.join(" "), cx));
     }

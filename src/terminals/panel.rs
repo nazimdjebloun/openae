@@ -7,8 +7,8 @@ use std::sync::Arc;
 use gpui_kit::assets::IconName;
 use gpui_kit::base::ScrollbarHandle;
 use gpui_kit::component::dock::{BasePanel, PanelEvent, PanelInfo, PanelState};
-use gpui_kit::component::h_flex;
 use gpui_kit::component::scroll::{Scrollbar, ScrollbarMode};
+use gpui_kit::component::{Icon, h_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Bounds, CursorStyle, DismissEvent, DispatchPhase, ElementInputHandler, Entity,
@@ -20,14 +20,15 @@ use terminal::Session;
 
 use super::grid::{self, Cell};
 use super::input::Dragging;
-use super::live::{Ended, Terminal};
+use super::list;
+use super::live::{Ended, Owner, Terminal};
 use crate::commands::{
     TERMINAL_CONTEXT, TerminalClear, TerminalCopy, TerminalCopyOrInterrupt, TerminalPaste,
     TerminalSelectAll,
 };
 use crate::tab::{TabActivated, TabPanel, tab_icon};
 use crate::ui::tokens::terminal as look;
-use crate::ui::{self, ActionMenu, color, size as sizes, space, text};
+use crate::ui::{self, ActionMenu, Button, color, size as sizes, space, text};
 
 /// What a terminal's tab asks the workspace to do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -98,11 +99,23 @@ impl TabPanel for TerminalPanel {
     }
 
     fn tab_trailing(&self, cx: &App) -> Option<AnyElement> {
-        self.terminal.read(cx).rang().then(|| {
+        let terminal = self.terminal.read(cx);
+        let rang = terminal.rang().then(|| {
             div()
                 .size(sizes::git_dot())
                 .rounded_full()
                 .bg(color::accent())
+        });
+        let agents = reached(terminal, cx).then(|| {
+            Icon::new(IconName::Bot)
+                .size(sizes::icon_sm())
+                .text_color(color::text_tertiary())
+        });
+        (rang.is_some() || agents.is_some()).then(|| {
+            h_flex()
+                .gap(space::s1())
+                .children(rang)
+                .children(agents)
                 .into_any_element()
         })
     }
@@ -135,7 +148,7 @@ impl TerminalPanel {
             // A shell the user ended takes its tab along. One that failed
             // stays, so what it said can be read.
             cx.subscribe(&terminal, |_, terminal, _: &Ended, cx| {
-                if terminal.read(cx).exit() == Some(Some(0)) {
+                if terminal.read(cx).done_with() {
                     cx.emit(TerminalAsks::Close);
                 }
             }),
@@ -188,6 +201,9 @@ impl TerminalPanel {
             .read(cx)
             .session()
             .is_some_and(|session| session.selected().is_some());
+        let terminal = self.terminal.read(cx);
+        let yours = *terminal.owner() == Owner::User;
+        let shared = list::shared(terminal, cx);
         let menu = cx.new(|cx| {
             let mut menu = ActionMenu::new(cx);
             if selected {
@@ -199,21 +215,36 @@ impl TerminalPanel {
                     }),
                 );
             }
-            menu.action(
-                IconName::ClipboardPaste,
-                "Paste",
-                run(|this, cx| this.paste(cx)),
-            )
-            .action(
-                IconName::SquareDashed,
-                "Select all",
-                run(|this, cx| this.select_all(cx)),
-            )
-            .action(
-                IconName::Eraser,
-                "Clear",
-                run(|this, cx| this.clear_screen(cx)),
-            )
+            menu = menu
+                .action(
+                    IconName::ClipboardPaste,
+                    "Paste",
+                    run(|this, cx| this.paste(cx)),
+                )
+                .action(
+                    IconName::SquareDashed,
+                    "Select all",
+                    run(|this, cx| this.select_all(cx)),
+                )
+                .action(
+                    IconName::Eraser,
+                    "Clear",
+                    run(|this, cx| this.clear_screen(cx)),
+                );
+            if yours && shared {
+                menu = menu.action(
+                    IconName::EyeOff,
+                    "Keep agents out of this terminal",
+                    run(|this, cx| this.share(false, cx)),
+                );
+            } else if yours {
+                menu = menu.action(
+                    IconName::Bot,
+                    "Let agents use this terminal",
+                    run(|this, cx| this.share(true, cx)),
+                );
+            }
+            menu
         });
         menu.focus_handle(cx).focus(window, cx);
         let closed = cx.subscribe_in(&menu, window, |this, _, _: &DismissEvent, window, cx| {
@@ -223,6 +254,47 @@ impl TerminalPanel {
         });
         self.menu = Some((at, menu, closed));
         cx.notify();
+    }
+
+    fn share(&mut self, shared: bool, cx: &mut Context<Self>) {
+        self.terminal
+            .update(cx, |terminal, cx| terminal.share(shared, cx));
+        cx.notify();
+    }
+
+    /// Says that an agent works here, above the screen.
+    fn shared_line(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let terminal = self.terminal.read(cx);
+        let words: SharedString = match terminal.owner() {
+            Owner::Agent { chat, .. } => {
+                format!("Opened by the agent in \u{201c}{chat}\u{201d}. It can read this.").into()
+            }
+            Owner::User if terminal.shared() == Some(true) => {
+                "Agents can read this terminal, and type in it when you allow it.".into()
+            }
+            Owner::User => return None,
+        };
+        let yours = *terminal.owner() == Owner::User;
+        Some(
+            h_flex()
+                .flex_shrink_0()
+                .gap(space::s2())
+                .px(space::s3())
+                .py(space::s1())
+                .border_b_1()
+                .border_color(color::border_subtle())
+                .text_size(text::sm())
+                .text_color(color::text_secondary())
+                .child(Icon::new(IconName::Bot).size(sizes::icon_sm()))
+                .child(div().flex_1().min_w_0().truncate().child(words))
+                .children(yours.then(|| {
+                    Button::new("stop-sharing")
+                        .label("Stop sharing")
+                        .xsmall()
+                        .ghost()
+                        .on_click(cx.listener(|this, _, _, cx| this.share(false, cx)))
+                })),
+        )
     }
 
     fn select_all(&mut self, cx: &mut Context<Self>) {
@@ -396,6 +468,7 @@ impl Render for TerminalPanel {
             .on_action(cx.listener(|this, _: &TerminalPaste, _, cx| this.paste(cx)))
             .on_action(cx.listener(|this, _: &TerminalSelectAll, _, cx| this.select_all(cx)))
             .on_action(cx.listener(|this, _: &TerminalClear, _, cx| this.clear_screen(cx)))
+            .children(self.shared_line(cx))
             .child(screen)
             .children(self.notice(cx))
             .children(
@@ -404,6 +477,11 @@ impl Render for TerminalPanel {
                     .map(|(at, menu, _)| ui::menu_at(menu, *at, window)),
             )
     }
+}
+
+/// Whether an agent can read `terminal` right now.
+fn reached(terminal: &Terminal, cx: &App) -> bool {
+    *terminal.owner() != Owner::User || list::shared(terminal, cx)
 }
 
 /// The scrollback, for the scrollbar: it asks for places in pixels, and the

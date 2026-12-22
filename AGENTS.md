@@ -24,12 +24,13 @@ openAE is open source, private and secure. Every change must keep these true:
 - openAE is early. Breaking changes to internal APIs, architecture and UI are fine when they move the product forward; prefer clear, cohesive designs over accidental compatibility. User data is the exception: `sessions.db`, settings and layouts must keep opening (migrate; an older build may share the same `sessions.db`).
 - Files open read-only; there is no editor yet, apart from resolving merge conflicts.
 - Each provider has its own permission modes. A conversation keeps one per provider, and switching provider switches the mode with it. Several requests can wait at once; every one must get an answer or the turn hangs.
+- Agents get openAE's own tools over the pipe their provider already talks on, never through a port. What a tool does with something of the user's is asked first, with the exact text (`agent::tools`). An agent sees its own terminals, and the user's only when they share them.
 - GitHub updates are polled. The relay (`relay/`, `crates/relay-client`) is optional and not deployed; keep updates as invalidations from a replaceable source.
 - Nothing slow runs on the UI thread: disk walks, Git, network and provider calls go to the background. Errors are shown to the user or written with `host::log`, never `eprintln!`: a release build has no console.
 
 ## Code map
 
-- `src/` — the GPUI desktop application (`app` package, binary `openae`): workspace shell and views, with a thin `main.rs`. Views are grouped by feature: `editor/` (the file tab), `files/` (the file tree view and watcher), `git/` (Git views and the repo store), `github/`, `chat/` (`panel/` the tab, `store/` conversations and provider connections, `sessions/` the sidebar list, `ui/` its widgets), `workspace/` (the shell), `gallery/` (the design-system tab), plus the design system in `ui/`. A large module is a `foo.rs` with children in `foo/`.
+- `src/` — the GPUI desktop application (`app` package, binary `openae`): workspace shell and views, with a thin `main.rs`. Views are grouped by feature: `editor/` (the file tab), `files/` (the file tree view and watcher), `git/` (Git views and the repo store), `github/`, `chat/` (`panel/` the tab, `store/` conversations and provider connections, `sessions/` the sidebar list, `ui/` its widgets), `terminals/` (terminals and their tab), `agent_tools/` (what openAE offers agents, such as terminals), `workspace/` (the shell), `gallery/` (the design-system tab), plus the design system in `ui/`. A large module is a `foo.rs` with children in `foo/`.
 - `crates/` — headless logic crates with no GPUI dependency:
   - `files-core/` — decoding, open documents, the file tree model, watcher debouncing.
   - `git/` — local Git reads and repository snapshots (gix), HEAD diffs, plus the `git` CLI writes.
@@ -37,6 +38,7 @@ openAE is open source, private and secure. Every change must keep these true:
   - `projects/` — the project registry, per-project saved layouts, the state folder and the legacy `state.json` model.
   - `persist/` — shared atomic JSON persistence and the write-behind `Queue`.
   - `agent/`, `sessions/` — the agent harness (`Harness` trait, provider backends) and openAE-owned conversation persistence.
+  - `terminal/` — shells in a pseudoterminal and the screen they draw, keys and mouse as escape codes, and the text an agent reads.
   - `host/` — running other programs (hidden window, stopping a process tree) and the log file `openae.log`.
   - `agent-usage/` — reads Claude Code, Codex and OpenCode subscription usage limits using the sign-ins their CLIs already store.
   - `forge/`, `github/` — the forge trait/types and the GitHub REST implementation, sign-in and token storage.

@@ -322,6 +322,7 @@ impl Workspace {
                         cx,
                     );
                 }
+                ChatEvent::TerminalOpened => this.adopt_terminals(window, cx),
                 ChatEvent::Changed
                 | ChatEvent::TranscriptUpdated { .. }
                 | ChatEvent::ShowActivity { .. }
@@ -353,6 +354,7 @@ impl Workspace {
         let settings_changed = cx.observe_in(&settings, window, |this, _, window, cx| {
             let settings = this.settings.read(cx).settings().clone();
             crate::ui::theme::apply_live(&settings, window, cx);
+            crate::terminals::list::apply(&settings, cx);
             this.chats.update(cx, |store, cx| {
                 store.set_provider_prefs(settings.providers.clone(), cx);
                 store.set_default_chat(settings.default_chat.clone());

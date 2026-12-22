@@ -15,6 +15,7 @@ mod provider_store;
 mod settings_store;
 
 // Features shown in the window.
+mod agent_tools;
 mod chat;
 mod editor;
 mod files;
