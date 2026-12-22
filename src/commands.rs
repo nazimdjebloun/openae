@@ -98,8 +98,26 @@ pub struct CommandSpec {
     pub label: &'static str,
     /// The palette group it is listed under.
     pub group: &'static str,
-    /// Keystrokes in GPUI's syntax (`ctrl-shift-p`), the first being the main one.
+    /// Keystrokes in GPUI's syntax (`ctrl-shift-p`), the first being the main
+    /// one, as they are on Windows and Linux. See [`CommandSpec::keys`].
     pub default_keys: &'static [&'static str],
+}
+
+impl CommandSpec {
+    /// Its keystrokes on this system.
+    pub fn keys(&self) -> impl DoubleEndedIterator<Item = String> + use<> {
+        let mac = cfg!(target_os = "macos");
+        self.default_keys.iter().map(move |keys| keys_on(mac, keys))
+    }
+}
+
+/// `keys` as a Mac has them: Command where others have Ctrl. Turning to the
+/// next tab stays on Ctrl, as Command and Tab turn to the next app.
+fn keys_on(mac: bool, keys: &str) -> String {
+    match keys.strip_prefix("ctrl-") {
+        Some(rest) if mac && !rest.ends_with("tab") => format!("cmd-{rest}"),
+        _ => keys.to_owned(),
+    }
 }
 
 fn boxed<A: Action + Default>() -> Box<dyn Action> {
@@ -459,9 +477,9 @@ pub fn init(cx: &mut App) {
         .iter()
         .flat_map(|spec| {
             // GPUI shows the binding added last, so add the main keys last.
-            spec.default_keys.iter().rev().map(|keys| {
+            spec.keys().rev().map(|keys| {
                 KeyBinding::load(
-                    keys,
+                    &keys,
                     (spec.action)(),
                     Some(context.clone()),
                     false,
@@ -492,4 +510,23 @@ pub fn palette_groups() -> Vec<CommandGroup> {
         .into_iter()
         .map(|(label, items)| CommandGroup::new().label(label).items(items))
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_mac_has_command_where_others_have_ctrl() {
+        assert_eq!(keys_on(true, "ctrl-shift-p"), "cmd-shift-p");
+        assert_eq!(keys_on(true, "ctrl-shift-tab"), "ctrl-shift-tab");
+        assert_eq!(keys_on(false, "ctrl-shift-p"), "ctrl-shift-p");
+        // Two commands on one key would be one command lost.
+        for mac in [false, true] {
+            let mut seen = std::collections::HashSet::new();
+            for keys in COMMANDS.iter().flat_map(|spec| spec.default_keys) {
+                assert!(seen.insert(keys_on(mac, keys)), "{keys}");
+            }
+        }
+    }
 }

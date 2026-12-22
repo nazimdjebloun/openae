@@ -137,8 +137,8 @@ fn palette_lists_filters_and_runs_commands(cx: &mut TestAppContext) {
                 .highest_precedence_binding_for_action_in(&*(spec.action)(), &root_focus)
                 .map(|binding| binding.keystrokes()[0].unparse(os));
             assert_eq!(
-                hint.as_deref(),
-                spec.default_keys.first().copied(),
+                hint,
+                spec.keys().next(),
                 "{}",
                 spec.label
             );

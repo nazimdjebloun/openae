@@ -61,7 +61,7 @@ fn keycap(label: String) -> Div {
 
 /// A command's keys as keycaps, alternatives joined by a muted "or";
 /// "—" when the command has no binding.
-fn keys_chips(keys: &[&str]) -> AnyElement {
+fn keys_chips(keys: &[String]) -> AnyElement {
     if keys.is_empty() {
         return div()
             .text_size(text::sm())
@@ -119,8 +119,7 @@ fn spec_matches(spec: &CommandSpec, query: &str) -> bool {
     spec.label.to_lowercase().contains(query)
         || spec.group.to_lowercase().contains(query)
         || spec
-            .default_keys
-            .iter()
+            .keys()
             .any(|keys| keys.replace('-', "+").contains(query))
 }
 
@@ -141,7 +140,7 @@ impl SettingsWindow {
                 .gap(space::s6())
                 .items_center()
                 .child(row_label(spec.label, ""))
-                .child(keys_chips(spec.default_keys))
+                .child(keys_chips(&spec.keys().collect::<Vec<_>>()))
                 .test_support()
                 .into_any_element();
             match groups.iter_mut().find(|(group, _)| *group == spec.group) {
