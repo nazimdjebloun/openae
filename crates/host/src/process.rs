@@ -5,28 +5,87 @@
 //! the way a shell does and runs it by its full path, so a tool that is
 //! reported as installed is also one openAE can start.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
+use std::time::SystemTime;
 
-/// The endings a program may have on Windows, the real executable first: a
-/// `.exe` anywhere on `PATH` wins over a script shim.
+/// The endings a program may have on Windows, the real executable first
+/// within one folder.
 #[cfg(windows)]
 const ENDINGS: [&str; 4] = [".exe", ".com", ".cmd", ".bat"];
 #[cfg(not(windows))]
 const ENDINGS: [&str; 1] = [""];
 
-/// Where `program` is on `PATH`, without starting it.
+/// Where `program` is on `PATH`, without starting it: the first folder that
+/// has it wins, so openAE runs the same copy the user's terminal does.
 pub fn find_program(program: &str) -> Option<PathBuf> {
     let path = std::env::var_os("PATH")?;
-    ENDINGS.iter().find_map(|ending| {
-        let name = format!("{program}{ending}");
-        std::env::split_paths(&path)
-            .map(|dir| dir.join(&name))
+    std::env::split_paths(&path).find_map(|dir| {
+        ENDINGS
+            .iter()
+            .map(|ending| dir.join(format!("{program}{ending}")))
             .find(|candidate| is_runnable(candidate))
+            .map(|found| behind_shim(&found).unwrap_or(found))
     })
 }
 
-fn is_runnable(path: &std::path::Path) -> bool {
+/// The `.exe` a package manager's `.cmd` shim starts, when that is all the
+/// shim does. Starting it directly leaves no `cmd.exe` in between.
+#[cfg(windows)]
+fn behind_shim(shim: &Path) -> Option<PathBuf> {
+    /// Shims are a few lines; anything longer is a script of its own.
+    const MAX_SHIM: u64 = 8 * 1024;
+    let script = shim
+        .extension()
+        .is_some_and(|ending| ending.eq_ignore_ascii_case("cmd"));
+    if !script || std::fs::metadata(shim).ok()?.len() > MAX_SHIM {
+        return None;
+    }
+    let text = std::fs::read_to_string(shim).ok()?;
+    // One that runs a script through node needs all its lines.
+    if text.contains("node.exe") {
+        return None;
+    }
+    let dir = shim.parent()?;
+    text.split('"').find_map(|quoted| {
+        let inside = quoted
+            .strip_prefix("%dp0%")
+            .or_else(|| quoted.strip_prefix("%~dp0"))?
+            .trim_start_matches('\\');
+        if !inside.to_ascii_lowercase().ends_with(".exe") {
+            return None;
+        }
+        let target = std::path::absolute(dir.join(inside)).ok()?;
+        is_runnable(&target).then_some(target)
+    })
+}
+
+#[cfg(not(windows))]
+fn behind_shim(_: &Path) -> Option<PathBuf> {
+    None
+}
+
+/// Tells one installed version of a program from the next without starting
+/// it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProgramStamp {
+    path: PathBuf,
+    size: u64,
+    modified: Option<SystemTime>,
+}
+
+/// The stamp of `program` as it is on `PATH` now.
+pub fn program_stamp(program: &str) -> Option<ProgramStamp> {
+    let path = find_program(program)?;
+    let meta = std::fs::metadata(&path).ok()?;
+    Some(ProgramStamp {
+        path,
+        size: meta.len(),
+        modified: meta.modified().ok(),
+    })
+}
+
+fn is_runnable(path: &Path) -> bool {
     let Ok(meta) = std::fs::metadata(path) else {
         return false;
     };

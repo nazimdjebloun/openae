@@ -25,8 +25,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
+use host::process::ProgramStamp;
 use parking_lot::Mutex;
 use serde_json::json;
 
@@ -64,6 +65,36 @@ use self::wire::text_of;
 /// How long one control request may wait for the CLI's answer.
 const CONTROL_TIMEOUT: Duration = Duration::from_secs(120);
 
+/// How long a model list is trusted while the program stays the same: the
+/// account's plan can change what it offers.
+const CATALOG_AGE: Duration = Duration::from_secs(60 * 60);
+
+/// What `claude` offered, and which `claude` said so.
+#[derive(Default)]
+struct KnownCatalog {
+    catalog: Catalog,
+    program: Option<ProgramStamp>,
+    read: Option<Instant>,
+}
+
+impl KnownCatalog {
+    fn new(catalog: Catalog, program: Option<ProgramStamp>) -> Self {
+        Self {
+            catalog,
+            program,
+            read: Some(Instant::now()),
+        }
+    }
+
+    /// The catalog, unless `claude` was updated since or it is old.
+    fn current(&self, program: Option<&ProgramStamp>) -> Option<Catalog> {
+        let fresh = !self.catalog.models.is_empty()
+            && self.program.as_ref() == program
+            && self.read.is_some_and(|read| read.elapsed() < CATALOG_AGE);
+        fresh.then(|| self.catalog.clone())
+    }
+}
+
 /// Head/tail bytes read for lightweight session metadata.
 const LITE_READ_BUF_SIZE: usize = 65_536;
 
@@ -81,7 +112,7 @@ pub struct ClaudeHarness {
     /// Held while a session's process starts, so two callers never start
     /// two processes on one conversation.
     starting: Mutex<HashMap<String, Arc<Mutex<()>>>>,
-    catalog: Mutex<Catalog>,
+    catalog: Mutex<KnownCatalog>,
     directories: Mutex<HashMap<String, PathBuf>>,
     last_directory: Mutex<Option<PathBuf>>,
     tools: Option<Arc<dyn Toolbox>>,
@@ -119,7 +150,7 @@ impl ClaudeHarness {
             rx,
             sessions: Mutex::new(HashMap::new()),
             starting: Mutex::new(HashMap::new()),
-            catalog: Mutex::new(Catalog::default()),
+            catalog: Mutex::new(KnownCatalog::default()),
             directories: Mutex::new(HashMap::new()),
             last_directory: Mutex::new(None),
             tools: None,
@@ -144,6 +175,7 @@ impl ClaudeHarness {
         // A conversation this process started can be resumed once its first
         // message is on disk; until then it starts over under the same id.
         let resume = !fresh || self.session_file(session_id).is_some();
+        let program = host::process::program_stamp("claude");
         let mut child = claude_command(directory, session_id, resume, setup, self.tools.is_some())
             .spawn()
             .map_err(|error| {
@@ -201,7 +233,7 @@ impl ClaudeHarness {
             Ok(response) => {
                 let catalog = catalog_from_initialize(&response);
                 if !catalog.models.is_empty() {
-                    *self.catalog.lock() = catalog;
+                    *self.catalog.lock() = KnownCatalog::new(catalog, program);
                 }
                 let mut state = session.state.lock();
                 state.ready = true;
@@ -345,18 +377,33 @@ impl Harness for ClaudeHarness {
     }
 
     fn catalog(&self) -> Result<Catalog, HarnessError> {
-        let cached = self.catalog.lock().clone();
-        if !cached.models.is_empty() {
-            return Ok(cached);
+        let program = host::process::program_stamp("claude");
+        if let Some(known) = self.catalog.lock().current(program.as_ref()) {
+            return Ok(known);
         }
         let directory = self
             .last_directory
             .lock()
             .clone()
             .or_else(|| std::env::current_dir().ok());
-        let catalog = catalog::fetch_catalog(directory.as_deref())?;
-        *self.catalog.lock() = catalog.clone();
-        Ok(catalog)
+        match catalog::fetch_catalog(directory.as_deref()) {
+            Ok(catalog) => {
+                *self.catalog.lock() = KnownCatalog::new(catalog.clone(), program);
+                Ok(catalog)
+            }
+            // An old list is better than none.
+            Err(error) => {
+                let known = self.catalog.lock().catalog.clone();
+                if known.models.is_empty() {
+                    return Err(error);
+                }
+                host::log::warn(
+                    "agent",
+                    format_args!("couldn't re-read Claude's models: {error}"),
+                );
+                Ok(known)
+            }
+        }
     }
 
     fn list_sessions(&self, directory: &Path) -> Result<Vec<SessionSummary>, HarnessError> {
