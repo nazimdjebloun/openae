@@ -83,6 +83,21 @@ impl Workspace {
         } else {
             ("icons/rail-sidebar-show.svg", "Show sidebar")
         };
+        let changes: usize = self
+            .repos
+            .iter()
+            .filter_map(|slot| Some(slot.store.read(cx).status()?.files.len()))
+            .sum();
+        let git_label = match changes {
+            0 => "Source control".to_owned(),
+            1 => "Source control · 1 changed file".to_owned(),
+            count => format!("Source control · {count} changed files"),
+        };
+        let chats_label = match self.chats_waiting {
+            0 => "Chats".to_owned(),
+            1 => "Chats · 1 is waiting for you".to_owned(),
+            count => format!("Chats · {count} are waiting for you"),
+        };
         v_flex()
             .w(size::rail())
             .h_full()
@@ -106,11 +121,14 @@ impl Workspace {
                 ui::rail_button(
                     "rail-git",
                     "icons/rail-source-control.svg",
-                    "Source control",
+                    git_label,
                     showing(Panel::SourceControl),
                     self.rail_tooltip_key,
                     show_tooltip,
                 )
+                .when(changes > 0, |button| {
+                    button.child(ui::rail_dot(color::git_modified()))
+                })
                 .on_click(dispatch(ShowSourceControl))
                 .test_support(),
             )
@@ -130,29 +148,38 @@ impl Workspace {
                 ui::rail_button(
                     "rail-chats",
                     "icons/rail-chat.svg",
-                    "Chats",
+                    chats_label,
                     showing(Panel::Chats),
                     self.rail_tooltip_key,
                     show_tooltip,
                 )
+                .when(self.chats_waiting > 0, |button| {
+                    button.child(ui::rail_dot(color::info()))
+                })
                 .on_click(dispatch(ShowChats))
                 .test_support(),
             )
             // The design system is a main-pane tab, not a sidebar panel: the
             // button just opens (or turns to) that tab. Off unless asked for
             // on the About settings page.
-            .children(self.settings.read(cx).settings().show_design_system.then(|| {
-                ui::rail_button(
-                    "rail-gallery",
-                    "icons/rail-gallery.svg",
-                    "Design system",
-                    false,
-                    self.rail_tooltip_key,
-                    show_tooltip,
-                )
-                .on_click(dispatch(OpenDesignSystem))
-                .test_support()
-            }))
+            .children(
+                self.settings
+                    .read(cx)
+                    .settings()
+                    .show_design_system
+                    .then(|| {
+                        ui::rail_button(
+                            "rail-gallery",
+                            "icons/rail-gallery.svg",
+                            "Design system",
+                            false,
+                            self.rail_tooltip_key,
+                            show_tooltip,
+                        )
+                        .on_click(dispatch(OpenDesignSystem))
+                        .test_support()
+                    }),
+            )
             .child(
                 // Inset hairline between the navigation icons and projects.
                 div()
@@ -160,7 +187,7 @@ impl Workspace {
                     .h(px(1.))
                     .flex_shrink_0()
                     .my(space::s1())
-                    .bg(color::border_subtle()),
+                    .bg(color::separator()),
             )
             .child(self.project_rail(cx))
             .child(

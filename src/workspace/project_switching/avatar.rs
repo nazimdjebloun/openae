@@ -1,7 +1,6 @@
 use super::{
-    AnyElement, FluentBuilder, FontWeight, InteractiveElement, IntoElement, ObjectFit,
-    PROJECT_COLORS, ParentElement, PathBuf, Project, Rgba, SharedString, Styled, StyledImage,
-    color, div, img, px, radius, size,
+    AnyElement, FluentBuilder, FontWeight, InteractiveElement, IntoElement, PROJECT_COLORS,
+    ParentElement, PathBuf, Project, Rgba, SharedString, Styled, color, div, px, radius, size, ui,
 };
 
 /// A project's face on the rail: its favicon or chosen image, or else its
@@ -33,21 +32,17 @@ pub(super) fn project_avatar(
             .flex()
             .items_center()
             .justify_center()
-            .rounded(radius::SM + px(1.))
+            .rounded(radius::MD)
             .bg(tint)
             .text_color(letter)
             .text_size(size::project_initial())
             .font_weight(FontWeight::MEDIUM)
             .line_height(size::project_avatar())
-            .child(initial.clone())
+            .child(initial)
             .into_any_element()
     };
     let face = match icon {
-        Some(path) => img(path)
-            .size(size::project_avatar())
-            .rounded(radius::SM)
-            .object_fit(ObjectFit::Contain)
-            .with_fallback(monogram.clone())
+        Some(path) => ui::pictures::icon(&path, size::project_avatar(), radius::SM, monogram)
             .into_any_element(),
         None => monogram(),
     };
@@ -56,7 +51,7 @@ pub(super) fn project_avatar(
     } else if active {
         1.
     } else {
-        0.78
+        0.5
     };
     div()
         .relative()

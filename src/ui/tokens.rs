@@ -114,13 +114,13 @@ pub mod color {
         runtime::palette().border_subtle
     }
 
-    /// The line between settings: clearer than a hairline, short of a border
-    /// that draws the eye.
+    /// The edge of a settings card and the line between its rows: clearer
+    /// than a hairline, short of a border that draws the eye.
     pub fn separator() -> Rgba {
         let strength = if runtime::palette().appearance == runtime::Appearance::Dark {
-            0.17
+            0.11
         } else {
-            0.14
+            0.09
         };
         Rgba {
             a: strength,
@@ -148,12 +148,26 @@ pub mod color {
         }
     }
 
-    /// Laid over the settings window's glass, so it shows less through than
-    /// the app behind it and stays easy to read.
+    /// Laid over the glass of the settings and usage windows, so they show
+    /// less through than the app behind them and stay easy to read.
     pub fn settings_veil() -> Rgba {
         Rgba {
-            a: 0.6,
+            a: 0.45,
             ..window_opaque()
+        }
+    }
+
+    /// The dim over the window behind a dialog, dark enough that only the
+    /// dialog asks for attention.
+    pub fn dialog_backdrop() -> Rgba {
+        let strength = if runtime::palette().appearance == runtime::Appearance::Dark {
+            0.62
+        } else {
+            0.28
+        };
+        Rgba {
+            a: strength,
+            ..BLACK
         }
     }
 
@@ -426,19 +440,24 @@ pub mod size {
     pub fn card_gap() -> Pixels {
         px(runtime::with(|runtime| runtime.card_gap))
     }
-    /// The icon rail on the far left.
+    /// The icon rail on the far left, from the window's edge to the cards,
+    /// so what is on it sits midway between the two.
     pub fn rail() -> Pixels {
-        px(40.)
+        px(52.)
     }
     pub fn rail_button() -> Pixels {
-        px(32.)
+        px(36.)
+    }
+    /// The dot on a rail button that has something to show.
+    pub fn rail_dot() -> Pixels {
+        px(7.)
     }
     /// The bar beside the selected rail button, at the window's edge.
     pub fn rail_mark() -> Pixels {
-        px(16.)
+        px(18.)
     }
     pub fn rail_mark_width() -> Pixels {
-        px(2.)
+        px(3.)
     }
     pub fn sidebar() -> Pixels {
         px(runtime::with(|runtime| runtime.sidebar_width))
@@ -494,6 +513,12 @@ pub mod size {
     /// Room kept clear for a full scrollbar beside content.
     pub fn scrollbar_lane() -> Pixels {
         px(16.)
+    }
+    /// The space around a sidebar panel's cards, the same on every side. A
+    /// pixel more than a scrollbar's thumb takes at the edge, so the thumb
+    /// never touches a card.
+    pub fn panel_inset() -> Pixels {
+        px(11.)
     }
     /// Indentation per file-tree level.
     pub fn indent() -> Pixels {
@@ -633,10 +658,10 @@ pub mod size {
     }
     /// A project's avatar inside its rail square, and its initial.
     pub fn project_avatar() -> Pixels {
-        px(20.)
+        px(24.)
     }
     pub fn project_initial() -> Pixels {
-        px(11.)
+        px(12.)
     }
     /// The settings window, and its category list.
     pub fn settings_window() -> gpui_kit::Size<Pixels> {
@@ -678,9 +703,9 @@ pub mod size {
     pub fn settings_field() -> Pixels {
         px(196.)
     }
-    /// The default-model dropdown, whose names are longer.
+    /// The default-model field, whose names are longer.
     pub fn settings_model_field() -> Pixels {
-        px(320.)
+        px(260.)
     }
     /// A key cap, and its deeper bottom edge.
     pub fn keycap() -> Pixels {

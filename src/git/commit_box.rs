@@ -27,7 +27,7 @@ use gpui_kit::{
 use crate::git::repo_store::{GitWrite, RepoStore, WriteFinished};
 use crate::ui::glyph::{on, snap};
 use crate::ui::runtime::mix;
-use crate::ui::{self, color, radius, space, text};
+use crate::ui::{self, color, radius, size, space, text};
 
 /// Past this many characters the summary's counter warns.
 const SUMMARY_LIMIT: usize = 72;
@@ -382,7 +382,7 @@ impl Render for CommitBox {
             });
         v_flex()
             .flex_shrink_0()
-            .mx(space::s2())
+            .mx(size::panel_inset())
             .mb(space::s2())
             .gap(space::s2())
             .child(card)

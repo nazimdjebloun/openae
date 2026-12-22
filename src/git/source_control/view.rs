@@ -18,7 +18,7 @@ impl SourceControl {
         let repo = self.repo.downgrade();
         h_flex()
             .flex_shrink_0()
-            .mx(space::s3())
+            .mx(size::panel_inset())
             .mb(space::s2())
             .gap(space::s2())
             .items_start()
@@ -48,7 +48,7 @@ impl SourceControl {
         let repo = self.repo.downgrade();
         h_flex()
             .flex_shrink_0()
-            .mx(space::s3())
+            .mx(size::panel_inset())
             .mb(space::s2())
             .gap(space::s2())
             .items_center()
@@ -77,7 +77,7 @@ impl SourceControl {
         let repo = self.repo.downgrade();
         h_flex()
             .flex_shrink_0()
-            .mx(space::s3())
+            .mx(size::panel_inset())
             .mb(space::s2())
             .gap(space::s2())
             .items_start()
@@ -159,7 +159,7 @@ impl Render for SourceControl {
             .when(changes, |panel| panel.child(self.commit_box.clone()))
             .when(self.view == View::Stashes && self.totals.1 > 0, |panel| {
                 panel.child(
-                    div().flex_shrink_0().mx(space::s2()).mb(space::s1()).child(
+                    div().flex_shrink_0().mx(size::panel_inset()).mb(space::s1()).child(
                         Button::new("scm-stash-changes")
                             .label("Stash changes…")
                             .icon(gpui_kit::assets::IconName::Archive)
@@ -178,6 +178,7 @@ impl Render for SourceControl {
                     .id("scm-list")
                     .flex_1()
                     .min_h_0()
+                    .pb(size::panel_inset())
                     .child(List::new(&self.list).flex_1().min_h_0())
                     .context_menu(move |menu, _, cx| Self::menu_for(&this, &list, &root, menu, cx))
                     // No row under the open menu shows its tooltip.
@@ -225,7 +226,7 @@ impl SourceControl {
                 .ok();
         })
         .flex_shrink_0()
-        .mx(space::s2())
+        .mx(size::panel_inset())
         .mb(space::s2())
     }
 }

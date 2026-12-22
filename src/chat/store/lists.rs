@@ -13,6 +13,14 @@ impl ChatStore {
         &self.conversations
     }
 
+    /// How many conversations have an agent waiting for the user's answer.
+    pub fn waiting_on_user(&self) -> usize {
+        self.live
+            .values()
+            .filter(|live| !live.held.is_empty())
+            .count()
+    }
+
     /// Unlinked provider sessions discovered for this project.
     pub fn external_sessions(&self) -> &[DiscoveredSessionRecord] {
         &self.external_sessions

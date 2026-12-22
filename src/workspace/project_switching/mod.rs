@@ -18,8 +18,8 @@ use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{Icon, WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Entity, Focusable, FontWeight, ObjectFit, PathPromptOptions, Rgba,
-    SharedString, Subscription, TestSupportExt as _, WeakEntity, Window, div, img, px,
+    AnyElement, App, ClickEvent, Entity, Focusable, FontWeight, PathPromptOptions, Rgba,
+    SharedString, Subscription, TestSupportExt as _, WeakEntity, Window, div, px,
 };
 use projects::{
     COLOR_COUNT, PROJECT_COLORS, Project, ProjectIcon, ProjectId, is_icon_file, normalize_path,
@@ -291,9 +291,10 @@ impl Workspace {
         )
     }
 
-    /// One project on the rail: the same square as the navigation buttons
-    /// (hover fill, selected fill, the accent bar at the rail's edge), with
-    /// the project's avatar inside.
+    /// One project on the rail: the same square as the navigation buttons,
+    /// with the project's avatar inside. The open one is at full strength
+    /// beside the bar at the rail's edge, with no box around it: a filled
+    /// square is a panel's.
     fn project_tile(
         &self,
         project: &Project,
@@ -321,11 +322,12 @@ impl Workspace {
         ui::rail_slot(
             tile_id,
             tooltip,
-            active,
+            false,
             self.rail_tooltip_key,
             !self.sidebar_open,
             avatar,
         )
+        .when(active, |tile| tile.child(ui::rail_mark()))
         .on_click(move |_: &ClickEvent, window, cx| {
             this.update(cx, |this, cx| {
                 this.open_project(click_id.clone(), window, cx);

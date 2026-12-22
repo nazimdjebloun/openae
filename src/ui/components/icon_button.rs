@@ -12,8 +12,8 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Icon, Sizable as _, h_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Div, ElementId, Hsla, IntoElement, RenderOnce, Role, SharedString,
-    Stateful, TestSupportExt as _, Window, div, px,
+    AnyElement, App, ClickEvent, Div, ElementId, Hsla, IntoElement, RenderOnce, Rgba, Role,
+    SharedString, Stateful, TestSupportExt as _, Window, div, px,
 };
 
 use super::interaction::pressed_fill;
@@ -255,11 +255,37 @@ pub fn rail_button(
         show_tooltip,
         Icon::empty().path(icon).size(size::rail_icon()),
     )
+    .when(selected, |button| button.child(rail_mark()))
 }
 
-/// The rail's square: `content` centered, the hover and selected fills, the
-/// edge bar while `selected`, and a tooltip. Rail buttons and project tiles
-/// share it so they read as one column.
+/// The short bar at the window's edge beside what is open: a child of its
+/// [`rail_slot`].
+pub fn rail_mark() -> Div {
+    div()
+        .absolute()
+        .left(-(size::rail() - size::rail_button()) / 2.)
+        .top(size::rail_button() / 2. - size::rail_mark() / 2.)
+        .w(size::rail_mark_width())
+        .h(size::rail_mark())
+        .rounded_r(size::rail_mark_width())
+        .bg(color::accent())
+}
+
+/// The dot in the corner of a rail button whose panel has something to show,
+/// such as changes to commit. Its tooltip says what.
+pub fn rail_dot(tint: Rgba) -> Div {
+    div()
+        .absolute()
+        .top(px(5.))
+        .right(px(5.))
+        .size(size::rail_dot())
+        .rounded_full()
+        .bg(tint)
+}
+
+/// The rail's square: `content` centered, the hover and selected fills, and a
+/// tooltip. Rail buttons and project tiles share it so they read as one
+/// column.
 pub fn rail_slot(
     id: impl Into<ElementId>,
     tooltip: impl Into<SharedString>,
@@ -296,26 +322,10 @@ pub fn rail_slot(
             if selected {
                 button.bg(color::selected())
             } else {
-                button.hover(|button| {
-                    button
-                        .bg(color::hover())
-                        .text_color(color::text_secondary())
-                })
+                button.hover(|button| button.bg(color::hover()).text_color(color::text()))
             }
         })
         .active(|button| button.bg(color::pressed()))
-        .when(selected, |button| {
-            button.child(
-                div()
-                    .absolute()
-                    .left(-(size::rail() - size::rail_button()) / 2.)
-                    .top(size::rail_button() / 2. - size::rail_mark() / 2.)
-                    .w(size::rail_mark_width())
-                    .h(size::rail_mark())
-                    .rounded_r(size::rail_mark_width())
-                    .bg(color::accent()),
-            )
-        })
         .child(
             div()
                 .id(("rail-tip", tooltip_key))

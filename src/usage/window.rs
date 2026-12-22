@@ -451,6 +451,8 @@ impl Render for UsageWindow {
             }))
             .text_color(color::text())
             .text_size(text::base())
+            // The settings window's glass: the two read as one family.
+            .bg(color::settings_veil())
             .child(top)
             .child(body)
             .with_animation(
@@ -531,11 +533,11 @@ fn provider_group(entry: &ProviderStatus, invert: bool) -> Div {
                 .rounded(radius::LG)
                 .bg(color::group())
                 .border_1()
-                .border_color(color::border_subtle())
+                .border_color(color::separator())
                 .children(rows.into_iter().enumerate().map(|(ix, row)| {
                     div()
                         .when(ix > 0, |row| {
-                            row.border_t_1().border_color(color::border_subtle())
+                            row.border_t_1().border_color(color::separator())
                         })
                         .child(row)
                 })),
