@@ -23,6 +23,7 @@ pub use self::rows::*;
 
 use agent::events::NoticeLevel;
 use gpui_kit::assets::IconName;
+use gpui_kit::base::SelectableText;
 use gpui_kit::component::text::{TextView, TextViewStyle};
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::*;
@@ -179,24 +180,46 @@ pub fn user_message(
     text: &str,
     on_open: impl Fn(usize, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
+    let id = id.into();
     let (words, files) = split_files(text);
-    let bubble = (!words.trim().is_empty() || files.is_empty()).then(|| user_bubble(words));
+    let bubble = (!words.trim().is_empty() || files.is_empty()).then(|| user_bubble(&id, words));
     v_flex()
         .w_full()
         .min_w_0()
         .gap(space::s2())
         .when(!files.is_empty(), |message| {
-            message.child(sent_files(id.into(), &files, on_open))
+            message.child(sent_files(id, &files, on_open))
         })
         .children(bubble)
         .into_any_element()
 }
 
-fn user_bubble(text: &str) -> AnyElement {
+/// The group a sent message's copy button shows with.
+const SENT: &str = "sent";
+
+/// The words can be selected like a reply's, or copied whole with the button
+/// that shows beside them.
+fn user_bubble(id: &SharedString, text: &str) -> AnyElement {
+    let whole = text.to_owned();
     h_flex()
+        .group(SENT)
         .w_full()
         .min_w_0()
+        .gap(space::s1())
+        .items_end()
         .justify_end()
+        .child(
+            div()
+                .flex_shrink_0()
+                .pb(space::s2())
+                .opacity(0.)
+                .group_hover(SENT, |copy| copy.opacity(1.))
+                .child(copy_button(
+                    SharedString::from(format!("{id}-copy")),
+                    "Copy message",
+                    move |_| whole.clone(),
+                )),
+        )
         .child(
             div()
                 .max_w(relative(0.78))
@@ -208,7 +231,10 @@ fn user_bubble(text: &str) -> AnyElement {
                 .text_size(text::base())
                 .line_height(relative(1.65))
                 .text_color(color::text())
-                .child(text.to_owned()),
+                .child(
+                    SelectableText::new(SharedString::from(format!("{id}-words")), text.to_owned())
+                        .selection_color(color::selection().into()),
+                ),
         )
         .into_any_element()
 }
