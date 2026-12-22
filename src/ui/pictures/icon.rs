@@ -11,8 +11,8 @@ use std::sync::Arc;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Asset, ImageSource, IntoElement, ObjectFit, Pixels, RenderImage, Rgba,
-    SvgRenderer, Window, div, img,
+    AnyElement, App, Asset, DevicePixels, ImageSource, IntoElement, ObjectFit, Pixels, RenderImage,
+    Rgba, SvgRenderer, SvgSize, Window, div, img,
 };
 use image::imageops::{self, FilterType};
 use image::{DynamicImage, Frame, Rgba as Pixel, RgbaImage};
@@ -28,6 +28,8 @@ const PLATED: f32 = 0.7;
 /// An icon this close to the room it has keeps its own pixels: enlarging it
 /// by a fraction would only smudge it.
 const CLOSE_ENOUGH: f32 = 0.7;
+/// How wide a drawing is made to learn an icon's shape.
+const PROBE: i32 = 64;
 /// An icon is lost on the glass when less than this share of it stands out.
 const STANDS_OUT: f32 = 0.08;
 
@@ -75,12 +77,16 @@ fn decode(bytes: &[u8], side: u32, svg: &SvgRenderer) -> Option<RgbaImage> {
             .ok()
             .map(DynamicImage::into_rgba8);
     }
+    // Its shape, from a small drawing: at its own size, an icon that calls
+    // itself thousands of pixels wide takes long to draw.
+    let parsed = svg.parse_svg(bytes).ok()?;
+    let across = |width: i32| SvgSize::Size(gpui_kit::size(DevicePixels(width), DevicePixels(0)));
+    let small = svg.render_parsed(&parsed, across(PROBE)).ok()?.size(0);
     // Drawn larger than needed, so trimming its margin leaves enough.
-    let natural = svg.render_single_frame(bytes, 1.).ok()?.size(0);
-    let longest = natural.width.0.max(natural.height.0).max(1) as f32;
-    let drawn = svg
-        .render_single_frame(bytes, side as f32 * 4. / longest)
-        .ok()?;
+    let longest = side as f32 * 4.;
+    let taller = (small.height.0 as f32 / small.width.0.max(1) as f32).max(1.);
+    let width = (longest / taller).round().max(1.) as i32;
+    let drawn = svg.render_parsed(&parsed, across(width)).ok()?;
     let size = drawn.size(0);
     let mut pixels = RgbaImage::from_raw(
         size.width.0 as u32,
