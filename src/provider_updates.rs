@@ -46,6 +46,8 @@ pub(crate) enum Step {
     Updating,
     /// OpenCode's background service starts again.
     Restarting,
+    /// OpenCode's background service ends.
+    Stopping,
 }
 
 /// How the last thing done with an agent ended.
@@ -293,15 +295,18 @@ impl ProviderUpdates {
     fn under_way(&self, kind: HarnessKind) -> bool {
         matches!(
             self.program(kind).step,
-            Step::Waiting | Step::Updating | Step::Restarting
+            Step::Waiting | Step::Updating | Step::Restarting | Step::Stopping
         )
     }
 
     /// Whether an updater runs, which closing openAE could cut short.
     pub(crate) fn installing(&self) -> bool {
-        self.programs
-            .iter()
-            .any(|program| matches!(program.step, Step::Updating | Step::Restarting))
+        self.programs.iter().any(|program| {
+            matches!(
+                program.step,
+                Step::Updating | Step::Restarting | Step::Stopping
+            )
+        })
     }
 
     /// What an update that hasn't begun waits for, in words.
@@ -349,7 +354,10 @@ impl ProviderUpdates {
     }
 
     fn holds(&self, kind: HarnessKind) -> bool {
-        matches!(self.program(kind).step, Step::Updating | Step::Restarting) && self.holds_for(kind)
+        matches!(
+            self.program(kind).step,
+            Step::Updating | Step::Restarting | Step::Stopping
+        ) && self.holds_for(kind)
     }
 
     /// Runs `kind`'s own updater, after the replies it would cut short.
@@ -393,6 +401,26 @@ impl ProviderUpdates {
         self.when_free(kind, Step::Restarting, cx, move || {
             let service = renew_service(&old);
             Ok(Done { installed, service })
+        });
+    }
+
+    /// Stops OpenCode's background service, which goes on after openAE is
+    /// closed, unless something works in it. The next OpenCode chat starts
+    /// it again.
+    pub(crate) fn stop_service(&mut self, cx: &mut Context<Self>) {
+        let kind = HarnessKind::OpenCode;
+        let program = self.program(kind);
+        let Some(installed) = program.installed.clone() else {
+            return;
+        };
+        if program.step != Step::Idle {
+            return;
+        }
+        self.when_free(kind, Step::Stopping, cx, move || {
+            Ok(Done {
+                installed,
+                service: end_service(),
+            })
         });
     }
 
@@ -473,9 +501,31 @@ impl ProviderUpdates {
         cx: &mut Context<Self>,
     ) {
         let updated = step == Step::Updating && done.is_ok();
+        let stopping = step == Step::Stopping;
         let program = self.program_mut(kind);
         program.step = Step::Idle;
         let note = match done {
+            Ok(done) if stopping => match done.service {
+                Ok(Service::Settled) => {
+                    program.service_left = false;
+                    Note::Good(
+                        "OpenCode's background service is stopped. The next OpenCode chat starts \
+                         it again."
+                            .into(),
+                    )
+                }
+                Ok(Service::Busy) => Note::Bad(
+                    "OpenCode's background service is working on something, so it was left \
+                     running."
+                        .into(),
+                ),
+                Err(error) => {
+                    host::log::warn("updates", &error);
+                    let words =
+                        format!("OpenCode's background service couldn't be stopped: {error}");
+                    Note::Bad(words.into())
+                }
+            },
             Ok(done) => {
                 let version = done.installed.version.clone();
                 let old = program.installed.replace(done.installed);
@@ -513,7 +563,11 @@ impl ProviderUpdates {
         self.program_mut(kind).note = Some(note.clone());
         for store in self.open_chats() {
             store.update(cx, |store, cx| {
-                store.release_provider(kind, cx);
+                if stopping {
+                    store.release_stopped(kind, cx);
+                } else {
+                    store.release_provider(kind, cx);
+                }
                 // Those that ran on while the program was replaced.
                 if updated && kind != HarnessKind::OpenCode {
                     store.restart_when_idle(kind, cx);
@@ -538,11 +592,11 @@ struct Done {
     service: Result<Service, String>,
 }
 
-/// OpenCode's background service after an update.
+/// OpenCode's background service after an update, or after it was stopped.
 enum Service {
     /// It runs the new version, isn't running, or isn't this program's.
     Settled,
-    /// Something works in it, so it was left on the old version.
+    /// Something works in it, so it was left as it is.
     Busy,
 }
 
@@ -560,6 +614,17 @@ fn look_at(kind: HarnessKind, ask: bool) -> Look {
         .filter(|_| ask)
         .map(|installed| agent_updates::latest(kind.agent(), installed));
     Look { latest, installed }
+}
+
+fn end_service() -> Result<Service, String> {
+    let state = agent::opencode::service_state().map_err(|error| error.to_string())?;
+    match state {
+        None => return Ok(Service::Settled),
+        Some(state) if state.active > 0 => return Ok(Service::Busy),
+        Some(_) => {}
+    }
+    agent::opencode::stop_service().map_err(|error| error.to_string())?;
+    Ok(Service::Settled)
 }
 
 /// Starts OpenCode's service again when it runs `old`, the version just

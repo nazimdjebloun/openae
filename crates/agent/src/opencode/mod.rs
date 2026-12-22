@@ -759,6 +759,11 @@ pub fn restart_service() -> Result<(), HarnessError> {
     opencode_cli(&["service", "restart"]).map(|_| ())
 }
 
+/// Stops the shared service. Ends whatever is working in it.
+pub fn stop_service() -> Result<(), HarnessError> {
+    opencode_cli(&["service", "stop"]).map(|_| ())
+}
+
 /// Runs the user's `opencode` CLI and returns its standard output. The
 /// CLI is the source of truth for the shared service's address and
 /// password, so openAE asks it instead of guessing a port.

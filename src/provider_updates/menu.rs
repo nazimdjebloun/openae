@@ -226,6 +226,7 @@ pub(crate) fn action(
         Step::Reading | Step::Checking => return None,
         Step::Updating => return Some(busy("Updating")),
         Step::Restarting => return Some(busy("Restarting")),
+        Step::Stopping => return Some(busy("Stopping")),
         Step::Waiting => Button::new(id("cancel"))
             .label("Cancel")
             .ghost()

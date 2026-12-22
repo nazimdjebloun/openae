@@ -18,7 +18,7 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Animation, AnimationExt as _, AnyElement, Context, Div, Entity, FontWeight, Hsla, Pixels,
+    Animation, AnimationExt as _, AnyElement, App, Context, Div, Entity, FontWeight, Hsla, Pixels,
     SharedString, TestSupportExt as _, Window, div, ease_in_out, px, relative,
 };
 use settings::{ProviderPreference, ProviderPreferences};
@@ -29,7 +29,7 @@ use crate::chat::store::HarnessKind;
 use crate::chat::ui::brand::Harness;
 use crate::chat::ui::mode_picker::mode_name;
 use crate::provider_store::{ProviderInfo, ProviderStore, model_preference};
-use crate::provider_updates::menu;
+use crate::provider_updates::{Step, menu};
 use crate::ui::tokens::{radius, size, space, text};
 use crate::ui::{self, color, motion, wash_chip};
 
@@ -144,6 +144,32 @@ impl SettingsWindow {
             .child(mode_row)
             .child(divider())
             .child(usage_row)
+            .when(kind == HarnessKind::OpenCode, |card| {
+                card.child(divider()).child(self.service_row(cx))
+            })
+    }
+
+    /// Ends the server OpenCode leaves running.
+    fn service_row(&self, cx: &App) -> Div {
+        let updates = self.updates.clone();
+        let program = updates.read(cx).program(HarnessKind::OpenCode);
+        let (there, idle) = (program.installed.is_some(), program.step == Step::Idle);
+        card_row(
+            "Background service",
+            "Keeps running after openAE closes, and can take over 1 GB of memory. The next \
+             OpenCode chat starts it again.",
+            Button::new("opencode-stop-service")
+                .label("Stop service")
+                .small()
+                .secondary()
+                .disabled(!there || !idle)
+                .loading(program.step == Step::Stopping)
+                .tooltip("Unless a session is working in it")
+                .on_click(move |_, _, cx| {
+                    updates.update(cx, |updates, cx| updates.stop_service(cx));
+                })
+                .into_any_element(),
+        )
     }
 
     fn provider_header(

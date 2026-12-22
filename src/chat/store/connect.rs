@@ -330,6 +330,19 @@ impl ChatStore {
         harness
     }
 
+    /// Its service was stopped: only a message that waits for it is worth
+    /// starting `kind` again.
+    pub(crate) fn release_stopped(&mut self, kind: HarnessKind, cx: &mut Context<Self>) {
+        let awaited = self.connect_waiters.contains_key(&kind)
+            || self
+                .queued_sends
+                .keys()
+                .any(|id| self.live.get(id).is_some_and(|live| live.harness == kind));
+        if self.held.remove(&kind).is_some() && awaited {
+            self.ensure_provider_connected(kind, cx);
+        }
+    }
+
     /// The update is over: connects `kind` again, on what is installed now,
     /// if it was in use or has been asked for since.
     pub(crate) fn release_provider(&mut self, kind: HarnessKind, cx: &mut Context<Self>) {
