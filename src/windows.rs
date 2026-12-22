@@ -1,0 +1,60 @@
+//! Which project each workspace window shows. A project already open in
+//! another window is brought to the front instead of opened twice.
+
+use std::collections::HashMap;
+
+use gpui_kit::{AnyWindowHandle, App, Global, WindowId};
+use projects::ProjectId;
+
+#[derive(Default)]
+struct WindowProjects {
+    by_window: HashMap<WindowId, Option<ProjectId>>,
+}
+
+impl Global for WindowProjects {}
+
+/// Records that `window` shows `project` (or the project prompt).
+pub(crate) fn register(window: WindowId, project: Option<ProjectId>, cx: &mut App) {
+    let global = if cx.has_global::<WindowProjects>() {
+        cx.global_mut::<WindowProjects>()
+    } else {
+        cx.set_global(WindowProjects::default());
+        cx.global_mut::<WindowProjects>()
+    };
+    global.by_window.insert(window, project);
+}
+
+/// Forgets a closed window.
+pub(crate) fn closed(window: WindowId, cx: &mut App) {
+    if cx.has_global::<WindowProjects>() {
+        cx.global_mut::<WindowProjects>().by_window.remove(&window);
+    }
+}
+
+/// An open window showing `project`, other than `except`, if there is one.
+pub(crate) fn window_showing(
+    project: &ProjectId,
+    except: Option<WindowId>,
+    cx: &App,
+) -> Option<AnyWindowHandle> {
+    if !cx.has_global::<WindowProjects>() {
+        return None;
+    }
+    let id = cx
+        .global::<WindowProjects>()
+        .by_window
+        .iter()
+        .find_map(|(id, shown)| {
+            (Some(*id) != except && shown.as_ref() == Some(project)).then_some(*id)
+        })?;
+    cx.windows()
+        .into_iter()
+        .find(|handle| handle.window_id() == id)
+}
+
+/// Brings `window` to the front.
+pub(crate) fn focus(window: AnyWindowHandle, cx: &mut App) {
+    window
+        .update(cx, |_, window, _| window.activate_window())
+        .ok();
+}

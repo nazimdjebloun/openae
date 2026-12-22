@@ -1,0 +1,224 @@
+//! The provider-neutral interface the workspace drives.
+//!
+//! [`Harness`] methods are blocking calls that may run side by side, so a
+//! slow one (a history read, a catalog probe) never holds up an answer or a
+//! stop; updates flow on the channel
+//! from [`Harness::events`], each tagged with the session it belongs
+//! to. GPUI polls the receiver and dispatches on the GPUI executor; the
+//! trait itself does no UI work, so harness logic tests headless.
+
+use std::collections::BTreeMap;
+use std::path::Path;
+
+use crossbeam_channel::Receiver;
+
+use crate::events::{
+    AgentKindRef, Catalog, FormValue, HeldRequest, ModelRef, PermissionDecision, SessionRef,
+    SessionSummary, SessionUpdate, TranscriptEntry,
+};
+
+/// What a provider supports. The UI hides what the provider cannot do,
+/// so one chat panel serves all of them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Capabilities {
+    /// [`Harness::set_model`] works, and [`Catalog::models`] is
+    /// non-empty.
+    pub model_select: bool,
+    /// [`Harness::set_agent`] works, and [`Catalog::agents`] is
+    /// non-empty.
+    pub agent_select: bool,
+    /// [`Harness::set_effort`] works for the models listed in
+    /// [`Catalog::efforts`].
+    pub effort_select: bool,
+    /// The stream carries reasoning ("thinking") deltas.
+    pub thinking_stream: bool,
+    /// The provider asks structured questions
+    /// ([`crate::AgentEvent::QuestionAsked`]) openAE can answer.
+    pub questions: bool,
+    /// [`PermissionDecision::AllowAlways`] is meaningful: the provider
+    /// remembers the decision for the session.
+    pub permission_always: bool,
+    /// [`Harness::interrupt`] works.
+    pub interrupt: bool,
+    /// [`Harness::list_sessions`] can discover sessions that were not
+    /// created through openAE.
+    pub session_discovery: bool,
+}
+
+/// What a session should run with, as openAE last showed it.
+///
+/// Some providers keep these themselves (OpenCode's server); others forget
+/// them with their process (Claude, Codex), so every start and resume says
+/// them again. An empty field means the provider's own default.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SessionSetup {
+    /// The permission or agent mode's id.
+    pub mode: Option<String>,
+    /// The model.
+    pub model: Option<ModelRef>,
+    /// The reasoning-effort level's id.
+    pub effort: Option<String>,
+}
+
+/// Drives one agent provider.
+///
+/// Sessions live on the provider side: closing a chat tab drops nothing,
+/// because the provider keeps running and [`Harness::attach`] observes
+/// the same session again later.
+///
+/// A harness never logs in, installs or updates its CLI: it uses the
+/// installation the user already has, with the login that CLI already
+/// stores (OpenCode's local service password authorizes the transport
+/// between local processes; it is not a login). A missing CLI surfaces
+/// as [`HarnessError::Unreachable`] from the constructor.
+pub trait Harness: Send + Sync {
+    /// What this provider supports.
+    fn capabilities(&self) -> Capabilities;
+
+    /// The update stream: one receiver shared by every session of this
+    /// harness. The sidebar and the open panels each filter by the
+    /// sessions they show.
+    fn events(&self) -> Receiver<SessionUpdate>;
+
+    /// The agents and models the provider currently offers.
+    fn catalog(&self) -> Result<Catalog, HarnessError>;
+
+    /// The sessions of the project at `directory`, newest first.
+    fn list_sessions(&self, directory: &Path) -> Result<Vec<SessionSummary>, HarnessError>;
+
+    /// Create a session whose agent works in `directory`, set up as `setup`
+    /// says from its first turn.
+    fn create_session(
+        &self,
+        directory: &Path,
+        setup: &SessionSetup,
+    ) -> Result<SessionRef, HarnessError>;
+
+    /// Observe an existing session again (a tab reopened, a session
+    /// started elsewhere). Observing never interrupts the agent, and a
+    /// session this harness already observes is left as it is; one it has
+    /// to start again gets `setup`.
+    fn attach(&self, session: &SessionRef, setup: &SessionSetup) -> Result<(), HarnessError>;
+
+    /// The session's live state right now, for a list row or a
+    /// reattached panel before its first event arrives.
+    fn live_status(
+        &self,
+        session: &SessionRef,
+    ) -> Result<crate::events::SessionLiveStatus, HarnessError>;
+
+    /// Nobody watches the session any more: free what it holds, if it is
+    /// idle. [`Harness::attach`] and [`Harness::send`] bring it back.
+    fn release(&self, _session: &SessionRef) {}
+
+    /// Everything the session is waiting on right now, oldest first. A
+    /// session can hold several requests at once (parallel tool calls,
+    /// subagents).
+    fn held_requests(&self, _session: &SessionRef) -> Result<Vec<HeldRequest>, HarnessError> {
+        Ok(Vec::new())
+    }
+
+    /// The session's history so far, oldest first.
+    fn transcript(&self, session: &SessionRef) -> Result<Vec<TranscriptEntry>, HarnessError>;
+
+    /// The session's history with provider-stable entry keys where the
+    /// provider has them, oldest first. Providers without stable per-entry
+    /// identities fall back to unkeyed entries.
+    fn transcript_items(
+        &self,
+        session: &SessionRef,
+    ) -> Result<Vec<crate::events::TranscriptItem>, HarnessError> {
+        Ok(self
+            .transcript(session)?
+            .into_iter()
+            .map(|entry| crate::events::TranscriptItem {
+                key: None,
+                entry,
+                complete: true,
+            })
+            .collect())
+    }
+
+    /// Queue one user prompt. The turn runs on the provider side and
+    /// reports itself through events; the call returns once queued, not
+    /// once answered.
+    fn send(&self, session: &SessionRef, text: &str) -> Result<(), HarnessError>;
+
+    /// Stop the running turn, if any.
+    fn interrupt(&self, session: &SessionRef) -> Result<(), HarnessError>;
+
+    /// Answer a pending permission request.
+    fn decide(
+        &self,
+        session: &SessionRef,
+        request_id: &str,
+        decision: PermissionDecision,
+    ) -> Result<(), HarnessError>;
+
+    /// Answer a pending question; keys are the [`crate::QuestionField`] keys.
+    fn answer(
+        &self,
+        session: &SessionRef,
+        question_id: &str,
+        answers: BTreeMap<String, FormValue>,
+    ) -> Result<(), HarnessError>;
+
+    /// Switch the session's model from its next model call on.
+    fn set_model(&self, session: &SessionRef, model: &ModelRef) -> Result<(), HarnessError>;
+
+    /// Switch the session's agent mode from its next model call on.
+    fn set_agent(&self, session: &SessionRef, agent: &AgentKindRef) -> Result<(), HarnessError>;
+
+    /// Switch the session's reasoning effort from its next model call on;
+    /// `None` goes back to the model's default.
+    fn set_effort(&self, _session: &SessionRef, _effort: Option<&str>) -> Result<(), HarnessError> {
+        Err(HarnessError::BadResponse(
+            "this provider has no reasoning effort to set".to_string(),
+        ))
+    }
+
+    /// Stops one long-running activity (a subagent job, a background
+    /// shell, a dev server) through the provider's own protocol.
+    ///
+    /// `activity_id` is the universal id from
+    /// [`crate::activity::ActivityInfo`]; `stop_handle` is the provider
+    /// handle the activity carried for this purpose. The default is
+    /// unsupported: harnesses override it only where the protocol offers
+    /// a real per-activity stop, and the UI shows a Stop control only
+    /// for activities whose `can_stop` the adapter set.
+    fn stop_activity(
+        &self,
+        _session: &SessionRef,
+        _activity_id: &str,
+        _stop_handle: Option<&str>,
+    ) -> Result<(), HarnessError> {
+        Err(HarnessError::BadResponse(
+            "this provider cannot stop individual activities".to_string(),
+        ))
+    }
+}
+
+/// Everything a [`Harness`] can fail at, one shape for every provider.
+#[derive(Debug, thiserror::Error)]
+pub enum HarnessError {
+    /// The backend cannot be reached at all (not running, wrong port,
+    /// network refused).
+    #[error("the agent backend is not reachable: {0}")]
+    Unreachable(String),
+    /// The backend answered with an HTTP error; `body` carries its
+    /// own error text.
+    #[error("the agent backend rejected the request ({status}): {body}")]
+    Status {
+        /// The HTTP status.
+        status: u16,
+        /// The backend's own error text.
+        body: String,
+    },
+    /// The permission or question was already answered, cancelled or lost
+    /// with its turn; there is nothing left to answer.
+    #[error("this request is no longer waiting for an answer")]
+    RequestGone,
+    /// The backend answered with something openAE cannot parse.
+    #[error("the agent backend sent a response we could not read: {0}")]
+    BadResponse(String),
+}

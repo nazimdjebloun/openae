@@ -1,0 +1,9 @@
+---
+source: crates/git/src/diff.rs
+expression: "unified_patch(None, \"fn main() {}\\nfn more() {}\\n\", \"new.rs\")"
+---
+--- /dev/null
++++ b/new.rs
+@@ -0,0 +1,2 @@
++fn main() {}
++fn more() {}

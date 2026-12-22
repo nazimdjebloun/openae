@@ -1,0 +1,230 @@
+//! The choices behind single settings.
+
+use serde::{Deserialize, Serialize};
+
+/// Which palette the app wears.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ThemePref {
+    /// The dark glass palette.
+    #[default]
+    Dark,
+    /// The light glass palette.
+    Light,
+    /// Follow the operating system's appearance.
+    System,
+}
+
+/// What material sits behind the window's glass.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BackdropPref {
+    /// Acrylic blur.
+    #[default]
+    Acrylic,
+    /// Mica backdrop.
+    Mica,
+    /// No backdrop; the window is opaque.
+    Solid,
+}
+
+/// Which side of the window the sidebar sits on.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SidebarSide {
+    /// Beside the rail on the left.
+    #[default]
+    Left,
+    /// On the right edge.
+    Right,
+}
+
+/// How tightly rows, tabs and spacing are packed.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Density {
+    /// Tight rows and gaps.
+    Compact,
+    /// The standard spacing.
+    #[default]
+    Default,
+    /// Looser rows and gaps.
+    Roomy,
+}
+
+impl Density {
+    /// The multiplier applied to spacing and row heights.
+    pub fn scale(self) -> f32 {
+        match self {
+            Self::Compact => 0.85,
+            Self::Default => 1.0,
+            Self::Roomy => 1.18,
+        }
+    }
+}
+
+/// The space between the sidebar and the content.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SidebarGap {
+    /// The two cards touch.
+    None,
+    /// A hairline of daylight.
+    Small,
+    /// The standard gap.
+    #[default]
+    Medium,
+    /// The cards stand well apart.
+    Large,
+}
+
+impl SidebarGap {
+    /// The gap in pixels.
+    pub fn pixels(self) -> u8 {
+        match self {
+            Self::None => 0,
+            Self::Small => 4,
+            Self::Medium => 8,
+            Self::Large => 16,
+        }
+    }
+
+    /// The step nearest a gap of `pixels`, for files that kept a number.
+    pub fn from_pixels(pixels: u64) -> Self {
+        match pixels {
+            0 => Self::None,
+            1..=5 => Self::Small,
+            6..=12 => Self::Medium,
+            _ => Self::Large,
+        }
+    }
+}
+
+/// Reads a [`SidebarGap`] from its name, or from the pixel count that
+/// files written before the steps existed keep.
+pub(crate) fn sidebar_gap<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<SidebarGap, D::Error> {
+    struct Gap;
+
+    impl<'de> serde::de::Visitor<'de> for Gap {
+        type Value = SidebarGap;
+
+        fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            formatter.write_str("none, small, medium or large")
+        }
+
+        fn visit_str<E: serde::de::Error>(self, value: &str) -> Result<SidebarGap, E> {
+            match value {
+                "none" => Ok(SidebarGap::None),
+                "small" => Ok(SidebarGap::Small),
+                "medium" => Ok(SidebarGap::Medium),
+                "large" => Ok(SidebarGap::Large),
+                _ => Err(E::unknown_variant(
+                    value,
+                    &["none", "small", "medium", "large"],
+                )),
+            }
+        }
+
+        fn visit_u64<E>(self, pixels: u64) -> Result<SidebarGap, E> {
+            Ok(SidebarGap::from_pixels(pixels))
+        }
+    }
+
+    deserializer.deserialize_any(Gap)
+}
+
+/// How often the app fetches from git remotes on its own, so the upstream
+/// counts stay current without anyone pressing Fetch.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AutoFetchPref {
+    /// Never fetch on a timer. Manual fetch/pull still work.
+    Off,
+    /// Every three minutes (the original hardcoded cadence).
+    #[default]
+    Every3Min,
+    /// Every ten minutes.
+    Every10Min,
+    /// Every thirty minutes.
+    Every30Min,
+}
+
+impl AutoFetchPref {
+    /// The interval in minutes, or `None` when off.
+    pub fn minutes(self) -> Option<u16> {
+        match self {
+            Self::Off => None,
+            Self::Every3Min => Some(3),
+            Self::Every10Min => Some(10),
+            Self::Every30Min => Some(30),
+        }
+    }
+}
+
+/// How the explorer orders each folder's entries. Folders always come
+/// first; this chooses the order within each kind.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ExplorerSort {
+    /// Case-insensitive name.
+    #[default]
+    Name,
+    /// Most recently changed first.
+    RecentlyModified,
+    /// By file extension, then name.
+    Extension,
+}
+
+/// Whether clicking a file row opens it at once, or needs a second click.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OpenClick {
+    /// One click opens.
+    #[default]
+    Single,
+    /// Two clicks open; one only selects.
+    Double,
+}
+
+/// The smallest and largest sidebar width, in pixels.
+pub const SIDEBAR_WIDTH_RANGE: std::ops::RangeInclusive<u16> = 265..=480;
+
+/// The sidebar width when the user has never set one.
+pub const DEFAULT_SIDEBAR_WIDTH: u16 = 265;
+
+/// When tabs show their close button.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TabClose {
+    /// Only while the pointer is over the tab.
+    #[default]
+    OnHover,
+    /// Always.
+    Always,
+}
+
+/// The spacing between lines of code.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LineHeight {
+    /// Tight.
+    Tight,
+    /// Normal.
+    #[default]
+    Normal,
+    /// Relaxed.
+    Relaxed,
+}
+
+impl LineHeight {
+    /// The line height as a multiple of the font size.
+    pub fn factor(self) -> f32 {
+        match self {
+            Self::Tight => 1.3,
+            Self::Normal => 1.5,
+            Self::Relaxed => 1.75,
+        }
+    }
+}

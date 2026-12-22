@@ -1,0 +1,386 @@
+//! Projects: switching in place, the rail's project tiles and their menu,
+//! adding a folder, creating a new project, relinking, renaming, icons and
+//! removal.
+//!
+//! A project shows in at most one window: every way of opening one brings
+//! the window already showing it to the front instead, since two windows on
+//! one project would save over each other's layout.
+
+use std::cell::Cell;
+use std::path::{Path, PathBuf};
+
+use crate::ui::Button;
+use gpui_kit::assets::IconName;
+use gpui_kit::component::checkbox::Checkbox;
+use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenuItem};
+use gpui_kit::component::scroll::ScrollableElement as _;
+use gpui_kit::component::{Icon, WindowExt as _, h_flex, v_flex};
+use gpui_kit::prelude::*;
+use gpui_kit::{
+    AnyElement, App, ClickEvent, Entity, Focusable, FontWeight, ObjectFit, PathPromptOptions, Rgba,
+    SharedString, Subscription, TestSupportExt as _, WeakEntity, Window, div, img, px,
+};
+use projects::{
+    COLOR_COUNT, PROJECT_COLORS, Project, ProjectIcon, ProjectId, is_icon_file, normalize_path,
+};
+
+use crate::commands::OpenFolder;
+use crate::project_store::ProjectStore;
+use crate::ui::tokens::{color, radius, size, space, text};
+use crate::ui::{self, PromptField};
+
+use super::Workspace;
+
+mod avatar;
+mod confirm;
+mod new_project;
+mod tile_menu;
+mod util;
+
+use avatar::project_avatar;
+use confirm::confirm_remove;
+use new_project::NewProjectForm;
+use tile_menu::TileMenu;
+use util::{default_parent, show_error};
+
+impl Workspace {
+    /// Shows project `id`: brings the window already showing it to the
+    /// front, or else opens it in this window.
+    pub(crate) fn open_project(
+        &mut self,
+        id: ProjectId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.project_id.as_ref() == Some(&id) && self.missing.is_none() {
+            return;
+        }
+        let here = window.window_handle().window_id();
+        if let Some(other) = crate::windows::window_showing(&id, Some(here), cx) {
+            crate::windows::focus(other, cx);
+            return;
+        }
+        self.switch_project(id, window, cx);
+    }
+
+    /// Opens the project `id` in this window: the current project is saved,
+    /// `id` is marked opened, and its saved layout is put back. Asks first
+    /// when a tab holds something unsaved; agents at work carry on. Callers
+    /// outside this module go through [`Self::open_project`].
+    pub fn switch_project(&mut self, id: ProjectId, window: &mut Window, cx: &mut Context<Self>) {
+        if self.project_id.as_ref() == Some(&id) && self.missing.is_none() {
+            return;
+        }
+        self.leaving_tabs("Switch project?", window, cx, move |this, window, cx| {
+            this.save(cx);
+            let saved = this.projects.update(cx, |store, cx| {
+                store.touch_opened(&id, cx);
+                store.load_state(&id, cx)
+            });
+            this.rebuild_with(Some(id.clone()), saved, window, cx);
+        });
+    }
+
+    /// Adds the folder at `path` to the project list if needed and opens it.
+    pub fn open_path(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        let path = normalize_path(&path);
+        let added = self
+            .projects
+            .update(cx, |store, cx| store.add_path(&path, cx));
+        match added {
+            Ok(id) => self.open_project(id, window, cx),
+            Err(message) => show_error(window, cx, "Couldn't open folder", message),
+        }
+    }
+
+    /// Asks for a folder, then opens it as a project.
+    pub(super) fn open_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let picked = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("Add project folder".into()),
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = picked.await
+                && let Some(folder) = paths.into_iter().next()
+            {
+                this.update_in(cx, |this, window, cx| {
+                    this.open_path(folder, window, cx);
+                })
+                .ok();
+            }
+        })
+        .detach();
+    }
+
+    /// Asks for the current project's new folder and relinks it.
+    pub(super) fn prompt_relink_current(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(id) = self.project_id.clone() {
+            self.prompt_relink(id, window, cx);
+        }
+    }
+
+    /// Asks for `id`'s new folder and relinks it, keeping its saved tabs and
+    /// state. A refusal (the folder is another project's) is shown.
+    fn prompt_relink(&mut self, id: ProjectId, window: &mut Window, cx: &mut Context<Self>) {
+        let picked = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("Relink project folder".into()),
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = picked.await
+                && let Some(folder) = paths.into_iter().next()
+            {
+                this.update_in(cx, |this, window, cx| {
+                    let result = this
+                        .projects
+                        .update(cx, |store, cx| store.relink(&id, &folder, cx));
+                    if let Err(message) = result {
+                        show_error(window, cx, "Couldn't relink project", message);
+                    }
+                })
+                .ok();
+            }
+        })
+        .detach();
+    }
+
+    /// Asks for an image, then makes it `id`'s avatar.
+    fn choose_icon(&mut self, id: ProjectId, window: &mut Window, cx: &mut Context<Self>) {
+        let picked = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Choose project icon".into()),
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = picked.await
+                && let Some(path) = paths.into_iter().next()
+            {
+                this.update_in(cx, |this, window, cx| {
+                    if !is_icon_file(&path) {
+                        show_error(
+                            window,
+                            cx,
+                            "Not an image",
+                            "Pick a PNG, JPEG, GIF, WebP, BMP, ICO or SVG file.",
+                        );
+                        return;
+                    }
+                    this.projects.update(cx, |store, cx| {
+                        store.update_project(&id, cx, |project| {
+                            project.icon = ProjectIcon::Custom(path);
+                        });
+                    });
+                })
+                .ok();
+            }
+        })
+        .detach();
+    }
+
+    /// Confirms, then removes the current project and its saved layout.
+    pub(super) fn confirm_remove_current(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(project) = self.project(cx) {
+            confirm_remove(self.projects.clone(), project.id, &project.name, window, cx);
+        }
+    }
+
+    /// The title bar's project menu: every project, then adding or creating
+    /// one.
+    pub(super) fn project_switcher(&self, project: String, cx: &Context<Self>) -> impl IntoElement {
+        let this = cx.entity().downgrade();
+        let listed = self.projects.read(cx).ordered();
+        let current = self.project_id.clone();
+        Button::new("project-switcher")
+            .label(project)
+            .ghost()
+            .xsmall()
+            .dropdown_caret(true)
+            .tooltip("Switch project")
+            .dropdown_menu(move |mut menu, _, _| {
+                for item in &listed {
+                    let name = if item.exists() {
+                        item.name.clone()
+                    } else {
+                        format!("{} (missing)", item.name)
+                    };
+                    let parent = item.path.display().to_string();
+                    let is_current = current.as_ref() == Some(&item.id);
+                    let (this, id) = (this.clone(), item.id.clone());
+                    menu = menu.item(
+                        PopupMenuItem::element(move |_, _| {
+                            v_flex().child(name.clone()).child(
+                                div()
+                                    .text_size(text::xs())
+                                    .text_color(color::text_tertiary())
+                                    .child(parent.clone()),
+                            )
+                        })
+                        .checked(is_current)
+                        .on_click(move |_, window, cx| {
+                            this.update(cx, |this, cx| this.open_project(id.clone(), window, cx))
+                                .ok();
+                        }),
+                    );
+                }
+                if !listed.is_empty() {
+                    menu = menu.separator();
+                }
+                let this_new = this.clone();
+                menu.menu("Add project…", Box::new(OpenFolder)).item(
+                    PopupMenuItem::new("New project…").on_click(move |_, window, cx| {
+                        this_new
+                            .update(cx, |this, cx| this.new_project_dialog(window, cx))
+                            .ok();
+                    }),
+                )
+            })
+    }
+
+    /// The rail's project tiles under the navigation icons, in rail order,
+    /// with the add button closing the list. The list scrolls when there are
+    /// more than fit, so Settings never leaves the rail.
+    pub(super) fn project_rail(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let listed = self.projects.read(cx).ordered();
+        let this = cx.entity().downgrade();
+        let add = Button::new("rail-project-add")
+            .icon(Icon::new(IconName::Plus).size(size::icon()))
+            .ghost()
+            .w(size::rail_button())
+            .h(size::rail_button())
+            .rounded(radius::MD)
+            .text_color(color::text_tertiary())
+            .tooltip("Add project")
+            .dropdown_menu(move |menu, _, _| {
+                let (add_this, new_this) = (this.clone(), this.clone());
+                menu.item(
+                    PopupMenuItem::new("Add existing folder…")
+                        .icon(IconName::FolderOpen)
+                        .on_click(move |_, window, cx| {
+                            add_this
+                                .update(cx, |this, cx| this.open_folder(window, cx))
+                                .ok();
+                        }),
+                )
+                .item(
+                    PopupMenuItem::new("New project…")
+                        .icon(IconName::FolderPlus)
+                        .on_click(move |_, window, cx| {
+                            new_this
+                                .update(cx, |this, cx| this.new_project_dialog(window, cx))
+                                .ok();
+                        }),
+                )
+            });
+        div().w_full().flex_1().min_h_0().child(
+            v_flex()
+                .w_full()
+                .items_center()
+                .gap(space::s1())
+                .children(listed.iter().map(|project| {
+                    let active = self.project_id.as_ref() == Some(&project.id);
+                    self.project_tile(project, active, cx).into_any_element()
+                }))
+                .child(add)
+                .overflow_y_scrollbar(),
+        )
+    }
+
+    /// One project on the rail: the same square as the navigation buttons
+    /// (hover fill, selected fill, the accent bar at the rail's edge), with
+    /// the project's avatar inside.
+    fn project_tile(
+        &self,
+        project: &Project,
+        active: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let missing = !project.exists();
+        let tooltip = if missing {
+            format!("{} (folder missing)", project.name)
+        } else {
+            project.name.clone()
+        };
+        let icon = self.projects.read(cx).icon_for(&project.id);
+        let avatar = project_avatar(project, icon, active, missing);
+        let tile_id: SharedString = format!("rail-project-{}", project.id.as_str()).into();
+        let this = cx.entity().downgrade();
+        let click_id = project.id.clone();
+        let menu = TileMenu {
+            this: this.clone(),
+            projects: self.projects.clone(),
+            settings: self.settings.clone(),
+            sessions: self.chats.read(cx).session_store(),
+            project: project.clone(),
+        };
+        ui::rail_slot(
+            tile_id,
+            tooltip,
+            active,
+            self.rail_tooltip_key,
+            !self.sidebar_open,
+            avatar,
+        )
+        .on_click(move |_: &ClickEvent, window, cx| {
+            this.update(cx, |this, cx| {
+                this.open_project(click_id.clone(), window, cx);
+            })
+            .ok();
+        })
+        .test_support()
+        .context_menu(move |menu_builder, _, _| menu.build(menu_builder))
+        .occlude(true)
+    }
+
+    /// Asks for a name and location (and whether to run `git init`), then
+    /// creates the folder and opens it as a project.
+    pub(super) fn new_project_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let parent = self
+            .project(cx)
+            .and_then(|project| project.path.parent().map(Path::to_path_buf))
+            .filter(|parent| parent.is_dir())
+            .or_else(default_parent)
+            .unwrap_or_default();
+        let weak = cx.entity().downgrade();
+        let form =
+            cx.new(|cx| NewProjectForm::new(weak, self.projects.clone(), parent, window, cx));
+        let dialog_form = form.clone();
+        let first = Cell::new(true);
+        window.open_dialog(cx, move |dialog, window, cx| {
+            if first.replace(false) {
+                let focus = dialog_form.read(cx).name.focus_handle(cx);
+                focus.focus(window, cx);
+            }
+            let create_form = dialog_form.clone();
+            let footer = h_flex()
+                .w_full()
+                .items_center()
+                .justify_end()
+                .gap(space::s2())
+                .child(ui::dialog_secondary_button(
+                    "new-project-cancel",
+                    "Cancel",
+                    |_, window, cx| window.close_dialog(cx),
+                ))
+                .child(ui::dialog_primary_button(
+                    "new-project-create",
+                    "Create",
+                    move |_, window, cx| {
+                        create_form.update(cx, |form, cx| form.submit(window, cx));
+                    },
+                ));
+            ui::styled_dialog(dialog, 440.).child(ui::dialog_frame(
+                "New project".into(),
+                Some("Create a new folder and open it as a project.".into()),
+                dialog_form.clone(),
+                footer,
+                |_, window, cx| window.close_dialog(cx),
+            ))
+        });
+    }
+}

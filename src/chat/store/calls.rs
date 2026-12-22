@@ -1,0 +1,109 @@
+//! What the store's actions share: calling a provider without blocking the
+//! window, and telling the views what changed.
+
+use std::fmt::Display;
+
+use super::helpers::{push_error, push_notice};
+use super::*;
+
+/// What a provider handle needs to reach one conversation's session.
+pub(super) struct SendTarget {
+    pub(super) kind: HarnessKind,
+    pub(super) harness: Arc<dyn Harness>,
+    pub(super) session: SessionRef,
+    pub(super) setup: SessionSetup,
+}
+
+impl ChatStore {
+    /// Runs `call` on a provider off the main thread, then `done` back here
+    /// with what it returned.
+    pub(super) fn provider_call<T: Send + 'static>(
+        &self,
+        harness: Arc<dyn Harness>,
+        call: impl FnOnce(&dyn Harness) -> Result<T, HarnessError> + Send + 'static,
+        done: impl FnOnce(&mut Self, Result<T, HarnessError>, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        cx.spawn(async move |this, cx| {
+            let result = smol::unblock(move || call(harness.as_ref())).await;
+            this.update(cx, |this, cx| done(this, result, cx)).ok();
+        })
+        .detach();
+    }
+
+    /// The connected provider and native session a conversation runs on.
+    pub(super) fn send_target(&self, conversation_id: &str) -> Option<SendTarget> {
+        let live = self.live.get(conversation_id)?;
+        Some(SendTarget {
+            kind: live.harness,
+            harness: self.harness_for(live.harness)?,
+            session: SessionRef {
+                provider_session_id: live.native_session_id.clone()?,
+            },
+            setup: live.setup(),
+        })
+    }
+
+    /// Something the lists and headers show changed.
+    pub(super) fn changed(&self, cx: &mut Context<Self>) {
+        cx.notify();
+        cx.emit(ChatEvent::Changed);
+    }
+
+    /// One conversation's transcript changed.
+    pub(super) fn transcript_changed(&self, conversation_id: &str, cx: &mut Context<Self>) {
+        cx.emit(ChatEvent::TranscriptUpdated {
+            conversation_id: conversation_id.to_owned(),
+        });
+    }
+
+    /// Shows a failure as a card in the conversation, headed by what openAE was
+    /// doing.
+    pub(super) fn report(
+        &mut self,
+        conversation_id: &str,
+        doing: &str,
+        error: impl Display,
+        cx: &mut Context<Self>,
+    ) {
+        let detail = error.to_string();
+        host::log::warn("chat", format_args!("{doing}: {detail}"));
+        if let Some(live) = self.live.get_mut(conversation_id) {
+            push_error(
+                live,
+                ErrorLine::new(classify_error(&detail, None), Some(doing), detail),
+            );
+        }
+        self.changed(cx);
+        self.transcript_changed(conversation_id, cx);
+    }
+
+    /// Shows a status line in the conversation.
+    pub(super) fn note(
+        &mut self,
+        conversation_id: &str,
+        text: impl Into<String>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(live) = self.live.get_mut(conversation_id) {
+            push_notice(live, text.into(), NoticeLevel::Info);
+        }
+        self.changed(cx);
+        self.transcript_changed(conversation_id, cx);
+    }
+
+    /// Gives a message that could not be sent back to its composer.
+    pub(super) fn return_text(
+        &mut self,
+        conversation_id: &str,
+        text: String,
+        cx: &mut Context<Self>,
+    ) {
+        crate::chat::drafts::give_back(conversation_id, &text, cx);
+        cx.emit(ChatEvent::SendFailed {
+            conversation_id: conversation_id.to_owned(),
+            text,
+        });
+        self.changed(cx);
+    }
+}

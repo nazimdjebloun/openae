@@ -1,0 +1,348 @@
+//! The live details of the three agent providers, shared app-wide: who each
+//! local CLI is signed in as and which models its harness currently offers.
+//!
+//! The settings window reads this store for the Providers page. Nothing is
+//! started until the page first asks for the data; each provider is loaded on
+//! a background thread so opening the page never blocks on a CLI.
+
+use agent::ProviderAccount;
+use agent::events::{ModelEfforts, ModelRef};
+use gpui_kit::prelude::*;
+use gpui_kit::{App, Context, Entity, Global, SharedString};
+use settings::{ProviderModelPreference, ProviderPreference};
+
+use crate::chat::store::HarnessKind;
+
+/// The dropdown entry that leaves a provider on its own default model.
+pub const PROVIDER_DEFAULT_MODEL: &str = "Provider default";
+
+/// What one provider's card shows, and how far loading it has got.
+#[derive(Clone, Debug, Default)]
+pub struct ProviderInfo {
+    /// The account the local CLI is signed in with.
+    pub account: ProviderAccount,
+    /// The models the provider's harness currently offers.
+    pub models: Vec<ModelRef>,
+    /// The effort levels of the models that have them.
+    pub efforts: Vec<ModelEfforts>,
+    /// A load is running right now.
+    pub loading: bool,
+    /// At least one load finished, so the page need not load it again.
+    pub loaded: bool,
+    /// Why the last catalog read failed, while earlier models (if any) stay.
+    pub error: Option<SharedString>,
+}
+
+impl ProviderInfo {
+    /// The text of one model row. Duplicate display names keep their provider
+    /// so every row stays distinct.
+    pub fn model_label(&self, model: &ModelRef) -> SharedString {
+        let base = model_base_name(model);
+        let duplicates = self
+            .models
+            .iter()
+            .filter(|other| model_base_name(other) == base)
+            .count()
+            > 1;
+        if duplicates {
+            format!("{base} · {}", model.provider_id).into()
+        } else {
+            base.to_owned().into()
+        }
+    }
+
+    /// The models shown for a search query, pinned first and disabled last.
+    /// Pinned and disabled choices survive across refreshes by their catalog
+    /// identity, so the stable sort is the only ordering applied.
+    pub fn listed_models<'a>(
+        &'a self,
+        preference: &ProviderPreference,
+        query: &str,
+    ) -> Vec<&'a ModelRef> {
+        let query = query.trim().to_lowercase();
+        let mut models: Vec<&ModelRef> = self
+            .models
+            .iter()
+            .filter(|model| {
+                query.is_empty()
+                    || model.name.to_lowercase().contains(&query)
+                    || model.model_id.to_lowercase().contains(&query)
+                    || model.provider_id.to_lowercase().contains(&query)
+            })
+            .collect();
+        models.sort_by_key(|model| {
+            let key = model_preference(model);
+            (
+                preference.disabled_models.contains(&key),
+                !preference.pinned_models.contains(&key),
+            )
+        });
+        models
+    }
+
+    /// The effort levels `model` accepts, or `None` when it has none.
+    pub fn levels_for(&self, model: &ModelRef) -> Option<&[String]> {
+        self.efforts
+            .iter()
+            .find(|efforts| {
+                efforts.provider_id == model.provider_id && efforts.model_id == model.model_id
+            })
+            .map(|efforts| efforts.levels.as_slice())
+            .filter(|levels| !levels.is_empty())
+    }
+
+    /// The label for the default-model row: the chosen model's display name,
+    /// the provider's own default, or a saved id whose model is no longer
+    /// offered.
+    pub fn default_label(&self, preference: &ProviderPreference) -> SharedString {
+        let Some(choice) = &preference.model else {
+            return SharedString::from(PROVIDER_DEFAULT_MODEL);
+        };
+        self.models
+            .iter()
+            .find(|model| {
+                model.provider_id == choice.provider_id && model.model_id == choice.model_id
+            })
+            .map(|model| self.model_label(model))
+            .unwrap_or_else(|| choice.model_id.clone().into())
+    }
+}
+
+/// The stable settings key for one catalog model.
+pub fn model_preference(model: &ModelRef) -> ProviderModelPreference {
+    ProviderModelPreference {
+        provider_id: model.provider_id.clone(),
+        model_id: model.model_id.clone(),
+    }
+}
+
+fn model_base_name(model: &ModelRef) -> &str {
+    let name = model.name.trim();
+    if name.is_empty() {
+        model.model_id.trim()
+    } else {
+        name
+    }
+}
+
+struct ProviderLoad {
+    account: ProviderAccount,
+    catalog: Result<(Vec<ModelRef>, Vec<ModelEfforts>), String>,
+}
+
+/// The app-wide provider store, created and loaded on first use.
+pub struct ProviderStore {
+    providers: [ProviderInfo; 3],
+}
+
+struct GlobalProviders(Entity<ProviderStore>);
+impl Global for GlobalProviders {}
+
+impl ProviderStore {
+    /// The shared store; opening the Providers page loads it lazily.
+    pub fn global(cx: &mut App) -> Entity<Self> {
+        if let Some(global) = cx.try_global::<GlobalProviders>() {
+            return global.0.clone();
+        }
+        let store = cx.new(|_| Self {
+            providers: std::array::from_fn(|_| ProviderInfo::default()),
+        });
+        cx.set_global(GlobalProviders(store.clone()));
+        store
+    }
+
+    /// The current details for `kind`.
+    pub fn info(&self, kind: HarnessKind) -> &ProviderInfo {
+        &self.providers[index(kind)]
+    }
+
+    /// Loads every provider that has not been read yet.
+    pub fn ensure_loaded(&mut self, cx: &mut Context<Self>) {
+        for kind in HarnessKind::ALL {
+            if !self.providers[index(kind)].loaded {
+                self.load(kind, cx);
+            }
+        }
+    }
+
+    /// Re-reads every provider's account and model catalog.
+    pub fn refresh_all(&mut self, cx: &mut Context<Self>) {
+        for kind in HarnessKind::ALL {
+            self.load(kind, cx);
+        }
+    }
+
+    /// Re-reads one provider's account and model catalog.
+    pub fn refresh(&mut self, kind: HarnessKind, cx: &mut Context<Self>) {
+        self.load(kind, cx);
+    }
+
+    fn load(&mut self, kind: HarnessKind, cx: &mut Context<Self>) {
+        let ix = index(kind);
+        let info = &mut self.providers[ix];
+        if info.loading {
+            return;
+        }
+        info.loading = true;
+        info.error = None;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let loaded = smol::unblock(move || load_provider(kind)).await;
+            this.update(cx, |this, cx| {
+                let info = &mut this.providers[ix];
+                info.account = loaded.account;
+                info.loading = false;
+                info.loaded = true;
+                match loaded.catalog {
+                    Ok((models, efforts)) => {
+                        info.models = models;
+                        info.efforts = efforts;
+                        info.error = None;
+                    }
+                    Err(error) => {
+                        info.error = Some(error.into());
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Seeds one provider without starting a CLI; for headless UI tests.
+    #[cfg(test)]
+    pub fn seed_for_test(
+        &mut self,
+        kind: HarnessKind,
+        account: ProviderAccount,
+        models: Vec<ModelRef>,
+    ) {
+        self.providers[index(kind)] = ProviderInfo {
+            account,
+            models,
+            efforts: Vec::new(),
+            loading: false,
+            loaded: true,
+            error: None,
+        };
+    }
+}
+
+fn index(kind: HarnessKind) -> usize {
+    HarnessKind::ALL
+        .iter()
+        .position(|candidate| *candidate == kind)
+        .unwrap_or(0)
+}
+
+#[cfg(not(test))]
+fn load_provider(kind: HarnessKind) -> ProviderLoad {
+    let account = match kind {
+        HarnessKind::Claude => agent::account::claude_account(),
+        HarnessKind::OpenCode => agent::account::opencode_account(),
+        HarnessKind::Codex => agent::account::codex_account(),
+    };
+    let catalog = kind
+        .start()
+        .and_then(|harness| harness.catalog())
+        .map(|catalog| (catalog.models, catalog.efforts))
+        .map_err(|error| error.to_string());
+    ProviderLoad { account, catalog }
+}
+
+/// Tests never start real CLIs; they seed the providers they show.
+#[cfg(test)]
+fn load_provider(_kind: HarnessKind) -> ProviderLoad {
+    ProviderLoad {
+        account: ProviderAccount::default(),
+        catalog: Ok((Vec::new(), Vec::new())),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn model(provider_id: &str, model_id: &str, name: &str) -> ModelRef {
+        ModelRef {
+            provider_id: provider_id.into(),
+            model_id: model_id.into(),
+            name: name.into(),
+        }
+    }
+
+    #[test]
+    fn labels_keep_duplicate_names_distinct() {
+        let info = ProviderInfo {
+            models: vec![
+                model("anthropic", "sonnet", "Sonnet"),
+                model("bedrock", "sonnet", "Sonnet"),
+                model("anthropic", "opus", "Opus"),
+            ],
+            ..ProviderInfo::default()
+        };
+        let labels: Vec<String> = info
+            .models
+            .iter()
+            .map(|model| info.model_label(model).to_string())
+            .collect();
+        assert_eq!(
+            labels,
+            vec!["Sonnet · anthropic", "Sonnet · bedrock", "Opus"]
+        );
+    }
+
+    #[test]
+    fn default_label_falls_back_to_the_saved_id_when_the_model_is_gone() {
+        let info = ProviderInfo {
+            models: vec![model("anthropic", "sonnet", "Sonnet")],
+            ..ProviderInfo::default()
+        };
+        assert_eq!(
+            info.default_label(&ProviderPreference::default()),
+            PROVIDER_DEFAULT_MODEL
+        );
+        let mut preference = ProviderPreference {
+            model: Some(model_preference(&model("anthropic", "sonnet", "Sonnet"))),
+            ..ProviderPreference::default()
+        };
+        assert_eq!(info.default_label(&preference), "Sonnet");
+        preference.model = Some(model_preference(&model("anthropic", "gone", "Gone")));
+        assert_eq!(info.default_label(&preference), "gone");
+    }
+
+    #[test]
+    fn listed_models_puts_pinned_first_disabled_last_and_searches() {
+        let opus = model("anthropic", "opus", "Opus");
+        let sonnet = model("anthropic", "sonnet", "Sonnet");
+        let haiku = model("anthropic", "haiku", "Haiku");
+        let info = ProviderInfo {
+            models: vec![opus.clone(), sonnet.clone(), haiku.clone()],
+            ..ProviderInfo::default()
+        };
+        let mut preference = ProviderPreference::default();
+        preference.pinned_models.insert(model_preference(&haiku));
+        preference.disabled_models.insert(model_preference(&opus));
+
+        let listed: Vec<&str> = info
+            .listed_models(&preference, "")
+            .iter()
+            .map(|model| model.model_id.as_str())
+            .collect();
+        assert_eq!(listed, vec!["haiku", "sonnet", "opus"]);
+
+        let searched: Vec<&str> = info
+            .listed_models(&preference, "SON")
+            .iter()
+            .map(|model| model.model_id.as_str())
+            .collect();
+        assert_eq!(searched, vec!["sonnet"]);
+        let by_provider: Vec<&str> = info
+            .listed_models(&preference, "anthropic")
+            .iter()
+            .map(|model| model.model_id.as_str())
+            .collect();
+        assert_eq!(by_provider, vec!["haiku", "sonnet", "opus"]);
+    }
+}

@@ -1,0 +1,88 @@
+# Privacy policy
+
+*Last updated: 22 December 2026. Applies to the openAE pre-release.*
+
+openAE is a program that runs on your computer. The openAE project does not
+collect, receive or sell any data about you. There is no openAE account, no
+openAE server, no telemetry, no crash reporting and no update check.
+
+This page describes what the code does today. openAE is a pre-release and
+changes quickly; a change to what is stored or sent must update this page in
+the same change, and its history is public.
+
+## What stays on your computer
+
+| What | Where |
+| ---- | ----- |
+| Conversations: your messages, the agents' answers, records of the tools they used, titles, models and times | `sessions.db` |
+| For each project you open, a list of the sessions its agents already had there: title, model, tokens and cost | `sessions.db` |
+| Your projects' names and folders, open tabs and window layout | `projects.json`, `projects/` |
+| Your settings and themes | `settings.json` |
+| Errors and warnings. They can contain file paths, and messages printed by the agents or by Git | `openae.log`, and one older copy |
+| Pictures shown in conversations, up to about 512 MB | The cache folder |
+| Your GitHub token and the account name it belongs to | The system keychain, never a file |
+
+On Windows the first five are in `%APPDATA%\openAE` and the pictures in
+`%LOCALAPPDATA%\openAE`.
+
+These files are **not encrypted** by openAE. Anyone who can use your computer
+account can read them. The token is protected by the system keychain; see
+[SECURITY.md](SECURITY.md) for what that does and doesn't cover.
+
+## What openAE reads from your agents
+
+openAE uses the Claude Code, Codex and OpenCode programs you installed, with
+the sign-ins they already have.
+
+- **Settings → Providers** shows which account each agent is signed in with.
+  For that, openAE reads the email address and plan from the agent's own files
+  or asks the agent. They are shown on screen, not saved or sent.
+- **Usage limits** need the agent's own sign-in token. This is off until you
+  allow it for each provider. The token is then used only to ask that provider
+  for your limits.
+
+## What leaves your computer
+
+| To | What | When |
+| -- | ---- | ---- |
+| Your Git remotes | What Git sends for a fetch, pull or push | When you do one. Git repositories with a remote are also fetched in the background, every 3 minutes unless you change it or turn it off in Settings |
+| GitHub | Your token, and requests for the repositories you look at; what you write or change there | Only after you sign in. While signed in, openAE also checks for news about once a minute |
+| Anthropic, OpenAI or OpenCode, for usage limits | The agent's own sign-in token | Only for providers you allow |
+
+**The agents are separate programs.** What you write to them, and the files
+and command output they read, goes to the AI provider behind them. They can
+contact their provider as soon as they start, and openAE starts the enabled
+ones when you open the chat list. Turn a provider off in Settings → Providers
+to stop that. If you switch a conversation to another agent, openAE gives the
+new one a summary of it, so that text goes to the second provider too.
+
+What these services do with your data is covered by their own policies:
+[GitHub](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement),
+[Anthropic](https://www.anthropic.com/legal/privacy),
+[OpenAI](https://openai.com/policies/privacy-policy/) and
+[OpenCode](https://opencode.ai/legal/privacy-policy). For OpenCode, the model provider you chose
+has its own policy as well.
+
+**The relay.** The code contains an optional service for instant GitHub
+updates. No build uses it unless you set `OPENAE_RELAY_URL` to one yourself;
+whoever runs that relay can then see which repositories you follow in openAE.
+
+## Deleting your data
+
+- **One conversation:** move it to the trash, then delete it there. Its
+  messages are removed from `sessions.db`, though traces can remain in the file
+  until the space is used again. The agent keeps its own copy, which you delete
+  with the agent.
+- **The GitHub token:** Settings → GitHub → **Sign out** removes it from this
+  computer. To make it useless everywhere, delete it at
+  [github.com/settings/tokens](https://github.com/settings/tokens).
+- **Everything:** sign out of GitHub, close openAE and delete the two folders
+  above.
+
+The project holds no data about you, so there is nothing for it to look up,
+export or delete.
+
+## Questions
+
+Open an issue in this repository. Issues are public, so leave private details
+out. To report a security problem, follow [SECURITY.md](SECURITY.md).

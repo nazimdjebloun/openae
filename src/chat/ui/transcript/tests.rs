@@ -1,0 +1,306 @@
+use super::*;
+use crate::chat::store::{ErrorLine, HarnessKind, LiveSession};
+use agent::events::{ErrorCategory, SessionLiveStatus, TokenCounts, TranscriptEntry, Usage};
+
+fn session(entries: Vec<TranscriptEntry>, status: SessionLiveStatus) -> LiveSession {
+    let persisted = vec![None; entries.len()];
+    LiveSession {
+        conversation_id: "transcript-test".to_owned(),
+        harness: HarnessKind::OpenCode,
+        native_session_id: None,
+        title: "Test".to_owned(),
+        status,
+        usage: Usage {
+            cost_usd: None,
+            tokens: TokenCounts::default(),
+        },
+        entries,
+        persisted,
+        streaming_text: String::new(),
+        streaming_thinking: String::new(),
+        held: Vec::new(),
+        notices: Vec::new(),
+        errors: Vec::new(),
+        agent: None,
+        model: None,
+        effort: None,
+        execution: None,
+        seen_execution_id: None,
+        handoff: None,
+        activities: std::sync::Arc::default(),
+        has_older: false,
+        oldest_seq: None,
+    }
+}
+
+#[test]
+fn groups_consecutive_tools_and_hides_reasoning_text() {
+    let live = session(
+        vec![
+            TranscriptEntry::User {
+                text: "Inspect the repo".to_owned(),
+            },
+            TranscriptEntry::Reasoning {
+                text: "private chain of thought".to_owned(),
+            },
+            TranscriptEntry::Tool {
+                id: "1".to_owned(),
+                name: "read_file".to_owned(),
+                ok: Some(true),
+                summary: "README.md".to_owned(),
+            },
+            TranscriptEntry::Tool {
+                id: "2".to_owned(),
+                name: "grep".to_owned(),
+                ok: Some(true),
+                summary: "fn main".to_owned(),
+            },
+            TranscriptEntry::AssistantText {
+                text: "It is a GPUI app.".to_owned(),
+            },
+            TranscriptEntry::AssistantText {
+                text: "Here is where to start.".to_owned(),
+            },
+        ],
+        SessionLiveStatus::Idle,
+    );
+    let rows = build_rows(&live);
+    assert_eq!(rows.len(), 3);
+    assert!(matches!(&rows[0], ChatRow::User { .. }));
+    match &rows[1] {
+        ChatRow::Activity(group) => {
+            assert_eq!(group.thoughts, 1);
+            assert_eq!(group.tools.len(), 2);
+            assert!(group.summary().contains("1 file"));
+            assert!(group.summary().contains("searched the codebase"));
+        }
+        other => panic!("expected activity, got {other:?}"),
+    }
+    match &rows[2] {
+        ChatRow::Assistant { text, streaming } => {
+            assert!(!streaming);
+            assert_eq!(text, "It is a GPUI app.\n\nHere is where to start.");
+        }
+        other => panic!("expected assistant, got {other:?}"),
+    }
+    // The raw reasoning text never leaves build_rows.
+    let debug = format!("{rows:?}");
+    assert!(!debug.contains("private chain of thought"));
+}
+
+#[test]
+fn running_turns_produce_waiting_and_streaming_rows() {
+    let mut live = session(vec![], SessionLiveStatus::Running);
+    let rows = build_rows(&live);
+    assert!(matches!(
+        rows.last(),
+        Some(ChatRow::Working {
+            kind: WorkingKind::Waiting
+        })
+    ));
+
+    live.streaming_thinking = "hidden reasoning".to_owned();
+    let rows = build_rows(&live);
+    assert!(matches!(
+        rows.last(),
+        Some(ChatRow::Working {
+            kind: WorkingKind::Analyzing
+        })
+    ));
+    assert!(!format!("{rows:?}").contains("hidden reasoning"));
+
+    live.streaming_thinking.clear();
+    live.streaming_text = "Partial answer".to_owned();
+    let rows = build_rows(&live);
+    assert!(matches!(
+        rows.first(),
+        Some(ChatRow::Assistant {
+            streaming: true,
+            ..
+        })
+    ));
+    assert!(matches!(
+        rows.last(),
+        Some(ChatRow::Working {
+            kind: WorkingKind::Writing
+        })
+    ));
+}
+
+#[test]
+fn unfinished_tools_show_running_only_while_turn_is_active() {
+    let entries = vec![
+        TranscriptEntry::Tool {
+            id: "a".to_owned(),
+            name: "bash".to_owned(),
+            ok: None,
+            summary: "cargo test".to_owned(),
+        },
+        TranscriptEntry::Tool {
+            id: "b".to_owned(),
+            name: "edit_file".to_owned(),
+            ok: Some(false),
+            summary: "permission denied".to_owned(),
+        },
+    ];
+    let live = session(entries.clone(), SessionLiveStatus::Running);
+    let rows = build_rows(&live);
+    match &rows[0] {
+        ChatRow::Activity(group) => {
+            assert_eq!(
+                group.tools[0].state,
+                crate::chat::ui::activity::ToolState::Running
+            );
+            assert_eq!(
+                group.tools[1].state,
+                crate::chat::ui::activity::ToolState::Failed
+            );
+            assert_eq!(group.failed_count(), 1);
+        }
+        other => panic!("expected activity, got {other:?}"),
+    }
+
+    let live = session(entries, SessionLiveStatus::Idle);
+    let rows = build_rows(&live);
+    match &rows[0] {
+        ChatRow::Activity(group) => {
+            assert_eq!(
+                group.tools[0].state,
+                crate::chat::ui::activity::ToolState::Stopped
+            );
+        }
+        other => panic!("expected activity, got {other:?}"),
+    }
+}
+
+#[test]
+fn retry_notices_and_row_keys_are_stable() {
+    let mut live = session(
+        vec![TranscriptEntry::User {
+            text: "hi".to_owned(),
+        }],
+        SessionLiveStatus::Retrying {
+            attempt: 2,
+            message: "Rate limited".to_owned(),
+            reason: Some("rate_limit".to_owned()),
+            link: Some("https://example.test".to_owned()),
+            resets_at: None,
+            category: ErrorCategory::RateLimit,
+        },
+    );
+    live.notices.push(NoticeLine {
+        text: "Compacted".to_owned(),
+        level: NoticeLevel::Info,
+    });
+    let rows = build_rows(&live);
+    assert_eq!(rows.len(), 3);
+    let keys: Vec<String> = rows
+        .iter()
+        .enumerate()
+        .map(|(index, row)| row_key(row, index))
+        .collect();
+    assert_eq!(keys[0], "user:0");
+    assert!(keys[1].starts_with("retry"));
+    assert!(keys[2].starts_with("notice:2"));
+    assert!(matches!(rows[1], ChatRow::Retry { attempt: 2, .. }));
+}
+
+#[test]
+fn provider_errors_build_expandable_error_rows_with_friendly_copy() {
+    let mut live = session(vec![], SessionLiveStatus::Idle);
+    live.errors.push(ErrorLine::new(
+        ErrorCategory::RateLimit,
+        None,
+        "Too many requests [AI.Error.RateLimit] · HTTP 429",
+    ));
+    let rows = build_rows(&live);
+    assert_eq!(rows.len(), 1);
+    match &rows[0] {
+        ChatRow::Error(error) => {
+            assert_eq!(error.category, ErrorCategory::RateLimit);
+            let (title, explanation) = error_copy(error.category);
+            assert_eq!(title, "Rate limit reached");
+            assert!(explanation.contains("limiting requests"));
+            assert!(error.detail.contains("HTTP 429"));
+        }
+        other => panic!("expected an error row, got {other:?}"),
+    }
+}
+
+#[test]
+fn stable_row_keys_survive_older_history_being_prepended() {
+    let mut live = session(
+        vec![
+            TranscriptEntry::User {
+                text: "newer question".to_owned(),
+            },
+            TranscriptEntry::AssistantText {
+                text: "newer answer".to_owned(),
+            },
+        ],
+        SessionLiveStatus::Idle,
+    );
+    let before = stable_row_keys(&build_rows(&live));
+    let mut older = vec![
+        TranscriptEntry::User {
+            text: "older question".to_owned(),
+        },
+        TranscriptEntry::AssistantText {
+            text: "older answer".to_owned(),
+        },
+    ];
+    older.append(&mut live.entries);
+    live.entries = older;
+    let after = stable_row_keys(&build_rows(&live));
+    assert_eq!(before.len(), 2);
+    assert_eq!(after.len(), 4);
+    assert_eq!(&after[2..], &before[..]);
+}
+
+#[test]
+fn empty_session_builds_no_rows() {
+    let live = session(vec![], SessionLiveStatus::Idle);
+    assert!(build_rows(&live).is_empty());
+}
+
+#[test]
+fn markdown_blocks_use_the_translucent_block_surface() {
+    let style = markdown_style(CODE_LINE);
+    assert!(style.code_block.background.is_some());
+    assert!(style.table.background.is_some());
+    assert!(style.table_head.background.is_some());
+    // Body and header surfaces are distinct tokens while both stay on
+    // the window's transparency.
+    let block = color::block_surface();
+    let header = color::block_surface_header();
+    assert_ne!(block, header);
+    assert_eq!(block.a, header.a);
+}
+
+#[test]
+fn markdown_code_and_tables_are_rounded_and_scroll_both_ways() {
+    let style = markdown_style(CODE_LINE);
+    // Code blocks: rounded frame, both scroll axes.
+    assert!(style.code_block.corner_radii.top_left.is_some());
+    assert!(matches!(
+        style.code_block.overflow.y,
+        Some(Overflow::Scroll)
+    ));
+    assert!(matches!(
+        style.code_block.overflow.x,
+        Some(Overflow::Scroll)
+    ));
+    // Tables: rounded frame (the renderer rounds its row corners to
+    // match) and horizontal scrolling.
+    assert!(style.table.corner_radii.top_left.is_some());
+    assert!(matches!(style.table.overflow.x, Some(Overflow::Scroll)));
+    // Cells hold their content width on one line; the frame scrolls.
+    assert!(matches!(
+        style.table_cell.text.white_space,
+        Some(gpui_kit::WhiteSpace::Nowrap)
+    ));
+    assert!(matches!(
+        style.table_head.text.white_space,
+        Some(gpui_kit::WhiteSpace::Nowrap)
+    ));
+}

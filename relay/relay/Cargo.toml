@@ -1,0 +1,32 @@
+[package]
+name = "relay"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "openAE's relay: takes GitHub's webhooks for openAE's GitHub App and tells each signed-in openAE which repo parts to read again, over an authenticated WebSocket. A separate service that you host yourself."
+
+[[bin]]
+name = "relay"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+relay-protocol = { path = "../protocol" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+parking_lot = "0.12"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "signal", "sync"] }
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "ws", "json", "query"] }
+# The relay's own SQLite file: deliveries seen, sessions, sign-ins halfway.
+rusqlite = { version = "0.37", features = ["bundled"] }
+# All crypto (HMAC, SHA-256, RSA for the GitHub App's JWT, randomness) from
+# the same aws-lc-rs that rustls already builds.
+aws-lc-rs = "1"
+base64 = "0.22"
+# Calls to GitHub (few: sign-in and access checks), on blocking threads.
+ureq = { version = "3", default-features = false, features = ["rustls", "platform-verifier", "json"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt", "json"] }

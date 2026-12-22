@@ -1,0 +1,11 @@
+---
+source: crates/git/src/diff.rs
+expression: "unified_patch(Some(\"a\\nb\\n\"), \"a\\nb\", \"tail.txt\")"
+---
+--- a/tail.txt
++++ b/tail.txt
+@@ -1,2 +1,2 @@
+ a
+-b
++b
+\ No newline at end of file

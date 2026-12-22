@@ -1,0 +1,343 @@
+//! The conversation's presentation model and the small pieces a transcript
+//! is built from.
+//!
+//! [`build_rows`] turns one [`LiveSession`] into the rows the transcript
+//! draws: user messages, markdown replies, compact activity groups, notices
+//! and live working states. It does not keep state of its own - the session
+//! stays the single source of truth - and it never copies reasoning text into
+//! a row. [`TranscriptView`](super::TranscriptView) renders the rows with
+//! expandable activity sections and tail-following scrolling.
+
+mod cards;
+mod charts;
+mod pinned;
+mod rows;
+#[cfg(test)]
+mod tests;
+
+use std::hash::{Hash as _, Hasher as _};
+
+pub use self::cards::*;
+use self::pinned::Pinned;
+pub use self::rows::*;
+
+use agent::events::NoticeLevel;
+use gpui_kit::assets::IconName;
+use gpui_kit::component::text::{TextView, TextViewStyle};
+use gpui_kit::component::{Icon, h_flex, v_flex};
+use gpui_kit::prelude::*;
+use gpui_kit::{
+    AnyElement, App, ElementId, FontWeight, Overflow, Pixels, SharedString, Window, div, px, relative,
+    rems,
+};
+
+use crate::chat::store::NoticeLine;
+use crate::chat::ui::sent::{sent_files, split_files};
+use crate::ui::copy_button;
+use crate::ui::glyph::{Glyph, glyph, resting};
+use crate::ui::runtime;
+use crate::ui::tokens::{color, radius, size, space, text};
+
+/// A stable element id for a message's text.
+fn message_id(text: &str) -> u64 {
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    text.hash(&mut hasher);
+    hasher.finish()
+}
+
+/// The line height of code in a reply.
+const CODE_LINE: f32 = 1.7;
+/// The line height of drawings, whose lines meet the ones above and below
+/// only when nothing is between them.
+const DRAWING_LINE: f32 = 1.17;
+/// The line height of a table's cells, and the room over and under it.
+const CELL_LINE: f32 = 1.65;
+const CELL_PADDING: Pixels = px(9.);
+
+fn code_size() -> Pixels {
+    px(runtime::with(|runtime| runtime.code_font_size))
+}
+
+/// How tall the renderer draws the card of `code`: its lines, never folded,
+/// with its padding and border, up to the cap.
+fn code_card_height(code: &str, line: f32) -> Pixels {
+    let lines = code.lines().count().max(1) as f32;
+    ((code_size() * line).round() * lines + px(30.)).min(size::chat_code_height())
+}
+
+/// The markdown style shared by every agent response.
+fn markdown_style(code_line: f32) -> TextViewStyle {
+    let block_surface = color::block_surface();
+    let header_surface = color::block_surface_header();
+    // Code blocks and tables wear the same rounded frame. Code scrolls
+    // both ways: vertically under a height cap (the renderer draws that
+    // scrollbar) and horizontally on unwrapped lines instead of folding a
+    // long line mid-token. Tables scroll horizontally under their frame.
+    let mut code_block = gpui_kit::StyleRefinement::default()
+        .bg(block_surface)
+        .rounded(radius::LG)
+        .border_color(color::border_subtle())
+        .whitespace_nowrap()
+        .text_size(code_size())
+        .line_height(relative(code_line))
+        .max_h(size::chat_code_height());
+    code_block.overflow.y = Some(Overflow::Scroll);
+    code_block.overflow.x = Some(Overflow::Scroll);
+    let mut table = gpui_kit::StyleRefinement::default()
+        .bg(block_surface)
+        .rounded(radius::LG)
+        .border_color(color::border_subtle())
+        .text_color(color::text());
+    table.overflow.x = Some(Overflow::Scroll);
+    // Cells never wrap: columns size to their content and the frame
+    // scrolls horizontally past the reading width instead of squeezing
+    // or clipping wide cell text.
+    let table_cell = gpui_kit::StyleRefinement::default()
+        .py(CELL_PADDING)
+        .whitespace_nowrap()
+        .line_height(relative(CELL_LINE))
+        .text_color(color::text());
+    // Table body frames otherwise fall back to the theme's opaque popover
+    // surface; the header row gets its own readable lift on the same
+    // translucent glass so it never inherits a mismatched solid fill or ink.
+    let table_head = gpui_kit::StyleRefinement::default()
+        .bg(header_surface)
+        .whitespace_nowrap()
+        .line_height(relative(CELL_LINE))
+        .text_color(color::text());
+    TextViewStyle {
+        paragraph_gap: rems(0.85),
+        code_block,
+        table,
+        table_head,
+        table_cell,
+        ..Default::default()
+    }
+}
+
+/// Inline code styling: a quiet raised pill inside prose.
+fn inline_code_style() -> gpui_kit::StyleRefinement {
+    gpui_kit::StyleRefinement::default()
+        .bg(color::raised())
+        .rounded(radius::SM)
+        .px(px(4.))
+        .py(px(1.))
+        .text_color(color::text())
+}
+
+/// The conversation with nothing in it yet.
+pub fn empty_chat() -> AnyElement {
+    v_flex()
+        .flex_1()
+        .min_h_0()
+        .w_full()
+        .items_center()
+        .justify_center()
+        .gap(space::s2())
+        .child(
+            Icon::new(IconName::MessageSquarePlus)
+                .size(size::chat_empty_icon())
+                .text_color(color::text_tertiary()),
+        )
+        .child(
+            div()
+                .text_size(text::base())
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(color::text())
+                .child("What should we work on?"),
+        )
+        .child(
+            div()
+                .max_w(px(360.))
+                .text_center()
+                .text_size(text::sm())
+                .text_color(color::text_secondary())
+                .child("Ask the agent to inspect, explain, or change this project."),
+        )
+        .into_any_element()
+}
+
+/// A streaming reply long enough that re-parsing markdown every delta costs
+/// more than it is worth: drawn as plain selectable text until complete.
+pub fn streaming_plain_text(text: &str) -> AnyElement {
+    div()
+        .w_full()
+        .min_w_0()
+        .overflow_hidden()
+        .text_size(text::base())
+        .line_height(relative(1.7))
+        .text_color(color::text())
+        .child(text.to_owned())
+        .into_any_element()
+}
+
+/// What the person said: a compact, right-aligned message on a restrained
+/// raised surface, under the files sent with it. `on_open` gets the index of
+/// a clicked picture among the message's.
+pub fn user_message(
+    id: impl Into<SharedString>,
+    text: &str,
+    on_open: impl Fn(usize, &mut Window, &mut App) + 'static,
+) -> AnyElement {
+    let (words, files) = split_files(text);
+    let bubble = (!words.trim().is_empty() || files.is_empty()).then(|| user_bubble(words));
+    v_flex()
+        .w_full()
+        .min_w_0()
+        .gap(space::s2())
+        .when(!files.is_empty(), |message| {
+            message.child(sent_files(id.into(), &files, on_open))
+        })
+        .children(bubble)
+        .into_any_element()
+}
+
+fn user_bubble(text: &str) -> AnyElement {
+    h_flex()
+        .w_full()
+        .min_w_0()
+        .justify_end()
+        .child(
+            div()
+                .max_w(relative(0.78))
+                .min_w_0()
+                .bg(color::chat_card())
+                .rounded(radius::LG)
+                .px(space::s3())
+                .py(space::s2() + px(2.))
+                .text_size(text::base())
+                .line_height(relative(1.65))
+                .text_color(color::text())
+                .child(text.to_owned()),
+        )
+        .into_any_element()
+}
+
+/// What the agent said, as GPUI's markdown view renders it: prose, headings,
+/// lists, tables, inline code and fenced code all keep their shape. The
+/// response sits directly on the conversation surface, never in a card.
+pub fn agent_message(text: &str) -> AnyElement {
+    agent_message_with_id(("agent-message", message_id(text)), text)
+}
+
+/// The same markdown response under a caller-supplied stable element id, so
+/// a streaming response keeps its layout state across deltas.
+pub fn agent_message_with_id(id: impl Into<ElementId>, text: &str) -> AnyElement {
+    div()
+        .w_full()
+        .min_w_0()
+        .overflow_hidden()
+        .text_size(text::base())
+        .line_height(relative(1.7))
+        .text_color(color::text())
+        .child(
+            charts::drawn(markdown_view(id, text.to_owned(), CODE_LINE))
+                .text_size(text::base())
+                .line_height(relative(1.7))
+                .text_color(color::text()),
+        )
+        .into_any_element()
+}
+
+/// Markdown in the reply's style, every fenced block with a copy action that
+/// stays in view while the block is.
+fn markdown_view(
+    id: impl Into<ElementId>,
+    text: impl Into<SharedString>,
+    code_line: f32,
+) -> TextView {
+    TextView::markdown(id, text)
+        .selectable(true)
+        .style(markdown_style(code_line))
+        .inline_code_style(inline_code_style())
+        .code_block_actions(move |code_block, _, _| {
+            let code = code_block.code();
+            let height = code_card_height(code.as_ref(), code_line);
+            Pinned::in_corner(
+                copy_button(
+                    ("copy-markdown-code", message_id(code.as_ref())),
+                    "Copy code",
+                    move |_| code.to_string(),
+                ),
+                height,
+            )
+        })
+        .table_actions(|table, _, _| {
+            let markdown = table.markdown.to_string();
+            Pinned::over_table(
+                copy_button(
+                    ("copy-markdown-table", message_id(&markdown)),
+                    "Copy table",
+                    move |_| markdown.clone(),
+                ),
+                table_height(table.rows.len()),
+            )
+        })
+}
+
+/// How tall a table with this many rows under its header is drawn: every row
+/// is one line of text in its cell's padding, with a line under all but the
+/// last, inside the frame.
+fn table_height(rows: usize) -> Pixels {
+    // The renderer sets tables a fifteenth smaller than the text around them.
+    let row = (text::base() * (14. / 15.) * CELL_LINE).round() + CELL_PADDING * 2.;
+    let rows = rows as f32 + 1.;
+    row * rows + px(rows - 1.) + px(2.)
+}
+
+/// One notice: a quiet line with a severity mark. Compaction has a glyph of
+/// its own, moving while the turn that does it is `running`.
+pub fn notice_line(notice: &NoticeLine, running: bool) -> AnyElement {
+    let warning = notice.level == NoticeLevel::Warning;
+    let words = notice.text.to_ascii_lowercase();
+    let mark: AnyElement = if words.contains("compact") {
+        let id = SharedString::from(format!("notice-{:x}", message_id(&notice.text)));
+        if running && words.contains("compacting") {
+            glyph(id, Glyph::Compact, 14., color::accent())
+        } else {
+            resting(Glyph::Compact, 14., color::text_tertiary()).into_any_element()
+        }
+    } else {
+        let (icon, tint) = if warning {
+            (IconName::TriangleAlert, color::warning())
+        } else {
+            (IconName::Info, color::text_tertiary())
+        };
+        Icon::new(icon)
+            .size(px(13.))
+            .flex_shrink_0()
+            .text_color(tint)
+            .into_any_element()
+    };
+    h_flex()
+        .w_full()
+        .px(space::s2())
+        .gap(space::s2())
+        .items_start()
+        .py(px(2.))
+        // Nudged down half the leading difference so the mark sits on the
+        // text's first line instead of above it.
+        .child(
+            div()
+                .w(px(15.))
+                .flex_shrink_0()
+                .flex()
+                .justify_center()
+                .pt(px(3.))
+                .child(mark),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_size(text::sm())
+                .line_height(relative(1.55))
+                .text_color(if warning {
+                    color::warning()
+                } else {
+                    color::text_secondary()
+                })
+                .child(notice.text.clone()),
+        )
+        .into_any_element()
+}

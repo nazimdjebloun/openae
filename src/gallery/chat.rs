@@ -1,0 +1,189 @@
+//! The pieces of a conversation that don't need one: messages, notices,
+//! attachments, errors, the composer and the empty state.
+
+use std::path::PathBuf;
+use std::rc::Rc;
+
+use agent::events::{ErrorCategory, NoticeLevel};
+use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::prelude::*;
+use gpui_kit::{ClickEvent, Context, Div, Focusable as _, Window, div, px};
+
+use super::{Gallery, exhibit, noop};
+use crate::chat::store::{ErrorLine, NoticeLine};
+use crate::chat::ui::composer::{Attachment, AttachmentKind, OnRemove, attachment_card, composer};
+use crate::chat::ui::transcript::{self, RetryState};
+use crate::ui::pictures::{self, Picture};
+use crate::ui::{Button, color, space};
+use crate::when;
+
+impl Gallery {
+    pub(super) fn chat(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let can_send = !self.chat_input.read(cx).value().trim().is_empty();
+        let focused = self.chat_input.read(cx).focus_handle(cx).is_focused(window);
+        let notice = |text: &str, level| NoticeLine {
+            text: text.to_owned(),
+            level,
+        };
+        let toggle = |ix: usize| {
+            cx.listener(move |this: &mut Self, _: &ClickEvent, _, cx| {
+                this.details[ix] = !this.details[ix];
+                cx.notify();
+            })
+        };
+        let (toggle_error, toggle_retry) = (toggle(0), toggle(1));
+        let error = transcript::error_card(
+            &ErrorLine::new(
+                ErrorCategory::Connection,
+                None,
+                "The connection to the model closed before the turn finished.",
+            ),
+            self.details[0],
+            Some(
+                Button::new("gallery-error-retry")
+                    .label("Try again")
+                    .retry()
+                    .secondary()
+                    .small()
+                    .into_any_element(),
+            ),
+            toggle_error,
+            window,
+            cx,
+        );
+        let retry = transcript::retry_banner(
+            &RetryState {
+                attempt: 2,
+                message: "You've reached your 5-hour limit.",
+                reason: Some("rate_limit"),
+                link: Some("https://status.example"),
+                resets_at: Some((when::unix_now() + 95 * 60) as f64),
+                category: ErrorCategory::UsageLimit,
+            },
+            self.details[1],
+            toggle_retry,
+            window,
+            cx,
+        );
+        let stack = || v_flex().w_full().gap(space::s4());
+        let user = transcript::user_message(
+            "gallery-sent",
+            "Add a loading state to the session list.",
+            |_, _, _| {},
+        );
+        let reply = transcript::agent_message(
+            "Here is the fix:\n```rust\nfn main() {\n    println!(\"hi\");\n}\n```\nIt compiles.",
+        );
+        let notices = stack()
+            .child(transcript::notice_line(
+                &notice("Compacting the conversation", NoticeLevel::Info),
+                true,
+            ))
+            .child(transcript::notice_line(
+                &notice("The session was compacted.", NoticeLevel::Info),
+                false,
+            ))
+            .child(transcript::notice_line(
+                &notice("The provider is slow to answer.", NoticeLevel::Warning),
+                false,
+            ));
+        let composing = div().w(px(760.)).max_w_full().child(composer(
+            &self.chat_input,
+            &self.chat_picker,
+            None,
+            false,
+            can_send,
+            focused,
+            &attached(),
+            None,
+            noop,
+            noop,
+            noop,
+            |_, _, _, _| {},
+            Some((
+                "Asks before it edits or runs anything".into(),
+                color::text_tertiary(),
+            )),
+        ));
+        v_flex()
+            .gap(space::s4())
+            .child(exhibit("User message", user))
+            .child(exhibit(
+                "Pictures a tool saw, one and many",
+                stack()
+                    .child(sample_pictures(1))
+                    .child(sample_pictures(12)),
+            ))
+            .child(exhibit("Agent response, with code", reply))
+            .child(exhibit(
+                "Agent response, with charts and a table",
+                transcript::agent_message(CHARTS),
+            ))
+            .child(exhibit("Notices", notices))
+            .child(exhibit("Attachments", attachments()))
+            .child(exhibit("Error, with a way out", error))
+            .child(exhibit("Limit, running down", retry))
+            .child(exhibit("Composer (type and it enables)", composing))
+            .child(exhibit(
+                "Empty conversation",
+                v_flex().h(px(160.)).child(transcript::empty_chat()),
+            ))
+    }
+}
+
+/// The ways agents draw charts, one drawing nothing reads, and a table.
+const CHARTS: &str = include_str!("charts.md");
+
+/// Previews of `count` pictures, opening in the viewer.
+fn sample_pictures(count: usize) -> impl IntoElement {
+    let pictures: Vec<_> = attached()
+        .into_iter()
+        .filter(|file| file.kind == AttachmentKind::Image)
+        .map(|file| Picture::new(file.path))
+        .cycle()
+        .take(count)
+        .collect();
+    let all = pictures.clone();
+    pictures::previews(
+        format!("gallery-pictures-{count}"),
+        pictures,
+        move |at, window, cx| pictures::open(all.clone(), at, window, cx),
+    )
+}
+
+fn attached() -> Vec<Attachment> {
+    let samples = [
+        // A real bundled image, so the preview shows.
+        (
+            "assets/brands/claude-color.png",
+            "claude-color.png",
+            "52 KB",
+            AttachmentKind::Image,
+        ),
+        ("notes.txt", "notes.txt", "44 KB", AttachmentKind::Text),
+    ];
+    samples
+        .into_iter()
+        .map(|(path, name, detail, kind)| Attachment {
+            // A debug build may start in any folder; the sample is in ours.
+            path: if cfg!(debug_assertions) {
+                PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(path)
+            } else {
+                PathBuf::from(path)
+            },
+            name: name.into(),
+            detail: detail.into(),
+            kind,
+        })
+        .collect()
+}
+
+fn attachments() -> Div {
+    let remove: OnRemove = Rc::new(|_, _, _, _| {});
+    h_flex().flex_wrap().gap(space::s2()).children(
+        attached()
+            .iter()
+            .enumerate()
+            .map(|(ix, attachment)| attachment_card(attachment, Some((ix, &remove)), None)),
+    )
+}

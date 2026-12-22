@@ -1,0 +1,453 @@
+//! The rows of a conversation: what the live session becomes on screen, and
+//! the keys and fingerprints that tell the virtual list what changed.
+
+use std::hash::{Hash as _, Hasher as _};
+
+use agent::activity::{ActivityInfo, ActivityKind, ActivityStatus};
+use agent::events::{ErrorCategory, SessionLiveStatus, TranscriptEntry};
+
+use crate::chat::store::{ErrorLine, LiveSession, NoticeLine};
+use crate::chat::ui::activity::{self, ActivityGroup, ActivityTool};
+use crate::chat::ui::activity_monitor;
+use crate::ui::glyph::Glyph;
+
+/// One row of the conversation, derived from the live session each frame.
+#[derive(Clone, Debug)]
+pub enum ChatRow {
+    /// A message the person sent.
+    User { text: String },
+    /// A markdown reply from the agent, complete or still streaming.
+    Assistant { text: String, streaming: bool },
+    /// One compact activity group: consecutive tool calls and reasoning steps.
+    Activity(ActivityGroup),
+    /// The sub-agents and background work one step started.
+    Agents(AgentsBlock),
+    /// A quiet status line.
+    Notice(NoticeLine),
+    /// A failed turn or provider error, shown as an expandable card.
+    Error(ErrorLine),
+    /// The provider is retrying after a stop or rate limit.
+    Retry {
+        attempt: u64,
+        message: String,
+        reason: Option<String>,
+        link: Option<String>,
+        resets_at: Option<f64>,
+        category: ErrorCategory,
+    },
+    /// A live, non-reasoning state line while the agent is working.
+    Working { kind: WorkingKind },
+}
+
+/// Sub-agents and background work, in the order they started.
+#[derive(Clone, Debug)]
+pub struct AgentsBlock {
+    /// Stable key for the block's fold state.
+    pub key: String,
+    pub agents: Vec<AgentStep>,
+}
+
+impl AgentsBlock {
+    pub fn working(&self) -> usize {
+        self.agents
+            .iter()
+            .filter(|agent| agent.status.is_active())
+            .count()
+    }
+}
+
+/// One sub-agent or background task as the transcript shows it.
+#[derive(Clone, Debug)]
+pub struct AgentStep {
+    pub id: String,
+    pub title: String,
+    pub kind: ActivityKind,
+    pub status: ActivityStatus,
+    /// What it does now, or what is known about it.
+    pub detail: String,
+    /// The glyph of what it does now.
+    pub glyph: Glyph,
+    pub started_at_ms: Option<i64>,
+    pub completed_at_ms: Option<i64>,
+}
+
+impl AgentStep {
+    pub fn new(info: &ActivityInfo) -> Self {
+        let doing = info
+            .tools
+            .last()
+            .filter(|_| info.status.is_active())
+            .map(|tool| activity::doing(&tool.name, &tool.summary));
+        let (glyph, detail) = match doing {
+            Some(doing) => doing,
+            None => {
+                let glyph = match info.kind {
+                    ActivityKind::Subagent => Glyph::Think,
+                    _ => Glyph::Run,
+                };
+                let failure = info
+                    .error
+                    .as_deref()
+                    .filter(|_| info.status == ActivityStatus::Failed)
+                    .map(activity::one_line);
+                let detail = failure
+                    .or_else(|| activity_monitor::strip_meta(info))
+                    .unwrap_or_default();
+                (glyph, detail)
+            }
+        };
+        Self {
+            id: info.id.clone(),
+            title: activity::one_line(&info.title),
+            kind: info.kind,
+            status: info.status,
+            detail,
+            glyph,
+            started_at_ms: info.started_at_ms,
+            completed_at_ms: info.completed_at_ms,
+        }
+    }
+
+    /// How long it has been going, or took.
+    pub fn seconds(&self, now_ms: i64) -> Option<i64> {
+        let started = self.started_at_ms?;
+        let end = self.completed_at_ms.unwrap_or(now_ms);
+        // Ended, but nobody said when: no time rather than a growing one.
+        (self.status.is_active() || self.completed_at_ms.is_some())
+            .then(|| (end - started).max(0) / 1000)
+    }
+}
+
+/// The concise activity label shown while a turn is running.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WorkingKind {
+    Waiting,
+    Analyzing,
+    Writing,
+}
+
+impl WorkingKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Waiting => "Preparing response",
+            Self::Analyzing => "Analyzing your request",
+            Self::Writing => "Writing response",
+        }
+    }
+}
+
+/// Builds the transcript's rows from the live session. No raw reasoning text
+/// leaves this function; only the count of reasoning blocks is kept.
+pub fn build_rows(live: &LiveSession) -> Vec<ChatRow> {
+    let turn_active = !matches!(live.status, SessionLiveStatus::Idle);
+    let entries = &live.entries;
+    // Work that no step in sight started goes under the last one.
+    let mut unplaced: Vec<&ActivityInfo> = live.activities.iter().collect();
+    let mut rows = Vec::new();
+    let mut index = 0usize;
+
+    while let Some(entry) = entries.get(index) {
+        match entry {
+            TranscriptEntry::User { text } => {
+                rows.push(ChatRow::User { text: text.clone() });
+                index += 1;
+            }
+            TranscriptEntry::AssistantText { text } => {
+                // Some providers split a reply into adjacent text blocks;
+                // render them as one continuous markdown message.
+                let mut merged = text.clone();
+                let mut next = index + 1;
+                while let Some(TranscriptEntry::AssistantText { text: more }) = entries.get(next) {
+                    merged.push_str("\n\n");
+                    merged.push_str(more);
+                    next += 1;
+                }
+                rows.push(ChatRow::Assistant {
+                    text: merged,
+                    streaming: false,
+                });
+                index = next;
+            }
+            TranscriptEntry::Reasoning { .. } | TranscriptEntry::Tool { .. } => {
+                let first_entry = index;
+                let mut group = ActivityGroup::new(format!("reasoning-{first_entry}"));
+                let mut has_tools = false;
+                while let Some(entry) = entries.get(index) {
+                    match entry {
+                        TranscriptEntry::Reasoning { .. } => {
+                            group.push_thought();
+                            index += 1;
+                        }
+                        TranscriptEntry::Tool {
+                            id,
+                            name,
+                            ok,
+                            summary,
+                        } => {
+                            if !has_tools {
+                                group.key = if id.is_empty() {
+                                    format!("activity-{first_entry}")
+                                } else {
+                                    format!("tool-group-{id}")
+                                };
+                                has_tools = true;
+                            }
+                            let tool_key = if id.is_empty() {
+                                format!("{}:{}", group.key, group.tools.len())
+                            } else {
+                                id.clone()
+                            };
+                            group.push_tool(ActivityTool::new(
+                                tool_key,
+                                name.clone(),
+                                summary.clone(),
+                                *ok,
+                                turn_active,
+                            ));
+                            index += 1;
+                        }
+                        _ => break,
+                    }
+                }
+                let started = |info: &&ActivityInfo| {
+                    info.parent_id
+                        .as_deref()
+                        .is_some_and(|parent| group.tools.iter().any(|tool| tool.key == parent))
+                };
+                let (placed, rest) = unplaced.into_iter().partition::<Vec<_>, _>(started);
+                unplaced = rest;
+                let agents = agents_block(format!("agents:{}", group.key), &placed);
+                rows.push(ChatRow::Activity(group));
+                rows.extend(agents);
+            }
+        }
+    }
+
+    // With the turn's last step, before what was said once it was over.
+    let after_steps = rows
+        .iter()
+        .rposition(|row| !matches!(row, ChatRow::Assistant { .. }))
+        .filter(|at| matches!(rows[*at], ChatRow::Activity(_) | ChatRow::Agents(_)))
+        .map_or(rows.len(), |at| at + 1);
+    let unplaced = agents_block("agents".to_owned(), &unplaced);
+    rows.splice(after_steps..after_steps, unplaced);
+
+    if !live.streaming_text.is_empty() {
+        rows.push(ChatRow::Assistant {
+            text: live.streaming_text.clone(),
+            streaming: true,
+        });
+    }
+
+    if let SessionLiveStatus::Retrying {
+        attempt,
+        message,
+        reason,
+        link,
+        resets_at,
+        category,
+    } = &live.status
+    {
+        rows.push(ChatRow::Retry {
+            attempt: *attempt,
+            message: message.clone(),
+            reason: reason.clone(),
+            link: link.clone(),
+            resets_at: *resets_at,
+            category: *category,
+        });
+    }
+
+    for notice in &live.notices {
+        rows.push(ChatRow::Notice(notice.clone()));
+    }
+    for error in &live.errors {
+        rows.push(ChatRow::Error(error.clone()));
+    }
+
+    if matches!(live.status, SessionLiveStatus::Running) {
+        let has_running_tool = rows.iter().any(|row| match row {
+            ChatRow::Activity(group) => group.is_running(),
+            _ => false,
+        });
+        if !live.streaming_text.is_empty() {
+            rows.push(ChatRow::Working {
+                kind: WorkingKind::Writing,
+            });
+        } else if !live.streaming_thinking.is_empty() {
+            rows.push(ChatRow::Working {
+                kind: WorkingKind::Analyzing,
+            });
+        } else if !has_running_tool {
+            rows.push(ChatRow::Working {
+                kind: WorkingKind::Waiting,
+            });
+        }
+    }
+
+    rows
+}
+
+fn agents_block(key: String, activities: &[&ActivityInfo]) -> Option<ChatRow> {
+    (!activities.is_empty()).then(|| {
+        ChatRow::Agents(AgentsBlock {
+            key,
+            agents: activities.iter().map(|info| AgentStep::new(info)).collect(),
+        })
+    })
+}
+
+/// A stable identity for a row, used to diff the virtualized scroller.
+#[cfg(test)]
+pub fn row_key(row: &ChatRow, index: usize) -> String {
+    match row {
+        ChatRow::User { .. } => format!("user:{index}"),
+        ChatRow::Assistant {
+            streaming: true, ..
+        } => format!("assistant-stream:{index}"),
+        ChatRow::Assistant { .. } => format!("assistant:{index}"),
+        ChatRow::Activity(group) => format!("activity:{index}:{}", group.key),
+        ChatRow::Agents(block) => block.key.clone(),
+        ChatRow::Notice(_) => format!("notice:{index}"),
+        ChatRow::Error(_) => format!("error:{index}"),
+        ChatRow::Retry { .. } => "retry".to_owned(),
+        ChatRow::Working { kind } => format!("working:{kind:?}"),
+    }
+}
+
+fn hash_text(text: &str) -> u64 {
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    text.hash(&mut hasher);
+    hasher.finish()
+}
+
+/// A content-derived identity for a row that does not depend on its index,
+/// so older history prepended above keeps every existing row's key.
+fn row_base_identity(row: &ChatRow) -> String {
+    match row {
+        ChatRow::User { text } => format!("user:{:x}", hash_text(text)),
+        ChatRow::Assistant {
+            streaming: true, ..
+        } => "assistant:stream".to_owned(),
+        ChatRow::Assistant { text, .. } => format!("assistant:{:x}", hash_text(text)),
+        ChatRow::Activity(group) => {
+            // Tool groups keyed by a tool id are already stable. Groups
+            // made only of reasoning blocks have an index-based key, so
+            // derive one from their visible content instead.
+            if group.key.starts_with("reasoning-") || group.key.starts_with("activity-") {
+                let mut hasher = std::collections::hash_map::DefaultHasher::new();
+                group.summary().hash(&mut hasher);
+                group.thoughts.hash(&mut hasher);
+                group.tools.len().hash(&mut hasher);
+                format!("activity:{:x}", hasher.finish())
+            } else {
+                format!("activity:{}", group.key)
+            }
+        }
+        ChatRow::Agents(block) => block.key.clone(),
+        ChatRow::Notice(notice) => format!("notice:{:x}", hash_text(&notice.text)),
+        ChatRow::Error(error) => format!("error:{:x}", hash_text(&error_identity(error))),
+        ChatRow::Retry { .. } => "retry".to_owned(),
+        ChatRow::Working { kind } => format!("working:{kind:?}"),
+    }
+}
+
+/// Stable per-row keys that survive prepending older messages. Duplicate
+/// content gets an occurrence suffix.
+pub fn stable_row_keys(rows: &[ChatRow]) -> Vec<String> {
+    let mut occurrences: std::collections::HashMap<String, usize> =
+        std::collections::HashMap::new();
+    rows.iter()
+        .map(|row| {
+            let base = row_base_identity(row);
+            let seen = occurrences.entry(base.clone()).or_insert(0);
+            let key = format!("{base}#{seen}");
+            *seen += 1;
+            key
+        })
+        .collect()
+}
+
+/// A content fingerprint for a row, so a changed streaming or progress row is
+/// remeasured without disturbing the scroll position of the rows above it.
+pub fn row_fingerprint(row: &ChatRow) -> u64 {
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    std::mem::discriminant(row).hash(&mut hasher);
+    match row {
+        ChatRow::User { text } | ChatRow::Assistant { text, .. } => {
+            text.hash(&mut hasher);
+            matches!(
+                row,
+                ChatRow::Assistant {
+                    streaming: true,
+                    ..
+                }
+            )
+            .hash(&mut hasher);
+        }
+        ChatRow::Activity(group) => {
+            group.key.hash(&mut hasher);
+            group.thoughts.hash(&mut hasher);
+            for tool in &group.tools {
+                tool.key.hash(&mut hasher);
+                tool.name.hash(&mut hasher);
+                tool.verb.hash(&mut hasher);
+                tool.summary.hash(&mut hasher);
+                tool.images.hash(&mut hasher);
+                (tool.state as u8).hash(&mut hasher);
+            }
+        }
+        ChatRow::Agents(block) => {
+            for agent in &block.agents {
+                agent.id.hash(&mut hasher);
+                agent.title.hash(&mut hasher);
+                agent.status.word().hash(&mut hasher);
+                agent.detail.hash(&mut hasher);
+                agent.glyph.key().hash(&mut hasher);
+                agent.started_at_ms.hash(&mut hasher);
+                agent.completed_at_ms.hash(&mut hasher);
+            }
+        }
+        ChatRow::Notice(notice) => {
+            notice.text.hash(&mut hasher);
+            (notice.level as u8).hash(&mut hasher);
+        }
+        ChatRow::Error(error) => {
+            (error.category as u8).hash(&mut hasher);
+            error.context.hash(&mut hasher);
+            error.detail.hash(&mut hasher);
+        }
+        ChatRow::Retry {
+            attempt,
+            message,
+            reason,
+            link,
+            resets_at,
+            category,
+        } => {
+            attempt.hash(&mut hasher);
+            message.hash(&mut hasher);
+            reason.hash(&mut hasher);
+            link.hash(&mut hasher);
+            resets_at.map(f64::to_bits).hash(&mut hasher);
+            (*category as u8).hash(&mut hasher);
+        }
+        ChatRow::Working { kind } => (*kind as u8).hash(&mut hasher),
+    }
+    hasher.finish()
+}
+
+/// Stable identity for one expandable error card.
+pub fn error_key(error: &ErrorLine) -> String {
+    let identity = error_identity(error);
+    format!("error:{:x}", hash_text(&identity))
+}
+
+fn error_identity(error: &ErrorLine) -> String {
+    format!(
+        "{}:{}:{}",
+        error.category as u8,
+        error.context.as_deref().unwrap_or_default(),
+        error.detail
+    )
+}

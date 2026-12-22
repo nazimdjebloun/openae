@@ -1,0 +1,317 @@
+//! Reads OpenCode's session, transcript and usage payloads into openAE's
+//! universal rows.
+
+use serde_json::Value;
+
+use super::wire::{array_of, num_of, text_of, truncate};
+use crate::events::{
+    AgentKindRef, ModeAccess, ModelEfforts, ModelRef, SessionRef, SessionSummary, TokenCounts,
+    TranscriptEntry, TranscriptItem, Usage,
+};
+
+/// Reads a session-list response into [`SessionSummary`] rows.
+pub fn session_summaries(response: &Value) -> Vec<SessionSummary> {
+    array_of(response, "data")
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|session| {
+                    let id = text_of(session.get("id"))?;
+                    let model = session.get("model").map(|model| ModelRef {
+                        provider_id: text_of(model.get("providerID"))
+                            .unwrap_or_default()
+                            .to_string(),
+                        model_id: text_of(model.get("id")).unwrap_or_default().to_string(),
+                        name: text_of(model.get("id")).unwrap_or_default().to_string(),
+                    });
+                    let usage = usage(Some(session));
+                    Some(SessionSummary {
+                        session: SessionRef {
+                            provider_session_id: id.to_string(),
+                        },
+                        title: text_of(session.get("title"))
+                            .filter(|title| !title.is_empty())
+                            .unwrap_or("Untitled")
+                            .to_string(),
+                        agent: text_of(session.get("agent")).map(str::to_string),
+                        model: model.filter(|model| {
+                            !model.provider_id.is_empty() && !model.model_id.is_empty()
+                        }),
+                        cost_usd: usage.cost_usd,
+                        tokens: usage.tokens,
+                        updated_unix: session
+                            .get("time")
+                            .and_then(|time| time.get("updated"))
+                            .and_then(Value::as_f64),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Reads a transcript response into [`TranscriptEntry`] rows, in response
+/// order.
+pub fn transcript_entries(response: &Value) -> Vec<TranscriptEntry> {
+    transcript_items(response)
+        .into_iter()
+        .map(|item| item.entry)
+        .collect()
+}
+
+/// Reads a transcript response into keyed entries. Each entry carries the
+/// provider message id and part index as its stable key when present.
+pub fn transcript_items(response: &Value) -> Vec<TranscriptItem> {
+    array_of(response, "data")
+        .map(|items| items.iter().flat_map(transcript_items_of_message).collect())
+        .unwrap_or_default()
+}
+
+fn message_id_of(message: &Value) -> Option<&str> {
+    text_of(message.get("id")).filter(|id| !id.is_empty())
+}
+
+fn message_key(id: Option<&str>, part: &str) -> Option<String> {
+    id.map(|id| format!("{id}:{part}"))
+}
+
+/// One message of the transcript. openAE keeps the user text, the
+/// assistant's text and reasoning, and the tool calls; provider bookkeeping
+/// messages (compaction, agent switches, ...) are not conversation.
+/// An assistant message carries several parts, so it maps to several
+/// entries.
+fn transcript_items_of_message(message: &Value) -> Vec<TranscriptItem> {
+    let id = message_id_of(message);
+    match text_of(message.get("type")) {
+        Some("user") => vec![TranscriptItem {
+            key: message_key(id, "user"),
+            entry: TranscriptEntry::User {
+                text: text_of(message.get("text")).unwrap_or_default().to_string(),
+            },
+            complete: true,
+        }],
+        Some("assistant") => assistant_items(message, id),
+        _ => Vec::new(),
+    }
+}
+
+/// The parts of an assistant transcript message.
+fn assistant_items(message: &Value, id: Option<&str>) -> Vec<TranscriptItem> {
+    let complete = message.pointer("/time/completed").is_some()
+        || message
+            .get("finish")
+            .is_some_and(|finish| !finish.is_null())
+        || message.get("error").is_some_and(|error| !error.is_null());
+    message
+        .get("content")
+        .and_then(Value::as_array)
+        .map_or_else(Vec::new, |parts| {
+            let mut out = Vec::new();
+            for (index, part) in parts.iter().enumerate() {
+                let entry = match text_of(part.get("type")) {
+                    Some("text") => Some(TranscriptEntry::AssistantText {
+                        text: text_of(part.get("text")).unwrap_or_default().to_string(),
+                    }),
+                    Some("reasoning") => Some(TranscriptEntry::Reasoning {
+                        text: text_of(part.get("text")).unwrap_or_default().to_string(),
+                    }),
+                    Some("tool") => tool_entry(part),
+                    _ => None,
+                };
+                if let Some(entry) = entry {
+                    out.push(TranscriptItem {
+                        key: message_key(id, &format!("part:{index}")),
+                        entry,
+                        complete,
+                    });
+                }
+            }
+            out
+        })
+}
+
+/// One tool part of an assistant transcript message.
+fn tool_entry(part: &Value) -> Option<TranscriptEntry> {
+    let id = text_of(part.get("id"))?.to_string();
+    let name = text_of(part.get("name")).unwrap_or_default().to_string();
+    let state = part.get("state");
+    let status = state
+        .and_then(|state| text_of(state.get("status")))
+        .unwrap_or_default();
+    let ok = match status {
+        "completed" => Some(true),
+        "error" => Some(false),
+        _ => None,
+    };
+    let asked = state
+        .and_then(|state| state.get("input"))
+        .map_or_else(String::new, input_summary);
+    let result = state
+        .and_then(|state| state.get("content"))
+        .map_or_else(String::new, content_summary);
+    let summary = crate::images::merge_result(&asked, result);
+    Some(TranscriptEntry::Tool {
+        id,
+        name,
+        ok,
+        summary,
+    })
+}
+
+/// Reads a `session.usage.updated` event's or a session summary's usage
+/// (`cost` and `tokens`, the `TokenUsage.Info` shape).
+pub(super) fn usage(data: Option<&Value>) -> Usage {
+    let data = data.unwrap_or(&Value::Null);
+    let tokens = data.get("tokens");
+    let cache = tokens.and_then(|tokens| tokens.get("cache"));
+    Usage {
+        cost_usd: data.get("cost").and_then(Value::as_f64),
+        tokens: TokenCounts {
+            input: num_of(tokens.and_then(|tokens| tokens.get("input"))),
+            output: num_of(tokens.and_then(|tokens| tokens.get("output"))),
+            cache_read: num_of(cache.and_then(|cache| cache.get("read"))),
+            cache_write: num_of(cache.and_then(|cache| cache.get("write"))),
+            reasoning: num_of(tokens.and_then(|tokens| tokens.get("reasoning"))),
+        },
+    }
+}
+
+/// A short human line for a tool call's input: the interesting string
+/// field when there is one, else the compact JSON, truncated.
+pub(super) fn input_summary(input: &Value) -> String {
+    let interesting = [
+        "command",
+        "cmd",
+        "description",
+        "path",
+        "filePath",
+        "file_path",
+        "query",
+        "pattern",
+        "url",
+    ];
+    for key in interesting {
+        if let Some(value) = input.get(key).and_then(Value::as_str) {
+            let max = if key.to_ascii_lowercase().ends_with("path") {
+                crate::images::PATH_LEN
+            } else {
+                160
+            };
+            return truncate(value, max);
+        }
+    }
+    match serde_json::to_string(input) {
+        Ok(text) => truncate(&text, 160),
+        Err(_) => String::new(),
+    }
+}
+
+/// A short human line for a tool call's result: its text pieces joined, with
+/// a mark for every picture among them.
+pub(super) fn content_summary(content: &Value) -> String {
+    let mut summary = String::new();
+    if let Some(items) = content.as_array() {
+        for item in items {
+            if let Some(piece) = item.get("text").and_then(Value::as_str) {
+                if !summary.is_empty() {
+                    summary.push(' ');
+                }
+                summary.push_str(piece);
+            }
+        }
+    }
+    // This one ends in the picture's path.
+    let max = if summary.starts_with("Image read successfully") {
+        crate::images::PATH_LEN
+    } else {
+        160
+    };
+    crate::images::with_marks(
+        &truncate(&summary, max),
+        &crate::images::saved_from(content),
+    )
+}
+
+/// Reads an `/api/agent` response into the agents a session can run as.
+pub fn agent_catalog(response: &Value) -> Vec<AgentKindRef> {
+    let Some(agents) = array_of(response, "data") else {
+        return Vec::new();
+    };
+    agents
+        .iter()
+        // Subagents are not user-selectable modes.
+        .filter(|agent| {
+            matches!(text_of(agent.get("mode")), Some("primary" | "all"))
+                && agent.get("hidden").and_then(Value::as_bool) != Some(true)
+        })
+        .filter_map(|agent| {
+            let id = text_of(agent.get("id")).filter(|id| !id.is_empty())?;
+            Some(AgentKindRef {
+                id: id.to_string(),
+                name: text_of(agent.get("name"))
+                    .filter(|name| !name.is_empty())
+                    .unwrap_or(id)
+                    .to_string(),
+                description: text_of(agent.get("description"))
+                    .unwrap_or_default()
+                    .to_string(),
+                // OpenCode's own plan agent never edits. What any other
+                // agent may do is up to the user's configuration.
+                access: (id == "plan").then_some(ModeAccess::ReadOnly),
+            })
+        })
+        .collect()
+}
+
+/// Reads an `/api/model` response into the models a session can use.
+pub fn model_catalog(response: &Value) -> Vec<ModelRef> {
+    let Some(models) = array_of(response, "data") else {
+        return Vec::new();
+    };
+    models
+        .iter()
+        .filter_map(|model| {
+            let (provider_id, model_id) = model_ids(model)?;
+            Some(ModelRef {
+                provider_id: provider_id.to_string(),
+                model_id: model_id.to_string(),
+                name: text_of(model.get("name"))
+                    .filter(|name| !name.is_empty())
+                    .unwrap_or(model_id)
+                    .to_string(),
+            })
+        })
+        .collect()
+}
+
+/// Reads the reasoning variants of the same response's models.
+pub fn effort_catalog(response: &Value) -> Vec<ModelEfforts> {
+    let Some(models) = array_of(response, "data") else {
+        return Vec::new();
+    };
+    models
+        .iter()
+        .filter_map(|model| {
+            let (provider_id, model_id) = model_ids(model)?;
+            let levels: Vec<String> = array_of(model, "variants")?
+                .iter()
+                .filter_map(|variant| text_of(variant.get("id")))
+                .map(str::to_string)
+                .collect();
+            (!levels.is_empty()).then(|| ModelEfforts {
+                provider_id: provider_id.to_string(),
+                model_id: model_id.to_string(),
+                levels,
+                default: text_of(model.pointer("/experimental/defaultVariant")).map(str::to_string),
+            })
+        })
+        .collect()
+}
+
+fn model_ids(model: &Value) -> Option<(&str, &str)> {
+    let provider = text_of(model.get("providerID")).filter(|id| !id.is_empty())?;
+    let id = text_of(model.get("modelID"))
+        .or_else(|| text_of(model.get("id")))
+        .filter(|id| !id.is_empty())?;
+    Some((provider, id))
+}

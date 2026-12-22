@@ -1,0 +1,12 @@
+---
+source: crates/git/src/diff.rs
+expression: "unified_patch(Some(\"one\\ntwo\\nthree\\nfour\\n\"), \"one\\n2\\nthree\\nfour\\n\",\n\"src/a.rs\")"
+---
+--- a/src/a.rs
++++ b/src/a.rs
+@@ -1,4 +1,4 @@
+ one
+-two
++2
+ three
+ four

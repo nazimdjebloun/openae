@@ -1,0 +1,693 @@
+use super::*;
+use crate::model::*;
+
+fn new_conversation(id: &str, provider: &str, native: Option<&str>, now: i64) -> NewConversation {
+    NewConversation {
+        id: id.to_owned(),
+        project_root: "/repo".to_owned(),
+        title: "New chat".to_owned(),
+        active_provider: provider.to_owned(),
+        active_native_session_id: native.map(str::to_owned),
+        agent: None,
+        model: None,
+        external_origin: None,
+        created_at: now,
+    }
+}
+
+fn model(provider: &str, id: &str) -> ModelSpec {
+    ModelSpec {
+        provider_id: provider.to_owned(),
+        model_id: id.to_owned(),
+        name: id.to_owned(),
+    }
+}
+
+#[test]
+fn migrations_are_versioned_and_open_again_without_losing_data() {
+    let store = SessionStore::open_in_memory().expect("open");
+    assert_eq!(store.schema_version().expect("version"), 6);
+    store
+        .create_conversation(new_conversation("c1", "claude", Some("native-1"), 10))
+        .expect("create");
+    // Done is its own undoable state, separate from archive/trash.
+    assert!(store.set_done("c1", true, 20).expect("done"));
+    let done = store.conversation("c1").expect("read").expect("row");
+    assert_eq!(done.done_at, Some(20));
+    assert!(store.set_done("c1", false, 21).expect("undone"));
+    assert_eq!(
+        store
+            .conversation("c1")
+            .expect("read")
+            .expect("row")
+            .done_at,
+        None
+    );
+    // Re-applying migrations on the same connection is a no-op.
+    apply_migrations(&mut store.connection.lock()).expect("reapply");
+    assert!(store.conversation("c1").expect("read").is_some());
+    assert_eq!(store.schema_version().expect("version"), 6);
+}
+
+fn activity(id: &str, status: &str, updated_at: i64) -> ActivityRecord {
+    ActivityRecord {
+        id: id.to_owned(),
+        provider_id: "claude".to_owned(),
+        kind: "subagent".to_owned(),
+        confidence: "reported".to_owned(),
+        scope: Some("background".to_owned()),
+        native_id: Some("task-1".to_owned()),
+        parent_id: None,
+        title: "Research".to_owned(),
+        description: None,
+        prompt: Some("Look into it".to_owned()),
+        agent_type: Some("general-purpose".to_owned()),
+        model: None,
+        model_reported: false,
+        status: status.to_owned(),
+        started_at_ms: Some(1_700_000_000_000),
+        completed_at_ms: None,
+        progress_json: None,
+        output: "working".to_owned(),
+        tools_json: "[]".to_owned(),
+        error: None,
+        exit_code: None,
+        url: None,
+        port: None,
+        pid: None,
+        cwd: None,
+        command: None,
+        resources: String::new(),
+        can_stop: false,
+        stop_handle: None,
+        updated_at,
+    }
+}
+
+#[test]
+fn activities_upsert_and_stale_running_rows_interrupt() {
+    let store = SessionStore::open_in_memory().expect("open");
+    store
+        .create_conversation(new_conversation("c1", "claude", Some("n1"), 100))
+        .expect("create");
+    store
+        .upsert_activity("c1", &activity("claude:t1", "running", 200))
+        .expect("upsert");
+    // A second snapshot replaces the first under the same id.
+    store
+        .upsert_activity("c1", &activity("claude:t1", "completed", 300))
+        .expect("upsert again");
+    store
+        .upsert_activity("c1", &activity("claude:t2", "running", 400))
+        .expect("upsert second");
+    let rows = store.activities("c1").expect("read");
+    assert_eq!(rows.len(), 2);
+    let first = rows.iter().find(|row| row.id == "claude:t1").expect("row");
+    assert_eq!(first.status, "completed");
+    assert_eq!(first.prompt.as_deref(), Some("Look into it"));
+    // A new process lifetime interrupts what was left running.
+    assert_eq!(store.interrupt_stale_activities(500).expect("interrupt"), 1);
+    let rows = store.activities("c1").expect("read again");
+    assert_eq!(
+        rows.iter()
+            .find(|row| row.id == "claude:t2")
+            .expect("row")
+            .status,
+        "interrupted"
+    );
+    assert_eq!(
+        rows.iter()
+            .find(|row| row.id == "claude:t1")
+            .expect("row")
+            .status,
+        "completed"
+    );
+}
+
+#[test]
+fn conversation_lifecycle_and_snooze_expiry() {
+    let store = SessionStore::open_in_memory().expect("open");
+    store
+        .create_conversation(new_conversation("c1", "claude", Some("n1"), 100))
+        .expect("create");
+    assert!(
+        store
+            .auto_title_conversation("c1", "Fix tests", 101)
+            .expect("auto title")
+    );
+    assert!(
+        store
+            .rename_conversation("c1", "My title", 102)
+            .expect("rename")
+    );
+    assert!(
+        !store
+            .auto_title_conversation("c1", "Provider title", 103)
+            .expect("locked title stays")
+    );
+    assert_eq!(
+        store.conversation("c1").expect("read").map(|c| c.title),
+        Some("My title".to_owned())
+    );
+
+    store.set_snoozed("c1", Some(200), 104).expect("snooze");
+    let record = store.conversation("c1").expect("read").expect("exists");
+    assert_eq!(record.snoozed_until, Some(200));
+    assert!(store.expire_snoozes(199).expect("expire").is_empty());
+    assert_eq!(
+        store.expire_snoozes(200).expect("expire"),
+        vec!["c1".to_owned()]
+    );
+    assert_eq!(
+        store
+            .conversation("c1")
+            .expect("read")
+            .and_then(|c| c.snoozed_until),
+        None
+    );
+
+    store.set_snoozed("c1", Some(0), 201).expect("indefinite");
+    // Someone expired? Indefinite stays until cleared.
+    assert!(store.expire_snoozes(i64::MAX).expect("expire").is_empty());
+    store.set_archived("c1", true, 202).expect("archive");
+    let record = store.conversation("c1").expect("read").expect("exists");
+    assert!(record.archived_at.is_some());
+    assert!(record.snoozed_until.is_none());
+    store.soft_delete_conversation("c1", 203).expect("trash");
+    let record = store.conversation("c1").expect("read").expect("exists");
+    assert!(record.deleted_at.is_some());
+    store.restore_conversation("c1", 204).expect("restore");
+    assert!(
+        store
+            .conversation("c1")
+            .expect("read")
+            .is_some_and(|c| c.deleted_at.is_none())
+    );
+    store.purge_conversation("c1").expect("purge");
+    assert!(store.conversation("c1").expect("read").is_none());
+}
+
+#[test]
+fn handoffs_are_versioned_and_switch_provider_atomically() {
+    let store = SessionStore::open_in_memory().expect("open");
+    store
+        .create_conversation(new_conversation("c1", "claude", Some("claude-1"), 10))
+        .expect("create");
+    let first = store
+        .create_handoff(NewHandoff {
+            conversation_id: "c1".to_owned(),
+            from_provider: "claude".to_owned(),
+            to_provider: "codex".to_owned(),
+            state: HandoffState::Preparing,
+            context_from_seq: 1,
+            context_to_seq: 4,
+            destination_limit: 12_000,
+            from_native_session_id: Some("claude-1".to_owned()),
+            error: None,
+            created_at: 20,
+            completed_at: None,
+        })
+        .expect("handoff");
+    assert_eq!(first.summary_version, 1);
+    assert!(
+        store
+            .fail_handoff(first.id, "codex not installed", 21)
+            .expect("fail")
+    );
+    let second = store
+        .create_handoff(NewHandoff {
+            conversation_id: "c1".to_owned(),
+            from_provider: "claude".to_owned(),
+            to_provider: "codex".to_owned(),
+            state: HandoffState::Preparing,
+            context_from_seq: 1,
+            context_to_seq: 4,
+            destination_limit: 12_000,
+            from_native_session_id: Some("claude-1".to_owned()),
+            error: None,
+            created_at: 22,
+            completed_at: None,
+        })
+        .expect("handoff");
+    assert_eq!(second.summary_version, 2);
+    let finalize = HandoffFinalize {
+        handoff_id: second.id,
+        conversation_id: "c1".to_owned(),
+        to_provider: "codex".to_owned(),
+        summary: "# summary".to_owned(),
+        native_session_id: "codex-1".to_owned(),
+        model: Some(model("openai", "gpt-5")),
+        agent: None,
+        effort: None,
+        now: 23,
+    };
+    assert!(store.finalize_handoff(finalize.clone()).expect("finalize"));
+    // A second finalize (cancelled or raced) does nothing.
+    assert!(!store.finalize_handoff(finalize).expect("idempotent"));
+    let conversation = store.conversation("c1").expect("read").expect("exists");
+    assert_eq!(conversation.active_provider, "codex");
+    assert_eq!(
+        conversation.active_native_session_id.as_deref(),
+        Some("codex-1")
+    );
+    let histories = store.handoffs("c1").expect("handoffs");
+    assert_eq!(histories.len(), 2);
+    assert_eq!(histories[0].state, HandoffState::Failed);
+    assert_eq!(histories[0].error.as_deref(), Some("codex not installed"));
+    assert_eq!(histories[1].state, HandoffState::Completed);
+    let participations = store.participations("c1").expect("participations");
+    assert_eq!(participations.len(), 2);
+    assert_eq!(participations[0].provider_id, "claude");
+    assert_eq!(participations[1].provider_id, "codex");
+    assert_eq!(
+        participations[1]
+            .model
+            .as_ref()
+            .map(|m| m.model_id.as_str()),
+        Some("gpt-5")
+    );
+}
+
+#[test]
+fn retargeting_an_unstarted_conversation_replaces_provider_and_participation() {
+    let store = SessionStore::open_in_memory().expect("open");
+    store
+        .create_conversation(new_conversation("c1", "opencode", Some("oc-1"), 10))
+        .expect("create");
+    let model = model("openai", "gpt-5");
+
+    // A draft pick records the destination and drops the eagerly created
+    // empty session's participation when the provider changes.
+    assert!(
+        store
+            .retarget_conversation("c1", "codex", Some(&model), None, 20)
+            .expect("retarget")
+    );
+    let conversation = store.conversation("c1").expect("read").expect("exists");
+    assert_eq!(conversation.active_provider, "codex");
+    assert!(conversation.active_native_session_id.is_none());
+    assert_eq!(
+        conversation.model.as_ref().map(|m| m.model_id.as_str()),
+        Some("gpt-5")
+    );
+    assert!(
+        store
+            .participations("c1")
+            .expect("participations")
+            .is_empty()
+    );
+
+    // Materializing binds the new native session and its participation.
+    assert!(
+        store
+            .retarget_conversation("c1", "codex", Some(&model), Some("codex-1"), 30)
+            .expect("materialize")
+    );
+    let conversation = store.conversation("c1").expect("read").expect("exists");
+    assert_eq!(
+        conversation.active_native_session_id.as_deref(),
+        Some("codex-1")
+    );
+    let participations = store.participations("c1").expect("participations");
+    assert_eq!(participations.len(), 1);
+    assert_eq!(participations[0].native_session_id, "codex-1");
+    assert_eq!(
+        participations[0]
+            .model
+            .as_ref()
+            .map(|m| m.model_id.as_str()),
+        Some("gpt-5")
+    );
+}
+
+#[test]
+fn cancelling_prevents_finalize_and_keeps_previous_provider() {
+    let store = SessionStore::open_in_memory().expect("open");
+    store
+        .create_conversation(new_conversation("c1", "claude", Some("claude-1"), 10))
+        .expect("create");
+    let handoff = store
+        .create_handoff(NewHandoff {
+            conversation_id: "c1".to_owned(),
+            from_provider: "claude".to_owned(),
+            to_provider: "opencode".to_owned(),
+            state: HandoffState::Preparing,
+            context_from_seq: 1,
+            context_to_seq: 1,
+            destination_limit: 14_000,
+            from_native_session_id: Some("claude-1".to_owned()),
+            error: None,
+            created_at: 20,
+            completed_at: None,
+        })
+        .expect("handoff");
+    assert!(store.cancel_handoff(handoff.id, 21).expect("cancel"));
+    assert!(
+        !store
+            .finalize_handoff(HandoffFinalize {
+                handoff_id: handoff.id,
+                conversation_id: "c1".to_owned(),
+                to_provider: "opencode".to_owned(),
+                summary: "late".to_owned(),
+                native_session_id: "oc-1".to_owned(),
+                model: None,
+                agent: None,
+                effort: None,
+                now: 22,
+            })
+            .expect("finalize")
+    );
+    let conversation = store.conversation("c1").expect("read").expect("exists");
+    assert_eq!(conversation.active_provider, "claude");
+    assert_eq!(store.participations("c1").expect("parts").len(), 1);
+}
+
+#[test]
+fn executions_track_active_and_terminal_states() {
+    let store = SessionStore::open_in_memory().expect("open");
+    store
+        .create_conversation(new_conversation("c1", "codex", Some("codex-1"), 10))
+        .expect("create");
+    let execution = store
+        .create_execution("c1", "codex", Some("codex-1"), 11)
+        .expect("execution");
+    assert_eq!(execution.state, ExecutionState::Queued);
+    assert!(store.active_execution("c1").expect("active").is_some());
+    assert!(
+        store
+            .mark_execution_running(execution.id, Some("codex-1"), 12)
+            .expect("run")
+    );
+    let running = store
+        .execution(execution.id)
+        .expect("read")
+        .expect("exists");
+    assert_eq!(running.state, ExecutionState::Running);
+    assert_eq!(running.started_at, Some(12));
+    assert!(
+        store
+            .mark_execution_waiting(execution.id, 15)
+            .expect("wait")
+    );
+    let waiting = store
+        .execution(execution.id)
+        .expect("read")
+        .expect("exists");
+    assert_eq!(waiting.state, ExecutionState::WaitingForInput);
+    assert_eq!(waiting.started_at, Some(12));
+    assert!(
+        store
+            .finish_execution(execution.id, ExecutionState::Failed, 20, Some("boom"))
+            .expect("finish")
+    );
+    let failed = store.latest_execution("c1").expect("read").expect("exists");
+    assert_eq!(failed.state, ExecutionState::Failed);
+    assert_eq!(failed.finished_at, Some(20));
+    assert_eq!(failed.error.as_deref(), Some("boom"));
+    assert!(store.active_execution("c1").expect("active").is_none());
+}
+
+#[test]
+fn discovery_replaces_per_provider_and_hides_linked_sessions() {
+    let store = SessionStore::open_in_memory().expect("open");
+    store
+        .create_conversation(new_conversation("c1", "claude", Some("claude-linked"), 10))
+        .expect("create");
+    let sessions = vec![
+        DiscoveredSessionInput {
+            provider_id: "claude".to_owned(),
+            native_session_id: "claude-linked".to_owned(),
+            title: "Linked".to_owned(),
+            agent: None,
+            model: None,
+            cost_usd: Some(0.25),
+            tokens_input: 100,
+            tokens_output: 50,
+            tokens_cache_read: 10,
+            tokens_cache_write: 5,
+            tokens_reasoning: 2,
+            updated_unix: Some(1_700_000_100.),
+        },
+        DiscoveredSessionInput {
+            provider_id: "claude".to_owned(),
+            native_session_id: "claude-external".to_owned(),
+            title: "External".to_owned(),
+            agent: Some("plan".to_owned()),
+            model: Some(model("anthropic", "sonnet")),
+            cost_usd: None,
+            tokens_input: 10,
+            tokens_output: 5,
+            tokens_cache_read: 0,
+            tokens_cache_write: 0,
+            tokens_reasoning: 0,
+            updated_unix: Some(1_700_000_200.),
+        },
+    ];
+    store
+        .replace_discovered_sessions("/repo", "claude", &sessions, 100)
+        .expect("discover");
+    assert_eq!(store.discovered_sessions("/repo").expect("all").len(), 2);
+    let unlinked = store
+        .unlinked_discovered_sessions("/repo")
+        .expect("unlinked");
+    assert_eq!(unlinked.len(), 1);
+    assert_eq!(unlinked[0].native_session_id, "claude-external");
+    assert_eq!(
+        store
+            .conversation_for_native_session("claude", "claude-linked")
+            .expect("linked"),
+        Some("c1".to_owned())
+    );
+    // Replacing one provider never touches another provider's rows.
+    store
+        .replace_discovered_sessions(
+            "/repo",
+            "codex",
+            &[DiscoveredSessionInput {
+                provider_id: "codex".to_owned(),
+                native_session_id: "codex-external".to_owned(),
+                title: "Codex external".to_owned(),
+                agent: None,
+                model: None,
+                cost_usd: None,
+                tokens_input: 0,
+                tokens_output: 0,
+                tokens_cache_read: 0,
+                tokens_cache_write: 0,
+                tokens_reasoning: 0,
+                updated_unix: None,
+            }],
+            101,
+        )
+        .expect("discover codex");
+    assert_eq!(
+        store
+            .unlinked_discovered_sessions("/repo")
+            .expect("unlinked")
+            .len(),
+        2
+    );
+    // Even a trashed conversation keeps its link, so the provider
+    // session is not offered as a duplicate external row.
+    store.soft_delete_conversation("c1", 102).expect("trash");
+    assert!(
+        store
+            .unlinked_discovered_sessions("/repo")
+            .expect("unlinked")
+            .iter()
+            .all(|session| session.native_session_id != "claude-linked")
+    );
+    // Purging the openAE row makes the provider session discoverable again.
+    store.purge_conversation("c1").expect("purge");
+    assert!(
+        store
+            .unlinked_discovered_sessions("/repo")
+            .expect("unlinked")
+            .iter()
+            .any(|session| session.native_session_id == "claude-linked")
+    );
+}
+
+#[test]
+fn canonical_messages_keep_sequence_and_handoff_link() {
+    let store = SessionStore::open_in_memory().expect("open");
+    store
+        .create_conversation(new_conversation("c1", "claude", Some("n1"), 10))
+        .expect("create");
+    let first = store
+        .append_message(
+            "c1",
+            NewMessage::user("First", Some("claude".to_owned()), 11),
+        )
+        .expect("message");
+    let second = store
+        .append_message(
+            "c1",
+            NewMessage::assistant("Reply", Some("claude".to_owned()), 12),
+        )
+        .expect("message");
+    assert_eq!((first.seq, second.seq), (1, 2));
+    assert_eq!(store.max_seq("c1").expect("seq"), 2);
+    assert_eq!(store.messages_after("c1", 1).expect("after").len(), 1);
+    let conversation = store.conversation("c1").expect("read").expect("exists");
+    assert_eq!(conversation.last_activity_at, 12);
+}
+
+#[test]
+fn opening_a_database_file_reconciles_in_flight_work_from_a_previous_run() {
+    let path = std::env::temp_dir().join(format!("app-sessions-test-{}.db", new_conversation_id()));
+    let store = SessionStore::open(&path).expect("open");
+    store
+        .create_conversation(new_conversation("c1", "claude", Some("n1"), 100))
+        .expect("create");
+    let execution = store
+        .create_execution("c1", "claude", Some("n1"), 101)
+        .expect("execution");
+    store
+        .mark_execution_running(execution.id, Some("n1"), 102)
+        .expect("running");
+    let handoff = store
+        .create_handoff(NewHandoff {
+            conversation_id: "c1".to_owned(),
+            from_provider: "claude".to_owned(),
+            to_provider: "codex".to_owned(),
+            state: HandoffState::Preparing,
+            context_from_seq: 1,
+            context_to_seq: 1,
+            destination_limit: 12_000,
+            from_native_session_id: Some("n1".to_owned()),
+            error: None,
+            created_at: 103,
+            completed_at: None,
+        })
+        .expect("handoff");
+    drop(store);
+    let reopened = SessionStore::open(&path).expect("reopen");
+    let execution = reopened
+        .execution(execution.id)
+        .expect("read")
+        .expect("execution kept");
+    assert_eq!(execution.state, ExecutionState::Interrupted);
+    assert!(execution.finished_at.is_some());
+    assert!(
+        execution
+            .error
+            .as_deref()
+            .unwrap_or("")
+            .contains("openAE closed")
+    );
+    let handoff = reopened
+        .handoff(handoff.id)
+        .expect("read")
+        .expect("handoff kept");
+    assert_eq!(handoff.state, HandoffState::Failed);
+    assert!(
+        handoff
+            .error
+            .as_deref()
+            .unwrap_or("")
+            .contains("openAE closed")
+    );
+    // The conversation itself and its provider participation are intact.
+    assert_eq!(
+        reopened
+            .conversation("c1")
+            .expect("read")
+            .map(|conversation| conversation.active_provider),
+        Some("claude".to_owned())
+    );
+    for suffix in ["", "-wal", "-shm"] {
+        let _ = std::fs::remove_file(format!("{}{suffix}", path.display()));
+    }
+}
+
+#[test]
+fn preferences_round_trip_session_filter() {
+    let store = SessionStore::open_in_memory().expect("open");
+    assert_eq!(
+        store.session_filter().expect("default"),
+        SessionFilter::OpenAeSessions
+    );
+    store
+        .set_session_filter(SessionFilter::AllProviderSessions)
+        .expect("set");
+    assert_eq!(
+        store.session_filter().expect("read"),
+        SessionFilter::AllProviderSessions
+    );
+}
+
+#[test]
+fn ordered_replacement_keeps_ids_sets_keys_and_renumbers() {
+    let store = SessionStore::open_in_memory().expect("open");
+    store
+        .create_conversation(NewConversation {
+            id: "c1".to_owned(),
+            project_root: "/repo".to_owned(),
+            title: "T".to_owned(),
+            active_provider: "opencode".to_owned(),
+            active_native_session_id: Some("ses_1".to_owned()),
+            agent: None,
+            model: None,
+            external_origin: None,
+            created_at: 1,
+        })
+        .expect("conversation");
+    let first = store
+        .append_message(
+            "c1",
+            NewMessage::assistant("answer", Some("opencode".to_owned()), 2),
+        )
+        .expect("assistant");
+    let second = store
+        .append_message(
+            "c1",
+            NewMessage::user("question", Some("opencode".to_owned()), 1),
+        )
+        .expect("user");
+    let ordered = vec![
+        OrderedMessage::Existing {
+            id: second.id,
+            provider_key: Some("m1:user".to_owned()),
+            refresh: None,
+        },
+        OrderedMessage::Existing {
+            id: first.id,
+            provider_key: Some("m1:part:0".to_owned()),
+            refresh: None,
+        },
+        OrderedMessage::New(
+            NewMessage::assistant("external", Some("opencode".to_owned()), 3)
+                .with_provider_key(Some("m2:part:0".to_owned())),
+        ),
+    ];
+    let messages = store
+        .replace_ordered_messages("c1", &ordered)
+        .expect("replace");
+    assert_eq!(messages.len(), 3);
+    assert_eq!(
+        messages
+            .iter()
+            .map(|message| (message.id, message.seq, message.text.as_str()))
+            .collect::<Vec<_>>(),
+        vec![
+            (second.id, 1, "question"),
+            (first.id, 2, "answer"),
+            (messages[2].id, 3, "external"),
+        ]
+    );
+    assert_eq!(
+        messages
+            .iter()
+            .map(|message| message.provider_key.as_deref())
+            .collect::<Vec<_>>(),
+        vec![Some("m1:user"), Some("m1:part:0"), Some("m2:part:0")]
+    );
+    // The unique provider key index rejects the same key on a second row.
+    let duplicate = store.append_message(
+        "c1",
+        NewMessage::user("again", Some("opencode".to_owned()), 4)
+            .with_provider_key(Some("m1:user".to_owned())),
+    );
+    assert!(duplicate.is_err());
+}

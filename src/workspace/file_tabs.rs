@@ -1,0 +1,322 @@
+//! File operations and disk change handling.
+
+use std::path::{Path, PathBuf};
+
+use files_core::file_content::MAX_PREVIEW_BYTES;
+use git::{FileVersion, read_file_text};
+use gpui_kit::component::dock::{NodeId, PanelId};
+use gpui_kit::prelude::*;
+use gpui_kit::{App, Entity, Window};
+
+use crate::chat::ChatPanel;
+use crate::git::diff_panel::{DiffSource, DiffTarget};
+use crate::perf;
+use crate::tab::{self, TabKind};
+
+use super::{Pane, Workspace};
+
+impl Workspace {
+    // Files ------------------------------------------------------------------
+
+    /// A batch of changes on disk: the tree re-reads the folders it shows,
+    /// the open documents among the paths reload once each (even files the
+    /// tree hides: a tab showing one should still follow it), and git reads
+    /// the paths' status again. Git decides what counts there, not the tree:
+    /// it may track a file in an ignored folder or one named `target`, and a
+    /// path read of ignored churn costs little.
+    pub(super) fn files_changed(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
+        let count = paths.len();
+        perf::span(
+            || format!("disk changes ({count} paths)"),
+            || {
+                self.tree
+                    .update(cx, |tree, cx| tree.apply_disk_changes(paths.clone(), cx))
+            },
+        );
+        self.documents
+            .update(cx, |documents, cx| documents.reload_paths(&paths, cx));
+        self.route_files_changed(paths, cx);
+    }
+
+    /// The watcher may have missed changes: the tree re-reads every folder
+    /// it has loaded, every open document reloads, and git reads everything.
+    pub(super) fn rescan(&mut self, cx: &mut Context<Self>) {
+        self.tree.update(cx, |tree, cx| tree.reload_all(cx));
+        self.documents
+            .update(cx, |documents, cx| documents.reload_all(cx));
+        self.refresh_repos(cx);
+    }
+
+    /// Shows `path` in the active pane: its tab there if it has one, or else
+    /// a new tab sharing the open document. Focus stays where it is, usually
+    /// the tree, so arrow keys keep working.
+    pub(super) fn open_file(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.select_existing(path, &TabKind::File, window, cx) {
+            let pane = self.active_pane(cx).map(|pane| pane.node);
+            let panel = self.file_panel(path, window, cx);
+            self.add_panel(panel, pane, window, cx);
+        }
+    }
+
+    /// Opens `path` as [`Self::open_file`] does, with the caret on `line`
+    /// (1-based) if given.
+    pub(super) fn open_file_at(
+        &mut self,
+        path: &Path,
+        line: Option<u32>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_file(path, window, cx);
+        self.goto_line_in_active(line, window, cx);
+    }
+
+    /// Opens `path` in its own pane split right of the active pane, with
+    /// the caret on `line` if given: a middle-click's file, beside the
+    /// tab it was clicked from.
+    pub(super) fn open_file_split(
+        &mut self,
+        path: &Path,
+        line: Option<u32>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(pane) = self.active_pane(cx) else {
+            return;
+        };
+        let panel = self.file_panel(path, window, cx);
+        let copy_id = panel.panel_id(cx);
+        self.add_panel(panel, Some(pane.node), window, cx);
+        self.dock.update(cx, |dock, cx| {
+            dock.split_at(
+                pane.node,
+                copy_id,
+                gpui_kit::component::Placement::Right,
+                window,
+                cx,
+            );
+        });
+        self.activate(copy_id, window, cx);
+        self.goto_line_in_active(line, window, cx);
+    }
+
+    /// Opens a file listed by the chat agent beside that conversation's
+    /// chat, which stays in view. A file the agent `edited` opens as what
+    /// changed in it, or as the file when git sees no change; one it read
+    /// opens as the file, on the mention's line if any.
+    ///
+    /// Files listed one after the other become tabs of the same pane: the
+    /// chat only gets a new pane beside it when there is none to use.
+    pub(super) fn open_listed_file(
+        &mut self,
+        conversation_id: String,
+        path: &Path,
+        line: Option<u32>,
+        edited: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let path = path.to_path_buf();
+        // Outside a repo there is nothing to compare an edit with.
+        let compare = edited && self.repo_slot(&path).store.read(cx).info().is_some();
+        let look = {
+            let path = path.clone();
+            cx.background_spawn(async move {
+                path.is_file()
+                    .then(|| compare.then(|| changed_since(&path)).flatten())
+            })
+        };
+        cx.spawn_in(window, async move |this, cx| {
+            let Some(source) = look.await else {
+                return;
+            };
+            this.update_in(cx, |this, window, cx| {
+                this.show_beside_chat(&conversation_id, &path, source, line, window, cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Shows `path`, or its diff from `source`, in the pane beside the chat.
+    fn show_beside_chat(
+        &mut self,
+        conversation_id: &str,
+        path: &Path,
+        source: Option<DiffSource>,
+        line: Option<u32>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // Bring the listing conversation's own chat pane forward first, so
+        // the file lands beside it even if another pane had focus.
+        let chat = self.find_tab(cx, |chat: &ChatPanel| {
+            chat.conversation_id() == conversation_id
+        });
+        if let Some(chat) = chat {
+            self.select(chat, window, cx);
+        }
+        let chat_node = self.active_pane(cx).map(|pane| pane.node);
+        let existing = self
+            .documents
+            .read(cx)
+            .id_for_path(path)
+            .map(|id| match source {
+                Some(source) => TabKind::Diff(id, source),
+                None => TabKind::File(id),
+            })
+            .and_then(|kind| {
+                self.panes(cx)
+                    .into_iter()
+                    .filter(|pane| Some(pane.node) != chat_node)
+                    .flat_map(|pane| pane.panels)
+                    .find(|panel| self.kind_of_panel(*panel, cx) == Some(kind))
+            });
+        if let Some(panel) = existing {
+            self.activate(panel, window, cx);
+            self.goto_line_in_active(line, window, cx);
+            return;
+        }
+        let panel = match source {
+            Some(source) => self.diff_panel(&DiffTarget::new(path, source), window, cx),
+            None => self.file_panel(path, window, cx),
+        };
+        let id = panel.panel_id(cx);
+        let beside = self.pane_beside(chat_node, cx);
+        self.add_panel(panel, beside.or(chat_node), window, cx);
+        if let (None, Some(chat)) = (beside, chat_node) {
+            self.dock.update(cx, |dock, cx| {
+                dock.split_at(chat, id, gpui_kit::component::Placement::Right, window, cx);
+            });
+        }
+        self.activate(id, window, cx);
+        self.goto_line_in_active(line, window, cx);
+    }
+
+    /// The pane to put a chat's files in, when there is one besides the
+    /// chat's own: the nearest one after it that shows files, else before
+    /// it, else one without a chat in it.
+    fn pane_beside(&self, chat: Option<NodeId>, cx: &App) -> Option<NodeId> {
+        let mut panes = self.panes(cx);
+        let at = panes.iter().position(|pane| Some(pane.node) == chat)?;
+        let before = panes.drain(..at).rev().collect::<Vec<_>>();
+        let others = panes.into_iter().skip(1).chain(before).collect::<Vec<_>>();
+        let shows_files = |pane: &&Pane| {
+            pane.panels.iter().any(|panel| {
+                matches!(
+                    self.kind_of_panel(*panel, cx),
+                    Some(TabKind::File(_) | TabKind::Diff(..))
+                )
+            })
+        };
+        let has_chat = |pane: &&Pane| {
+            pane.panels.iter().any(|panel| {
+                self.panel(*panel, cx)
+                    .is_some_and(|panel| panel.as_any().is::<Entity<ChatPanel>>())
+            })
+        };
+        others
+            .iter()
+            .find(shows_files)
+            .or_else(|| others.iter().find(|pane| !has_chat(pane)))
+            .map(|pane| pane.node)
+    }
+
+    fn kind_of_panel(&self, panel: PanelId, cx: &App) -> Option<TabKind> {
+        tab::kind_of(&self.panel(panel, cx)?, cx)
+    }
+
+    /// Puts the active file tab's caret on `line` (1-based), if given.
+    fn goto_line_in_active(
+        &mut self,
+        line: Option<u32>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(line) = line else {
+            return;
+        };
+        let Some(pane) = self.active_pane(cx) else {
+            return;
+        };
+        let Some(active) = pane.panels.get(pane.active_ix).copied() else {
+            return;
+        };
+        let Some(view) = self.panel(active, cx) else {
+            return;
+        };
+        if let Some(file) = view
+            .as_any()
+            .downcast_ref::<Entity<crate::editor::file_panel::FilePanel>>()
+        {
+            let view = file.read(cx).view().clone();
+            view.update(cx, |view, cx| {
+                view.go_to_line(line.saturating_sub(1), window, cx)
+            });
+        }
+    }
+
+    /// Shows `target`'s diff in the active pane, as [`Self::open_file`]
+    /// shows the file.
+    pub(super) fn open_diff(
+        &mut self,
+        target: DiffTarget,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let source = target.source;
+        if !self.select_existing(&target.path, &|id| TabKind::Diff(id, source), window, cx) {
+            let pane = self.active_pane(cx).map(|pane| pane.node);
+            let panel = self.diff_panel(&target, window, cx);
+            self.add_panel(panel, pane, window, cx);
+        }
+    }
+
+    /// Shows the active pane's tab of `kind` for `path`, if it has one.
+    pub(super) fn select_existing(
+        &mut self,
+        path: &Path,
+        kind: &dyn Fn(files_core::documents::DocumentId) -> TabKind,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(id) = self.documents.read(cx).id_for_path(path) else {
+            return false;
+        };
+        let existing = self.active_pane(cx).and_then(|pane| {
+            pane.panels.into_iter().find(|panel| {
+                self.panel(*panel, cx)
+                    .and_then(|panel| tab::kind_of(&panel, cx))
+                    == Some(kind(id))
+            })
+        });
+        if let Some(existing) = existing {
+            self.select(existing, window, cx);
+        }
+        existing.is_some()
+    }
+}
+
+/// Which diff shows everything in `path` that is not committed, if git sees
+/// a change at all. While nothing of it is staged that is the unstaged one,
+/// whose changes can be staged and discarded. Blocking.
+fn changed_since(path: &Path) -> Option<DiffSource> {
+    let text = |version| read_file_text(path, version, MAX_PREVIEW_BYTES).ok();
+    let head = text(FileVersion::Head)?;
+    let same = |other: Option<&str>| match (head.as_deref(), other) {
+        // Line endings are the checkout's business, not a change.
+        (Some(head), Some(other)) => head.lines().eq(other.lines()),
+        (None, None) => true,
+        _ => false,
+    };
+    let disk = std::fs::read_to_string(path).ok();
+    if same(disk.as_deref()) {
+        return None;
+    }
+    let staged = text(FileVersion::Index)?;
+    Some(if same(staged.as_deref()) {
+        DiffSource::Unstaged
+    } else {
+        DiffSource::Head
+    })
+}

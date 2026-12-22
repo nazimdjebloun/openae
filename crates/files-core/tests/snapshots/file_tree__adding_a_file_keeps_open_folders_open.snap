@@ -1,0 +1,16 @@
+---
+source: crates/files-core/tests/file_tree.rs
+expression: model.outline()
+---
+▸ Docs/
+▾ src/
+  ▾ nested/
+      deep.txt
+    added.rs
+    lib.rs
+    main.rs
+▸ zeta/
+  .env
+  a.txt
+  B.txt
+  c.txt

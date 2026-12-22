@@ -1,0 +1,633 @@
+//! Plain data shapes shared by the store, compaction and the UI layer.
+
+/// The lifecycle of one execution (one user turn or attempted turn).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExecutionState {
+    /// Accepted, waiting for the provider to start.
+    Queued,
+    /// The provider is answering.
+    Running,
+    /// The provider is waiting for a permission or question answer.
+    WaitingForInput,
+    /// The turn finished normally.
+    Completed,
+    /// The turn failed.
+    Failed,
+    /// The user stopped the turn.
+    Interrupted,
+}
+
+impl ExecutionState {
+    /// Stable database value.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Queued => "queued",
+            Self::Running => "running",
+            Self::WaitingForInput => "waiting_input",
+            Self::Completed => "completed",
+            Self::Failed => "failed",
+            Self::Interrupted => "interrupted",
+        }
+    }
+
+    /// Parses a stored database value.
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "queued" => Some(Self::Queued),
+            "running" => Some(Self::Running),
+            "waiting_input" => Some(Self::WaitingForInput),
+            "completed" => Some(Self::Completed),
+            "failed" => Some(Self::Failed),
+            "interrupted" => Some(Self::Interrupted),
+            _ => None,
+        }
+    }
+
+    /// Whether the execution is still in flight.
+    pub fn is_active(self) -> bool {
+        matches!(self, Self::Queued | Self::Running | Self::WaitingForInput)
+    }
+}
+
+/// The lifecycle of a provider handoff.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HandoffState {
+    /// Compaction and provider session setup are in progress.
+    Preparing,
+    /// The summary is ready and will be delivered with the next user message.
+    Completed,
+    /// Preparation failed; the previous provider stays active.
+    Failed,
+    /// The user cancelled preparation.
+    Cancelled,
+}
+
+impl HandoffState {
+    /// Stable database value.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Preparing => "preparing",
+            Self::Completed => "completed",
+            Self::Failed => "failed",
+            Self::Cancelled => "cancelled",
+        }
+    }
+
+    /// Parses a stored database value.
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "preparing" => Some(Self::Preparing),
+            "completed" => Some(Self::Completed),
+            "failed" => Some(Self::Failed),
+            "cancelled" => Some(Self::Cancelled),
+            _ => None,
+        }
+    }
+}
+
+/// The kind of one canonical message. Reasoning is intentionally absent:
+/// private chain-of-thought is never stored as canonical conversation data.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MessageKind {
+    /// A message the user sent.
+    User,
+    /// Assistant-visible reply text.
+    Assistant,
+    /// A tool call and its outcome.
+    Tool,
+}
+
+impl MessageKind {
+    /// Stable database value.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::User => "user",
+            Self::Assistant => "assistant",
+            Self::Tool => "tool",
+        }
+    }
+
+    /// Parses a stored database value.
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "user" => Some(Self::User),
+            "assistant" => Some(Self::Assistant),
+            "tool" => Some(Self::Tool),
+            _ => None,
+        }
+    }
+}
+
+/// Which session list the sidebar shows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SessionFilter {
+    /// Only openAE-owned canonical conversations.
+    #[default]
+    OpenAeSessions,
+    /// openAE conversations plus unlinked sessions discovered on providers.
+    AllProviderSessions,
+}
+
+impl SessionFilter {
+    /// Stable preference value.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::OpenAeSessions => "openae",
+            Self::AllProviderSessions => "all",
+        }
+    }
+
+    /// Parses a stored preference value.
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "openae" => Some(Self::OpenAeSessions),
+            "all" => Some(Self::AllProviderSessions),
+            _ => None,
+        }
+    }
+}
+
+/// A provider's model identity, stored without depending on the `agent` crate.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ModelSpec {
+    /// The model provider ("anthropic", "openai", ...).
+    pub provider_id: String,
+    /// The model id on that provider.
+    pub model_id: String,
+    /// The display name.
+    pub name: String,
+}
+
+/// One openAE-owned conversation.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ConversationRecord {
+    /// openAE's own conversation id; stable across provider switches.
+    pub id: String,
+    /// The project folder this conversation belongs to.
+    pub project_root: String,
+    /// The conversation title.
+    pub title: String,
+    /// Whether the title was set by the user and should not be auto-replaced.
+    pub title_locked: bool,
+    /// The provider currently active for this conversation.
+    pub active_provider: String,
+    /// The active provider's native session id, when one exists.
+    pub active_native_session_id: Option<String>,
+    /// The active provider's agent mode, when known.
+    pub agent: Option<String>,
+    /// The active provider's model, when known.
+    pub model: Option<ModelSpec>,
+    /// The reasoning effort picked for that model; `None` for its default.
+    pub effort: Option<String>,
+    /// The newest turn whose outcome the user has seen.
+    pub seen_execution_id: Option<i64>,
+    /// `None` for no snooze, `Some(0)` for indefinite, `Some(ts)` until `ts`.
+    pub snoozed_until: Option<i64>,
+    /// When the conversation was archived.
+    pub archived_at: Option<i64>,
+    /// When the user marked the conversation done (work accepted; a
+    /// separate state from archived/trashed, and undoable).
+    pub done_at: Option<i64>,
+    /// When the conversation was soft-deleted (moved to trash).
+    pub deleted_at: Option<i64>,
+    /// The provider that discovered this conversation, if it was adopted from
+    /// an external provider session rather than created in openAE.
+    pub external_origin: Option<String>,
+    /// Creation time, Unix seconds.
+    pub created_at: i64,
+    /// Last metadata update, Unix seconds.
+    pub updated_at: i64,
+    /// Last real conversation activity, Unix seconds.
+    pub last_activity_at: i64,
+}
+
+/// Input for creating a conversation.
+#[derive(Clone, Debug, PartialEq)]
+pub struct NewConversation {
+    /// openAE conversation id.
+    pub id: String,
+    /// Project folder.
+    pub project_root: String,
+    /// Initial title.
+    pub title: String,
+    /// Active provider id.
+    pub active_provider: String,
+    /// Active native session id, when one already exists.
+    pub active_native_session_id: Option<String>,
+    /// Active agent mode.
+    pub agent: Option<String>,
+    /// Active model.
+    pub model: Option<ModelSpec>,
+    /// Provider that discovered the session, when adopted.
+    pub external_origin: Option<String>,
+    /// Creation and initial activity time.
+    pub created_at: i64,
+}
+
+/// One provider's participation in a conversation.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ProviderParticipation {
+    /// openAE conversation id.
+    pub conversation_id: String,
+    /// Provider id ("claude", "codex", "opencode").
+    pub provider_id: String,
+    /// That provider's own native session id.
+    pub native_session_id: String,
+    /// Last agent mode used on this provider.
+    pub agent: Option<String>,
+    /// Last model used on this provider.
+    pub model: Option<ModelSpec>,
+    /// Last reasoning effort used on this provider.
+    pub effort: Option<String>,
+    /// First time this provider was used.
+    pub first_used_at: i64,
+    /// Last time this provider was used.
+    pub last_used_at: i64,
+}
+
+/// One canonical message row.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CanonicalMessage {
+    /// Database row id.
+    pub id: i64,
+    /// openAE conversation id.
+    pub conversation_id: String,
+    /// Strictly increasing per-conversation sequence number.
+    pub seq: i64,
+    /// Message kind.
+    pub kind: MessageKind,
+    /// User text, assistant text, or a tool summary.
+    pub text: String,
+    /// Tool name for [`MessageKind::Tool`].
+    pub tool_name: Option<String>,
+    /// Tool success for [`MessageKind::Tool`].
+    pub tool_ok: Option<bool>,
+    /// Provider tool reference, when known.
+    pub tool_ref: Option<String>,
+    /// Provider active for this message.
+    pub provider_id: Option<String>,
+    /// Stable identity of the provider transcript entry this row mirrors,
+    /// when the message was imported from or linked to a provider transcript.
+    pub provider_key: Option<String>,
+    /// Execution that produced this message.
+    pub execution_id: Option<i64>,
+    /// Handoff that delivered context with this message, when any.
+    pub handoff_id: Option<i64>,
+    /// Creation time, Unix seconds.
+    pub created_at: i64,
+}
+
+/// One row supplied to [`crate::SessionStore::replace_ordered_messages`].
+#[derive(Clone, Debug, PartialEq)]
+pub enum OrderedMessage {
+    /// Keeps an existing row id at this position.
+    Existing {
+        /// The existing row id.
+        id: i64,
+        /// Final provider transcript key for the row, if any.
+        provider_key: Option<String>,
+        /// When set, refreshes the row's content from the provider.
+        refresh: Option<NewMessage>,
+    },
+    /// Inserts a new canonical row at this position.
+    New(NewMessage),
+}
+
+/// Input for appending a canonical message.
+#[derive(Clone, Debug, PartialEq)]
+pub struct NewMessage {
+    /// Message kind.
+    pub kind: MessageKind,
+    /// Text or tool summary.
+    pub text: String,
+    /// Tool name.
+    pub tool_name: Option<String>,
+    /// Tool success.
+    pub tool_ok: Option<bool>,
+    /// Tool reference.
+    pub tool_ref: Option<String>,
+    /// Provider active at the time.
+    pub provider_id: Option<String>,
+    /// Stable provider transcript key linking this row to its source entry.
+    pub provider_key: Option<String>,
+    /// Execution id, when known.
+    pub execution_id: Option<i64>,
+    /// Handoff id that was delivered with this message, when any.
+    pub handoff_id: Option<i64>,
+    /// Creation time.
+    pub created_at: i64,
+}
+
+impl NewMessage {
+    /// A user message.
+    pub fn user(text: impl Into<String>, provider_id: Option<String>, created_at: i64) -> Self {
+        Self {
+            kind: MessageKind::User,
+            text: text.into(),
+            tool_name: None,
+            tool_ok: None,
+            tool_ref: None,
+            provider_id,
+            provider_key: None,
+            execution_id: None,
+            handoff_id: None,
+            created_at,
+        }
+    }
+
+    /// An assistant-visible reply block.
+    pub fn assistant(
+        text: impl Into<String>,
+        provider_id: Option<String>,
+        created_at: i64,
+    ) -> Self {
+        Self {
+            kind: MessageKind::Assistant,
+            text: text.into(),
+            tool_name: None,
+            tool_ok: None,
+            tool_ref: None,
+            provider_id,
+            provider_key: None,
+            execution_id: None,
+            handoff_id: None,
+            created_at,
+        }
+    }
+
+    /// A tool call and its outcome.
+    pub fn tool(
+        name: impl Into<String>,
+        ok: Option<bool>,
+        summary: impl Into<String>,
+        tool_ref: Option<String>,
+        provider_id: Option<String>,
+        created_at: i64,
+    ) -> Self {
+        Self {
+            kind: MessageKind::Tool,
+            text: summary.into(),
+            tool_name: Some(name.into()),
+            tool_ok: ok,
+            tool_ref,
+            provider_id,
+            provider_key: None,
+            execution_id: None,
+            handoff_id: None,
+            created_at,
+        }
+    }
+
+    /// Records the provider transcript key this row mirrors.
+    pub fn with_provider_key(mut self, key: Option<String>) -> Self {
+        self.provider_key = key;
+        self
+    }
+}
+
+/// One persisted execution row.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ExecutionRecord {
+    /// Database id.
+    pub id: i64,
+    /// openAE conversation id.
+    pub conversation_id: String,
+    /// Provider executing the turn.
+    pub provider_id: String,
+    /// Provider native session id, when known.
+    pub native_session_id: Option<String>,
+    /// Current lifecycle state.
+    pub state: ExecutionState,
+    /// When the provider started running, Unix seconds.
+    pub started_at: Option<i64>,
+    /// When the execution reached a terminal state.
+    pub finished_at: Option<i64>,
+    /// Failure message, when failed.
+    pub error: Option<String>,
+    /// Creation time.
+    pub created_at: i64,
+    /// Last update time.
+    pub updated_at: i64,
+}
+
+/// Input for creating one handoff row.
+#[derive(Clone, Debug, PartialEq)]
+pub struct NewHandoff {
+    /// openAE conversation id.
+    pub conversation_id: String,
+    /// Provider left behind.
+    pub from_provider: String,
+    /// Destination provider.
+    pub to_provider: String,
+    /// Initial state.
+    pub state: HandoffState,
+    /// First canonical sequence covered by the compaction snapshot.
+    pub context_from_seq: i64,
+    /// Last canonical sequence covered by the snapshot.
+    pub context_to_seq: i64,
+    /// Destination summary character budget.
+    pub destination_limit: i64,
+    /// Source provider native session id, when known.
+    pub from_native_session_id: Option<String>,
+    /// Error for an immediately failed handoff.
+    pub error: Option<String>,
+    /// Creation time.
+    pub created_at: i64,
+    /// Completion/failure time, when already terminal.
+    pub completed_at: Option<i64>,
+}
+
+/// One versioned handoff row.
+#[derive(Clone, Debug, PartialEq)]
+pub struct HandoffRecord {
+    /// Database id.
+    pub id: i64,
+    /// openAE conversation id.
+    pub conversation_id: String,
+    /// Provider left behind.
+    pub from_provider: String,
+    /// Destination provider.
+    pub to_provider: String,
+    /// Lifecycle state.
+    pub state: HandoffState,
+    /// Prepared summary, empty until compaction finishes.
+    pub summary: String,
+    /// Per-conversation handoff version, starting at 1.
+    pub summary_version: i64,
+    /// First canonical sequence covered by the snapshot.
+    pub context_from_seq: i64,
+    /// Last canonical sequence covered by the snapshot.
+    pub context_to_seq: i64,
+    /// Summary character budget for the destination.
+    pub destination_limit: i64,
+    /// Source native session id.
+    pub from_native_session_id: Option<String>,
+    /// Destination native session id, once set up.
+    pub to_native_session_id: Option<String>,
+    /// Failure message, when failed.
+    pub error: Option<String>,
+    /// When the prepared summary was first delivered with a user message.
+    pub delivered_at: Option<i64>,
+    /// Creation time.
+    pub created_at: i64,
+    /// Completion/failure/cancel time.
+    pub completed_at: Option<i64>,
+}
+
+/// Input that atomically finalizes a preparing handoff and switches the
+/// conversation's active provider.
+#[derive(Clone, Debug, PartialEq)]
+pub struct HandoffFinalize {
+    /// Handoff row to finish.
+    pub handoff_id: i64,
+    /// openAE conversation id.
+    pub conversation_id: String,
+    /// Destination provider id.
+    pub to_provider: String,
+    /// Prepared compaction summary for the destination.
+    pub summary: String,
+    /// Destination native session id.
+    pub native_session_id: String,
+    /// Destination model to restore, when the provider was used before.
+    pub model: Option<ModelSpec>,
+    /// Destination agent mode, when known.
+    pub agent: Option<String>,
+    /// Destination reasoning effort; `None` for the model's default.
+    pub effort: Option<String>,
+    /// Current time.
+    pub now: i64,
+}
+
+/// A discovered provider session ready to be stored.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DiscoveredSessionInput {
+    /// Provider that owns the native session.
+    pub provider_id: String,
+    /// Provider native session id.
+    pub native_session_id: String,
+    /// Provider title.
+    pub title: String,
+    /// Agent mode, when the provider reports one.
+    pub agent: Option<String>,
+    /// Model, when the provider reports one.
+    pub model: Option<ModelSpec>,
+    /// Cost in USD, when reported.
+    pub cost_usd: Option<f64>,
+    /// Prompt tokens.
+    pub tokens_input: u64,
+    /// Reply tokens.
+    pub tokens_output: u64,
+    /// Cache-read tokens.
+    pub tokens_cache_read: u64,
+    /// Cache-write tokens.
+    pub tokens_cache_write: u64,
+    /// Reasoning tokens.
+    pub tokens_reasoning: u64,
+    /// Provider last-updated timestamp, Unix seconds.
+    pub updated_unix: Option<f64>,
+}
+
+/// One stored external (unlinked) provider session.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DiscoveredSessionRecord {
+    /// Project folder the discovery ran for.
+    pub project_root: String,
+    /// Provider that owns the session.
+    pub provider_id: String,
+    /// Provider native session id.
+    pub native_session_id: String,
+    /// Provider title.
+    pub title: String,
+    /// Agent mode.
+    pub agent: Option<String>,
+    /// Model.
+    pub model: Option<ModelSpec>,
+    /// Cost in USD.
+    pub cost_usd: Option<f64>,
+    /// Prompt tokens.
+    pub tokens_input: u64,
+    /// Reply tokens.
+    pub tokens_output: u64,
+    /// Cache-read tokens.
+    pub tokens_cache_read: u64,
+    /// Cache-write tokens.
+    pub tokens_cache_write: u64,
+    /// Reasoning tokens.
+    pub tokens_reasoning: u64,
+    /// Provider last-updated timestamp.
+    pub updated_unix: Option<f64>,
+    /// When openAE last discovered this row.
+    pub discovered_at: i64,
+}
+
+/// One persisted long-running activity (subagent, background task, dev
+/// server or other process) as the app layer snapshots it.
+///
+/// This crate stays provider-independent: every field is a plain value
+/// or an opaque JSON string the app layer serialized (`tools_json`,
+/// `progress_json`), and kind/status use the stable persisted strings
+/// the app layer defines.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ActivityRecord {
+    /// Stable activity id, unique within its conversation.
+    pub id: String,
+    /// Provider id that reported it ("claude", "codex", "opencode").
+    pub provider_id: String,
+    /// Stable kind string ("subagent", "background_task", "dev_server",
+    /// "process").
+    pub kind: String,
+    /// "reported" or "inferred".
+    pub confidence: String,
+    /// Reconciliation scope, when the provider has one.
+    pub scope: Option<String>,
+    /// Provider-native id of the work, when known.
+    pub native_id: Option<String>,
+    /// Id of the spawning work/tool, when known.
+    pub parent_id: Option<String>,
+    /// Display title.
+    pub title: String,
+    /// Short task description.
+    pub description: Option<String>,
+    /// Original task prompt.
+    pub prompt: Option<String>,
+    /// Subagent type/agent name.
+    pub agent_type: Option<String>,
+    /// Model name, when known.
+    pub model: Option<String>,
+    /// Whether the model was reported for this activity itself.
+    pub model_reported: bool,
+    /// Stable status string.
+    pub status: String,
+    /// Start time, Unix milliseconds.
+    pub started_at_ms: Option<i64>,
+    /// End time, Unix milliseconds.
+    pub completed_at_ms: Option<i64>,
+    /// Serialized progress, when reported.
+    pub progress_json: Option<String>,
+    /// Bounded output tail (never reasoning).
+    pub output: String,
+    /// Serialized tool calls.
+    pub tools_json: String,
+    /// Provider error text.
+    pub error: Option<String>,
+    /// Exit code, when reported.
+    pub exit_code: Option<i64>,
+    /// Announced local URL.
+    pub url: Option<String>,
+    /// Announced port.
+    pub port: Option<i64>,
+    /// Process id, when reported.
+    pub pid: Option<i64>,
+    /// Working directory.
+    pub cwd: Option<String>,
+    /// Command line.
+    pub command: Option<String>,
+    /// Newline-joined resources.
+    pub resources: String,
+    /// Whether the provider supports stopping this activity.
+    pub can_stop: bool,
+    /// Provider stop handle, when applicable.
+    pub stop_handle: Option<String>,
+    /// When this snapshot was written, Unix seconds.
+    pub updated_at: i64,
+}

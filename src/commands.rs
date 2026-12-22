@@ -1,0 +1,359 @@
+//! Every user action as a command: a GPUI action with a label, a palette group
+//! and default keys. [`init`] binds the keys; it is the only place in the app
+//! that declares one. Later tasks add their commands to [`COMMANDS`].
+
+use std::rc::Rc;
+
+use gpui_kit::component::command::{CommandGroup, CommandItem};
+use gpui_kit::{Action, App, KeyBinding, KeyBindingContextPredicate, actions};
+
+/// The key context the workspace sets on its root. Every binding is scoped to it.
+pub const CONTEXT: &str = "Workspace";
+
+actions!(
+    openae,
+    [
+        /// Open or close the command palette.
+        CommandPalette,
+        /// Show or hide the sidebar.
+        ToggleSidebar,
+        /// Show the file explorer in the sidebar.
+        ShowExplorer,
+        /// Show the Source Control panel in the sidebar.
+        ShowSourceControl,
+        /// Show the GitHub panel in the sidebar.
+        ShowGitHub,
+        /// Show the GitHub panel on its CI runs.
+        ShowGitHubCi,
+        /// Open the design-system tab.
+        OpenDesignSystem,
+        /// Show the chat list in the sidebar.
+        ShowChats,
+        /// Start a new chat session.
+        NewChat,
+        /// Open the newest CI run on the checked-out branch.
+        OpenLatestRun,
+        /// Open the repository overview tab.
+        OpenRepositoryOverview,
+        /// Read the repo's state again, in case a change was missed.
+        RefreshSourceControl,
+        /// Open the History tab, or turn to it.
+        ShowHistory,
+        /// Open the active file's history, or turn to it.
+        ShowFileHistory,
+        /// Show the commit that last changed the caret's line.
+        ShowLineCommit,
+        /// Turn the caret line's blame on or off in every file tab.
+        ToggleInlineBlame,
+        /// Stage every change in the repo.
+        StageAll,
+        /// Unstage everything that is staged.
+        UnstageAll,
+        /// Collapse every folder in the explorer.
+        CollapseFolders,
+        /// Close every open tab in the workspace.
+        CloseAllTabs,
+        /// Pick a folder and switch this window to it.
+        OpenFolder,
+        /// Open the settings window.
+        OpenSettings,
+        /// Open the agent usage meter window.
+        OpenUsage,
+        /// Close the active pane's displayed tab.
+        CloseTab,
+        /// In the active pane, focus the tab to the right of the displayed one.
+        NextTab,
+        /// In the active pane, focus the tab to the left of the displayed one.
+        PreviousTab,
+        /// Open the active tab again in a new pane to the right.
+        SplitRight,
+        /// Open the active tab again in a new pane below.
+        SplitDown,
+        /// Move the active tab into the next pane.
+        MoveTabToNextPane,
+        /// Focus the first pane.
+        FocusPane1,
+        /// Focus the second pane.
+        FocusPane2,
+        /// Focus the third pane.
+        FocusPane3,
+        /// Open the active file tab's file against `HEAD` in a diff tab.
+        OpenDiff,
+        /// Switch the active diff tab between side by side and inline.
+        ToggleDiffMode,
+        /// Turn word wrap on or off in the active diff tab.
+        ToggleDiffWrap,
+    ]
+);
+
+/// One command: what it runs, how it is listed, and its default keys.
+pub struct CommandSpec {
+    /// Builds the action the command dispatches.
+    pub action: fn() -> Box<dyn Action>,
+    /// The name shown in the palette.
+    pub label: &'static str,
+    /// The palette group it is listed under.
+    pub group: &'static str,
+    /// Keystrokes in GPUI's syntax (`ctrl-shift-p`), the first being the main one.
+    pub default_keys: &'static [&'static str],
+}
+
+fn boxed<A: Action + Default>() -> Box<dyn Action> {
+    Box::new(A::default())
+}
+
+/// Every command, in palette order.
+pub const COMMANDS: &[CommandSpec] = &[
+    CommandSpec {
+        action: boxed::<CommandPalette>,
+        label: "Command palette",
+        group: "General",
+        default_keys: &["ctrl-shift-p", "ctrl-p"],
+    },
+    CommandSpec {
+        action: boxed::<ToggleSidebar>,
+        label: "Toggle sidebar",
+        group: "View",
+        default_keys: &["ctrl-b"],
+    },
+    CommandSpec {
+        action: boxed::<ShowExplorer>,
+        label: "Show explorer",
+        group: "View",
+        default_keys: &["ctrl-shift-e"],
+    },
+    CommandSpec {
+        action: boxed::<ShowSourceControl>,
+        label: "Show source control",
+        group: "View",
+        default_keys: &["ctrl-shift-g"],
+    },
+    CommandSpec {
+        action: boxed::<OpenDesignSystem>,
+        label: "Open design system",
+        group: "View",
+        default_keys: &["ctrl-shift-d"],
+    },
+    CommandSpec {
+        action: boxed::<ShowChats>,
+        label: "Show chats",
+        group: "View",
+        default_keys: &["ctrl-shift-c"],
+    },
+    CommandSpec {
+        action: boxed::<NewChat>,
+        label: "New chat",
+        group: "Chats",
+        default_keys: &["ctrl-n"],
+    },
+    CommandSpec {
+        action: boxed::<ShowGitHub>,
+        label: "Show GitHub",
+        group: "GitHub",
+        default_keys: &[],
+    },
+    CommandSpec {
+        action: boxed::<ShowGitHubCi>,
+        label: "Show GitHub CI",
+        group: "GitHub",
+        default_keys: &[],
+    },
+    CommandSpec {
+        action: boxed::<OpenLatestRun>,
+        label: "Open latest CI run on this branch",
+        group: "GitHub",
+        default_keys: &[],
+    },
+    CommandSpec {
+        action: boxed::<OpenRepositoryOverview>,
+        label: "Open repository overview",
+        group: "GitHub",
+        default_keys: &[],
+    },
+    CommandSpec {
+        action: boxed::<OpenFolder>,
+        label: "Open folder…",
+        group: "General",
+        default_keys: &["ctrl-o"],
+    },
+    CommandSpec {
+        action: boxed::<OpenSettings>,
+        label: "Open settings",
+        group: "General",
+        default_keys: &["ctrl-,"],
+    },
+    CommandSpec {
+        action: boxed::<OpenUsage>,
+        label: "Open usage meter",
+        group: "General",
+        default_keys: &[],
+    },
+    CommandSpec {
+        action: boxed::<CollapseFolders>,
+        label: "Collapse folders",
+        group: "Explorer",
+        default_keys: &[],
+    },
+    CommandSpec {
+        action: boxed::<CloseAllTabs>,
+        label: "Close all tabs",
+        group: "Tabs",
+        default_keys: &[],
+    },
+    CommandSpec {
+        action: boxed::<CloseTab>,
+        label: "Close tab",
+        group: "Tabs",
+        default_keys: &["ctrl-w", "ctrl-f4"],
+    },
+    CommandSpec {
+        action: boxed::<NextTab>,
+        label: "Next tab",
+        group: "Tabs",
+        default_keys: &["ctrl-tab", "ctrl-pagedown"],
+    },
+    CommandSpec {
+        action: boxed::<PreviousTab>,
+        label: "Previous tab",
+        group: "Tabs",
+        default_keys: &["ctrl-shift-tab", "ctrl-pageup"],
+    },
+    CommandSpec {
+        action: boxed::<SplitRight>,
+        label: "Split right",
+        group: "Panes",
+        default_keys: &["ctrl-\\"],
+    },
+    CommandSpec {
+        action: boxed::<SplitDown>,
+        label: "Split down",
+        group: "Panes",
+        default_keys: &["ctrl-alt-\\"],
+    },
+    CommandSpec {
+        action: boxed::<MoveTabToNextPane>,
+        label: "Move tab to next pane",
+        group: "Panes",
+        default_keys: &["ctrl-alt-shift-t"],
+    },
+    CommandSpec {
+        action: boxed::<FocusPane1>,
+        label: "Focus pane 1",
+        group: "Panes",
+        default_keys: &["ctrl-1"],
+    },
+    CommandSpec {
+        action: boxed::<FocusPane2>,
+        label: "Focus pane 2",
+        group: "Panes",
+        default_keys: &["ctrl-2"],
+    },
+    CommandSpec {
+        action: boxed::<FocusPane3>,
+        label: "Focus pane 3",
+        group: "Panes",
+        default_keys: &["ctrl-3"],
+    },
+    CommandSpec {
+        action: boxed::<OpenDiff>,
+        label: "Open diff for current file",
+        group: "Git",
+        default_keys: &[],
+    },
+    CommandSpec {
+        action: boxed::<RefreshSourceControl>,
+        label: "Refresh source control",
+        group: "Git",
+        default_keys: &[],
+    },
+    CommandSpec {
+        action: boxed::<ShowHistory>,
+        label: "Show history",
+        group: "Git",
+        default_keys: &[],
+    },
+    CommandSpec {
+        action: boxed::<ShowFileHistory>,
+        label: "Show file history",
+        group: "Git",
+        default_keys: &[],
+    },
+    CommandSpec {
+        action: boxed::<ShowLineCommit>,
+        label: "Show commit for this line",
+        group: "Git",
+        default_keys: &[],
+    },
+    CommandSpec {
+        action: boxed::<ToggleInlineBlame>,
+        label: "Toggle inline blame",
+        group: "Git",
+        default_keys: &[],
+    },
+    CommandSpec {
+        action: boxed::<StageAll>,
+        label: "Stage all changes",
+        group: "Git",
+        default_keys: &[],
+    },
+    CommandSpec {
+        action: boxed::<UnstageAll>,
+        label: "Unstage all changes",
+        group: "Git",
+        default_keys: &[],
+    },
+    CommandSpec {
+        action: boxed::<ToggleDiffMode>,
+        label: "Toggle inline / side by side",
+        group: "Git",
+        default_keys: &[],
+    },
+    CommandSpec {
+        action: boxed::<ToggleDiffWrap>,
+        label: "Toggle word wrap in diff",
+        group: "Git",
+        default_keys: &[],
+    },
+];
+
+/// Binds every command's default keys in the [`CONTEXT`] key context.
+pub fn init(cx: &mut App) {
+    let context: Rc<KeyBindingContextPredicate> = KeyBindingContextPredicate::parse(CONTEXT)
+        .expect("the workspace context is a valid predicate")
+        .into();
+    let bindings: Vec<KeyBinding> = COMMANDS
+        .iter()
+        .flat_map(|spec| {
+            // GPUI shows the binding added last, so add the main keys last.
+            spec.default_keys.iter().rev().map(|keys| {
+                KeyBinding::load(
+                    keys,
+                    (spec.action)(),
+                    Some(context.clone()),
+                    false,
+                    None,
+                    cx,
+                )
+                .expect("default keys parse")
+            })
+        })
+        .collect();
+    cx.bind_keys(bindings);
+}
+
+/// The registry as palette groups, in [`COMMANDS`] order. Each row shows its
+/// action's key binding.
+pub fn palette_groups() -> Vec<CommandGroup> {
+    let mut groups: Vec<(&str, Vec<CommandItem>)> = Vec::new();
+    for spec in COMMANDS {
+        let item = CommandItem::new().label(spec.label).action((spec.action)());
+        match groups.iter_mut().find(|(group, _)| *group == spec.group) {
+            Some((_, items)) => items.push(item),
+            None => groups.push((spec.group, vec![item])),
+        }
+    }
+    groups
+        .into_iter()
+        .map(|(label, items)| CommandGroup::new().label(label).items(items))
+        .collect()
+}

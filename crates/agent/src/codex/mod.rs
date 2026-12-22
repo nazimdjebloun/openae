@@ -1,0 +1,868 @@
+//! The Codex adapter: drives `codex app-server` over its official
+//! JSON-RPC 2.0 stdio protocol.
+//!
+//! Codex's documented embed surface is `codex app-server`
+//! ([the app-server docs](https://developers.openai.com/codex/app-server)).
+//! openAE starts one `codex app-server` process per harness and speaks
+//! newline-delimited JSON-RPC over its stdin/stdout: `initialize` then
+//! `initialized`; `thread/start` / `thread/resume` / `thread/list` /
+//! `thread/items/list` for sessions and history; `turn/start` and
+//! `turn/interrupt` to drive a turn; and the server's `turn/*`, `item/*`
+//! and `thread/*` notifications for live updates. Approvals and user
+//! input arrive as server-initiated JSON-RPC requests and are answered by
+//! echoing the request id with a result.
+//!
+//! A thread is a session. Threads live on the Codex side: closing a chat
+//! tab only stops observing; [`CodexHarness::attach`] resumes the thread
+//! on this connection again, and [`CodexHarness::transcript`] replays its
+//! stored items.
+//!
+//! The wire work is split by concern: [`reader`] runs the incoming
+//! message loop, [`presets`] turns the picker's modes into approval and
+//! sandbox settings, [`events`] maps notifications and requests, [`data`]
+//! reads thread and model payloads, and [`wire`] holds the small JSON
+//! helpers they share.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::path::Path;
+use std::process::{Child, ChildStdin, Stdio};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+use std::thread::JoinHandle;
+use std::time::Duration;
+
+use parking_lot::Mutex;
+use serde_json::{Map, Value, json};
+
+use crate::events::{
+    AgentEvent, AgentKindRef, Catalog, FormValue, HeldRequest, ModelEfforts, ModelRef,
+    PermissionDecision, SessionLiveStatus, SessionRef, SessionSummary, SessionUpdate,
+    TranscriptEntry,
+};
+use crate::harness::{Capabilities, Harness, HarnessError, SessionSetup};
+
+mod data;
+mod events;
+mod presets;
+mod reader;
+mod wire;
+
+pub use self::data::{
+    default_model, effort_catalog, model_catalog, session_summaries, transcript_entries,
+};
+use self::events::{answers_payload, thread_status_live};
+pub use self::events::{
+    child_thread_activity, collab_activities, command_activity, map_notification,
+    map_server_request,
+};
+use self::presets::Preset;
+pub use self::reader::parse_line;
+use self::reader::{respond_json, run_reader, run_stderr, write_message};
+
+/// How long one request may wait for the app-server's response.
+const RPC_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// A connection to one `codex app-server` process.
+pub struct CodexHarness {
+    shared: Arc<Shared>,
+    rx: crossbeam_channel::Receiver<SessionUpdate>,
+    child: Mutex<Option<Child>>,
+    reader: Option<JoinHandle<()>>,
+    stderr_reader: Option<JoinHandle<()>>,
+}
+
+/// State shared between the harness methods and the reader thread.
+struct Shared {
+    writer: Mutex<Option<ChildStdin>>,
+    in_flight: Mutex<HashMap<i64, crossbeam_channel::Sender<Result<Value, RpcError>>>>,
+    next_id: AtomicI64,
+    state: Mutex<CodexState>,
+    models: Mutex<ModelCatalogCache>,
+    tx: crossbeam_channel::Sender<SessionUpdate>,
+    stop: AtomicBool,
+}
+
+/// The last `model/list` catalog and the account's default model.
+#[derive(Clone, Default)]
+struct ModelCatalogCache {
+    models: Vec<ModelRef>,
+    efforts: Vec<ModelEfforts>,
+    default: Option<String>,
+}
+
+impl ModelCatalogCache {
+    fn has(&self, model_id: &str) -> bool {
+        self.models.iter().any(|model| model.model_id == model_id)
+    }
+
+    fn default_effort(&self, model_id: &str) -> Option<String> {
+        self.efforts
+            .iter()
+            .find(|efforts| efforts.model_id == model_id)
+            .and_then(|efforts| efforts.default.clone())
+    }
+}
+
+/// One failed JSON-RPC exchange.
+#[derive(Debug)]
+enum RpcError {
+    /// The server answered with a JSON-RPC error object.
+    Response {
+        code: i64,
+        message: String,
+        data: Option<Value>,
+    },
+    /// The process or pipe went away.
+    Transport(String),
+}
+
+impl RpcError {
+    fn into_harness(self) -> HarnessError {
+        match self {
+            Self::Response {
+                code,
+                message,
+                data,
+            } => {
+                let detail = match data {
+                    Some(data) if !data.is_null() => {
+                        format!(
+                            "{message} ({})",
+                            wire::truncate(&wire::compact_json(&data), 240)
+                        )
+                    }
+                    _ => message,
+                };
+                HarnessError::BadResponse(format!("Codex error {code}: {detail}"))
+            }
+            Self::Transport(message) => HarnessError::Unreachable(message),
+        }
+    }
+}
+
+/// The per-connection state the reader thread and harness methods share.
+#[derive(Default)]
+struct CodexState {
+    /// Threads this harness created or attached to, so events from other
+    /// (subagent, unobserved) threads do not leak into the UI.
+    subscribed: BTreeSet<String>,
+    /// The running turn of each thread, used by `interrupt`.
+    active_turns: HashMap<String, String>,
+    /// The turn each thread finished last, so the reply to a start that
+    /// comes in after its turn is over doesn't mark it running again.
+    finished_turns: HashMap<String, String>,
+    /// What each opened thread runs with.
+    threads: HashMap<String, ThreadSetup>,
+    /// Held server requests (approvals and questions), oldest first.
+    pending: Vec<PendingRequest>,
+    /// Changed paths of `fileChange` items by item id, so a following
+    /// file-change approval request can name them.
+    item_resources: HashMap<String, Vec<String>>,
+    /// Child (subagent) thread id -> the thread that spawned it, so a
+    /// child thread's items become that subagent's activity under the
+    /// parent conversation instead of leaking into the main transcript.
+    child_threads: HashMap<String, String>,
+    /// Retry attempts per turn, for the `Retrying` status.
+    retry_attempts: HashMap<String, u64>,
+    /// The last stderr lines, for diagnostics when the process stops.
+    last_stderr: VecDeque<String>,
+}
+
+/// One thread's settings. Codex takes them with a turn and keeps them for
+/// the turns after it, so a change waits here for the next turn.
+#[derive(Default)]
+struct ThreadSetup {
+    /// The model chosen with `set_model`.
+    model: Option<String>,
+    /// The model the thread last reported, so one whose configured model
+    /// is not in the account's catalog can fall back to the default.
+    reported_model: Option<String>,
+    preset: Preset,
+    applied_preset: Option<Preset>,
+    effort: Option<String>,
+    applied_effort: Option<String>,
+}
+
+/// A server-initiated request waiting for the UI's answer.
+struct PendingRequest {
+    /// The JSON-RPC id to echo on the response.
+    rpc_id: Value,
+    /// The observed thread it is shown in: its own, or the conversation
+    /// whose subagent asked.
+    thread_id: String,
+    request: HeldRequest,
+    /// The access a permission grant asks for, echoed when it is granted.
+    grant: Option<Value>,
+    answered: bool,
+}
+
+impl Drop for CodexHarness {
+    fn drop(&mut self) {
+        self.shared.stop.store(true, Ordering::Relaxed);
+        if let Some(mut child) = self.child.lock().take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        drop(self.shared.writer.lock().take());
+        if let Some(reader) = self.reader.take() {
+            let _ = reader.join();
+        }
+        if let Some(stderr_reader) = self.stderr_reader.take() {
+            let _ = stderr_reader.join();
+        }
+    }
+}
+
+impl CodexHarness {
+    /// Starts `codex app-server` over stdio and completes the
+    /// `initialize` / `initialized` handshake.
+    pub fn start() -> Result<Self, HarnessError> {
+        let mut command = host::process::command("codex");
+        command
+            .arg("app-server")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let mut child = command.spawn().map_err(|error| {
+            HarnessError::Unreachable(format!("failed to start codex app-server: {error}"))
+        })?;
+        let stdin = child.stdin.take().ok_or_else(|| {
+            HarnessError::Unreachable("codex app-server opened no stdin".to_string())
+        })?;
+        let stdout = child.stdout.take().ok_or_else(|| {
+            HarnessError::Unreachable("codex app-server opened no stdout".to_string())
+        })?;
+        let stderr = child.stderr.take();
+        let (tx, rx) = crossbeam_channel::unbounded();
+        let shared = Arc::new(Shared {
+            writer: Mutex::new(Some(stdin)),
+            in_flight: Mutex::new(HashMap::new()),
+            next_id: AtomicI64::new(1),
+            state: Mutex::new(CodexState::default()),
+            models: Mutex::new(ModelCatalogCache::default()),
+            tx: tx.clone(),
+            stop: AtomicBool::new(false),
+        });
+        let reader_shared = shared.clone();
+        let reader = match std::thread::Builder::new()
+            .name("openae-agent-codex-reader".to_string())
+            .spawn(move || run_reader(stdout, reader_shared))
+        {
+            Ok(reader) => reader,
+            Err(error) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(HarnessError::Unreachable(format!(
+                    "failed to start the Codex reader thread: {error}"
+                )));
+            }
+        };
+        let stderr_reader = stderr.and_then(|stderr| {
+            let stderr_shared = shared.clone();
+            std::thread::Builder::new()
+                .name("openae-agent-codex-stderr".to_string())
+                .spawn(move || run_stderr(stderr, stderr_shared))
+                .ok()
+        });
+        let harness = Self {
+            shared,
+            rx,
+            child: Mutex::new(Some(child)),
+            reader: Some(reader),
+            stderr_reader,
+        };
+        let init = harness.rpc(
+            "initialize",
+            Some(json!({
+                "clientInfo": {
+                    "name": "openae",
+                    "title": "openAE",
+                    "version": env!("CARGO_PKG_VERSION")
+                },
+                "capabilities": {
+                    "experimentalApi": true
+                }
+            })),
+        );
+        let init = init.map_err(|error| match harness.last_stderr() {
+            Some(line) => HarnessError::Unreachable(format!("Codex: {line}")),
+            None => error,
+        })?;
+        harness.notify("initialized", json!({}))?;
+        let version = wire::text_of(init.get("userAgent")).unwrap_or("app-server");
+        let _ = harness.shared.tx.send(SessionUpdate {
+            session: SessionRef {
+                provider_session_id: String::new(),
+            },
+            event: AgentEvent::Notice {
+                text: format!("Connected to Codex {version}"),
+                level: crate::events::NoticeLevel::Info,
+            },
+        });
+        Ok(harness)
+    }
+
+    fn last_stderr(&self) -> Option<String> {
+        reader::last_stderr(&self.shared.state.lock())
+    }
+
+    /// Marks the held request `id` of `session` answered and hands out what
+    /// its reply needs. Only the first caller gets it.
+    fn claim_pending(
+        &self,
+        session: &SessionRef,
+        id: &str,
+    ) -> Result<(Value, HeldRequest, Option<Value>), HarnessError> {
+        let mut state = self.shared.state.lock();
+        let pending = state
+            .pending
+            .iter_mut()
+            .find(|pending| {
+                pending.request.id() == id && pending.thread_id == session.provider_session_id
+            })
+            .filter(|pending| !pending.answered)
+            .ok_or(HarnessError::RequestGone)?;
+        pending.answered = true;
+        Ok((
+            pending.rpc_id.clone(),
+            pending.request.clone(),
+            pending.grant.clone(),
+        ))
+    }
+
+    /// The parameters that open a thread the way `setup` says.
+    fn open_params(preset: Preset) -> Map<String, Value> {
+        let mut params = Map::new();
+        params.insert("approvalPolicy".to_string(), json!(preset.approval()));
+        params.insert("approvalsReviewer".to_string(), json!(preset.reviewer()));
+        params.insert("sandbox".to_string(), json!(preset.sandbox()));
+        params
+    }
+
+    fn rpc(&self, method: &str, params: Option<Value>) -> Result<Value, HarnessError> {
+        let id = self.shared.next_id.fetch_add(1, Ordering::Relaxed);
+        let mut message = Map::new();
+        message.insert("jsonrpc".to_string(), json!("2.0"));
+        message.insert("method".to_string(), json!(method));
+        message.insert("id".to_string(), json!(id));
+        if let Some(params) = params {
+            message.insert("params".to_string(), params);
+        }
+        let (reply_tx, reply_rx) = crossbeam_channel::bounded(1);
+        self.shared.in_flight.lock().insert(id, reply_tx);
+        if let Err(error) = write_message(&self.shared, &Value::Object(message)) {
+            self.shared.in_flight.lock().remove(&id);
+            return Err(error);
+        }
+        match reply_rx.recv_timeout(RPC_TIMEOUT) {
+            Ok(Ok(result)) => Ok(result),
+            Ok(Err(error)) => Err(error.into_harness()),
+            Err(crossbeam_channel::RecvTimeoutError::Timeout) => {
+                self.shared.in_flight.lock().remove(&id);
+                Err(HarnessError::Unreachable(
+                    "timed out waiting for a Codex app-server response".to_string(),
+                ))
+            }
+            Err(crossbeam_channel::RecvTimeoutError::Disconnected) => Err(
+                HarnessError::Unreachable("the Codex app-server connection closed".to_string()),
+            ),
+        }
+    }
+
+    fn notify(&self, method: &str, params: Value) -> Result<(), HarnessError> {
+        write_message(
+            &self.shared,
+            &json!({
+                "jsonrpc": "2.0",
+                "method": method,
+                "params": params
+            }),
+        )
+    }
+
+    /// Reads `model/list` across pages, remembering the account's models and
+    /// default so new and resumed threads can avoid an unavailable model in
+    /// the user's config.
+    fn fetch_models(&self) -> Result<ModelCatalogCache, HarnessError> {
+        let mut models = Vec::new();
+        let mut efforts = Vec::new();
+        let mut default = None;
+        let mut cursor: Option<String> = None;
+        let mut seen = BTreeSet::new();
+        loop {
+            let mut params = Map::new();
+            params.insert("limit".to_string(), json!(100));
+            params.insert("includeHidden".to_string(), json!(false));
+            if let Some(cursor) = &cursor {
+                params.insert("cursor".to_string(), json!(cursor));
+            }
+            let response = self.rpc("model/list", Some(Value::Object(params)))?;
+            if default.is_none() {
+                default = default_model(&response);
+            }
+            models.extend(model_catalog(&response));
+            efforts.extend(effort_catalog(&response));
+            match response.get("nextCursor").and_then(Value::as_str) {
+                Some(next) if !next.is_empty() && seen.insert(next.to_string()) => {
+                    cursor = Some(next.to_string());
+                }
+                _ => break,
+            }
+        }
+        if default.is_none() {
+            default = models.first().map(|model| model.model_id.clone());
+        }
+        let cache = ModelCatalogCache {
+            models,
+            efforts,
+            default,
+        };
+        *self.shared.models.lock() = cache.clone();
+        Ok(cache)
+    }
+
+    /// The cached catalog, fetching `model/list` once when it is still empty.
+    fn ensure_models(&self) -> Result<ModelCatalogCache, HarnessError> {
+        let cached = self.shared.models.lock().clone();
+        if !cached.models.is_empty() {
+            return Ok(cached);
+        }
+        self.fetch_models()
+    }
+
+    fn read_items(&self, thread_id: &str) -> Result<Value, HarnessError> {
+        let mut all = Vec::new();
+        let mut cursor: Option<String> = None;
+        let mut seen = BTreeSet::new();
+        loop {
+            let mut params = Map::new();
+            params.insert("threadId".to_string(), json!(thread_id));
+            params.insert("limit".to_string(), json!(200));
+            params.insert("sortDirection".to_string(), json!("asc"));
+            if let Some(cursor) = &cursor {
+                params.insert("cursor".to_string(), json!(cursor));
+            }
+            let response = self.rpc("thread/items/list", Some(Value::Object(params)))?;
+            if let Some(data) = response.get("data").and_then(Value::as_array) {
+                all.extend(data.iter().cloned());
+            }
+            match response.get("nextCursor").and_then(Value::as_str) {
+                Some(next) if !next.is_empty() && seen.insert(next.to_string()) => {
+                    cursor = Some(next.to_string());
+                }
+                _ => break,
+            }
+        }
+        Ok(json!({ "data": all }))
+    }
+
+    fn read_turns(&self, thread_id: &str) -> Result<Value, HarnessError> {
+        let mut all = Vec::new();
+        let mut cursor: Option<String> = None;
+        let mut seen = BTreeSet::new();
+        loop {
+            let mut params = Map::new();
+            params.insert("threadId".to_string(), json!(thread_id));
+            params.insert("limit".to_string(), json!(200));
+            params.insert("sortDirection".to_string(), json!("asc"));
+            params.insert("itemsView".to_string(), json!("full"));
+            if let Some(cursor) = &cursor {
+                params.insert("cursor".to_string(), json!(cursor));
+            }
+            let response = self.rpc("thread/turns/list", Some(Value::Object(params)))?;
+            if let Some(data) = response.get("data").and_then(Value::as_array) {
+                all.extend(data.iter().cloned());
+            }
+            match response.get("nextCursor").and_then(Value::as_str) {
+                Some(next) if !next.is_empty() && seen.insert(next.to_string()) => {
+                    cursor = Some(next.to_string());
+                }
+                _ => break,
+            }
+        }
+        Ok(json!({ "data": all }))
+    }
+}
+
+impl Harness for CodexHarness {
+    fn capabilities(&self) -> Capabilities {
+        Capabilities {
+            model_select: true,
+            agent_select: true,
+            effort_select: true,
+            thinking_stream: true,
+            questions: true,
+            permission_always: true,
+            interrupt: true,
+            session_discovery: true,
+        }
+    }
+
+    fn events(&self) -> crossbeam_channel::Receiver<SessionUpdate> {
+        self.rx.clone()
+    }
+
+    fn catalog(&self) -> Result<Catalog, HarnessError> {
+        let cache = match self.fetch_models() {
+            Ok(cache) => cache,
+            Err(error) => {
+                let cached = self.shared.models.lock().clone();
+                if cached.models.is_empty() {
+                    return Err(error);
+                }
+                cached
+            }
+        };
+        Ok(Catalog {
+            agents: presets::modes(),
+            models: cache.models,
+            efforts: cache.efforts,
+        })
+    }
+
+    fn list_sessions(&self, directory: &Path) -> Result<Vec<SessionSummary>, HarnessError> {
+        let directory = directory.to_string_lossy().to_string();
+        let mut summaries = Vec::new();
+        let mut cursor: Option<String> = None;
+        let mut seen = BTreeSet::new();
+        loop {
+            let mut params = Map::new();
+            params.insert("cwd".to_string(), json!(directory));
+            params.insert("limit".to_string(), json!(100));
+            params.insert("sortKey".to_string(), json!("updated_at"));
+            params.insert("sortDirection".to_string(), json!("desc"));
+            params.insert(
+                "sourceKinds".to_string(),
+                json!(["appServer", "cli", "vscode", "exec", "unknown"]),
+            );
+            if let Some(cursor) = &cursor {
+                params.insert("cursor".to_string(), json!(cursor));
+            }
+            let response = self.rpc("thread/list", Some(Value::Object(params)))?;
+            summaries.extend(session_summaries(&response));
+            match response.get("nextCursor").and_then(Value::as_str) {
+                Some(next) if !next.is_empty() && seen.insert(next.to_string()) => {
+                    cursor = Some(next.to_string());
+                }
+                _ => break,
+            }
+        }
+        Ok(summaries)
+    }
+
+    fn create_session(
+        &self,
+        directory: &Path,
+        setup: &SessionSetup,
+    ) -> Result<SessionRef, HarnessError> {
+        let directory = directory.to_string_lossy().to_string();
+        let model = match &setup.model {
+            Some(model) if !model.model_id.is_empty() => Some(model.model_id.clone()),
+            _ => self.ensure_models().ok().and_then(|cache| cache.default),
+        };
+        let preset = Preset::from_mode(setup.mode.as_deref());
+        let mut params = Self::open_params(preset);
+        params.insert("cwd".to_string(), json!(directory));
+        params.insert("serviceName".to_string(), json!("openae"));
+        if let Some(model) = &model {
+            params.insert("model".to_string(), json!(model));
+        }
+        let response = self.rpc("thread/start", Some(Value::Object(params)))?;
+        let id = wire::text_of(response.pointer("/thread/id"))
+            .filter(|id| !id.is_empty())
+            .ok_or_else(|| HarnessError::BadResponse("thread/start returned no thread id".into()))?
+            .to_string();
+        let reported_model = reported_model(&response).or(model);
+        let mut state = self.shared.state.lock();
+        state.subscribed.insert(id.clone());
+        state.threads.insert(
+            id.clone(),
+            ThreadSetup {
+                model: setup.model.as_ref().map(|model| model.model_id.clone()),
+                reported_model,
+                preset,
+                applied_preset: Some(preset),
+                effort: setup.effort.clone(),
+                applied_effort: None,
+            },
+        );
+        Ok(SessionRef {
+            provider_session_id: id,
+        })
+    }
+
+    fn attach(&self, session: &SessionRef, setup: &SessionSetup) -> Result<(), HarnessError> {
+        let id = session.provider_session_id.clone();
+        // Taken before the call, so a second caller doesn't resume it too
+        // and events that arrive with the reply aren't dropped.
+        if !self.shared.state.lock().subscribed.insert(id.clone()) {
+            return Ok(());
+        }
+        let preset = Preset::from_mode(setup.mode.as_deref());
+        let mut params = Self::open_params(preset);
+        params.insert("threadId".to_string(), json!(id));
+        params.insert("excludeTurns".to_string(), json!(true));
+        match self.rpc("thread/resume", Some(Value::Object(params))) {
+            Ok(response) => {
+                let mut state = self.shared.state.lock();
+                state.threads.insert(
+                    id,
+                    ThreadSetup {
+                        model: setup.model.as_ref().map(|model| model.model_id.clone()),
+                        reported_model: reported_model(&response),
+                        preset,
+                        applied_preset: Some(preset),
+                        effort: setup.effort.clone(),
+                        applied_effort: None,
+                    },
+                );
+                Ok(())
+            }
+            Err(error) => {
+                self.shared.state.lock().subscribed.remove(&id);
+                Err(error)
+            }
+        }
+    }
+
+    fn live_status(&self, session: &SessionRef) -> Result<SessionLiveStatus, HarnessError> {
+        if let Some(waiting) =
+            reader::first_waiting(&self.shared.state.lock(), &session.provider_session_id)
+        {
+            return Ok(waiting);
+        }
+        let response = self.rpc(
+            "thread/read",
+            Some(json!({ "threadId": session.provider_session_id })),
+        )?;
+        Ok(response
+            .pointer("/thread/status")
+            .map(thread_status_live)
+            .unwrap_or(SessionLiveStatus::Idle))
+    }
+
+    fn held_requests(&self, session: &SessionRef) -> Result<Vec<HeldRequest>, HarnessError> {
+        let state = self.shared.state.lock();
+        Ok(state
+            .pending
+            .iter()
+            .filter(|pending| !pending.answered && pending.thread_id == session.provider_session_id)
+            .map(|pending| pending.request.clone())
+            .collect())
+    }
+
+    fn transcript(&self, session: &SessionRef) -> Result<Vec<TranscriptEntry>, HarnessError> {
+        let thread_id = session.provider_session_id.as_str();
+        if let Ok(response) = self.read_items(thread_id) {
+            return Ok(transcript_entries(&response));
+        }
+        if let Ok(response) = self.read_turns(thread_id) {
+            return Ok(transcript_entries(&response));
+        }
+        let response = self.rpc(
+            "thread/read",
+            Some(json!({ "threadId": thread_id, "includeTurns": true })),
+        )?;
+        Ok(transcript_entries(&response))
+    }
+
+    fn send(&self, session: &SessionRef, text: &str) -> Result<(), HarnessError> {
+        let thread_id = session.provider_session_id.clone();
+        let (override_model, thread_model, preset, effort) = {
+            let mut state = self.shared.state.lock();
+            let thread = state.threads.entry(thread_id.clone()).or_default();
+            (
+                thread.model.clone(),
+                thread.reported_model.clone(),
+                (thread.applied_preset != Some(thread.preset)).then_some(thread.preset),
+                (thread.applied_effort != thread.effort).then(|| thread.effort.clone()),
+            )
+        };
+        let mut model = override_model;
+        if model.is_none() {
+            // A config.toml model may not be offered on this account's plan
+            // (for example a paid model on the free plan). When the catalog
+            // is available, keep the thread's model only if it is offered;
+            // otherwise fall back to the catalog's default model.
+            if let Ok(cache) = self.ensure_models() {
+                let usable = thread_model
+                    .as_deref()
+                    .is_some_and(|model| cache.has(model));
+                if !usable {
+                    model = cache.default.clone();
+                }
+            }
+        }
+        let mut params = Map::new();
+        params.insert("threadId".to_string(), json!(thread_id));
+        params.insert(
+            "input".to_string(),
+            json!([{ "type": "text", "text": text }]),
+        );
+        if let Some(model) = &model {
+            params.insert("model".to_string(), json!(model));
+        }
+        if let Some(preset) = preset {
+            params.insert("approvalPolicy".to_string(), json!(preset.approval()));
+            params.insert("approvalsReviewer".to_string(), json!(preset.reviewer()));
+            params.insert("sandboxPolicy".to_string(), preset.sandbox_policy());
+        }
+        if let Some(effort) = &effort {
+            // Turns keep the last effort given, so going back to the
+            // default means naming it.
+            let level = effort.clone().or_else(|| {
+                let model = model.as_deref().or(thread_model.as_deref())?;
+                self.shared.models.lock().default_effort(model)
+            });
+            if let Some(level) = level {
+                params.insert("effort".to_string(), json!(level));
+            }
+        }
+        let response = self.rpc("turn/start", Some(Value::Object(params)))?;
+        let mut state = self.shared.state.lock();
+        if let Some(turn_id) = wire::text_of(response.pointer("/turn/id"))
+            && state.finished_turns.get(&thread_id).map(String::as_str) != Some(turn_id)
+        {
+            state
+                .active_turns
+                .insert(thread_id.clone(), turn_id.to_string());
+        }
+        let thread = state.threads.entry(thread_id).or_default();
+        if model.is_some() {
+            thread.reported_model = model;
+        }
+        if preset.is_some() {
+            thread.applied_preset = preset;
+        }
+        if let Some(effort) = effort {
+            thread.applied_effort = effort;
+        }
+        Ok(())
+    }
+
+    fn interrupt(&self, session: &SessionRef) -> Result<(), HarnessError> {
+        let thread_id = session.provider_session_id.clone();
+        let turn_id = self
+            .shared
+            .state
+            .lock()
+            .active_turns
+            .get(&thread_id)
+            .cloned();
+        let Some(turn_id) = turn_id else {
+            return Ok(());
+        };
+        self.rpc(
+            "turn/interrupt",
+            Some(json!({ "threadId": thread_id, "turnId": turn_id })),
+        )?;
+        Ok(())
+    }
+
+    fn decide(
+        &self,
+        session: &SessionRef,
+        request_id: &str,
+        decision: PermissionDecision,
+    ) -> Result<(), HarnessError> {
+        let (rpc_id, request, grant) = self.claim_pending(session, request_id)?;
+        if !matches!(request, HeldRequest::Permission(_)) {
+            return Err(HarnessError::BadResponse(format!(
+                "Codex request {request_id} is a question, not a permission"
+            )));
+        }
+        let response = match grant {
+            Some(access) => match decision {
+                PermissionDecision::AllowOnce => json!({ "permissions": access, "scope": "turn" }),
+                PermissionDecision::AllowAlways => {
+                    json!({ "permissions": access, "scope": "session" })
+                }
+                PermissionDecision::Deny => json!({ "permissions": {}, "scope": "turn" }),
+            },
+            None => json!({ "decision": match decision {
+                PermissionDecision::AllowOnce => "accept",
+                PermissionDecision::AllowAlways => "acceptForSession",
+                PermissionDecision::Deny => "decline",
+            } }),
+        };
+        respond_json(&self.shared, &rpc_id, &response)?;
+        let _ = self.shared.tx.send(SessionUpdate {
+            session: session.clone(),
+            event: AgentEvent::PermissionSettled {
+                id: request_id.to_string(),
+            },
+        });
+        Ok(())
+    }
+
+    fn answer(
+        &self,
+        session: &SessionRef,
+        question_id: &str,
+        answers: BTreeMap<String, FormValue>,
+    ) -> Result<(), HarnessError> {
+        let (rpc_id, request, _) = self.claim_pending(session, question_id)?;
+        if !matches!(request, HeldRequest::Question(_)) {
+            return Err(HarnessError::BadResponse(format!(
+                "Codex request {question_id} is a permission, not a question"
+            )));
+        }
+        respond_json(&self.shared, &rpc_id, &answers_payload(&answers))?;
+        let _ = self.shared.tx.send(SessionUpdate {
+            session: session.clone(),
+            event: AgentEvent::QuestionSettled {
+                id: question_id.to_string(),
+            },
+        });
+        Ok(())
+    }
+
+    fn set_model(&self, session: &SessionRef, model: &ModelRef) -> Result<(), HarnessError> {
+        if model.model_id.is_empty() {
+            return Err(HarnessError::BadResponse(
+                "Codex model id is empty".to_string(),
+            ));
+        }
+        self.edit_thread(session, |thread| {
+            thread.model = Some(model.model_id.clone())
+        });
+        Ok(())
+    }
+
+    fn set_agent(&self, session: &SessionRef, agent: &AgentKindRef) -> Result<(), HarnessError> {
+        let preset = Preset::from_mode(Some(&agent.id));
+        if preset.id() != agent.id {
+            return Err(HarnessError::BadResponse(format!(
+                "Codex has no permission mode {}",
+                agent.id
+            )));
+        }
+        self.edit_thread(session, |thread| thread.preset = preset);
+        Ok(())
+    }
+
+    fn set_effort(&self, session: &SessionRef, effort: Option<&str>) -> Result<(), HarnessError> {
+        self.edit_thread(session, |thread| thread.effort = effort.map(str::to_string));
+        Ok(())
+    }
+}
+
+impl CodexHarness {
+    /// Changes what the thread runs with from its next turn on.
+    fn edit_thread(&self, session: &SessionRef, edit: impl FnOnce(&mut ThreadSetup)) {
+        let mut state = self.shared.state.lock();
+        edit(
+            state
+                .threads
+                .entry(session.provider_session_id.clone())
+                .or_default(),
+        );
+    }
+}
+
+/// The model an opened thread says it runs.
+fn reported_model(response: &Value) -> Option<String> {
+    wire::text_of(response.get("model"))
+        .or_else(|| wire::text_of(response.pointer("/thread/model")))
+        .map(str::to_string)
+}

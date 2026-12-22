@@ -1,0 +1,187 @@
+[workspace]
+members = [
+    ".",
+    "crates/agent",
+    "crates/agent-usage",
+    "crates/files-core",
+    "crates/forge",
+    "crates/git",
+    "crates/github",
+    "crates/host",
+    "crates/persist",
+    "crates/projects",
+    "crates/relay-client",
+    "crates/sessions",
+    "crates/settings",
+]
+# The relay is its own service and workspace: see relay/Cargo.toml.
+exclude = ["relay"]
+default-members = [
+    ".",
+    "crates/agent",
+    "crates/agent-usage",
+    "crates/files-core",
+    "crates/forge",
+    "crates/git",
+    "crates/github",
+    "crates/host",
+    "crates/persist",
+    "crates/projects",
+    "crates/relay-client",
+    "crates/sessions",
+    "crates/settings",
+]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+# One place for versions shared by the crates.
+[workspace.dependencies]
+agent = { path = "crates/agent" }
+agent-usage = { path = "crates/agent-usage" }
+files-core = { path = "crates/files-core" }
+forge = { path = "crates/forge" }
+git = { path = "crates/git" }
+github = { path = "crates/github" }
+host = { path = "crates/host" }
+persist = { path = "crates/persist" }
+projects = { path = "crates/projects" }
+relay-client = { path = "crates/relay-client" }
+sessions = { path = "crates/sessions" }
+settings = { path = "crates/settings" }
+# Where state.json lives (the user's config folder).
+dirs = "6"
+# Reads .gitignore rules for the file tree.
+ignore = "0.4"
+# Git for the file tree and the Source Control panel: status, history, blame.
+gix = { version = "0.91", default-features = false, features = ["status", "sha1", "parallel", "blame"] }
+notify = "8"
+# Line diffs for the diff tab.
+similar = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+smol = "2"
+# `Shared` futures: one background read awaited by several views.
+futures = "0.3"
+thiserror = "2"
+parking_lot = "0.12"
+# git's output read while it runs (fetch, pull, push progress).
+crossbeam-channel = "0.5"
+# Test tools: temp folders, snapshots, random inputs.
+assert_fs = "1"
+insta = "1"
+proptest = "1"
+
+# Clippy's defaults (clippy::all) stay on; these add to them.
+[workspace.lints.rust]
+missing_docs = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+unwrap_used = "warn"
+wildcard_imports = "warn"
+linkedlist = "warn"
+large_stack_arrays = "warn"
+transmute_ptr_to_ptr = "warn"
+undocumented_unsafe_blocks = "warn"
+
+[package]
+name = "app"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "openAE, the Open Agentic Environment: a private, native workspace for coding agents, files, Git and GitHub"
+
+[[bin]]
+name = "openae"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+agent.workspace = true
+agent-usage.workspace = true
+files-core.workspace = true
+forge.workspace = true
+git.workspace = true
+github.workspace = true
+host.workspace = true
+persist.workspace = true
+projects.workspace = true
+sessions.workspace = true
+settings.workspace = true
+relay-client.workspace = true
+# GPUI + gpui-base + gpui-component + default icons, pinned together.
+# `syntect` gives ~200 languages of syntax highlighting without C grammar builds.
+gpui-kit = { version = "1", features = ["syntect"] }
+# The editor's inlay hints (the inline blame) speak LSP's types and return
+# `anyhow` results; the same versions gpui-kit already builds.
+anyhow = "1"
+lsp-types = "0.97"
+notify.workspace = true
+crossbeam-channel.workspace = true
+# Bundles assets/ (the file icons) into the binary; already used by gpui-kit.
+rust-embed = "8"
+serde_json.workspace = true
+smol.workspace = true
+futures.workspace = true
+# Locks without poisoning (clippy.toml bans std::sync::Mutex); gpui-kit
+# already builds it.
+parking_lot.workspace = true
+trash = "5"
+# The file tab's progressive highlighter (src/editor/highlight.rs): the same
+# syntect and syntax set gpui-kit's `syntect` feature already builds.
+syntect = { version = "5.3", default-features = false, features = ["parsing", "default-syntaxes", "regex-fancy"] }
+two-face = { version = "0.4.5", default-features = false, features = ["syntect-fancy"] }
+# The settings window's HWND, for what DWM draws around it: the open
+# animation, the frame's shadow, the app window's active look. Both are
+# what gpui-kit already builds.
+raw-window-handle = "0.6"
+# Decodes and shrinks the pictures shown in chat (src/ui/pictures.rs); the
+# version and formats gpui-kit already builds.
+image = { version = "0.25", default-features = false, features = ["bmp", "gif", "ico", "jpeg", "png", "webp"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_UI_WindowsAndMessaging"] }
+
+[build-dependencies]
+# Puts the icon and name into openae.exe (build.rs, brand/openae.rc); the version
+# gpui-kit already builds.
+embed-resource = "3"
+
+[features]
+# Lets a person or an agent drive the running app (keys, clicks) over stdin:
+# GPUI_KIT_DRIVER=stdin with a debug build. Off by default.
+driver = ["gpui-kit/driver"]
+# Timings for the performance check on stderr,
+# with gpui's frame profiler. Off by default.
+perf = ["gpui-kit/profiler"]
+
+[dev-dependencies]
+assert_fs.workspace = true
+# Headless test windows: simulated keys and clicks (`gpui_kit::test`).
+gpui-kit = { version = "1", features = ["syntect", "test-support"] }
+
+[profile.dev]
+# GPUI is painfully slow unoptimized; optimize deps, keep our crates fast to build.
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.release]
+lto = "thin"
+
+# Builds to hand out: `cargo build --profile dist`. One codegen unit makes
+# the exe about 10% smaller and opens a big file a few ms sooner, but a
+# rebuild takes about 100 s instead of 55 s, so day-to-day builds stay on
+# `release`.
+[profile.dist]
+inherits = "release"
+codegen-units = 1

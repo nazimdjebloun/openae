@@ -1,0 +1,22 @@
+[package]
+name = "github"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "GitHub for openAE: the REST client behind forge's Forge trait, sign-in (device flow or a token) and the token in the OS keychain."
+
+[lints]
+workspace = true
+
+[dependencies]
+forge.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+base64 = "0.22"
+thiserror.workspace = true
+# TLS: rustls on aws-lc-rs (rustls's default provider, with post-quantum key
+# exchange), checking certificates against the OS's own trust store, so
+# company proxies and custom roots work like in the browser.
+ureq = { version = "3", default-features = false, features = ["rustls", "platform-verifier", "gzip", "json"] }
+keyring = "4"

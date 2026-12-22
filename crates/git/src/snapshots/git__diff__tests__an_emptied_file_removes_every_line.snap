@@ -1,0 +1,9 @@
+---
+source: crates/git/src/diff.rs
+expression: "unified_patch(Some(\"a\\nb\\n\"), \"\", \"gone.txt\")"
+---
+--- a/gone.txt
++++ b/gone.txt
+@@ -1,2 +0,0 @@
+-a
+-b

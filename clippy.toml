@@ -1,0 +1,14 @@
+# Tests may unwrap: a panic there is the failure report.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+
+# Better choices than the standard library's.
+disallowed-types = [
+    { path = "std::sync::Mutex", reason = "use parking_lot::Mutex" },
+    { path = "std::sync::RwLock", reason = "use parking_lot::RwLock" },
+    { path = "std::sync::mpsc::Sender", reason = "use smol::channel (async) or crossbeam-channel (sync)" },
+    { path = "std::sync::mpsc::Receiver", reason = "use smol::channel (async) or crossbeam-channel (sync)" },
+]
+disallowed-methods = [
+    { path = "std::sync::mpsc::channel", reason = "use smol::channel (async) or crossbeam-channel (sync)" },
+]

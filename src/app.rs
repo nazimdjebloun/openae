@@ -1,0 +1,264 @@
+//! Launch: settings, projects and the last project reopened, gpui-kit set up,
+//! and one window on the project given on the command line, the last one, or
+//! the empty project prompt.
+
+use std::path::PathBuf;
+
+use gpui_kit::component::TitleBar;
+use gpui_kit::prelude::*;
+use gpui_kit::{App, Bounds, QuitMode, WindowBounds, WindowOptions, point, px, size};
+use projects::migrate_legacy_state;
+use projects::state::{self, WindowBoundsState};
+use settings::SETTINGS_FILE;
+
+use crate::project_store::ProjectStore;
+use crate::settings_store::SettingsStore;
+
+/// The app's SQLite file for openAE-owned conversations, executions, handoffs
+/// and session discovery, beside `state.json`.
+pub const SESSIONS_FILE: &str = "sessions.db";
+
+/// `openae [folder]`. Without a folder, openAE reopens the last project when
+/// "Reopen last project" is on, or shows the project prompt.
+pub fn run() {
+    crate::perf::launched();
+    let state_dir = state::state_dir();
+    if let Some(dir) = &state_dir {
+        host::log::init(dir);
+    }
+    log_panics();
+    let cli_folder = std::env::args_os()
+        .nth(1)
+        .map(PathBuf::from)
+        .map(|path| std::path::absolute(&path).unwrap_or(path))
+        .filter(|path| path.is_dir());
+
+    // Loaded once here; from now on memory holds them, written by their
+    // stores. The session database is opened once and shared by all windows
+    // and project switches.
+    let mut sessions_problem = None;
+    let sessions = crate::perf::span(
+        || "load sessions".into(),
+        || match state_dir.as_ref().map(|dir| dir.join(SESSIONS_FILE)) {
+            Some(path) => sessions::SessionStore::open(path),
+            None => sessions::SessionStore::open_in_memory(),
+        },
+    );
+    let sessions = match sessions {
+        Ok(store) => store,
+        Err(error) => {
+            host::log::error(
+                "sessions",
+                format_args!("couldn't open the database: {error}"),
+            );
+            sessions_problem = Some(format!(
+                "openAE couldn't open its session database, so your chats aren't shown and new ones \
+                 won't be kept: {error}"
+            ));
+            match sessions::SessionStore::open_in_memory() {
+                Ok(store) => store,
+                Err(error) => {
+                    host::log::error("sessions", format_args!("no database at all: {error}"));
+                    return;
+                }
+            }
+        }
+    };
+    let settings_file = state_dir.as_ref().map(|dir| dir.join(SETTINGS_FILE));
+    let settings = crate::perf::span(
+        || "load settings".into(),
+        || SettingsStore::load(settings_file),
+    );
+    let projects = crate::perf::span(
+        || "load projects".into(),
+        || {
+            if let Some(dir) = &state_dir
+                && let Err(err) = migrate_legacy_state(dir)
+            {
+                host::log::error(
+                    "projects",
+                    format_args!("couldn't migrate old state: {err}"),
+                );
+            }
+            ProjectStore::load(state_dir.clone())
+        },
+    );
+    let projects = match sessions_problem {
+        Some(problem) => projects.with_note(problem),
+        None => projects,
+    };
+
+    gpui_kit::application()
+        .with_assets(crate::assets::Assets)
+        .run(move |cx| {
+            crate::perf::span(|| "gpui-kit init".into(), || gpui_kit::init(cx));
+            // The bundled interface font, and the list of installed families
+            // the settings offer.
+            crate::ui::fonts::install(cx);
+            let snapshot = settings.settings().clone();
+            let settings = cx.new(|_| settings);
+            let projects = cx.new(|_| projects);
+            // Favicons are found off the main thread; tiles show initials
+            // until they arrive.
+            projects.update(cx, |store, cx| store.resolve_icons(cx));
+            crate::ui::runtime::apply(&snapshot, false);
+            crate::perf::span(|| "theme".into(), || crate::ui::theme::install(cx));
+            crate::editor::highlight::warm_up(cx);
+            crate::commands::init(cx);
+
+            // Quitting on the last window closing is ours to call (below),
+            // not GPUI's automatic quit: that one fires on any moment with
+            // no window, even one a pending open is about to fill.
+            cx.set_quit_mode(QuitMode::Explicit);
+
+            let settings_exit = settings.clone();
+            let projects_exit = projects.clone();
+            cx.on_window_closed(move |cx, window_id| {
+                crate::windows::closed(window_id, cx);
+                if cx.windows().is_empty() {
+                    crate::chat::pool::clear(cx);
+                    settings_exit.update(cx, |store, _| store.flush_blocking());
+                    projects_exit.update(cx, |store, _| store.flush_blocking());
+                    cx.quit();
+                }
+            })
+            .detach();
+
+            let launch = Launch {
+                settings,
+                projects,
+                sessions,
+                reopen_last: snapshot.reopen_last,
+            };
+            let project_id = match cli_folder {
+                Some(folder) => match launch
+                    .projects
+                    .update(cx, |store, cx| store.add_path(&folder, cx))
+                {
+                    Ok(id) => Some(id),
+                    Err(err) => {
+                        host::log::error(
+                            "projects",
+                            format_args!("couldn't open {}: {err}", folder.display()),
+                        );
+                        launch.last_project(cx)
+                    }
+                },
+                None => launch.last_project(cx),
+            };
+            launch.open(project_id, cx);
+            cx.activate(true);
+        });
+}
+
+/// Puts panics in the log too: a release build has no console to show them.
+fn log_panics() {
+    let print = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |panic| {
+        host::log::error("panic", panic);
+        print(panic);
+    }));
+}
+
+/// What the first window opens with: the shared stores.
+struct Launch {
+    /// App-wide settings, shared with the settings window.
+    settings: gpui_kit::Entity<SettingsStore>,
+    /// App-wide projects and their saved layouts.
+    projects: gpui_kit::Entity<ProjectStore>,
+    /// App-wide conversation session database.
+    sessions: sessions::SessionStore,
+    /// Whether to reopen the last project when no folder is given.
+    reopen_last: bool,
+}
+
+impl Launch {
+    /// The project to open on launch, if any: the last one when reopening is
+    /// on. A missing folder still counts, so the window can offer to relink
+    /// or remove it.
+    fn last_project(&self, cx: &mut App) -> Option<projects::ProjectId> {
+        if !self.reopen_last {
+            return None;
+        }
+        let id = self
+            .projects
+            .read(cx)
+            .last_or_recent()
+            .map(|project| project.id);
+        if let Some(id) = &id {
+            self.projects
+                .update(cx, |store, cx| store.touch_opened(id, cx));
+        }
+        id
+    }
+
+    /// Opens a window on `project_id` (or the empty project prompt).
+    fn open(&self, project_id: Option<projects::ProjectId>, cx: &mut App) {
+        open_project_window(
+            self.settings.clone(),
+            self.projects.clone(),
+            self.sessions.clone(),
+            project_id,
+            cx,
+        );
+    }
+}
+
+/// Opens a window on `project_id` (or the empty project prompt), restoring
+/// its saved layout and window bounds when there are some.
+pub(crate) fn open_project_window(
+    settings: gpui_kit::Entity<SettingsStore>,
+    projects: gpui_kit::Entity<ProjectStore>,
+    sessions: sessions::SessionStore,
+    project_id: Option<projects::ProjectId>,
+    cx: &mut App,
+) {
+    let saved = project_id
+        .as_ref()
+        .and_then(|id| projects.update(cx, |store, cx| store.load_state(id, cx)));
+    let bounds = saved
+        .as_ref()
+        .and_then(|saved| saved.window_bounds)
+        .and_then(|bounds| on_screen(bounds, cx))
+        .unwrap_or_else(|| {
+            WindowBounds::Windowed(Bounds::centered(None, size(px(1280.), px(820.)), cx))
+        });
+    let options = WindowOptions {
+        window_bounds: Some(bounds),
+        window_min_size: Some(size(px(640.), px(400.))),
+        window_background: crate::ui::theme::backdrop(),
+        ..TitleBar::window_options()
+    };
+    gpui_kit::open_window(options, cx, move |window, cx| {
+        window.set_window_title("openAE");
+        cx.new(|cx| {
+            crate::perf::span(
+                || "workspace new".into(),
+                || {
+                    crate::workspace::Workspace::new_with_sessions(
+                        settings, projects, project_id, saved, sessions, window, cx,
+                    )
+                },
+            )
+        })
+    })
+    .detach_and_log_err(cx);
+}
+
+/// Saved bounds as window bounds, if their title bar is still on a screen
+/// (a monitor may have been unplugged since).
+fn on_screen(saved: WindowBoundsState, cx: &App) -> Option<WindowBounds> {
+    let rect = Bounds::new(
+        point(px(saved.x), px(saved.y)),
+        size(px(saved.width), px(saved.height)),
+    );
+    let title_bar = Bounds::new(rect.origin, size(rect.size.width, px(32.)));
+    cx.displays()
+        .iter()
+        .any(|display| display.bounds().intersects(&title_bar))
+        .then_some(if saved.maximized {
+            WindowBounds::Maximized(rect)
+        } else {
+            WindowBounds::Windowed(rect)
+        })
+}

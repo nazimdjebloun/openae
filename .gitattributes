@@ -1,0 +1,6 @@
+# The same line endings on every machine, whatever core.autocrlf says.
+* text=auto eol=lf
+
+# Written by tools/icons/generate.mjs and by cargo.
+/src/ui/file_icons/material.rs linguist-generated
+/Cargo.lock linguist-generated

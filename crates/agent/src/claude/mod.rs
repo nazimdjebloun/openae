@@ -1,0 +1,596 @@
+//! The Claude Code adapter: drives `claude` over its official streaming
+//! JSON protocol.
+//!
+//! Claude Code's documented programmatic interface is `claude` in print
+//! mode with `--input-format stream-json --output-format stream-json
+//! --verbose` ([headless docs](https://code.claude.com/docs/en/headless),
+//! [Agent SDK reference](https://code.claude.com/docs/en/agent-sdk/typescript)).
+//! openAE keeps one long-lived process per session and speaks newline-delimited
+//! JSON on its stdin/stdout: a `control_request` `initialize` handshake
+//! first, then `user` messages for prompts, `stream_event` / `assistant` /
+//! `user` / `result` frames for updates, and the bidirectional control
+//! protocol (`can_use_tool`, `set_model`, `set_permission_mode`,
+//! `interrupt`) for approvals, questions and session controls.
+//!
+//! Sessions are identified by Claude Code's session UUID. New sessions get
+//! one from openAE via `--session-id`; reopening one starts a fresh process
+//! with `--resume <id>`. Stored conversations live under
+//! `<config>/projects/<sanitized-cwd>/<session-id>.jsonl`, which is where
+//! [`ClaudeHarness::list_sessions`] reads rows and
+//! [`ClaudeHarness::transcript`] replays history from — the same files the
+//! official Agent SDK's `listSessions` / `getSessionMessages` read.
+
+use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread::JoinHandle;
+use std::time::Duration;
+
+use parking_lot::Mutex;
+use serde_json::json;
+
+use crate::events::{
+    AgentKindRef, Catalog, FormValue, HeldRequest, ModelRef, PermissionDecision, SessionLiveStatus,
+    SessionRef, SessionSummary, SessionUpdate, TranscriptEntry,
+};
+use crate::harness::{Capabilities, Harness, HarnessError, SessionSetup};
+
+mod answers;
+mod catalog;
+mod session;
+mod stream;
+mod transcript;
+mod wire;
+
+pub use self::answers::{answers_updated_input, permission_response_data};
+pub use self::catalog::{efforts_from_initialize, models_from_initialize};
+pub use self::stream::{StreamMapper, map_control_request};
+pub use self::transcript::{
+    project_dir_name, sanitize_path_name, session_summaries_in, transcript_entries,
+};
+pub use self::wire::parse_line;
+
+use self::catalog::catalog_from_initialize;
+use self::session::{
+    Held, HeldReply, SessionShared, SessionState, claude_command, control_request, new_session_id,
+    run_session_reader, run_stderr_reader, send_control_success, settle, stop_session,
+    write_session_json,
+};
+use self::transcript::{directory_from_transcript, projects_dir};
+use self::wire::text_of;
+
+/// How long one control request may wait for the CLI's answer.
+const CONTROL_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// Head/tail bytes read for lightweight session metadata.
+const LITE_READ_BUF_SIZE: usize = 65_536;
+
+/// Maximum path-component length before Claude Code hashes the name.
+const MAX_SANITIZED_LENGTH: usize = 200;
+
+/// A connection to the local Claude Code CLI.
+///
+/// Claude Code runs one process per session, so a harness owns a map of
+/// sessions to processes rather than one shared connection.
+pub struct ClaudeHarness {
+    tx: crossbeam_channel::Sender<SessionUpdate>,
+    rx: crossbeam_channel::Receiver<SessionUpdate>,
+    sessions: Mutex<HashMap<String, Arc<SessionShared>>>,
+    /// Held while a session's process starts, so two callers never start
+    /// two processes on one conversation.
+    starting: Mutex<HashMap<String, Arc<Mutex<()>>>>,
+    readers: Mutex<Vec<JoinHandle<()>>>,
+    catalog: Mutex<Catalog>,
+    directories: Mutex<HashMap<String, PathBuf>>,
+    last_directory: Mutex<Option<PathBuf>>,
+}
+
+impl Drop for ClaudeHarness {
+    fn drop(&mut self) {
+        let sessions: Vec<_> = {
+            let mut map = self.sessions.lock();
+            map.drain().map(|(_, session)| session).collect()
+        };
+        for session in &sessions {
+            stop_session(session);
+        }
+        let readers = std::mem::take(&mut *self.readers.lock());
+        for reader in readers {
+            let _ = reader.join();
+        }
+    }
+}
+
+impl ClaudeHarness {
+    /// Checks that `claude` is on `PATH` and creates a lazy harness.
+    ///
+    /// No session process starts until [`Harness::create_session`] or
+    /// [`Harness::attach`] is called, and startup never launches a CLI
+    /// process just to check its version.
+    pub fn start() -> Result<Self, HarnessError> {
+        if host::process::find_program("claude").is_none() {
+            return Err(HarnessError::Unreachable(
+                "could not run `claude`: not found on PATH".to_string(),
+            ));
+        }
+        let (tx, rx) = crossbeam_channel::unbounded();
+        Ok(Self {
+            tx,
+            rx,
+            sessions: Mutex::new(HashMap::new()),
+            starting: Mutex::new(HashMap::new()),
+            readers: Mutex::new(Vec::new()),
+            catalog: Mutex::new(Catalog::default()),
+            directories: Mutex::new(HashMap::new()),
+            last_directory: Mutex::new(None),
+        })
+    }
+
+    /// Starts the process of one session and waits for its handshake.
+    fn spawn_session(
+        &self,
+        session_id: &str,
+        directory: &Path,
+        fresh: bool,
+        setup: &SessionSetup,
+    ) -> Result<Arc<SessionShared>, HarnessError> {
+        // A conversation this process started can be resumed once its first
+        // message is on disk; until then it starts over under the same id.
+        let resume = !fresh || self.session_file(session_id).is_some();
+        let mut child = claude_command(directory, session_id, resume, setup)
+            .spawn()
+            .map_err(|error| {
+                HarnessError::Unreachable(format!("failed to start claude: {error}"))
+            })?;
+        let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(HarnessError::Unreachable(
+                "claude opened no input or output".to_string(),
+            ));
+        };
+        let stderr = child.stderr.take();
+        let session = Arc::new(SessionShared {
+            id: session_id.to_string(),
+            tx: self.tx.clone(),
+            state: Mutex::new(SessionState {
+                child: Some(child),
+                alive: true,
+                ready: false,
+                fresh,
+                status: SessionLiveStatus::Idle,
+                held: Vec::new(),
+                pending_outgoing: HashMap::new(),
+                next_request: 0,
+                setup: setup.clone(),
+                last_stderr: VecDeque::new(),
+            }),
+            writer: Mutex::new(Some(stdin)),
+            interrupt_requested: AtomicBool::new(false),
+        });
+        if let Some(stderr) = stderr {
+            let session = session.clone();
+            self.keep_reader("openae-agent-claude-stderr", move || {
+                run_stderr_reader(stderr, session);
+            });
+        }
+        let reader_session = session.clone();
+        let started = self.keep_reader("openae-agent-claude-reader", move || {
+            run_session_reader(stdout, reader_session);
+        });
+        if !started {
+            stop_session(&session);
+            return Err(HarnessError::Unreachable(
+                "failed to start the Claude reader thread".to_string(),
+            ));
+        }
+        let init = control_request(
+            &session,
+            json!({ "subtype": "initialize", "hooks": null }),
+            CONTROL_TIMEOUT,
+        );
+        match init {
+            Ok(response) => {
+                let catalog = catalog_from_initialize(&response);
+                if !catalog.models.is_empty() {
+                    *self.catalog.lock() = catalog;
+                }
+                let mut state = session.state.lock();
+                state.ready = true;
+                if state.setup.mode.is_none() {
+                    state.setup.mode =
+                        text_of(response.get("current_permission_mode")).map(str::to_string);
+                }
+                drop(state);
+                self.sessions
+                    .lock()
+                    .insert(session_id.to_string(), session.clone());
+                Ok(session)
+            }
+            Err(error) => {
+                stop_session(&session);
+                Err(match session.last_stderr() {
+                    Some(line) => HarnessError::Unreachable(format!("Claude Code: {line}")),
+                    None => error,
+                })
+            }
+        }
+    }
+
+    /// Runs `body` on a named thread the harness joins when it goes away.
+    fn keep_reader(&self, name: &str, body: impl FnOnce() + Send + 'static) -> bool {
+        let Ok(handle) = std::thread::Builder::new()
+            .name(name.to_string())
+            .spawn(body)
+        else {
+            return false;
+        };
+        let mut readers = self.readers.lock();
+        readers.retain(|reader| !reader.is_finished());
+        readers.push(handle);
+        true
+    }
+
+    /// The session with a running process: the one it has, or a new one
+    /// started from its history. `setup` overrides what it last ran with.
+    fn running_session(
+        &self,
+        id: &str,
+        setup: Option<&SessionSetup>,
+    ) -> Result<Arc<SessionShared>, HarnessError> {
+        let gate = self
+            .starting
+            .lock()
+            .entry(id.to_string())
+            .or_default()
+            .clone();
+        let _starting = gate.lock();
+        let known = self.sessions.lock().get(id).cloned();
+        let (fresh, last_setup) = match &known {
+            Some(session) => {
+                let state = session.state.lock();
+                if state.alive {
+                    drop(state);
+                    return Ok(session.clone());
+                }
+                (state.fresh, Some(state.setup.clone()))
+            }
+            None => (false, None),
+        };
+        let Some(setup) = setup.cloned().or(last_setup) else {
+            return Err(HarnessError::BadResponse(format!(
+                "Claude session {id} is not attached"
+            )));
+        };
+        let directory = self.directory_for_session(id);
+        self.directories
+            .lock()
+            .insert(id.to_string(), directory.clone());
+        self.spawn_session(id, &directory, fresh, &setup)
+    }
+
+    /// The session's process for a call that wants one, started again when
+    /// the last one ended.
+    fn session_shared(&self, session: &SessionRef) -> Result<Arc<SessionShared>, HarnessError> {
+        self.running_session(&session.provider_session_id, None)
+    }
+
+    /// The session's process if it is running now. A question or an
+    /// approval dies with its process, so replying to one never starts
+    /// another.
+    fn live_session(&self, session: &SessionRef) -> Option<Arc<SessionShared>> {
+        let shared = self
+            .sessions
+            .lock()
+            .get(&session.provider_session_id)
+            .cloned()?;
+        let alive = shared.state.lock().alive;
+        alive.then_some(shared)
+    }
+
+    fn directory_for_session(&self, session_id: &str) -> PathBuf {
+        if let Some(directory) = self.directories.lock().get(session_id).cloned() {
+            return directory;
+        }
+        if let Some(directory) = directory_from_transcript(session_id) {
+            return directory;
+        }
+        if let Some(directory) = self.last_directory.lock().clone() {
+            return directory;
+        }
+        std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
+    }
+
+    fn session_file(&self, session_id: &str) -> Option<PathBuf> {
+        let file_name = format!("{session_id}.jsonl");
+        if let Some(directory) = self.directories.lock().get(session_id).cloned()
+            && let Some(projects) = projects_dir()
+        {
+            let project = projects.join(project_dir_name(&directory));
+            let candidate = project.join(&file_name);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+        let projects = projects_dir()?;
+        let entries = fs::read_dir(&projects).ok()?;
+        for entry in entries.flatten() {
+            let candidate = entry.path().join(&file_name);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+        None
+    }
+}
+
+impl Harness for ClaudeHarness {
+    fn capabilities(&self) -> Capabilities {
+        Capabilities {
+            model_select: true,
+            agent_select: true,
+            effort_select: true,
+            thinking_stream: true,
+            questions: true,
+            permission_always: true,
+            interrupt: true,
+            session_discovery: true,
+        }
+    }
+
+    fn events(&self) -> crossbeam_channel::Receiver<SessionUpdate> {
+        self.rx.clone()
+    }
+
+    fn catalog(&self) -> Result<Catalog, HarnessError> {
+        let cached = self.catalog.lock().clone();
+        if !cached.models.is_empty() {
+            return Ok(cached);
+        }
+        let directory = self
+            .last_directory
+            .lock()
+            .clone()
+            .or_else(|| std::env::current_dir().ok());
+        let catalog = catalog::fetch_catalog(directory.as_deref())?;
+        *self.catalog.lock() = catalog.clone();
+        Ok(catalog)
+    }
+
+    fn list_sessions(&self, directory: &Path) -> Result<Vec<SessionSummary>, HarnessError> {
+        let directory = directory.to_path_buf();
+        *self.last_directory.lock() = Some(directory.clone());
+        let Some(projects) = projects_dir() else {
+            return Ok(Vec::new());
+        };
+        let summaries = session_summaries_in(&projects, &directory);
+        let mut directories = self.directories.lock();
+        for summary in &summaries {
+            directories.insert(
+                summary.session.provider_session_id.clone(),
+                directory.clone(),
+            );
+        }
+        Ok(summaries)
+    }
+
+    fn create_session(
+        &self,
+        directory: &Path,
+        setup: &SessionSetup,
+    ) -> Result<SessionRef, HarnessError> {
+        let directory = directory.to_path_buf();
+        *self.last_directory.lock() = Some(directory.clone());
+        let id = new_session_id();
+        self.directories
+            .lock()
+            .insert(id.clone(), directory.clone());
+        if let Err(error) = self.spawn_session(&id, &directory, true, setup) {
+            self.directories.lock().remove(&id);
+            return Err(error);
+        }
+        Ok(SessionRef {
+            provider_session_id: id,
+        })
+    }
+
+    fn attach(&self, session: &SessionRef, setup: &SessionSetup) -> Result<(), HarnessError> {
+        self.running_session(&session.provider_session_id, Some(setup))?;
+        Ok(())
+    }
+
+    fn live_status(&self, session: &SessionRef) -> Result<SessionLiveStatus, HarnessError> {
+        let Some(shared) = self.live_session(session) else {
+            return Ok(SessionLiveStatus::Idle);
+        };
+        let state = shared.state.lock();
+        Ok(match state.held.first() {
+            Some(held) => held.request.status(),
+            None => state.status.clone(),
+        })
+    }
+
+    /// Every open conversation is a process of its own, so one that is done
+    /// with is ended. How it was set up is kept for when it comes back.
+    fn release(&self, session: &SessionRef) {
+        let Some(shared) = self.live_session(session) else {
+            return;
+        };
+        let idle = {
+            let state = shared.state.lock();
+            state.held.is_empty() && matches!(state.status, SessionLiveStatus::Idle)
+        };
+        if idle {
+            stop_session(&shared);
+        }
+    }
+
+    fn held_requests(&self, session: &SessionRef) -> Result<Vec<HeldRequest>, HarnessError> {
+        let Some(shared) = self.live_session(session) else {
+            return Ok(Vec::new());
+        };
+        let state = shared.state.lock();
+        Ok(state.held.iter().map(|held| held.request.clone()).collect())
+    }
+
+    fn transcript(&self, session: &SessionRef) -> Result<Vec<TranscriptEntry>, HarnessError> {
+        let Some(file) = self.session_file(&session.provider_session_id) else {
+            return Ok(Vec::new());
+        };
+        let content = fs::read_to_string(&file).map_err(|error| {
+            HarnessError::BadResponse(format!("cannot read Claude transcript: {error}"))
+        })?;
+        Ok(transcript_entries(&content))
+    }
+
+    fn send(&self, session: &SessionRef, text: &str) -> Result<(), HarnessError> {
+        let shared = self.session_shared(session)?;
+        shared.interrupt_requested.store(false, Ordering::Relaxed);
+        let message = json!({
+            "type": "user",
+            "message": { "role": "user", "content": text },
+            "parent_tool_use_id": null
+        });
+        // Before the write: the turn may already be over once it returns.
+        shared.state.lock().status = SessionLiveStatus::Running;
+        if let Err(error) = write_session_json(&shared, &message) {
+            shared.state.lock().status = SessionLiveStatus::Idle;
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    fn interrupt(&self, session: &SessionRef) -> Result<(), HarnessError> {
+        let Some(shared) = self.live_session(session) else {
+            return Ok(());
+        };
+        let idle = {
+            let state = shared.state.lock();
+            matches!(state.status, SessionLiveStatus::Idle) && state.held.is_empty()
+        };
+        if idle {
+            return Ok(());
+        }
+        shared.interrupt_requested.store(true, Ordering::Relaxed);
+        if let Err(error) =
+            control_request(&shared, json!({ "subtype": "interrupt" }), CONTROL_TIMEOUT)
+        {
+            shared.interrupt_requested.store(false, Ordering::Relaxed);
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    fn decide(
+        &self,
+        session: &SessionRef,
+        request_id: &str,
+        decision: PermissionDecision,
+    ) -> Result<(), HarnessError> {
+        let shared = self
+            .live_session(session)
+            .ok_or(HarnessError::RequestGone)?;
+        let held = shared
+            .take_held(request_id)
+            .ok_or(HarnessError::RequestGone)?;
+        let Held {
+            request,
+            reply:
+                HeldReply::Permission {
+                    original_input,
+                    suggestions,
+                },
+        } = held
+        else {
+            return Err(HarnessError::BadResponse(format!(
+                "Claude request {request_id} is a question, not a permission"
+            )));
+        };
+        let response = permission_response_data(decision, &original_input, &suggestions);
+        send_control_success(&shared, request_id, response)?;
+        settle(&shared, &request);
+        Ok(())
+    }
+
+    fn answer(
+        &self,
+        session: &SessionRef,
+        question_id: &str,
+        answers: BTreeMap<String, FormValue>,
+    ) -> Result<(), HarnessError> {
+        let shared = self
+            .live_session(session)
+            .ok_or(HarnessError::RequestGone)?;
+        let held = shared
+            .take_held(question_id)
+            .ok_or(HarnessError::RequestGone)?;
+        let Held {
+            request,
+            reply: HeldReply::Question { original_questions },
+        } = held
+        else {
+            return Err(HarnessError::BadResponse(format!(
+                "Claude request {question_id} is a permission, not a question"
+            )));
+        };
+        let response = json!({
+            "behavior": "allow",
+            "updatedInput": answers_updated_input(original_questions, &answers)
+        });
+        send_control_success(&shared, question_id, response)?;
+        settle(&shared, &request);
+        Ok(())
+    }
+
+    fn set_model(&self, session: &SessionRef, model: &ModelRef) -> Result<(), HarnessError> {
+        let shared = self.session_shared(session)?;
+        if model.model_id.is_empty() {
+            return Err(HarnessError::BadResponse(
+                "Claude model id is empty".to_string(),
+            ));
+        }
+        control_request(
+            &shared,
+            json!({ "subtype": "set_model", "model": model.model_id }),
+            CONTROL_TIMEOUT,
+        )?;
+        shared.state.lock().setup.model = Some(model.clone());
+        Ok(())
+    }
+
+    fn set_agent(&self, session: &SessionRef, agent: &AgentKindRef) -> Result<(), HarnessError> {
+        let shared = self.session_shared(session)?;
+        // Remembered first, so the CLI's own report of the change reads as
+        // nothing new.
+        let before = shared.state.lock().setup.mode.replace(agent.id.clone());
+        if before.as_ref() == Some(&agent.id) {
+            return Ok(());
+        }
+        let switched = control_request(
+            &shared,
+            json!({ "subtype": "set_permission_mode", "mode": agent.id }),
+            CONTROL_TIMEOUT,
+        );
+        if let Err(error) = switched {
+            shared.state.lock().setup.mode = before;
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    fn set_effort(&self, session: &SessionRef, effort: Option<&str>) -> Result<(), HarnessError> {
+        let shared = self.session_shared(session)?;
+        control_request(
+            &shared,
+            json!({
+                "subtype": "apply_flag_settings",
+                "settings": { "effortLevel": effort }
+            }),
+            CONTROL_TIMEOUT,
+        )?;
+        shared.state.lock().setup.effort = effort.map(str::to_string);
+        Ok(())
+    }
+}

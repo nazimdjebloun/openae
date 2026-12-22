@@ -1,0 +1,494 @@
+//! The stateful transcript view: a virtualized, tail-following conversation
+//! with expandable activity groups and tool details.
+//!
+//! Message data stays in [`ChatStore`]; this view only owns presentation
+//! state (which groups and tool rows are open, and the scroller) and derives
+//! its rows from the store's [`LiveSession`] whenever the store changes.
+
+mod jump;
+mod links;
+mod message_rail;
+mod rows;
+#[cfg(test)]
+mod tests;
+
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+use agent::events::{ErrorCategory, SessionLiveStatus};
+use gpui_kit::component::message_scroller::{MessageScroller, MessageScrollerState};
+use gpui_kit::component::v_flex;
+use gpui_kit::prelude::*;
+use gpui_kit::{Context, Entity, EventEmitter, Render, StyleRefinement, Subscription, Window, div};
+
+use self::links::FileLinks;
+use self::message_rail::Rail;
+use self::rows::RowView;
+use crate::chat::store::{ChatEvent, ChatStore};
+use crate::chat::ui::activity::ActivityTool;
+use crate::chat::ui::transcript::{self, ChatRow};
+use crate::ui::space;
+
+/// What the transcript asks of the tab around it.
+pub enum TranscriptEvent {
+    /// Show the activity panel, at one activity when it names one.
+    OpenActivity(Option<String>),
+}
+
+/// How long a row that just arrived may play its entrance.
+const ARRIVING: Duration = Duration::from_millis(600);
+
+/// The times nobody sends along: openAE measures how long a tool call takes
+/// from what it sees, so calls from an old session have none.
+#[derive(Clone, Default)]
+struct Clocks {
+    /// Tool calls going on, by key.
+    running: HashMap<String, Instant>,
+    /// How long calls took that ended while this view was there.
+    took: HashMap<String, Duration>,
+    /// Rows that arrived in front of the reader.
+    arrived: HashMap<String, Instant>,
+    /// The row keys, in order.
+    keys: Vec<String>,
+}
+
+impl Clocks {
+    fn running(&self, tool: &str) -> Option<Duration> {
+        self.running.get(tool).map(Instant::elapsed)
+    }
+
+    fn took(&self, tool: &str) -> Option<Duration> {
+        self.took.get(tool).copied()
+    }
+
+    /// The time of a whole group, when every call in it was seen.
+    fn total(&self, tools: &[ActivityTool]) -> Option<Duration> {
+        tools.iter().map(|tool| self.took(&tool.key)).sum()
+    }
+
+    fn key(&self, index: usize) -> &str {
+        self.keys.get(index).map_or("", String::as_str)
+    }
+
+    fn is_fresh(&self, index: usize) -> bool {
+        self.arrived
+            .get(self.key(index))
+            .is_some_and(|at| at.elapsed() < ARRIVING)
+    }
+
+    /// Starts and stops the clocks of `rows`' tool calls.
+    fn follow(&mut self, rows: &[ChatRow]) {
+        let tools = rows.iter().filter_map(|row| match row {
+            ChatRow::Activity(group) => Some(&group.tools),
+            _ => None,
+        });
+        for tool in tools.flatten() {
+            if tool.state.is_running() {
+                self.running
+                    .entry(tool.key.clone())
+                    .or_insert_with(Instant::now);
+            } else if let Some(started) = self.running.remove(&tool.key) {
+                self.took.insert(tool.key.clone(), started.elapsed());
+            }
+        }
+    }
+}
+
+/// What the reader opened or folded, by row key.
+#[derive(Clone, Default)]
+struct Opened {
+    /// Activity groups and sub-agent blocks the user turned from how they
+    /// start: groups expanded, blocks while something in them runs.
+    collapsed_groups: HashSet<String>,
+    /// Groups showing every tool row rather than the preview cap.
+    show_all_groups: HashSet<String>,
+    /// Tool rows whose original output is expanded.
+    tools: HashSet<String>,
+    /// Error and retry cards whose provider details are expanded.
+    errors: HashSet<String>,
+}
+
+/// Adds `key` to the set, or takes it out when it is there.
+fn flip(set: &mut HashSet<String>, key: &str) {
+    if !set.remove(key) {
+        set.insert(key.to_owned());
+    }
+}
+
+pub struct TranscriptView {
+    store: Entity<ChatStore>,
+    conversation_id: String,
+    scroller: Entity<MessageScrollerState>,
+    rows: Rc<Vec<ChatRow>>,
+    keys: Vec<String>,
+    fingerprints: Vec<u64>,
+    /// Shared with the rows while they draw, so a frame copies nothing.
+    opened: Rc<Opened>,
+    /// The files the tool rows name, looked up off the UI thread.
+    links: FileLinks,
+    clocks: Rc<Clocks>,
+    rail: Rail,
+    /// Something came in below while the reader was scrolled up.
+    unseen: bool,
+    /// A sync is already waiting for the end of this round of events.
+    sync_due: bool,
+    /// A task checking the scroll position while older history loads.
+    watching_older: bool,
+    _observe: Subscription,
+    _transcript_sub: Subscription,
+    _scroller_observe: Subscription,
+}
+
+impl EventEmitter<TranscriptEvent> for TranscriptView {}
+
+impl TranscriptView {
+    pub fn new(store: Entity<ChatStore>, conversation_id: String, cx: &mut Context<Self>) -> Self {
+        let scroller = cx.new(|cx| MessageScrollerState::new(0, cx));
+        let observe = cx.observe(&store, |this, _, cx| {
+            this.sync_soon(cx);
+        });
+        let transcript_sub = cx.subscribe(&store, |this, _, event: &ChatEvent, cx| {
+            if let ChatEvent::TranscriptUpdated { conversation_id } = event
+                && conversation_id == &this.conversation_id
+            {
+                this.sync_soon(cx);
+            }
+        });
+        let scroller_observe = cx.observe(&scroller, |this, _, cx| {
+            this.on_scrolled(cx);
+        });
+        let mut this = Self {
+            store,
+            conversation_id,
+            scroller,
+            rows: Rc::new(Vec::new()),
+            keys: Vec::new(),
+            fingerprints: Vec::new(),
+            opened: Rc::default(),
+            links: FileLinks::default(),
+            clocks: Rc::default(),
+            rail: Rail::default(),
+            unseen: false,
+            sync_due: false,
+            watching_older: false,
+            _observe: observe,
+            _transcript_sub: transcript_sub,
+            _scroller_observe: scroller_observe,
+        };
+        this.sync(cx);
+        this
+    }
+
+    /// Syncs once after the running round of events: one change usually
+    /// arrives both as a notification and as an event.
+    fn sync_soon(&mut self, cx: &mut Context<Self>) {
+        if std::mem::replace(&mut self.sync_due, true) {
+            return;
+        }
+        let view = cx.weak_entity();
+        cx.defer(move |cx| {
+            view.update(cx, |this, cx| {
+                this.sync_due = false;
+                if this.sync(cx) || this.is_counting() {
+                    cx.notify();
+                }
+            })
+            .ok();
+        });
+    }
+
+    /// Derives the rows again and tells the virtual list what changed.
+    /// Returns whether anything did.
+    fn sync(&mut self, cx: &mut Context<Self>) -> bool {
+        let rows = {
+            let store = self.store.read(cx);
+            store
+                .live(&self.conversation_id)
+                .map(transcript::build_rows)
+                .unwrap_or_default()
+        };
+        let keys: Vec<String> = transcript::stable_row_keys(&rows);
+        let fingerprints: Vec<u64> = rows.iter().map(transcript::row_fingerprint).collect();
+        if keys == self.keys && fingerprints == self.fingerprints {
+            return false;
+        }
+        // A fresh scroller starts tail-following; keep that intent across the
+        // diff below so the first layout (or a streaming delta) lands at the
+        // newest row rather than at the top of the history.
+        let follow_tail = self.scroller.read(cx).is_following_tail();
+
+        let old_len = self.keys.len();
+        let new_len = keys.len();
+        let shortest = old_len.min(new_len);
+        let prefix = (0..shortest)
+            .take_while(|&index| self.keys[index] == keys[index])
+            .count();
+        let suffix = (1..=shortest - prefix)
+            .take_while(|&back| self.keys[old_len - back] == keys[new_len - back])
+            .count();
+        let removed = prefix..old_len - suffix;
+        let added = prefix..new_len - suffix;
+        // Rows that stayed but read differently: their height may have moved
+        // too, whether or not other rows came or went.
+        let redrawn: Vec<usize> = (0..prefix)
+            .map(|index| (index, index))
+            .chain((1..=suffix).map(|back| (old_len - back, new_len - back)))
+            .filter(|&(old, new)| self.fingerprints[old] != fingerprints[new])
+            .map(|(_, new)| new)
+            .collect();
+        self.scroller.update(cx, |scroller, cx| {
+            if !removed.is_empty() || !added.is_empty() {
+                scroller.splice(removed, added.len(), cx);
+            }
+            if !added.is_empty() {
+                let _ = scroller.remeasure_items(added, cx);
+            }
+            for index in redrawn {
+                let _ = scroller.remeasure_items(index..index + 1, cx);
+            }
+            if follow_tail {
+                scroller.scroll_to_end(cx);
+            }
+        });
+
+        if old_len > 0 && keys.last() != self.keys.last()
+            || fingerprints.last() != self.fingerprints.last()
+        {
+            self.unseen = !follow_tail && self.scroller.read(cx).is_scrolled_up();
+        }
+
+        let clocks = Rc::make_mut(&mut self.clocks);
+        clocks.follow(&rows);
+        clocks.arrived.retain(|_, at| at.elapsed() < ARRIVING);
+        // Rows under ones that were there are new; older history arrives
+        // above them, and a finished reply takes the streaming one's place.
+        if prefix > 0 {
+            clocks.arrived.extend(
+                keys[prefix..new_len - suffix]
+                    .iter()
+                    .filter(|key| !key.starts_with("assistant:") && !key.starts_with("working:"))
+                    .map(|key| (key.clone(), Instant::now())),
+            );
+        }
+        clocks.keys.clone_from(&keys);
+
+        self.rows = Rc::new(rows);
+        self.keys = keys;
+        self.fingerprints = fingerprints;
+        self.look_up_links(cx);
+        true
+    }
+
+    /// Whether a row shows a running clock, which has to be drawn again as
+    /// it runs.
+    fn is_counting(&self) -> bool {
+        self.rows.iter().any(|row| match row {
+            ChatRow::Activity(group) => group.is_running(),
+            ChatRow::Agents(block) => block.working() > 0,
+            ChatRow::Working { .. } | ChatRow::Retry { .. } => true,
+            _ => false,
+        })
+    }
+
+    /// Sends the last message once more, after a turn that failed.
+    fn try_again(&mut self, cx: &mut Context<Self>) {
+        let conversation_id = self.conversation_id.clone();
+        self.store.update(cx, |store, cx| {
+            store.send_again(&conversation_id, cx);
+        });
+        self.scroll_to_latest(cx);
+    }
+
+    /// Scrolls to the newest row and resumes tail-following.
+    pub fn scroll_to_latest(&mut self, cx: &mut Context<Self>) {
+        self.scroller
+            .update(cx, |scroller, cx| scroller.scroll_to_end(cx));
+    }
+
+    /// Scrolls to one transcript row.
+    fn jump_to_row(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.scroller.update(cx, |scroller, cx| {
+            let _ = scroller.scroll_to_item(index, cx);
+        });
+        cx.notify();
+    }
+
+    /// The reader reached or left the scrolled-up state: start watching for
+    /// the top edge so older history can load as they scroll.
+    fn on_scrolled(&mut self, cx: &mut Context<Self>) {
+        if self.scroller.read(cx).is_scrolled_up() {
+            self.ensure_older_watcher(cx);
+        }
+    }
+
+    /// While scrolled away from the tail with older history left, check the
+    /// viewport's top row and load the next page when it reaches the start.
+    fn ensure_older_watcher(&mut self, cx: &mut Context<Self>) {
+        if self.watching_older {
+            return;
+        }
+        if self.scroller.read(cx).is_following_tail()
+            || !self
+                .store
+                .read(cx)
+                .has_older_messages(&self.conversation_id)
+        {
+            return;
+        }
+        self.watching_older = true;
+        let store = self.store.clone();
+        let conversation_id = self.conversation_id.clone();
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(80))
+                    .await;
+                let Ok(keep) = this.update(cx, |view, cx| {
+                    if !view
+                        .store
+                        .read(cx)
+                        .has_older_messages(&view.conversation_id)
+                    {
+                        return false;
+                    }
+                    let scroller = view.scroller.read(cx);
+                    if scroller.is_following_tail() {
+                        return false;
+                    }
+                    let top = scroller.logical_scroll_top().item_ix;
+                    if top <= 2 {
+                        store.update(cx, |store, cx| {
+                            store.load_older_messages(&conversation_id, cx);
+                        });
+                    }
+                    true
+                }) else {
+                    break;
+                };
+                if !keep {
+                    break;
+                }
+            }
+            let _ = this.update(cx, |view, _| view.watching_older = false);
+        })
+        .detach();
+    }
+
+    fn remeasure_row(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.scroller.update(cx, |scroller, cx| {
+            let _ = scroller.remeasure_items(index..index + 1, cx);
+        });
+    }
+
+    fn toggle_group(&mut self, index: usize, key: &str, cx: &mut Context<Self>) {
+        flip(&mut Rc::make_mut(&mut self.opened).collapsed_groups, key);
+        self.remeasure_row(index, cx);
+        cx.notify();
+    }
+
+    /// Folds or unfolds a block of sub-agents.
+    fn toggle_block(&mut self, key: &str, cx: &mut Context<Self>) {
+        flip(&mut Rc::make_mut(&mut self.opened).collapsed_groups, key);
+        cx.notify();
+    }
+
+    fn toggle_show_all(&mut self, index: usize, key: &str, cx: &mut Context<Self>) {
+        flip(&mut Rc::make_mut(&mut self.opened).show_all_groups, key);
+        self.remeasure_row(index, cx);
+        cx.notify();
+    }
+
+    fn toggle_tool(&mut self, index: usize, key: &str, cx: &mut Context<Self>) {
+        flip(&mut Rc::make_mut(&mut self.opened).tools, key);
+        self.remeasure_row(index, cx);
+        cx.notify();
+    }
+
+    fn toggle_error(&mut self, index: usize, key: &str, cx: &mut Context<Self>) {
+        flip(&mut Rc::make_mut(&mut self.opened).errors, key);
+        self.remeasure_row(index, cx);
+        cx.notify();
+    }
+}
+
+impl Render for TranscriptView {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.rows.is_empty() {
+            return v_flex()
+                .size_full()
+                .child(transcript::empty_chat())
+                .into_any_element();
+        }
+
+        let rows = self.rows.clone();
+        let view = cx.entity().downgrade();
+
+        let list_style = StyleRefinement::default()
+            .px_0()
+            .pt(space::s4())
+            .pb(space::s4());
+        let row_style = StyleRefinement::default().px_0().pb_0();
+        let (turn_since, retry_at) = {
+            let store = self.store.read(cx);
+            let live = store.live(&self.conversation_id);
+            let running = live
+                .and_then(|live| live.execution.as_ref())
+                .filter(|execution| execution.state.is_active());
+            let resting = running.is_none()
+                && live.is_some_and(|live| matches!(live.status, SessionLiveStatus::Idle))
+                && store.last_message(&self.conversation_id).is_some();
+            let last_error = || {
+                rows.iter().rposition(
+                    |row| matches!(row, ChatRow::Error(error) if can_retry(error.category)),
+                )
+            };
+            (
+                running.map(|execution| execution.started_at.unwrap_or(execution.created_at)),
+                resting.then(last_error).flatten(),
+            )
+        };
+        let row_view = RowView {
+            view,
+            root: self.store.read(cx).root().into(),
+            opened: self.opened.clone(),
+            links: self.links.found(),
+            clocks: self.clocks.clone(),
+            turn_since,
+            retry_at,
+        };
+        let scroller = MessageScroller::new("chat-transcript", self.scroller.clone(), {
+            let rows = rows.clone();
+            move |index, window, cx| match rows.get(index) {
+                Some(row) => row_view.row(index, row, window, cx),
+                None => div().into_any_element(),
+            }
+        })
+        .scrollbar(true)
+        .jump_button(false)
+        .with_list_style(list_style)
+        .with_row_style(row_style)
+        .into_any_element();
+
+        div()
+            .relative()
+            .size_full()
+            .min_h_0()
+            .child(scroller)
+            .child(Self::rail_room(cx))
+            .child(self.jump_button(cx))
+            .children(self.message_rail(cx))
+            .into_any_element()
+    }
+}
+
+/// Whether sending the same message again could end differently.
+fn can_retry(category: ErrorCategory) -> bool {
+    !matches!(
+        category,
+        ErrorCategory::ContextWindow
+            | ErrorCategory::InvalidRequest
+            | ErrorCategory::PolicyRefusal
+            | ErrorCategory::Billing
+    )
+}

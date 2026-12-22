@@ -1,0 +1,348 @@
+//! Small steps the store's parts share.
+
+use super::*;
+
+/// What one applied event changes, for notification granularity.
+#[derive(Default)]
+pub(super) struct EventEffect {
+    /// Session list / header / metadata changed; notify observers.
+    pub(super) changed: bool,
+    /// Transcript rows changed; only transcript views need to sync.
+    pub(super) transcript: bool,
+    /// The provider session list should be read again.
+    pub(super) refresh_sessions: Option<HarnessKind>,
+    /// Reconcile the active provider's transcript after this event.
+    pub(super) sync_transcript: bool,
+}
+
+/// Key of a provider-native session in the store's index.
+pub(super) fn native_key(kind: Option<HarnessKind>, native: &str) -> String {
+    match kind {
+        Some(kind) => format!("{}:{native}", kind.id()),
+        None => format!("unknown:{native}"),
+    }
+}
+
+/// Merges adjacent streaming deltas for the same session in one batch.
+pub(super) fn coalesce_updates(updates: Vec<SessionUpdate>) -> Vec<SessionUpdate> {
+    let mut out: Vec<SessionUpdate> = Vec::with_capacity(updates.len());
+    for update in updates {
+        let SessionUpdate { session, mut event } = update;
+        if let Some(last) = out.last_mut()
+            && last.session.provider_session_id == session.provider_session_id
+        {
+            match (&mut last.event, &mut event) {
+                (AgentEvent::TextDelta { delta: last_delta }, AgentEvent::TextDelta { delta })
+                | (
+                    AgentEvent::ThinkingDelta { delta: last_delta },
+                    AgentEvent::ThinkingDelta { delta },
+                ) => {
+                    last_delta.push_str(delta);
+                    continue;
+                }
+                (
+                    AgentEvent::ActivityOutput {
+                        id: last_id,
+                        text: last_delta,
+                    },
+                    AgentEvent::ActivityOutput { id, text: delta },
+                ) if last_id == id => {
+                    last_delta.push_str(delta);
+                    continue;
+                }
+                _ => {}
+            }
+        }
+        out.push(SessionUpdate { session, event });
+    }
+    out
+}
+
+/// Adds a notice, skipping an exact repeat of the last one.
+pub(super) fn push_notice(live: &mut LiveSession, text: String, level: NoticeLevel) {
+    if live
+        .notices
+        .last()
+        .is_some_and(|notice| notice.text == text)
+    {
+        return;
+    }
+    live.notices.push(NoticeLine { text, level });
+}
+
+/// Adds an expandable error card line, skipping an exact repeat of the last
+/// one.
+pub(super) fn push_error(live: &mut LiveSession, error: ErrorLine) {
+    if live.errors.last() == Some(&error) {
+        return;
+    }
+    live.errors.push(error);
+}
+
+/// Adds one structured provider error as a transcript card.
+pub(super) fn push_agent_error(live: &mut LiveSession, error: AgentError) {
+    push_error(live, ErrorLine::new(error.category, None, error.detail));
+}
+
+pub(super) fn push_live_entry(live: &mut LiveSession, entry: TranscriptEntry) {
+    live.entries.push(entry);
+    live.persisted.push(None);
+}
+
+pub(super) fn model_spec_from_ref(model: &ModelRef) -> ModelSpec {
+    ModelSpec {
+        provider_id: model.provider_id.clone(),
+        model_id: model.model_id.clone(),
+        name: model.name.clone(),
+    }
+}
+
+pub(super) fn model_ref_from_spec(model: &ModelSpec) -> ModelRef {
+    ModelRef {
+        provider_id: model.provider_id.clone(),
+        model_id: model.model_id.clone(),
+        name: model.name.clone(),
+    }
+}
+
+pub(super) fn discovered_input_from_summary(summary: &SessionSummary) -> DiscoveredSessionInput {
+    DiscoveredSessionInput {
+        provider_id: String::new(),
+        native_session_id: summary.session.provider_session_id.clone(),
+        title: summary.title.clone(),
+        agent: summary.agent.clone(),
+        model: summary.model.as_ref().map(model_spec_from_ref),
+        cost_usd: summary.cost_usd,
+        tokens_input: summary.tokens.input,
+        tokens_output: summary.tokens.output,
+        tokens_cache_read: summary.tokens.cache_read,
+        tokens_cache_write: summary.tokens.cache_write,
+        tokens_reasoning: summary.tokens.reasoning,
+        updated_unix: summary.updated_unix,
+    }
+}
+
+/// Provider placeholder names never replace a conversation's title.
+pub(super) fn is_meaningful_title(title: &str) -> bool {
+    let lower = title.trim().to_lowercase();
+    !lower.is_empty()
+        && !matches!(
+            lower.as_str(),
+            "new chat" | "new session" | "untitled" | "untitled session" | "new conversation"
+        )
+}
+
+/// The handoff states the chat panel shows: preparing, failed, or completed
+/// but not yet delivered with a user message.
+pub(super) fn visible_handoff(handoff: &HandoffRecord) -> bool {
+    handoff.state == HandoffState::Preparing
+        || handoff.state == HandoffState::Failed
+        || (handoff.state == HandoffState::Completed && handoff.delivered_at.is_none())
+}
+
+pub(super) fn entry_from_canonical(message: &CanonicalMessage) -> Option<TranscriptEntry> {
+    match message.kind {
+        sessions::MessageKind::User => Some(TranscriptEntry::User {
+            text: message.text.clone(),
+        }),
+        sessions::MessageKind::Assistant => Some(TranscriptEntry::AssistantText {
+            text: message.text.clone(),
+        }),
+        sessions::MessageKind::Tool => Some(TranscriptEntry::Tool {
+            id: message
+                .tool_ref
+                .clone()
+                .unwrap_or_else(|| format!("tool-{}", message.seq)),
+            name: message
+                .tool_name
+                .clone()
+                .unwrap_or_else(|| "tool".to_owned()),
+            ok: message.tool_ok,
+            summary: message.text.clone(),
+        }),
+    }
+}
+
+/// Persists live entries that are not stored canonically yet. Reasoning is
+/// skipped: private chain-of-thought never becomes canonical data.
+pub(super) fn flush_live_entries(
+    db: &SessionStore,
+    conversation_id: &str,
+    live: &mut LiveSession,
+    provider_id: &str,
+    execution_id: Option<i64>,
+    handoff_id: Option<i64>,
+    now: i64,
+) {
+    if live.persisted.len() != live.entries.len() {
+        live.persisted.resize(live.entries.len(), None);
+    }
+    for index in 0..live.entries.len() {
+        if live.persisted[index].is_some() {
+            continue;
+        }
+        let message = match &live.entries[index] {
+            TranscriptEntry::User { text } => {
+                NewMessage::user(text.clone(), Some(provider_id.to_owned()), now)
+            }
+            TranscriptEntry::AssistantText { text } => {
+                NewMessage::assistant(text.clone(), Some(provider_id.to_owned()), now)
+            }
+            TranscriptEntry::Tool {
+                id,
+                name,
+                ok,
+                summary,
+            } => NewMessage::tool(
+                name.clone(),
+                *ok,
+                summary.clone(),
+                Some(id.clone()),
+                Some(provider_id.to_owned()),
+                now,
+            ),
+            TranscriptEntry::Reasoning { .. } => continue,
+        };
+        let mut message = message;
+        message.execution_id = execution_id;
+        message.handoff_id = handoff_id;
+        if let Ok(stored) = db.append_message(conversation_id, message) {
+            live.persisted[index] = Some(stored.id);
+        }
+    }
+}
+
+/// Makes sure an active execution is running and records its start time.
+pub(super) fn mark_execution_running(
+    db: &SessionStore,
+    conversation_id: &str,
+    kind: HarnessKind,
+    native_session_id: Option<&str>,
+    live_execution: &mut Option<ExecutionRecord>,
+    now: i64,
+) {
+    let active = live_execution
+        .clone()
+        .filter(|execution| execution.state.is_active())
+        .or_else(|| db.active_execution(conversation_id).ok().flatten());
+    let id = match active {
+        Some(execution) => {
+            if execution.state != ExecutionState::Running {
+                let _ = db.mark_execution_running(execution.id, native_session_id, now);
+            }
+            execution.id
+        }
+        None => match db.create_execution(conversation_id, kind.id(), native_session_id, now) {
+            Ok(execution) => {
+                let _ = db.mark_execution_running(execution.id, native_session_id, now);
+                execution.id
+            }
+            Err(_) => return,
+        },
+    };
+    if let Ok(Some(execution)) = db.execution(id) {
+        *live_execution = Some(execution);
+    }
+}
+
+/// Queues a request the turn now waits on.
+pub(super) fn hold_request(
+    db: &SessionStore,
+    live: &mut LiveSession,
+    request: HeldRequest,
+    now: i64,
+) {
+    live.hold(request);
+    let native = live.native_session_id.clone();
+    mark_execution_waiting(
+        db,
+        &live.conversation_id,
+        live.harness,
+        native.as_deref(),
+        &mut live.execution,
+        now,
+    );
+}
+
+/// Makes sure an active execution is waiting for permission or an answer.
+pub(super) fn mark_execution_waiting(
+    db: &SessionStore,
+    conversation_id: &str,
+    kind: HarnessKind,
+    native_session_id: Option<&str>,
+    live_execution: &mut Option<ExecutionRecord>,
+    now: i64,
+) {
+    let active = live_execution
+        .clone()
+        .filter(|execution| execution.state.is_active())
+        .or_else(|| db.active_execution(conversation_id).ok().flatten());
+    let id = match active {
+        Some(execution) => {
+            if execution.state != ExecutionState::WaitingForInput {
+                let _ = db.mark_execution_waiting(execution.id, now);
+            }
+            execution.id
+        }
+        None => match db.create_execution(conversation_id, kind.id(), native_session_id, now) {
+            Ok(execution) => {
+                let _ = db.mark_execution_waiting(execution.id, now);
+                execution.id
+            }
+            Err(_) => return,
+        },
+    };
+    if let Ok(Some(execution)) = db.execution(id) {
+        *live_execution = Some(execution);
+    }
+}
+
+pub(super) fn resume_execution(
+    db: &SessionStore,
+    live_execution: &mut Option<ExecutionRecord>,
+    now: i64,
+) {
+    if let Some(execution) = live_execution.as_ref()
+        && execution.state == ExecutionState::WaitingForInput
+    {
+        let _ = db.mark_execution_resumed(execution.id, now);
+        if let Ok(Some(execution)) = db.execution(execution.id) {
+            *live_execution = Some(execution);
+        }
+    }
+}
+
+/// Finishes the active execution, or creates a terminal one when an event
+/// arrived without a preceding start (reattached sessions, tests).
+#[allow(clippy::too_many_arguments)]
+pub(super) fn finish_current_execution(
+    db: &SessionStore,
+    conversation_id: &str,
+    kind: HarnessKind,
+    native_session_id: Option<&str>,
+    live_execution: &mut Option<ExecutionRecord>,
+    state: ExecutionState,
+    error: Option<&str>,
+    now: i64,
+) {
+    let active = live_execution
+        .clone()
+        .filter(|execution| execution.state.is_active())
+        .or_else(|| db.active_execution(conversation_id).ok().flatten());
+    let id = match active {
+        Some(execution) => {
+            let _ = db.finish_execution(execution.id, state, now, error);
+            execution.id
+        }
+        None => match db.create_execution(conversation_id, kind.id(), native_session_id, now) {
+            Ok(execution) => {
+                let _ = db.finish_execution(execution.id, state, now, error);
+                execution.id
+            }
+            Err(_) => return,
+        },
+    };
+    if let Ok(Some(execution)) = db.execution(id) {
+        *live_execution = Some(execution);
+    }
+}

@@ -1,0 +1,828 @@
+//! The agent setup popup, opened from the composer's model pill.
+//!
+//! A compact, searchable list: a narrow rail of provider marks on the left,
+//! the search field and model rows in the middle, and a reasoning-effort
+//! rail on the right. Picking a provider or model only *stages* the choice; the
+//! actual handoff or model switch runs when the next message is sent, so a
+//! misclick can be reverted by picking the current provider/model again or
+//! with the Undo action on the staged banner.
+//!
+//! The popup opens just above the pill that triggered it, fading and rising
+//! into place.
+
+use agent::events::ModelRef;
+use gpui_kit::Focusable;
+use gpui_kit::assets::IconName;
+use gpui_kit::component::input::{Input, InputEvent, InputState, TextareaState};
+use gpui_kit::component::popover::Popover;
+use gpui_kit::component::scroll::ScrollableElement as _;
+use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::component::{Icon, Selectable, Sizable as _, h_flex, v_flex};
+use gpui_kit::prelude::*;
+use gpui_kit::{
+    Anchor, Animation, AnimationExt, AnyElement, App, Context, Div, Entity, FocusHandle,
+    FontWeight, Hsla, IntoElement, Render, RenderOnce, Role, SharedString, Stateful,
+    StyleRefinement, Subscription, WeakEntity, Window, div, ease_out_quint, px,
+};
+
+use crate::chat::store::{ChatStore, EffortChoice, HarnessKind};
+use crate::chat::ui::PICKER_WIDTH;
+use crate::chat::ui::brand::{Harness, display_model_name};
+use crate::chat::ui::composer;
+use crate::ui::components::InteractionExt as _;
+use crate::ui::glyph::quick;
+use crate::ui::tokens::{color, motion, radius, size, space, text};
+
+/// The harness/model picker, bound to the chat store and one session.
+pub struct HarnessPicker {
+    open: bool,
+    store: Entity<ChatStore>,
+    conversation_id: String,
+    search: Entity<InputState>,
+    query: String,
+    focus: FocusHandle,
+    /// Where focus goes when the popup closes: the composer's input.
+    return_focus: Option<FocusHandle>,
+    /// The composer's input, read only for its grown height: the popup
+    /// clears the whole composer card instead of covering the input.
+    composer_input: Option<Entity<TextareaState>>,
+    _search_sub: Subscription,
+}
+
+impl HarnessPicker {
+    pub fn new(
+        store: Entity<ChatStore>,
+        conversation_id: String,
+        return_focus: Option<FocusHandle>,
+        composer_input: Option<Entity<TextareaState>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search models..."));
+        let search_sub = cx.subscribe_in(&search, window, |this, _, event: &InputEvent, _, cx| {
+            if matches!(event, InputEvent::Change) {
+                this.query = this.search.read(cx).value().to_string();
+                cx.notify();
+            }
+        });
+        cx.observe(&store, |_, _, cx| cx.notify()).detach();
+        Self {
+            open: false,
+            store,
+            conversation_id,
+            search,
+            query: String::new(),
+            focus: cx.focus_handle(),
+            return_focus,
+            composer_input,
+            _search_sub: search_sub,
+        }
+    }
+
+    /// The provider this conversation is currently running on.
+    fn active_harness(&self, cx: &App) -> Harness {
+        match self
+            .store
+            .read(cx)
+            .harness_of_conversation(&self.conversation_id)
+        {
+            HarnessKind::Claude => Harness::Claude,
+            HarnessKind::OpenCode => Harness::OpenCode,
+            HarnessKind::Codex => Harness::Codex,
+        }
+    }
+
+    /// The provider whose models the picker shows: a staged provider when one
+    /// is pending, otherwise the active provider.
+    fn effective_harness(&self, cx: &App) -> Harness {
+        self.store
+            .read(cx)
+            .staged_provider(&self.conversation_id)
+            .map_or_else(|| self.active_harness(cx), Harness::from)
+    }
+
+    /// The models the effective provider offers right now, with disabled
+    /// models hidden and pinned models first.
+    fn models(&self, cx: &App) -> Vec<ModelRef> {
+        let store = self.store.read(cx);
+        let kind = harness_kind(self.effective_harness(cx));
+        store.models_for(kind)
+    }
+
+    /// The picked model: a staged model, else the active model when the
+    /// effective provider is the active one.
+    fn selected_model(&self, models: &[ModelRef], cx: &App) -> Option<usize> {
+        let store = self.store.read(cx);
+        if let Some(staged) = store.staged_model(&self.conversation_id) {
+            return models.iter().position(|model| same_model(model, staged));
+        }
+        if self.effective_harness(cx) != self.active_harness(cx) {
+            return None;
+        }
+        let current = store.live(&self.conversation_id)?.model.as_ref()?;
+        models.iter().position(|model| same_model(model, current))
+    }
+
+    fn set_open(&mut self, open: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.open = open;
+        if open {
+            self.query.clear();
+            self.search
+                .update(cx, |input, cx| input.set_value("", window, cx));
+            let search_focus = self.search.read(cx).focus_handle(cx);
+            window.focus(&search_focus, cx);
+            // Fetch the provider's current models each time the picker
+            // opens, so the list matches what the CLI offers right now.
+            let kind = harness_kind(self.effective_harness(cx));
+            self.store
+                .update(cx, |store, cx| store.refresh_catalog(kind, cx));
+        } else if let Some(focus) = self.return_focus.clone() {
+            window.focus(&focus, cx);
+        }
+        cx.notify();
+    }
+
+    fn pick_harness(&mut self, harness: Harness, window: &mut Window, cx: &mut Context<Self>) {
+        let kind = harness_kind(harness);
+        self.query.clear();
+        self.search
+            .update(cx, |input, cx| input.set_value("", window, cx));
+        let conversation_id = self.conversation_id.clone();
+        self.store.update(cx, |store, cx| {
+            store.stage_provider(&conversation_id, kind, cx);
+            store.refresh_catalog(kind, cx);
+        });
+        cx.notify();
+    }
+
+    fn pick_model(&mut self, model: ModelRef, cx: &mut Context<Self>) {
+        let conversation_id = self.conversation_id.clone();
+        self.store.update(cx, |store, cx| {
+            store.stage_model(&conversation_id, model, cx);
+        });
+        cx.notify();
+    }
+
+    fn pick_effort(&mut self, level: Option<String>, cx: &mut Context<Self>) {
+        let conversation_id = self.conversation_id.clone();
+        self.store.update(cx, |store, cx| {
+            store.set_effort(&conversation_id, level, cx);
+        });
+        cx.notify();
+    }
+}
+
+impl Render for HarnessPicker {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let this = cx.weak_entity();
+        let focus = self.focus.clone();
+        let open = self.open;
+        let active_harness = self.active_harness(cx);
+        let harness = self.effective_harness(cx);
+        let (staged_provider, staged_model, efforts, active_model) = {
+            let store = self.store.read(cx);
+            (
+                store.staged_provider(&self.conversation_id),
+                store.staged_model(&self.conversation_id).cloned(),
+                store.effort_choice(&self.conversation_id),
+                store
+                    .live(&self.conversation_id)
+                    .and_then(|live| live.model.clone()),
+            )
+        };
+        let has_staged = staged_provider.is_some() || staged_model.is_some();
+        let available: Vec<Harness> = {
+            let store = self.store.read(cx);
+            let active_kind = harness_kind(active_harness);
+            let staged_kind = staged_provider;
+            Harness::ALL
+                .into_iter()
+                .filter(|candidate| {
+                    let kind = harness_kind(*candidate);
+                    kind == active_kind || Some(kind) == staged_kind || store.provider_enabled(kind)
+                })
+                .collect()
+        };
+        let query = self.query.trim().to_lowercase();
+        let models: Vec<ModelRef> = self
+            .models(cx)
+            .into_iter()
+            .filter(|model| model_matches_query(model, &query))
+            .collect();
+        let selected = self.selected_model(&models, cx);
+        let mut model_name = staged_model
+            .as_ref()
+            .map(|model| display_model_name(&model.name))
+            .or_else(|| {
+                (harness == active_harness)
+                    .then(|| {
+                        active_model
+                            .as_ref()
+                            .map(|model| display_model_name(&model.name))
+                    })
+                    .flatten()
+            })
+            .filter(|name| !name.is_empty())
+            .unwrap_or_else(|| "Model".to_owned());
+        if let Some(effort) = efforts
+            .as_ref()
+            .and_then(|efforts| efforts.current.as_ref())
+        {
+            model_name = format!("{model_name} · {}", effort_label(effort));
+        }
+        let model_name: SharedString = model_name.into();
+        let search = self.search.clone();
+        let picker_offset = composer::popup_offset(self.composer_input.as_ref(), cx);
+
+        Popover::new("harness-picker")
+            // Centered on the composer (see the trigger slot below) and
+            // clamped inside the window, so the popup rises from the
+            // middle of the input without running off the right edge.
+            .anchor(Anchor::BottomCenter)
+            // The trigger slot takes the composer's middle (see the
+            // toolbar in `composer::composer`, where the picker is the
+            // flexible item), with the pill justified to its end: the
+            // centered anchor then lands on the slot's center — the
+            // composer input's center — not on the pill.
+            .trigger_style(
+                StyleRefinement::default()
+                    .flex_1()
+                    .w_full()
+                    .flex()
+                    .justify_end()
+                    .items_center(),
+            )
+            .offset(picker_offset)
+            .p_0()
+            .rounded(radius::XL)
+            .open(open)
+            .track_focus(&focus)
+            .on_open_change({
+                let this = this.clone();
+                move |open, window, cx| {
+                    this.update(cx, |picker, cx| picker.set_open(*open, window, cx))
+                        .ok();
+                }
+            })
+            .trigger(HarnessPill {
+                open,
+                harness,
+                model: model_name,
+            })
+            .content({
+                let models = models.clone();
+                let available = available.clone();
+                let efforts = efforts.clone();
+                move |_, _, _| {
+                    content(
+                        this.clone(),
+                        search.clone(),
+                        available.clone(),
+                        harness,
+                        models.clone(),
+                        selected,
+                        has_staged,
+                        query.is_empty(),
+                        efforts.as_ref(),
+                    )
+                }
+            })
+    }
+}
+
+/// The catalog/provider kind behind a picker harness.
+fn harness_kind(harness: Harness) -> HarnessKind {
+    match harness {
+        Harness::Claude => HarnessKind::Claude,
+        Harness::OpenCode => HarnessKind::OpenCode,
+        Harness::Codex => HarnessKind::Codex,
+    }
+}
+
+fn same_model(a: &ModelRef, b: &ModelRef) -> bool {
+    a.provider_id == b.provider_id && a.model_id == b.model_id
+}
+
+fn model_matches_query(model: &ModelRef, query: &str) -> bool {
+    if query.is_empty() {
+        return true;
+    }
+    let display = display_model_name(&model.name).to_lowercase();
+    display.contains(query)
+        || model.name.to_lowercase().contains(query)
+        || model.model_id.to_lowercase().contains(query)
+        || provider_label(&model.provider_id)
+            .to_lowercase()
+            .contains(query)
+}
+
+/// A readable provider label for a model's subtitle.
+fn provider_label(provider_id: &str) -> String {
+    match provider_id {
+        "anthropic" => "Anthropic".to_owned(),
+        "openai" => "OpenAI".to_owned(),
+        "opencode" => "OpenCode".to_owned(),
+        "" => String::new(),
+        other => other.to_owned(),
+    }
+}
+
+/// A provider's effort level in words.
+pub(crate) fn effort_label(level: &str) -> String {
+    match level {
+        "xhigh" => "Extra high".to_owned(),
+        level => {
+            let mut chars = level.chars();
+            chars
+                .next()
+                .map(|first| first.to_uppercase().chain(chars).collect())
+                .unwrap_or_default()
+        }
+    }
+}
+
+/// The popup's body: the provider rail on the left, the search field and
+/// model rows in the middle, and the effort rail on the right.
+fn content(
+    this: WeakEntity<HarnessPicker>,
+    search: Entity<InputState>,
+    available: Vec<Harness>,
+    harness: Harness,
+    models: Vec<ModelRef>,
+    selected: Option<usize>,
+    staged: bool,
+    query_empty: bool,
+    efforts: Option<&EffortChoice>,
+) -> AnyElement {
+    h_flex()
+        .w(PICKER_WIDTH)
+        .h(px(300.))
+        .items_stretch()
+        .overflow_hidden()
+        .child(provider_rail(this.clone(), &available, harness))
+        .child(div().w(px(1.)).self_stretch().bg(color::border_subtle()))
+        .child(
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .h_full()
+                .child(search_header(search))
+                // Keyed by provider: switching the rail tile restarts this
+                // fade-and-rise, so the new provider's models arrive with
+                // motion instead of swapping in place. Typing in the
+                // search keeps the same key and does not replay it.
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_h_0()
+                        .w_full()
+                        .child(model_list(
+                            this.clone(),
+                            &models,
+                            selected,
+                            staged,
+                            query_empty,
+                            harness,
+                        ))
+                        .with_animation(
+                            SharedString::from(format!("harness-models-{}", harness.name())),
+                            Animation::new(motion::menu()).with_easing(ease_out_quint()),
+                            |list, delta| list.opacity(delta).top(px(4.) * (1. - delta)),
+                        ),
+                ),
+        )
+        // Models without levels to choose from get no rail.
+        .when_some(efforts, |row, efforts| {
+            row.child(div().w(px(1.)).self_stretch().bg(color::border_subtle()))
+                .child(effort_rail(this.clone(), efforts))
+        })
+        .with_animation(
+            "harness-picker-enter",
+            Animation::new(motion::menu()).with_easing(ease_out_quint()),
+            |content, delta| content.opacity(delta).top(px(8.) * (1. - delta)),
+        )
+        .into_any_element()
+}
+
+/// The search field at the top of the model list.
+fn search_header(search: Entity<InputState>) -> Div {
+    div()
+        .w_full()
+        .min_w_0()
+        .flex_shrink_0()
+        .px(space::s2())
+        .py(space::s1())
+        .border_b_1()
+        .border_color(color::border_subtle())
+        .child(
+            Input::new(&search)
+                .small()
+                .w_full()
+                .min_w_0()
+                .appearance(false)
+                .bordered(false)
+                .cleanable(true)
+                .prefix(
+                    Icon::new(IconName::Search)
+                        .size(px(14.))
+                        .text_color(color::text_tertiary()),
+                ),
+        )
+}
+
+/// One provider's tile in the rail, and the space between two.
+const TILE: f32 = 32.;
+const TILE_GAP: f32 = 4.;
+
+/// The left column: one provider mark per available harness, over a fill
+/// that slides to the effective one.
+fn provider_rail(
+    this: WeakEntity<HarnessPicker>,
+    available: &[Harness],
+    current: Harness,
+) -> impl IntoElement {
+    let at = available
+        .iter()
+        .position(|harness| *harness == current)
+        .unwrap_or(0);
+    div()
+        .w(px(TILE + 12.))
+        .flex_shrink_0()
+        .h_full()
+        .p(px(6.))
+        .child(
+            v_flex()
+                .relative()
+                .gap(px(TILE_GAP))
+                .child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .size(px(TILE))
+                        .rounded(radius::MD)
+                        .bg(color::selected())
+                        .with_spring(
+                            "harness-fill",
+                            quick(at as f32 * (TILE + TILE_GAP)).with_epsilon(0.05),
+                            |fill, top| fill.top(px(top)),
+                        ),
+                )
+                .children(
+                    available
+                        .iter()
+                        .copied()
+                        .map(|harness| harness_tile(this.clone(), harness, harness == current)),
+                ),
+        )
+}
+
+/// One provider mark in the rail. Its name is the tooltip.
+fn harness_tile(
+    this: WeakEntity<HarnessPicker>,
+    harness: Harness,
+    selected: bool,
+) -> Stateful<Div> {
+    div()
+        .id(("harness-tile", harness as usize))
+        .role(Role::Button)
+        .aria_label(harness.name())
+        .aria_selected(selected)
+        .size(px(TILE))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(radius::MD)
+        .when(!selected, |tile| tile.hover_row())
+        .cursor_pointer()
+        .tooltip(move |window, cx| {
+            Tooltip::new(format!("{} · {}", harness.name(), harness.maker())).build(window, cx)
+        })
+        .on_click(move |_, window, cx| {
+            this.update(cx, |picker, cx| picker.pick_harness(harness, window, cx))
+                .ok();
+        })
+        .child(harness.logo(px(18.)))
+}
+
+/// The right column: the levels this model offers, under its own default,
+/// mirroring the provider rail on the left.
+fn effort_rail(this: WeakEntity<HarnessPicker>, efforts: &EffortChoice) -> Stateful<Div> {
+    let levels = std::iter::once(None).chain(efforts.levels.iter().cloned().map(Some));
+    v_flex()
+        .id("harness-efforts")
+        .w(px(92.))
+        .flex_shrink_0()
+        .h_full()
+        .overflow_y_scroll()
+        .p(px(6.))
+        .gap(px(1.))
+        .child(
+            div()
+                .px(space::s2())
+                .py(space::s1())
+                .text_size(text::xs())
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(color::text_tertiary())
+                .child("Effort"),
+        )
+        .children(levels.enumerate().map(|(ix, level)| {
+            let label = level
+                .as_deref()
+                .map_or_else(|| "Default".to_owned(), effort_label);
+            let this = this.clone();
+            let selected = efforts.current == level;
+            h_flex()
+                .id(("harness-effort", ix))
+                .role(Role::Button)
+                .aria_label(format!("Reasoning effort {label}"))
+                .aria_selected(selected)
+                .flex_shrink_0()
+                .h(px(26.))
+                .px(space::s2())
+                .items_center()
+                .rounded(radius::MD)
+                .text_size(text::sm())
+                .cursor_pointer()
+                .when(selected, |row| {
+                    row.bg(color::selected()).text_color(color::text())
+                })
+                .when(!selected, |row| {
+                    row.text_color(color::text_secondary()).hover_row()
+                })
+                .on_click(move |_, _, cx| {
+                    this.update(cx, |picker, cx| picker.pick_effort(level.clone(), cx))
+                        .ok();
+                })
+                .child(label)
+        }))
+}
+
+/// The filtered model rows, scrolled vertically when the catalog is long.
+fn model_list(
+    this: WeakEntity<HarnessPicker>,
+    models: &[ModelRef],
+    selected: Option<usize>,
+    staged: bool,
+    query_empty: bool,
+    harness: Harness,
+) -> AnyElement {
+    let list = v_flex()
+        .id("harness-model-list")
+        .flex_1()
+        .min_h_0()
+        .w_full()
+        .min_w_0()
+        .overflow_y_scrollbar()
+        .pl(px(6.))
+        // The scrollbar's lane stays clear of the rows: the thumb
+        // paints inside this right inset, never over a row's card.
+        .pr(size::scrollbar_lane())
+        // Top padding keeps the first row's hover fill clear of the
+        // search header's separator.
+        .py(px(6.))
+        .gap(px(1.));
+    if models.is_empty() {
+        let message = if query_empty {
+            "No models offered."
+        } else {
+            "No models match your search."
+        };
+        return list
+            .child(
+                div()
+                    .px(space::s2())
+                    .py(space::s3())
+                    .text_size(text::sm())
+                    .text_color(color::text_tertiary())
+                    .child(message),
+            )
+            .into_any_element();
+    }
+    list.children(models.iter().enumerate().map(|(index, model)| {
+        model_row(
+            this.clone(),
+            index,
+            model,
+            harness,
+            selected == Some(index),
+            staged,
+        )
+    }))
+    .into_any_element()
+}
+
+/// One model row: clear provider mark, the model's own name (without a
+/// provider prefix), its provider as a quiet subtitle, and a check when it is
+/// the active or staged choice.
+fn model_row(
+    this: WeakEntity<HarnessPicker>,
+    index: usize,
+    model: &ModelRef,
+    _harness: Harness,
+    selected: bool,
+    staged: bool,
+) -> Stateful<Div> {
+    let model_for_click = model.clone();
+    let raw_name = if model.name.trim().is_empty() {
+        model.model_id.as_str()
+    } else {
+        model.name.as_str()
+    };
+    let display_name = display_model_name(raw_name);
+    let subtitle = provider_label(&model.provider_id);
+    h_flex()
+        .id(("model-row", index))
+        .role(Role::Button)
+        .aria_label(display_name.clone())
+        .aria_selected(selected)
+        .flex_shrink_0()
+        .w_full()
+        .min_w_0()
+        .h(px(28.))
+        .px(space::s2())
+        .gap(space::s2())
+        .items_center()
+        .whitespace_nowrap()
+        .rounded(radius::MD)
+        .cursor_pointer()
+        .when(selected, |row| row.bg(color::selected()))
+        .when(!selected, |row| row.hover_row())
+        .on_click(move |_, _, cx| {
+            this.update(cx, |picker, cx| {
+                picker.pick_model(model_for_click.clone(), cx)
+            })
+            .ok();
+        })
+        // No per-row provider logo: the rail already chose the provider and
+        // each row's subtitle names it; at 20 px the marks read as boxes.
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_size(text::sm())
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(color::text())
+                .child(display_name),
+        )
+        .when(!subtitle.is_empty(), |row| {
+            row.child(
+                div()
+                    .max_w(px(104.))
+                    .flex_shrink_0()
+                    .truncate()
+                    .text_size(text::xs())
+                    .text_color(color::text_secondary())
+                    .child(subtitle),
+            )
+        })
+        // The check's slot is always there, so names and subtitles align.
+        .child(
+            div()
+                .w(px(16.))
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .when(selected, |slot| {
+                    slot.child(
+                        Icon::new(IconName::Check)
+                            .size(px(14.))
+                            .text_color(if staged {
+                                color::accent()
+                            } else {
+                                color::text_secondary()
+                            }),
+                    )
+                }),
+        )
+}
+
+/// The composer's model pill: the harness mark, the model and a caret. It is
+/// the popover's trigger, so it also carries the popup's open state.
+#[derive(IntoElement)]
+struct HarnessPill {
+    open: bool,
+    harness: Harness,
+    model: SharedString,
+}
+
+impl Selectable for HarnessPill {
+    fn selected(self, _: bool) -> Self {
+        self
+    }
+
+    fn is_selected(&self) -> bool {
+        self.open
+    }
+
+    fn open(mut self, open: bool) -> Self {
+        self.open = open;
+        self
+    }
+
+    fn is_open(&self) -> bool {
+        self.open
+    }
+}
+
+impl RenderOnce for HarnessPill {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        h_flex()
+            .flex_shrink(1.)
+            .min_w_0()
+            .max_w(px(268.))
+            .justify_between()
+            .gap(space::s1())
+            .h(size::chat_action())
+            .pl(space::s2())
+            .pr(space::s1())
+            .rounded(radius::LG)
+            // No resting fill (a staged choice no longer washes the pill);
+            // the fill appears on hover below, or while the popup is open.
+            .bg(if self.open {
+                Hsla::from(color::accent()).opacity(0.12)
+            } else {
+                Hsla::from(color::transparent())
+            })
+            .when(!self.open, |pill| {
+                pill.hover(|pill| pill.bg(color::hover()))
+            })
+            .cursor_pointer()
+            .child(
+                h_flex()
+                    .min_w_0()
+                    .gap(space::s1())
+                    .items_center()
+                    .child(self.harness.logo(size::icon()))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(text::sm())
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(color::text_secondary())
+                            .child(self.model),
+                    ),
+            )
+            .child(
+                Icon::new(IconName::ChevronDown)
+                    .size(size::chat_icon_xs())
+                    .flex_shrink_0()
+                    .text_color(color::text_tertiary()),
+            )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui_kit::TestAppContext;
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    #[gpui_kit::test]
+    fn picker_opens_and_closes(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::ui::theme::install(cx);
+        });
+        let store = cx.new(|_| ChatStore::new(std::path::PathBuf::from(".")));
+        let built = Rc::new(RefCell::new(None));
+        let built_in_window = built.clone();
+        let (_, cx) = cx.add_window_view(move |window, cx| {
+            let picker =
+                cx.new(|cx| HarnessPicker::new(store, "test".to_owned(), None, None, window, cx));
+            *built_in_window.borrow_mut() = Some(picker.clone());
+            gpui_kit::component::Root::new(picker, window, cx)
+        });
+        let picker = built.borrow_mut().take().expect("window built");
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            let _ = window.draw(cx);
+        });
+        // Opening renders the searchable popup body and provider rail.
+        cx.update(|window, cx| {
+            picker.update(cx, |picker, cx| {
+                picker.set_open(true, window, cx);
+            });
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            let _ = window.draw(cx);
+        });
+        cx.update(|window, cx| {
+            picker.update(cx, |picker, cx| {
+                picker.set_open(false, window, cx);
+            });
+        });
+    }
+
+    #[test]
+    fn model_names_drop_the_opencode_prefix() {
+        assert_eq!(display_model_name("OpenCode Big Pickle"), "Big Pickle");
+        assert_eq!(display_model_name("opencode/DeepSeek V4"), "DeepSeek V4");
+        assert_eq!(display_model_name("Claude Sonnet"), "Claude Sonnet");
+        assert_eq!(display_model_name("OpenCode"), "OpenCode");
+    }
+}

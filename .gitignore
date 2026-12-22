@@ -1,0 +1,19 @@
+# Build output
+/target/
+/build/
+/dist/
+/relay/target/
+
+# Local only: agent skills, notes and plans
+/.agents/
+/.claude/
+/skills-lock.json
+/docs/
+/plans/
+
+# Secrets and what openAE itself keeps
+.env
+.env.*
+*.pem
+sessions.db*
+openae.log*

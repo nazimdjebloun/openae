@@ -1,0 +1,65 @@
+# openAE agent guide
+
+## What openAE is
+
+**openAE** is the **Open Agentic Environment**: a native desktop workspace built with Rust and GPUI. It has a syntax-highlighted file viewer, local Git (staging, commits, branches, sync, merge and rebase, diffs, history, blame), GitHub (pull requests, issues, CI runs, repositories), and chat sessions that drive the user's own agent programs: Claude Code, Codex and OpenCode.
+
+openAE is not itself an AI agent and calls no model API directly.
+
+Write the name as `openAE`, also at the start of a sentence. In the UI, draw it with `ui::wordmark`. The program is `openae.exe`.
+
+## What it promises
+
+openAE is open source, private and secure. Every change must keep these true:
+
+- **No telemetry.** No analytics, crash reports or update checks. Any new network call must be something the user asked for, and must be added to `PRIVACY.md` in the same change. So must anything new that is stored.
+- **No shared credentials.** openAE ships no GitHub App, client id, key or secret. Each user signs in with a token they made, or with their own GitHub App through `OPENAE_GITHUB_CLIENT_ID`. Never add a built-in one.
+- **Tokens stay in the OS keychain.** Never in a file, a log, an error message or the state folder.
+- **Data stays on the machine.** Conversations, settings and layouts live in the state folder.
+- **Using an agent's own token is opt-in.** Usage limits are read only for providers the user allowed. Without that, only the account's email and plan are read, to show them in Settings → Providers.
+- **Agents ask first.** Never answer a permission request for the user or loosen a permission mode on its own.
+
+## How it behaves
+
+- openAE is early. Breaking changes to internal APIs, architecture and UI are fine when they move the product forward; prefer clear, cohesive designs over accidental compatibility. User data is the exception: `sessions.db`, settings and layouts must keep opening (migrate; an older build may share the same `sessions.db`).
+- Files open read-only; there is no editor yet, apart from resolving merge conflicts.
+- Each provider has its own permission modes. A conversation keeps one per provider, and switching provider switches the mode with it. Several requests can wait at once; every one must get an answer or the turn hangs.
+- GitHub updates are polled. The relay (`relay/`, `crates/relay-client`) is optional and not deployed; keep updates as invalidations from a replaceable source.
+- Nothing slow runs on the UI thread: disk walks, Git, network and provider calls go to the background. Errors are shown to the user or written with `host::log`, never `eprintln!`: a release build has no console.
+
+## Code map
+
+- `src/` — the GPUI desktop application (`app` package, binary `openae`): workspace shell and views, with a thin `main.rs`. Views are grouped by feature: `editor/` (the file tab), `files/` (the file tree view and watcher), `git/` (Git views and the repo store), `github/`, `chat/` (`panel/` the tab, `store/` conversations and provider connections, `sessions/` the sidebar list, `ui/` its widgets), `workspace/` (the shell), `gallery/` (the design-system tab), plus the design system in `ui/`. A large module is a `foo.rs` with children in `foo/`.
+- `crates/` — headless logic crates with no GPUI dependency:
+  - `files-core/` — decoding, open documents, the file tree model, watcher debouncing.
+  - `git/` — local Git reads and repository snapshots (gix), HEAD diffs, plus the `git` CLI writes.
+  - `settings/` — `settings.json` model, defaults, normalization and saving.
+  - `projects/` — the project registry, per-project saved layouts, the state folder and the legacy `state.json` model.
+  - `persist/` — shared atomic JSON persistence and the write-behind `Queue`.
+  - `agent/`, `sessions/` — the agent harness (`Harness` trait, provider backends) and openAE-owned conversation persistence.
+  - `host/` — running other programs (hidden window, stopping a process tree) and the log file `openae.log`.
+  - `agent-usage/` — reads Claude Code, Codex and OpenCode subscription usage limits using the sign-ins their CLIs already store.
+  - `forge/`, `github/` — the forge trait/types and the GitHub REST implementation, sign-in and token storage.
+  - `relay-client/` — openAE's end of the live-updates relay.
+- `relay/` — a separate Cargo workspace holding the relay service (`relay/relay`) and its protocol crate (`relay/protocol`).
+- `assets/` — icons, fonts and marks. Everything here is bundled into the program.
+- `brand/` — the logo, the Windows icon (`build.rs` puts it into the program) and the README's images. Not bundled.
+- `tools/` — the icon generator, the performance fixtures and runner, and a relay test script.
+
+## UI rules
+
+- Every color, size and spacing value comes from `src/ui/tokens.rs`; views contain no hex codes or one-off pixel values. To change the look, change a token.
+- Widgets are gpui-component widgets, configured once each in `src/ui/components/` and exported from its `mod.rs`. Build from plain elements only when there is no widget that fits.
+- Change theme colors with `Theme::update` (as `ui::theme::install` does), never `Theme::global_mut`: GPUI Kit stores each color twice and the two would drift.
+- Commands and their keys are declared only in `src/commands.rs`.
+- Feature UI must not depend on unrelated feature state; shell wiring lives in `src/workspace/`. Logic that doesn't need GPUI goes in `crates/`.
+
+## Build and verification
+
+- `cargo run -- .` — run openAE against the current folder.
+- `cargo test --workspace` — run logic and headless UI tests.
+- `cargo fmt --check` — check Rust formatting.
+- `./build.ps1` — build the app into `build\openae.exe` (`-Release` for the optimized one). It replaces a running copy without closing it.
+- `cargo build --features driver --target-dir target/driver` — a build that takes keys, clicks and typing on stdin (`GPUI_KIT_DRIVER=stdin`). Point `OPENAE_STATE_DIR` at a scratch folder first so the run can't touch real chats.
+
+Use the narrowest relevant verification for a change and report what was run.

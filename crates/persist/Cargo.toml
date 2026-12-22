@@ -1,0 +1,15 @@
+[package]
+name = "persist"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "JSON persistence helpers and the write-behind queue shared by openAE's stores"
+
+[lints]
+workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+parking_lot = "0.12"

@@ -1,0 +1,26 @@
+[package]
+name = "agent"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "The agent harness: one universal chat core over local agent backends"
+
+[lints]
+workspace = true
+
+[dependencies]
+host.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+# Resolves the home directory for the CLIs' local account files.
+dirs.workspace = true
+crossbeam-channel.workspace = true
+# Locks without poisoning (clippy.toml bans std::sync::Mutex).
+parking_lot.workspace = true
+# Same HTTP stack the other openAE crates use; the OpenCode adapter speaks
+# HTTP to the OpenCode server, including its SSE event stream.
+ureq = { version = "3", default-features = false, features = ["rustls", "json"] }
+# The shared OpenCode service authenticates requests with HTTP Basic.
+base64 = "0.22"

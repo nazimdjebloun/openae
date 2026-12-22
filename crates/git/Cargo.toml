@@ -1,0 +1,22 @@
+[package]
+name = "git"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "openAE's local git layer: repos, worktrees, status, history, blame, and HEAD diffs. No network, no forge."
+
+[lints]
+workspace = true
+
+[dependencies]
+host.workspace = true
+files-core.workspace = true
+crossbeam-channel.workspace = true
+gix.workspace = true
+similar.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+assert_fs.workspace = true
+insta.workspace = true

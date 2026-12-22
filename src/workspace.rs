@@ -1,0 +1,653 @@
+//! The shell: title bar, icon rail, sidebar (files or source
+//! control), and the main
+//! well: a dock of panes, each with a strip of tabs showing files.
+//! Tabs drag between panes and onto a pane's edge to split it.
+
+use std::path::PathBuf;
+
+use projects::state::WorkspaceState;
+use projects::{Project, ProjectId};
+use settings::SidebarSide;
+
+use gpui_kit::component::command::CommandState;
+use gpui_kit::component::dock::{DockArea, DockEvent, NodeId, PanelId};
+use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::prelude::*;
+use gpui_kit::{
+    Action, App, ClickEvent, Entity, FocusHandle, MouseButton, MouseMoveEvent, Subscription, Task,
+    Window, div,
+};
+
+use crate::chat::{ChatEvent, ChatStore, SessionList, pool};
+use crate::editor::status_bar::{self};
+use crate::files::documents::Documents;
+use crate::files::file_tree::{FileTree, FileTreeEvent};
+use crate::files::watcher::{Watcher, WatcherEvent};
+
+use crate::git::diff_panel::{DiffPrefs, DiffSource, DiffTarget};
+use crate::git::repo_store::RepoStore;
+use crate::git::source_control::SourceControl;
+use crate::perf;
+use crate::project_store::ProjectStore;
+use crate::settings_store::SettingsStore;
+use crate::tab::{self};
+use crate::ui::{self, OpenAeDockSkin, color, size, space, text};
+
+mod chat_tabs;
+mod command_handlers;
+mod file_tabs;
+mod github_tabs;
+mod history_tabs;
+mod panes;
+mod persist;
+mod project_switching;
+mod rendering;
+mod repos;
+mod sidebar;
+mod status;
+#[cfg(test)]
+mod tests;
+
+/// A click handler that runs a command, so a button and its shortcut share
+/// one handler.
+pub fn dispatch<A: Action + Clone>(action: A) -> impl Fn(&ClickEvent, &mut Window, &mut App) {
+    move |_, window, cx| window.dispatch_action(action.boxed_clone(), cx)
+}
+
+/// Which list the sidebar shows.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Panel {
+    Files,
+    SourceControl,
+    GitHub,
+    Chats,
+}
+
+/// One pane of the dock, read from its layout.
+#[derive(Debug)]
+struct Pane {
+    node: NodeId,
+    /// Its tabs, in strip order.
+    panels: Vec<PanelId>,
+    active_ix: usize,
+}
+
+impl Pane {
+    /// The tab the pane is showing.
+    fn displayed(&self) -> Option<PanelId> {
+        self.panels.get(self.active_ix).copied()
+    }
+}
+
+/// A harmless empty folder for a workspace with no project to show, so the
+/// tree, watcher and repo stores still have a root to sit on.
+pub(super) fn placeholder_root() -> PathBuf {
+    let dir = std::env::temp_dir().join("openae-empty-project");
+    let _ = std::fs::create_dir_all(&dir);
+    dir
+}
+
+pub struct Workspace {
+    /// The folder being shown; the placeholder while there is no project or
+    /// the project's folder is missing.
+    root: PathBuf,
+    /// The project on show, if any.
+    project_id: Option<ProjectId>,
+    /// The project's registered folder, even when it is missing.
+    project_path: Option<PathBuf>,
+    /// The project's folder that was not found, if it is missing.
+    missing: Option<PathBuf>,
+    /// App-wide settings, observed for live changes.
+    settings: Entity<SettingsStore>,
+    /// App-wide projects and their saved layouts.
+    projects: Entity<ProjectStore>,
+    panel: Panel,
+    sidebar_open: bool,
+    /// A sidebar resize drag in progress.
+    sidebar_drag: Option<sidebar::SidebarDrag>,
+    /// Bumped on every open/close so the width animation restarts.
+    sidebar_toggles: usize,
+    tree: Entity<FileTree>,
+    /// Changes on disk, for the tree and open documents.
+    watcher: Entity<Watcher>,
+    /// The opened folder's own git state (`repos[0]`): whatever no repo
+    /// inside it holds.
+    repo: Entity<RepoStore>,
+    /// The Source Control panel on show: `repos[selected_repo]`'s.
+    source_control: Entity<SourceControl>,
+    /// The chat store: the OpenCode harness and every session's state.
+    chats: Entity<ChatStore>,
+    /// The sidebar's chat list.
+    chats_list: Entity<SessionList>,
+    /// Every repo of the workspace, the opened folder's first.
+    repos: Vec<repos::RepoSlot>,
+    selected_repo: usize,
+    /// A running search for repos inside the folder.
+    repo_search: Option<Task<()>>,
+    documents: Entity<Documents>,
+    /// The panes and their tabs.
+    dock: Entity<DockArea>,
+    /// The view toggles a diff tab last switched to; new diff tabs start
+    /// with them.
+    diff_prefs: DiffPrefs,
+    /// File tabs show the caret line's blame.
+    inline_blame: bool,
+    /// The tab the user last turned to. Its pane is the active pane, where
+    /// files open and tab commands act.
+    active_panel: Option<PanelId>,
+    /// Held by the workspace root, so commands reach it even when nothing
+    /// inside has focus.
+    focus: FocusHandle,
+    /// The open command palette, and what had focus before it opened.
+    palette: Option<(Entity<CommandState>, Option<FocusHandle>)>,
+    /// Bounds and the debounced save that writes them back out.
+    persist: persist::Persistence,
+    /// The user agreed to close the window and lose what is unsaved.
+    closing: bool,
+    /// Bumped when a rail button opens a window over the pointer, to drop
+    /// its tooltip (see [`ui::rail_button`]).
+    rail_tooltip_key: usize,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl Workspace {
+    /// Opens the project `project_id` (or the empty prompt when `None`),
+    /// putting back `saved` if given and settings allow it. Uses an in-memory
+    /// session database; the app window passes the shared on-disk one through
+    /// [`Workspace::new_with_sessions`].
+    #[cfg(test)]
+    pub fn new(
+        settings: Entity<SettingsStore>,
+        projects: Entity<ProjectStore>,
+        project_id: Option<ProjectId>,
+        saved: Option<WorkspaceState>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self::build(settings, projects, project_id, saved, None, window, cx)
+    }
+
+    /// Opens a workspace backed by the shared on-disk session database, so
+    /// conversations survive quitting and rebuilding the window.
+    pub fn new_with_sessions(
+        settings: Entity<SettingsStore>,
+        projects: Entity<ProjectStore>,
+        project_id: Option<ProjectId>,
+        saved: Option<WorkspaceState>,
+        sessions: sessions::SessionStore,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self::build(
+            settings,
+            projects,
+            project_id,
+            saved,
+            Some(sessions),
+            window,
+            cx,
+        )
+    }
+
+    fn build(
+        settings: Entity<SettingsStore>,
+        projects: Entity<ProjectStore>,
+        project_id: Option<ProjectId>,
+        saved: Option<WorkspaceState>,
+        sessions: Option<sessions::SessionStore>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let project = project_id
+            .as_ref()
+            .and_then(|id| projects.read(cx).project(id));
+        let project_id = project.as_ref().map(|project| project.id.clone());
+        let project_path = project.as_ref().map(|project| project.path.clone());
+        let missing = project_path.clone().filter(|path| !path.is_dir());
+        let root = match &project_path {
+            Some(path) if missing.is_none() => path.clone(),
+            _ => placeholder_root(),
+        };
+
+        let settings_snapshot = settings.read(cx).settings().clone();
+        crate::ui::theme::apply_live(&settings_snapshot, window, cx);
+        window.set_window_title(&window_title(project.as_ref()));
+
+        let restore = project_id.is_some() && missing.is_none() && settings_snapshot.restore_tabs;
+        let saved = saved.filter(|_| restore);
+
+        let focus = cx.focus_handle();
+        window.focus(&focus, cx);
+        let expanded = saved
+            .iter()
+            .flat_map(|saved| &saved.expanded)
+            .filter_map(|dir| projects::state::resolve_relative(&root, dir))
+            .collect();
+        let tree = cx.new(|cx| {
+            FileTree::new(
+                root.clone(),
+                expanded,
+                crate::files::file_tree::sort_order(settings_snapshot.explorer_sort),
+                settings_snapshot.show_build_folders,
+                settings_snapshot.open_click,
+                cx,
+            )
+        });
+        let documents = cx.new(|_| Documents::new());
+        let weak = cx.weak_entity();
+        let dock = cx.new(|cx| {
+            let mut dock = DockArea::new("panes", Some(1), window, cx).with_renderer(
+                OpenAeDockSkin::new(tab::face, move |panel, window, cx| {
+                    weak.update(cx, |this, cx| this.close_panel(panel, window, cx))
+                        .ok();
+                }),
+            );
+            dock.set_center_emptiable(true, window, cx);
+            dock
+        });
+        // The empty state replaces the dock once its last tab closes.
+        let dock_events = cx.subscribe(&dock, |this, _, event, cx| {
+            if let DockEvent::LayoutChanged = event {
+                this.schedule_save(cx);
+                cx.notify();
+            }
+        });
+        // Focus whose element went away (a closed tab, a hidden list) comes
+        // back to the root, so commands keep arriving.
+        let focus_lost = cx.on_focus_lost(window, |this, window, cx| {
+            if window.focused(cx).is_none() {
+                window.focus(&this.focus, cx);
+                window.defer(cx, |window, _| window.refresh());
+            }
+        });
+        let tree_events =
+            cx.subscribe_in(&tree, window, |this, _, event, window, cx| match event {
+                FileTreeEvent::OpenFile(path) => this.open_file(path, window, cx),
+                FileTreeEvent::OpenDiff(path) => {
+                    this.open_diff(DiffTarget::new(path, DiffSource::Head), window, cx);
+                }
+                FileTreeEvent::FileHistory(path) => this.open_file_history(path, window, cx),
+                FileTreeEvent::ExpandedChanged => this.schedule_save(cx),
+            });
+        let watcher = cx.new(|cx| Watcher::new(root.clone(), cx));
+        let repos = repos::discover(&root, window, cx);
+        let selected_repo = repos::first_selected(&root, &repos);
+        let repo = repos[0].store.clone();
+        let source_control = repos[selected_repo].panel.clone();
+        for slot in &repos {
+            slot.panel.update(cx, |panel, _| {
+                panel.set_confirm_discard(settings_snapshot.confirm_discard)
+            });
+        }
+        // A store whose agents kept working while this project was away.
+        let chats = pool::take(&root, cx).unwrap_or_else(|| {
+            cx.new(|_| match sessions {
+                Some(sessions) => ChatStore::with_store(root.clone(), sessions),
+                None => ChatStore::new(root.clone()),
+            })
+        });
+        let provider_prefs = settings_snapshot.providers.clone();
+        let default_chat = settings_snapshot.default_chat.clone();
+        chats.update(cx, |store, cx| {
+            store.set_provider_prefs(provider_prefs, cx);
+            store.set_default_chat(default_chat);
+            store.start_ticker(cx);
+            store.preconnect(cx);
+        });
+        let chats_list = cx.new(|cx| SessionList::new(chats.clone(), window, cx));
+        // Chats open their tabs when the store says a conversation exists.
+        let chats_events = cx.subscribe_in(
+            &chats,
+            window,
+            |this, _, event: &ChatEvent, window, cx| match event {
+                ChatEvent::Opened {
+                    conversation_id,
+                    title,
+                } => {
+                    this.open_chat_tab(conversation_id.clone(), title.clone(), window, cx);
+                }
+                ChatEvent::OpenFile {
+                    conversation_id,
+                    path,
+                    line,
+                    edited,
+                } => {
+                    this.open_listed_file(
+                        conversation_id.clone(),
+                        path.as_path(),
+                        *line,
+                        *edited,
+                        window,
+                        cx,
+                    );
+                }
+                ChatEvent::Changed
+                | ChatEvent::TranscriptUpdated { .. }
+                | ChatEvent::ShowActivity { .. }
+                | ChatEvent::SendFailed { .. } => {}
+            },
+        );
+        let watcher_events =
+            cx.subscribe_in(&watcher, window, |this, _, event, window, cx| match event {
+                WatcherEvent::Files(paths) => this.files_changed(paths.clone(), cx),
+                // The index, `HEAD` and refs live here: a stage, commit or
+                // checkout changes the status without touching the work tree.
+                WatcherEvent::Git(changes) => this.route_git_changed(changes, window, cx),
+                WatcherEvent::Rescan => this.rescan(cx),
+            });
+
+        let bounds_changed = cx.observe_window_bounds(window, |this, window, cx| {
+            this.persist.bounds = Some(persist::bounds_state(window.window_bounds()));
+            this.schedule_save(cx);
+        });
+        // The last save, as the window closes.
+        let closing = cx.on_release(|this, cx| this.save_now(cx));
+        let weak = cx.weak_entity();
+        window.on_window_should_close(cx, move |window, cx| {
+            weak.update(cx, |this, cx| this.may_close(window, cx))
+                .unwrap_or(true)
+        });
+
+        // Settings changed in the settings window show at once.
+        let settings_changed = cx.observe_in(&settings, window, |this, _, window, cx| {
+            let settings = this.settings.read(cx).settings().clone();
+            crate::ui::theme::apply_live(&settings, window, cx);
+            this.chats.update(cx, |store, cx| {
+                store.set_provider_prefs(settings.providers.clone(), cx);
+                store.set_default_chat(settings.default_chat.clone());
+            });
+            let sort = crate::files::file_tree::sort_order(settings.explorer_sort);
+            this.tree.update(cx, |tree, cx| {
+                tree.set_listing_options(
+                    sort,
+                    settings.show_build_folders,
+                    settings.open_click,
+                    cx,
+                );
+            });
+            this.apply_confirm_discard(settings.confirm_discard, cx);
+            cx.notify();
+        });
+        // Projects changing (a relink, rename, removal) update this window.
+        let projects_changed = cx.observe_in(&projects, window, |this, _, window, cx| {
+            this.sync_project(window, cx);
+        });
+        // Following the system appearance flips the palette with the OS.
+        let appearance_changed = {
+            let weak = cx.entity().downgrade();
+            let settings = settings.clone();
+            window.observe_window_appearance(move |window, cx| {
+                let snapshot = settings.read(cx).settings().clone();
+                crate::ui::theme::apply_live(&snapshot, window, cx);
+                weak.update(cx, |_, cx| cx.notify()).ok();
+            })
+        };
+
+        let mut this = Self {
+            root,
+            project_id,
+            project_path,
+            missing,
+            settings,
+            projects,
+            panel: Panel::Files,
+            sidebar_open: true,
+            sidebar_drag: None,
+            sidebar_toggles: 0,
+            tree,
+            watcher,
+            repo,
+            source_control,
+            chats,
+            chats_list,
+            repos,
+            selected_repo,
+            repo_search: None,
+            documents,
+            dock,
+            // New-workspace defaults from settings; a saved layout's own
+            // toggles override these in `restore`.
+            diff_prefs: DiffPrefs {
+                side_by_side: settings_snapshot.diff_side_by_side,
+                wrap: settings_snapshot.diff_wrap,
+            },
+            inline_blame: settings_snapshot.inline_blame_default,
+            active_panel: None,
+            focus,
+            palette: None,
+            persist: persist::Persistence {
+                bounds: Some(persist::bounds_state(window.window_bounds())),
+                save_task: None,
+            },
+            closing: false,
+            rail_tooltip_key: 0,
+            _subscriptions: vec![
+                tree_events,
+                watcher_events,
+                dock_events,
+                focus_lost,
+                bounds_changed,
+                closing,
+                settings_changed,
+                projects_changed,
+                appearance_changed,
+                chats_events,
+            ],
+        };
+        match saved {
+            Some(saved) => this.restore(saved, window, cx),
+            None => this.register_panel_builders(cx),
+        }
+        crate::windows::register(
+            window.window_handle().window_id(),
+            this.project_id.clone(),
+            cx,
+        );
+        perf::watch_frames(window, cx);
+        this
+    }
+
+    /// The project on show, if any.
+    pub(super) fn project(&self, cx: &App) -> Option<Project> {
+        let id = self.project_id.as_ref()?;
+        self.projects.read(cx).project(id)
+    }
+
+    /// Updates the window's title to the project on show.
+    pub(super) fn update_window_title(&self, window: &mut Window, cx: &App) {
+        window.set_window_title(&window_title(self.project(cx).as_ref()));
+    }
+
+    /// Reacts to a change in the project registry: a removed current project
+    /// moves to the last remaining one (or the empty prompt), and a relinked
+    /// or newly missing folder rebuilds the workspace around its new path.
+    fn sync_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.project_id.clone() else {
+            self.update_window_title(window, cx);
+            cx.notify();
+            return;
+        };
+        let project = self.projects.read(cx).project(&id);
+        let Some(project) = project else {
+            // The current project was removed from the list: move to the
+            // most recent one no other window shows, or the project prompt.
+            let here = window.window_handle().window_id();
+            let next = self
+                .projects
+                .read(cx)
+                .recent_first()
+                .into_iter()
+                .map(|project| project.id)
+                .find(|id| crate::windows::window_showing(id, Some(here), cx).is_none());
+            self.rebuild_project(next, window, cx);
+            return;
+        };
+        let now_missing = (!project.path.is_dir()).then(|| project.path.clone());
+        let path_changed = self.project_path.as_deref() != Some(project.path.as_path());
+        if path_changed || now_missing != self.missing {
+            if self.missing.is_none() && !(path_changed && now_missing.is_some()) {
+                self.save(cx);
+            }
+            let saved = self
+                .projects
+                .update(cx, |store, cx| store.load_state(&id, cx));
+            self.rebuild_with(Some(id), saved, window, cx);
+        } else {
+            self.update_window_title(window, cx);
+            cx.notify();
+        }
+    }
+
+    /// Replaces this workspace with a fresh one for `project_id`.
+    pub(super) fn rebuild_project(
+        &mut self,
+        project_id: Option<ProjectId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let saved = project_id.as_ref().and_then(|id| {
+            self.projects
+                .update(cx, |store, cx| store.load_state(id, cx))
+        });
+        self.rebuild_with(project_id, saved, window, cx);
+    }
+
+    /// Rebuilds this workspace in place for `project_id`, in this window.
+    pub(super) fn rebuild_with(
+        &mut self,
+        project_id: Option<ProjectId>,
+        saved: Option<WorkspaceState>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.persist.save_task = None;
+        pool::park(self.chats.clone(), cx);
+        let settings = self.settings.clone();
+        let projects = self.projects.clone();
+        let sessions = self.chats.read(cx).session_store();
+        let label = match &project_id {
+            Some(id) => format!("switch to project {id}"),
+            None => "show project list".to_owned(),
+        };
+        // The sidebar's open/close animation is keyed by this count. Carried
+        // over, a switch is not taken for a toggle and nothing replays.
+        let sidebar_toggles = self.sidebar_toggles;
+        *self = perf::span(
+            || label,
+            || {
+                Workspace::new_with_sessions(
+                    settings, projects, project_id, saved, sessions, window, cx,
+                )
+            },
+        );
+        self.sidebar_toggles = sidebar_toggles;
+        cx.notify();
+    }
+}
+
+/// The OS window title: the project's name and openAE, or just openAE.
+pub(super) fn window_title(project: Option<&Project>) -> String {
+    match project {
+        Some(project) => format!("{} — openAE", project.name),
+        None => "openAE".to_owned(),
+    }
+}
+
+impl Render for Workspace {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let palette = self.palette(cx);
+        let (sidebar_on_right, status_bar) = ui::runtime::with(|runtime| {
+            (
+                runtime.sidebar_side == SidebarSide::Right,
+                runtime.status_bar,
+            )
+        });
+        let has_project = self.project_id.is_some() && self.missing.is_none();
+        // The window root already paints the glass tint behind this.
+        let root = v_flex()
+            .size_full()
+            .key_context(crate::commands::CONTEXT)
+            .track_focus(&self.focus);
+        let main = ui::card()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .relative()
+            .flex()
+            .flex_col()
+            .child(div().flex_1().min_h_0().child(self.content(cx)))
+            .children(self.state_problems(cx))
+            .when(status_bar, |card| {
+                card.children(
+                    self.active_status(cx)
+                        .map(|status| status_bar::status_bar(window, cx, status)),
+                )
+            })
+            .children(palette);
+        let body = if has_project {
+            let sidebar = self.sidebar(window, cx).into_any_element();
+            let (left, right) = if sidebar_on_right {
+                (None, Some(sidebar))
+            } else {
+                (Some(sidebar), None)
+            };
+            // The rail keeps the window-edge gap to the sidebar; the
+            // sidebar-to-content gap is its own setting. `h_full`: `h_flex`
+            // centers its children on the cross axis, so without it the
+            // wrapper would hug its content and the cards would collapse.
+            let panels = h_flex()
+                .h_full()
+                .flex_1()
+                .min_h_0()
+                .min_w_0()
+                .gap(size::card_gap())
+                .children(left)
+                .child(main)
+                .children(right);
+            h_flex()
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .gap(size::gutter())
+                .pr(size::gutter())
+                .pb(size::gutter())
+                .pl(space::s1())
+                .child(self.rail(cx))
+                .child(panels)
+        } else {
+            h_flex()
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .gap(size::gutter())
+                .pr(size::gutter())
+                .pb(size::gutter())
+                .pl(space::s1())
+                .child(self.rail(cx))
+                .child(main)
+        };
+        // Sidebar resize drag: moves and releases land here, on the root,
+        // so the drag keeps tracking outside the thin handle itself.
+        let root = root
+            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
+                if this.sidebar_drag.is_none() {
+                    return;
+                }
+                // The button came up outside the window.
+                if event.pressed_button != Some(MouseButton::Left) {
+                    this.end_sidebar_drag(cx);
+                    return;
+                }
+                this.drag_sidebar(event.position.x, cx);
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| this.end_sidebar_drag(cx)),
+            );
+        self.command_handlers(root, cx)
+            .text_color(color::text())
+            .text_size(text::base())
+            .child(self.title_bar(cx))
+            .child(body)
+    }
+}

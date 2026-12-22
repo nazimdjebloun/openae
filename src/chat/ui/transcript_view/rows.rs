@@ -1,0 +1,239 @@
+//! How one transcript row draws: messages, the tool calls of a step tied
+//! together on a line, the sub-agents it started, notices and error cards.
+//!
+//! What runs moves: its glyph, and a light over its words. What is over
+//! rests, and plays its ending only for a reader who was there.
+
+use std::path::Path;
+use std::rc::Rc;
+
+use gpui_kit::component::h_flex;
+use gpui_kit::prelude::*;
+use gpui_kit::{
+    AnimationExt as _, AnyElement, App, SharedString, WeakEntity, Window, div, ease_out_quint, px,
+};
+
+use super::links::{Links, open_picture};
+use super::{Clocks, Opened, TranscriptEvent, TranscriptView};
+use crate::chat::ui::COLUMN_WIDTH;
+use crate::chat::ui::steps::{MARK, quiet_time, step, step_line};
+use crate::chat::ui::transcript::{self, ChatRow, WorkingKind};
+use crate::ui::glyph::{Glyph, glyph, once, shimmer, swap};
+use crate::ui::{self, Button, color, size, space, text};
+use crate::when;
+
+mod agents;
+mod tools;
+
+/// The hover group of one reply.
+const REPLY: &str = "reply";
+
+/// Everything a row needs from the view besides its own data.
+pub(super) struct RowView {
+    pub(super) view: WeakEntity<TranscriptView>,
+    /// The project folder, to show file names relative to it.
+    pub(super) root: Rc<Path>,
+    pub(super) opened: Rc<Opened>,
+    pub(super) links: Rc<Links>,
+    pub(super) clocks: Rc<Clocks>,
+    /// When the running turn started, Unix seconds.
+    pub(super) turn_since: Option<i64>,
+    /// The error the last message can be sent again for.
+    pub(super) retry_at: Option<usize>,
+}
+
+impl RowView {
+    pub(super) fn row(
+        &self,
+        index: usize,
+        row: &ChatRow,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> AnyElement {
+        let column = div()
+            .w_full()
+            .max_w(COLUMN_WIDTH)
+            .mx_auto()
+            .min_w_0()
+            .overflow_hidden()
+            .px(space::s4());
+        let column = match row {
+            ChatRow::User { text } => column
+                .pt(space::s3())
+                .pb(space::s3())
+                .child(transcript::user_message(
+                    format!("sent-{index}"),
+                    text,
+                    {
+                        let view = self.view.clone();
+                        move |at, window, cx| open_picture(&view, index, 0, at, window, cx)
+                    },
+                )),
+            ChatRow::Assistant { text, streaming } => {
+                let body = if *streaming && text.len() > 1500 {
+                    transcript::streaming_plain_text(text)
+                } else {
+                    transcript::agent_message_with_id(
+                        SharedString::from(format!("agent-row-{index}")),
+                        text,
+                    )
+                };
+                if *streaming {
+                    column.pb(space::s3()).child(body)
+                } else {
+                    column
+                        .group(REPLY)
+                        .pb(space::s1())
+                        .child(body)
+                        .child(reply_actions(index, text))
+                }
+            }
+            ChatRow::Activity(group) => column
+                .pb(space::s3())
+                .child(self.group(index, group, window, cx)),
+            ChatRow::Agents(block) => column.pb(space::s3()).child(self.agents(block, window, cx)),
+            ChatRow::Notice(notice) => column
+                .pt(space::s1())
+                .pb(space::s2())
+                .child(transcript::notice_line(notice, self.turn_since.is_some())),
+            ChatRow::Error(error) => {
+                let key = transcript::error_key(error);
+                let expanded = self.opened.errors.contains(&key);
+                let retry = (self.retry_at == Some(index)).then(|| self.try_again());
+                column.pb(space::s3()).child(transcript::error_card(
+                    error,
+                    expanded,
+                    retry,
+                    self.toggle_error(index, key),
+                    window,
+                    cx,
+                ))
+            }
+            ChatRow::Retry {
+                attempt,
+                message,
+                reason,
+                link,
+                resets_at,
+                category,
+            } => {
+                let key = "retry".to_owned();
+                let expanded = self.opened.errors.contains(&key);
+                column.pb(space::s3()).child(transcript::retry_banner(
+                    &transcript::RetryState {
+                        attempt: *attempt,
+                        message,
+                        reason: reason.as_deref(),
+                        link: link.as_deref(),
+                        resets_at: *resets_at,
+                        category: *category,
+                    },
+                    expanded,
+                    self.toggle_error(index, key),
+                    window,
+                    cx,
+                ))
+            }
+            ChatRow::Working { kind } => column.pb(space::s2()).child(self.working(*kind)),
+        };
+        let fresh = self.clocks.is_fresh(index);
+        // Every row carries the animation, moving or not: adding or dropping
+        // it would start whatever the row remembers over.
+        column
+            .relative()
+            .with_animation(
+                SharedString::from(format!("row-in-{}", self.clocks.key(index))),
+                once(260).with_easing(ease_out_quint()),
+                move |column, t| {
+                    if fresh {
+                        column.top(px(8. * (1. - t))).opacity(t)
+                    } else {
+                        column
+                    }
+                },
+            )
+            .into_any_element()
+    }
+
+    fn toggle_error(
+        &self,
+        index: usize,
+        key: String,
+    ) -> impl Fn(&gpui_kit::ClickEvent, &mut Window, &mut App) + 'static {
+        let view = self.view.clone();
+        move |_, _, cx| {
+            view.update(cx, |view, cx| view.toggle_error(index, &key, cx))
+                .ok();
+        }
+    }
+
+    /// Sends the last message again.
+    fn try_again(&self) -> AnyElement {
+        let view = self.view.clone();
+        Button::new("error-try-again")
+            .label("Try again")
+            .retry()
+            .small()
+            .secondary()
+            .on_click(move |_, _, cx| {
+                cx.stop_propagation();
+                view.update(cx, |view, cx| view.try_again(cx)).ok();
+            })
+            .into_any_element()
+    }
+
+    /// What the running turn does while no tool or text shows it.
+    fn working(&self, kind: WorkingKind) -> AnyElement {
+        let mark = match kind {
+            WorkingKind::Writing => Glyph::Stream,
+            WorkingKind::Waiting | WorkingKind::Analyzing => Glyph::Think,
+        };
+        let label = kind.label();
+        h_flex()
+            .w_full()
+            .h(size::chat_tool_row())
+            .px(space::s2())
+            .gap(space::s2())
+            .items_center()
+            .text_size(text::sm())
+            .child(glyph(
+                SharedString::from(format!("working-mark-{}", mark.key())),
+                mark,
+                MARK,
+                color::accent(),
+            ))
+            .child(swap(
+                format!("working-{label}"),
+                shimmer(
+                    "working-words",
+                    label,
+                    color::text_secondary(),
+                    color::text(),
+                    0.,
+                ),
+            ))
+            .children(
+                self.turn_since
+                    .map(|since| quiet_time(when::elapsed((when::unix_now() - since).max(0)))),
+            )
+            .into_any_element()
+    }
+}
+
+/// What a finished reply offers under it, while the pointer is over it.
+fn reply_actions(index: usize, text: &str) -> AnyElement {
+    let text = text.to_owned();
+    h_flex()
+        .w_full()
+        .h(px(24.))
+        // The button's own padding hangs outside the text's edge.
+        .ml(px(-6.))
+        .opacity(0.)
+        .group_hover(REPLY, |actions| actions.opacity(1.))
+        .child(ui::copy_button(
+            ("reply-copy", index),
+            "Copy reply",
+            move |_| text.clone(),
+        ))
+        .into_any_element()
+}
