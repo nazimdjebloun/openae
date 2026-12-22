@@ -184,6 +184,12 @@ pub mod color {
         runtime::palette().pressed
     }
 
+    /// The number on a rail button that counts something ordinary, such as
+    /// changed files. Solid, since it lies over the icon.
+    pub fn rail_count() -> Rgba {
+        runtime::mix(window_opaque(), text(), 0.28)
+    }
+
     /// A selected row or rail item.
     pub fn selected() -> Rgba {
         runtime::palette().selected
@@ -470,11 +476,26 @@ pub mod size {
     pub fn rail_dot() -> Pixels {
         px(7.)
     }
-    /// The number on a rail button that counts something.
+    /// The number on a rail button that counts something: its height, the
+    /// room beside the digits, and their size.
     pub fn rail_count() -> Pixels {
         px(14.)
     }
-    /// The bar beside the selected rail button, at the window's edge.
+    pub fn rail_count_padding() -> Pixels {
+        px(3.)
+    }
+    pub fn rail_count_text() -> Pixels {
+        px(9.5)
+    }
+    /// The dot on a project's tile that says what its agents do, and the
+    /// edge that lifts it off the avatar.
+    pub fn rail_agents() -> Pixels {
+        px(11.)
+    }
+    pub fn rail_agents_edge() -> Pixels {
+        px(2.)
+    }
+    /// The bar beside the open project, at the window's edge.
     pub fn rail_mark() -> Pixels {
         px(18.)
     }
@@ -686,12 +707,12 @@ pub mod size {
     pub fn git_letter() -> Pixels {
         px(12.)
     }
-    /// A project's avatar inside its rail square, and its initial.
+    /// A project's avatar inside its rail square, and its two letters.
     pub fn project_avatar() -> Pixels {
         px(24.)
     }
-    pub fn project_initial() -> Pixels {
-        px(12.)
+    pub fn project_letters() -> Pixels {
+        px(11.)
     }
     /// The settings window, and its category list.
     pub fn settings_window() -> gpui_kit::Size<Pixels> {

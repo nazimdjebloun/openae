@@ -13,11 +13,13 @@
 //! message after a switch carries a compacted handoff summary. Closing a
 //! tab drops nothing: the session list reopens the conversation from local
 //! state, [`drafts`] keeps what was typed, and [`pool`] keeps a project's
-//! agents working while its window shows another.
+//! agents working while its window shows another. [`at_work`] says, for every
+//! project, whether its agents work or wait for the user.
 //!
 //! The universal shapes come from `agent`; this module only renders
 //! them and forwards user actions back.
 
+pub(crate) mod at_work;
 mod drafts;
 pub mod panel;
 pub(crate) mod pool;

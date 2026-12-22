@@ -80,15 +80,17 @@ impl RenderOnce for RailIcon {
         };
         ui::rail_slot(
             "rail-updates",
-            label,
-            self.open,
-            self.tooltip_key,
-            !self.open,
+            ui::RailTip::new(label, self.tooltip_key).hidden(self.open),
+            if self.open {
+                ui::RailState::Open
+            } else {
+                ui::RailState::Rest
+            },
             Icon::empty()
                 .path("icons/rail-update.svg")
                 .size(size::rail_icon()),
         )
-        .child(ui::rail_count(self.count))
+        .child(ui::rail_count(self.count, color::accent()))
         .test_support()
     }
 }

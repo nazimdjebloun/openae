@@ -18,6 +18,7 @@ use gpui_kit::{
     Window, div,
 };
 
+use crate::chat::at_work::AgentsAtWork;
 use crate::chat::{ChatEvent, ChatStore, SessionList, pool};
 use crate::editor::status_bar::{self};
 use crate::files::documents::Documents;
@@ -66,6 +67,18 @@ pub(super) enum Panel {
     SourceControl,
     GitHub,
     Chats,
+}
+
+impl Panel {
+    /// Its name on the rail.
+    fn name(self) -> &'static str {
+        match self {
+            Self::Files => "Explorer",
+            Self::SourceControl => "Source control",
+            Self::GitHub => "GitHub",
+            Self::Chats => "Chats",
+        }
+    }
 }
 
 /// One pane of the dock, read from its layout.
@@ -126,6 +139,8 @@ pub struct Workspace {
     chats_list: Entity<SessionList>,
     /// How many conversations wait for the user's answer.
     chats_waiting: usize,
+    /// What the agents of every project do, for the rail's tiles.
+    agents_at_work: Entity<AgentsAtWork>,
     /// Newer versions of the agents, for the rail.
     updates: Entity<ProviderUpdates>,
     /// Every repo of the workspace, the opened folder's first.
@@ -310,6 +325,9 @@ impl Workspace {
         });
         let updates = ProviderUpdates::shared(&settings, cx);
         updates.update(cx, |updates, cx| updates.track(&chats, cx));
+        let agents_at_work = AgentsAtWork::shared(cx);
+        agents_at_work.update(cx, |agents, cx| agents.track(&chats, cx));
+        let agents_changed = cx.observe(&agents_at_work, |_, _, cx| cx.notify());
         let updates_changed = cx.observe(&updates, |_, _, cx| cx.notify());
         let updates_done = cx.subscribe_in(&updates, window, |_, _, event, window, cx| {
             crate::provider_updates::notice::outcome(event, window, cx);
@@ -364,8 +382,8 @@ impl Workspace {
                 | ChatEvent::SendFailed { .. } => {}
             },
         );
-        // The rail's dot. The store changes with every word of a reply, so only
-        // a new count draws the window again.
+        // The number on the rail's Chats button. The store changes with every
+        // word of a reply, so only a new count draws the window again.
         let chats_asking = cx.observe(&chats, |this, chats, cx| {
             let waiting = chats.read(cx).waiting_on_user();
             if this.chats_waiting != waiting {
@@ -450,6 +468,7 @@ impl Workspace {
             chats,
             chats_list,
             chats_waiting: 0,
+            agents_at_work,
             updates,
             repos,
             selected_repo,
@@ -486,6 +505,7 @@ impl Workspace {
                 appearance_changed,
                 chats_events,
                 chats_asking,
+                agents_changed,
                 updates_changed,
                 updates_done,
             ],
@@ -645,15 +665,14 @@ impl Render for Workspace {
                 )
             })
             .children(palette);
-        let body = if has_project {
+        let body_cards = if has_project {
             let sidebar = self.sidebar(window, cx).into_any_element();
             let (left, right) = if sidebar_on_right {
                 (None, Some(sidebar))
             } else {
                 (Some(sidebar), None)
             };
-            // The rail holds the gap to the sidebar itself; the
-            // sidebar-to-content gap is its own setting. `h_full`: `h_flex`
+            // The sidebar-to-content gap is its own setting. `h_full`: `h_flex`
             // centers its children on the cross axis, so without it the
             // wrapper would hug its content and the cards would collapse.
             let panels = h_flex()
@@ -665,24 +684,25 @@ impl Render for Workspace {
                 .children(left)
                 .child(main)
                 .children(right);
-            h_flex()
-                .flex_1()
-                .min_h_0()
-                .w_full()
-                .pr(size::gutter())
-                .pb(size::gutter())
-                .child(self.rail(cx))
-                .child(panels)
+            panels.into_any_element()
         } else {
-            h_flex()
-                .flex_1()
-                .min_h_0()
-                .w_full()
-                .pr(size::gutter())
-                .pb(size::gutter())
-                .child(self.rail(cx))
-                .child(main)
+            main.into_any_element()
         };
+        // The rail is on the sidebar's side, and holds the gap to the cards
+        // itself.
+        let rail = self.rail(cx).into_any_element();
+        let body = h_flex()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .pb(size::gutter())
+            .map(|body| {
+                if sidebar_on_right {
+                    body.pl(size::gutter()).child(body_cards).child(rail)
+                } else {
+                    body.pr(size::gutter()).child(rail).child(body_cards)
+                }
+            });
         // Sidebar resize drag: moves and releases land here, on the root,
         // so the drag keeps tracking outside the thin handle itself.
         let root = root

@@ -28,11 +28,11 @@ pub enum BackdropPref {
     Solid,
 }
 
-/// Which side of the window the sidebar sits on.
+/// Which side of the window the rail and the sidebar beside it sit on.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SidebarSide {
-    /// Beside the rail on the left.
+    /// On the left edge.
     #[default]
     Left,
     /// On the right edge.

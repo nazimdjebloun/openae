@@ -16,7 +16,10 @@ use gpui_kit::{
     Rgba, Role, SharedString, Stateful, TestSupportExt as _, Window, div, px,
 };
 
+use settings::SidebarSide;
+
 use super::interaction::pressed_fill;
+use crate::ui::runtime;
 use crate::ui::tokens::{color, motion, radius, size};
 
 /// A small inline icon action, the one icon-button component used across
@@ -168,9 +171,7 @@ impl RenderOnce for IconButton {
                 });
             })
             .child(icon)
-            .tooltip(move |window, cx| {
-                tooltip_for(&tooltip, action.as_deref()).build(window, cx)
-            });
+            .tooltip(move |window, cx| tooltip_for(&tooltip, action.as_deref()).build(window, cx));
         match self.on_click {
             Some(handler) => base.on_click(move |event, window, cx| handler(event, window, cx)),
             None => base,
@@ -250,49 +251,92 @@ fn tooltip_for(label: &SharedString, action: Option<&dyn Action>) -> Tooltip {
     }
 }
 
+/// How a square on the rail stands.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum RailState {
+    /// Quiet until the pointer is over it.
+    Rest,
+    /// What it shows is on show: filled.
+    Open,
+    /// Nothing to act on, such as a panel while no project is open.
+    Off,
+}
+
+/// What a rail square says under the pointer: its name, and the keys that do
+/// the same.
+pub struct RailTip {
+    label: SharedString,
+    action: Option<Box<dyn Action>>,
+    key: usize,
+    shown: bool,
+}
+
+impl RailTip {
+    /// `key` names the tooltip's state: changing it drops a tooltip on show.
+    /// A button that opens a window over the pointer bumps it, or the
+    /// tooltip stays up, since this window never sees the pointer leave.
+    pub fn new(label: impl Into<SharedString>, key: usize) -> Self {
+        Self {
+            label: label.into(),
+            action: None,
+            key,
+            shown: true,
+        }
+    }
+
+    /// The command the square runs, for its keys.
+    pub fn action(mut self, action: impl Action) -> Self {
+        self.action = Some(Box::new(action));
+        self
+    }
+
+    /// No tooltip, such as while the square's own menu is open.
+    pub fn hidden(mut self, hidden: bool) -> Self {
+        self.shown = !hidden;
+        self
+    }
+}
+
 /// A button on the icon rail: one of openAE's own thin-stroke icons
-/// (`assets/icons/rail-*.svg`), muted at rest and lit while `selected`, with
-/// a short bar at the rail's edge marking the panel that is showing. Built
-/// from plain elements: a ghost `Button` can't dim its icon at rest or carry
-/// the bar.
-///
-/// `tooltip_key` names the tooltip's state: changing it drops a tooltip on
-/// show. A button that opens a window over the pointer bumps it, or the
-/// tooltip stays up, since this window never sees the pointer leave.
+/// (`assets/icons/rail-*.svg`), muted at rest and filled while its panel is
+/// open. The bar at the rail's edge is the open project's alone. Built from
+/// plain elements: a ghost `Button` can't dim its icon at rest.
 pub fn rail_button(
     id: impl Into<ElementId>,
     icon: &'static str,
-    tooltip: impl Into<SharedString>,
-    selected: bool,
-    tooltip_key: usize,
-    show_tooltip: bool,
+    tip: RailTip,
+    state: RailState,
 ) -> Stateful<Div> {
     rail_slot(
         id,
-        tooltip,
-        selected,
-        tooltip_key,
-        show_tooltip,
+        tip,
+        state,
         Icon::empty().path(icon).size(size::rail_icon()),
     )
-    .when(selected, |button| button.child(rail_mark()))
 }
 
-/// The short bar at the window's edge beside what is open: a child of its
-/// [`rail_slot`].
+/// The short bar at the window's edge beside the open project: a child of
+/// its [`rail_slot`].
 pub fn rail_mark() -> Div {
+    let inset = -(size::rail() - size::rail_button()) / 2.;
+    let on_right = runtime::with(|runtime| runtime.sidebar_side == SidebarSide::Right);
     div()
         .absolute()
-        .left(-(size::rail() - size::rail_button()) / 2.)
         .top(size::rail_button() / 2. - size::rail_mark() / 2.)
         .w(size::rail_mark_width())
         .h(size::rail_mark())
-        .rounded_r(size::rail_mark_width())
+        .map(|mark| {
+            if on_right {
+                mark.right(inset).rounded_l(size::rail_mark_width())
+            } else {
+                mark.left(inset).rounded_r(size::rail_mark_width())
+            }
+        })
         .bg(color::accent())
 }
 
 /// The dot in the corner of a rail button whose panel has something to show,
-/// such as changes to commit. Its tooltip says what.
+/// such as a failed CI run. Its tooltip says what.
 pub fn rail_dot(tint: Rgba) -> Div {
     div()
         .absolute()
@@ -303,51 +347,60 @@ pub fn rail_dot(tint: Rgba) -> Div {
         .bg(tint)
 }
 
-/// How many, in the corner of a rail button.
-pub fn rail_count(count: usize) -> Div {
+/// How many, in the corner of a rail button, on `fill`. Past 99 it only says
+/// so.
+pub fn rail_count(count: usize, fill: Rgba) -> Div {
+    let words = if count > 99 {
+        "99+".to_owned()
+    } else {
+        count.to_string()
+    };
     div()
         .absolute()
-        .top(px(2.))
-        .right(px(2.))
-        .size(size::rail_count())
+        .top(px(1.))
+        .right(px(1.))
+        .h(size::rail_count())
+        .min_w(size::rail_count())
+        .px(size::rail_count_padding())
         .flex()
         .items_center()
         .justify_center()
         .rounded_full()
-        .bg(color::accent())
-        .text_size(px(10.))
+        .bg(fill)
+        .text_size(size::rail_count_text())
         .line_height(size::rail_count())
         .font_weight(FontWeight::SEMIBOLD)
-        .text_color(color::on_accent())
-        .child(count.to_string())
+        .text_color(color::on_fill(fill))
+        .child(words)
 }
 
-/// The rail's square: `content` centered, the hover and selected fills, and a
+/// The rail's square: `content` centered, the hover and open fills, and a
 /// tooltip. Rail buttons and project tiles share it so they read as one
 /// column.
 pub fn rail_slot(
     id: impl Into<ElementId>,
-    tooltip: impl Into<SharedString>,
-    selected: bool,
-    tooltip_key: usize,
-    show_tooltip: bool,
+    tip: RailTip,
+    state: RailState,
     content: impl IntoElement,
 ) -> Stateful<Div> {
-    let tooltip: SharedString = tooltip.into();
-    let icon_color = if selected {
-        color::text()
-    } else {
+    let RailTip {
+        label,
+        action,
+        key,
+        shown,
+    } = tip;
+    let icon_color = match state {
+        RailState::Open => color::text(),
         // Secondary, not tertiary: at rail size the tertiary grey
         // nearly vanished into the panel in both appearances.
-        color::text_secondary()
+        RailState::Rest => color::text_secondary(),
+        RailState::Off => color::text_disabled(),
     };
     div()
         .id(id)
         .group("rail-slot")
         .role(Role::Button)
-        .aria_label(tooltip.clone())
-        .tab_index(0)
-        .focus_visible(|button| button.border_2().border_color(color::accent()))
+        .aria_label(label.clone())
         .relative()
         .flex()
         .flex_shrink_0()
@@ -355,27 +408,33 @@ pub fn rail_slot(
         .justify_center()
         .size(size::rail_button())
         .rounded(radius::MD)
-        .cursor_pointer()
         .text_color(icon_color)
-        .map(|button| {
-            if selected {
-                button.bg(color::selected())
-            } else {
+        .when(state != RailState::Off, |button| {
+            button
+                .tab_index(0)
+                .focus_visible(|button| button.border_2().border_color(color::accent()))
+                .cursor_pointer()
+                .active(|button| button.bg(color::pressed()))
+        })
+        .map(|button| match state {
+            RailState::Open => button.bg(color::selected()),
+            RailState::Rest => {
                 button.hover(|button| button.bg(color::hover()).text_color(color::text()))
             }
+            RailState::Off => button,
         })
-        .active(|button| button.bg(color::pressed()))
         .child(
             div()
-                .id(("rail-tip", tooltip_key))
+                .id(("rail-tip", key))
                 .size_full()
                 .flex()
                 .items_center()
                 .justify_center()
                 .child(content)
-                .when(show_tooltip, |target| {
-                    target
-                        .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
+                .when(shown, |target| {
+                    target.tooltip(move |window, cx| {
+                        tooltip_for(&label, action.as_deref()).build(window, cx)
+                    })
                 }),
         )
 }

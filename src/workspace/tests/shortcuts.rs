@@ -136,12 +136,7 @@ fn palette_lists_filters_and_runs_commands(cx: &mut TestAppContext) {
             let hint = window
                 .highest_precedence_binding_for_action_in(&*(spec.action)(), &root_focus)
                 .map(|binding| binding.keystrokes()[0].unparse(os));
-            assert_eq!(
-                hint,
-                spec.keys().next(),
-                "{}",
-                spec.label
-            );
+            assert_eq!(hint, spec.keys().next(), "{}", spec.label);
         }
         window.input("close", cx);
     });
@@ -172,7 +167,8 @@ fn escape_closes_the_palette(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn rail_button_and_shortcut_share_a_handler(cx: &mut TestAppContext) {
     let (workspace, cx, _dir) = open_workspace(cx);
-    cx.update(|window, cx| window.click("rail-sidebar", cx));
+    // The open panel's own button hides the sidebar.
+    cx.update(|window, cx| window.click("rail-files", cx));
     assert!(!read(&workspace, cx, |ws, _| ws.sidebar_open));
     cx.update(|window, cx| window.click("rail-git", cx));
     assert!(read(&workspace, cx, |ws, _| ws.sidebar_open

@@ -1,26 +1,24 @@
+use crate::chat::at_work::AtWork;
+
 use super::{
     AnyElement, FluentBuilder, FontWeight, InteractiveElement, IntoElement, PROJECT_COLORS,
     ParentElement, PathBuf, Project, Rgba, SharedString, Styled, color, div, px, radius, size, ui,
 };
 
-/// A project's face on the rail: its favicon or chosen image, or else its
-/// initial on a rounded tile of its color. Dimmed at rest like the rail's
-/// icons, full strength on hover and while open; faded with a warning dot
-/// when its folder is gone.
+/// A project's face on the rail: its favicon or chosen image, or else two
+/// letters on a rounded tile of its color. A little dimmed at rest, full
+/// strength on hover and while open; faded with a warning dot when its folder
+/// is gone. A dot in its corner says what its agents do: a filled one waits
+/// for the user, a hollow one works.
 pub(super) fn project_avatar(
     project: &Project,
     icon: Option<PathBuf>,
     active: bool,
     missing: bool,
+    agents: AtWork,
 ) -> AnyElement {
     let tint = project_color(project.color_index());
-    let initial: SharedString = project
-        .monogram()
-        .chars()
-        .next()
-        .map(String::from)
-        .unwrap_or_else(|| "?".into())
-        .into();
+    let letters: SharedString = project.monogram().into();
     let letter = if luminance(tint) > 0.6 {
         rgb(0.08, 0.08, 0.09)
     } else {
@@ -35,10 +33,10 @@ pub(super) fn project_avatar(
             .rounded(radius::MD)
             .bg(tint)
             .text_color(letter)
-            .text_size(size::project_initial())
+            .text_size(size::project_letters())
             .font_weight(FontWeight::MEDIUM)
             .line_height(size::project_avatar())
-            .child(initial)
+            .child(letters)
             .into_any_element()
     };
     let face = match icon {
@@ -51,17 +49,22 @@ pub(super) fn project_avatar(
     } else if active {
         1.
     } else {
-        0.5
+        0.9
     };
     div()
         .relative()
         .size(size::project_avatar())
         .flex_shrink_0()
-        .opacity(rest)
-        .when(!missing && !active, |avatar| {
-            avatar.group_hover("rail-slot", |avatar| avatar.opacity(1.))
-        })
-        .child(face)
+        .child(
+            div()
+                .size_full()
+                .opacity(rest)
+                .when(!missing && !active, |face| {
+                    face.group_hover("rail-slot", |face| face.opacity(1.))
+                })
+                .child(face),
+        )
+        .children(agents_dot(agents))
         .when(missing, |avatar| {
             avatar.child(
                 div()
@@ -74,6 +77,39 @@ pub(super) fn project_avatar(
             )
         })
         .into_any_element()
+}
+
+/// The dot for what a project's agents do, over the avatar's top corner and
+/// not dimmed with it.
+fn agents_dot(agents: AtWork) -> Option<AnyElement> {
+    let tint = if agents.waiting > 0 {
+        color::info()
+    } else if agents.working {
+        color::text_secondary()
+    } else {
+        return None;
+    };
+    let hole = agents.waiting == 0;
+    Some(
+        div()
+            .absolute()
+            .top(-size::rail_agents() / 2. + size::rail_agents_edge())
+            .right(-size::rail_agents() / 2. + size::rail_agents_edge())
+            .size(size::rail_agents())
+            .p(size::rail_agents_edge())
+            .rounded_full()
+            .bg(color::window_opaque())
+            .child(
+                div()
+                    .size_full()
+                    .rounded_full()
+                    .when(hole, |dot| {
+                        dot.border_color(tint).border(size::rail_agents_edge())
+                    })
+                    .when(!hole, |dot| dot.bg(tint)),
+            )
+            .into_any_element(),
+    )
 }
 
 fn rgb(r: f32, g: f32, b: f32) -> Rgba {

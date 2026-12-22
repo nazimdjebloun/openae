@@ -323,7 +323,7 @@ impl SettingsWindow {
                 vec![
                     row(
                         "Sidebar position",
-                        "Which side of the window the explorer sits on.",
+                        "Which side of the window the icon rail and its panels sit on.",
                         self.with_reset(
                             "reset-sidebar-side",
                             sidebar_side != defaults.sidebar_side,

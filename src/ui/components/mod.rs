@@ -56,8 +56,8 @@ pub use field::{field, field_with, text_area};
 pub use file_icon::{file_icon, folder_icon, set_scale as set_icon_scale, svg_image};
 pub use git_mark::{git_color, git_mark};
 pub use icon_button::{
-    IconButton, icon_button, icon_menu_button, icon_tray, rail_button, rail_count, rail_dot,
-    rail_mark, rail_slot, toggle_button,
+    IconButton, RailState, RailTip, icon_button, icon_menu_button, icon_tray, rail_button,
+    rail_count, rail_dot, rail_mark, rail_slot, toggle_button,
 };
 pub use interaction::InteractionExt;
 pub use lazy_rows::lazy_rows;

@@ -18,13 +18,14 @@ use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{Icon, WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Entity, Focusable, FontWeight, PathPromptOptions, Rgba,
-    SharedString, Subscription, TestSupportExt as _, WeakEntity, Window, div, px,
+    AbsoluteLength, AnyElement, App, ClickEvent, Entity, Focusable, FontWeight, PathPromptOptions,
+    Rgba, SharedString, Subscription, TestSupportExt as _, WeakEntity, Window, div, px,
 };
 use projects::{
     COLOR_COUNT, PROJECT_COLORS, Project, ProjectIcon, ProjectId, is_icon_file, normalize_path,
 };
 
+use crate::chat::at_work::AtWork;
 use crate::commands::OpenFolder;
 use crate::project_store::ProjectStore;
 use crate::ui::tokens::{color, radius, size, space, text};
@@ -44,6 +45,32 @@ use confirm::confirm_remove;
 use new_project::NewProjectForm;
 use tile_menu::TileMenu;
 use util::{default_parent, show_error};
+
+/// A project tile being dragged along the rail, and what follows the pointer.
+#[derive(Clone)]
+struct DragProject {
+    project: Project,
+    icon: Option<PathBuf>,
+    /// Where it is on the rail.
+    ix: usize,
+}
+
+impl Render for DragProject {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .size(size::rail_button())
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(project_avatar(
+                &self.project,
+                self.icon.clone(),
+                true,
+                false,
+                AtWork::default(),
+            ))
+    }
+}
 
 impl Workspace {
     /// Shows project `id`: brings the window already showing it to the
@@ -244,7 +271,8 @@ impl Workspace {
     }
 
     /// The rail's project tiles under the navigation icons, in rail order,
-    /// with the add button closing the list. The list scrolls when there are
+    /// a gap between the pinned ones and the rest, with the add button
+    /// closing the list. The list scrolls when there are
     /// more than fit, so Settings never leaves the rail.
     pub(super) fn project_rail(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let listed = self.projects.read(cx).ordered();
@@ -283,9 +311,15 @@ impl Workspace {
                 .w_full()
                 .items_center()
                 .gap(space::s1())
-                .children(listed.iter().map(|project| {
+                .children(listed.iter().enumerate().flat_map(|(ix, project)| {
                     let active = self.project_id.as_ref() == Some(&project.id);
-                    self.project_tile(project, active, cx).into_any_element()
+                    let first_unpinned = ix > 0 && listed[ix - 1].pinned && !project.pinned;
+                    let gap = first_unpinned
+                        .then(|| div().h(space::s1()).flex_shrink_0().into_any_element());
+                    let tile = self
+                        .project_tile(project, ix, active, cx)
+                        .into_any_element();
+                    gap.into_iter().chain([tile])
                 }))
                 .child(add)
                 .overflow_y_scrollbar(),
@@ -295,21 +329,27 @@ impl Workspace {
     /// One project on the rail: the same square as the navigation buttons,
     /// with the project's avatar inside. The open one is at full strength
     /// beside the bar at the rail's edge, with no box around it: a filled
-    /// square is a panel's.
+    /// square is a panel's. Dragging a tile onto another puts it there.
     fn project_tile(
         &self,
         project: &Project,
+        ix: usize,
         active: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let missing = !project.exists();
-        let tooltip = if missing {
-            format!("{} (folder missing)", project.name)
-        } else {
-            project.name.clone()
+        let agents = self.agents_at_work.read(cx).of(&project.path);
+        let tooltip = match agents {
+            _ if missing => format!("{} (folder missing)", project.name),
+            AtWork { waiting: 1, .. } => format!("{} · 1 chat is waiting for you", project.name),
+            AtWork { waiting, .. } if waiting > 1 => {
+                format!("{} · {waiting} chats are waiting for you", project.name)
+            }
+            AtWork { working: true, .. } => format!("{} · an agent is working", project.name),
+            AtWork { .. } => project.name.clone(),
         };
         let icon = self.projects.read(cx).icon_for(&project.id);
-        let avatar = project_avatar(project, icon, active, missing);
+        let avatar = project_avatar(project, icon.clone(), active, missing, agents);
         let tile_id: SharedString = format!("rail-project-{}", project.id.as_str()).into();
         let this = cx.entity().downgrade();
         let click_id = project.id.clone();
@@ -320,15 +360,39 @@ impl Workspace {
             sessions: self.chats.read(cx).session_store(),
             project: project.clone(),
         };
+        let drag = DragProject {
+            project: project.clone(),
+            icon,
+            ix,
+        };
+        let (projects, target) = (self.projects.clone(), project.id.clone());
         ui::rail_slot(
             tile_id,
-            tooltip,
-            false,
-            self.rail_tooltip_key,
-            !self.sidebar_open,
+            ui::RailTip::new(tooltip, self.rail_tooltip_key),
+            ui::RailState::Rest,
             avatar,
         )
         .when(active, |tile| tile.child(ui::rail_mark()))
+        .on_drag(drag, |drag, _, _, cx| {
+            cx.stop_propagation();
+            cx.new(|_| drag.clone())
+        })
+        .drag_over::<DragProject>(move |mut tile, drag, _, _| {
+            // The edge it lands at: the dragged tile takes this one's place,
+            // and this one moves toward where that came from.
+            let edge = Some(AbsoluteLength::from(size::drop_edge()));
+            if drag.ix < ix {
+                tile.border_widths.bottom = edge;
+            } else if drag.ix > ix {
+                tile.border_widths.top = edge;
+            }
+            tile.border_color(color::drop_edge())
+        })
+        .on_drop(move |drag: &DragProject, _, cx| {
+            projects.update(cx, |store, cx| {
+                store.move_project(&drag.project.id, &target, cx);
+            });
+        })
         .on_click(move |_: &ClickEvent, window, cx| {
             this.update(cx, |this, cx| {
                 this.open_project(click_id.clone(), window, cx);

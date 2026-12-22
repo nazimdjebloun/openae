@@ -2,23 +2,23 @@
 
 use std::path::Path;
 
+use forge::CheckState;
 use gpui_kit::component::{IconName, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Animation, AnimationExt, CursorStyle, Focusable, MouseButton, MouseDownEvent, Pixels,
-    TestSupportExt, Window, div, px,
+    Action, Animation, AnimationExt, CursorStyle, Div, Focusable, MouseButton, MouseDownEvent,
+    Pixels, Stateful, TestSupportExt, Window, div, px,
 };
 use settings::SidebarSide;
 
 use crate::commands::{
-    CloseAllTabs, CollapseFolders, NewBrowserTab, NewTerminal, OpenDesignSystem, OpenSettings,
-    OpenUsage, RefreshSourceControl, ShowChats, ShowExplorer, ShowGitHub, ShowHistory,
-    ShowSourceControl, ToggleSidebar,
+    CloseAllTabs, CollapseFolders, OpenDesignSystem, OpenSettings, OpenUsage, RefreshSourceControl,
+    ShowChats, ShowExplorer, ShowGitHub, ShowHistory, ShowSourceControl, ToggleSidebar,
 };
 use crate::github::panel::GitHubPanel;
 
-use crate::ui::{self, color, motion, size, space};
+use crate::ui::{self, RailState, color, motion, size, space};
 
 use super::dispatch;
 use super::{Panel, Workspace};
@@ -73,31 +73,77 @@ impl Workspace {
             .update(cx, |tree, cx| tree.reveal(path.to_path_buf(), cx));
     }
 
-    pub(super) fn rail(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let showing = |panel| self.sidebar_open && self.panel == panel;
-        // With the sidebar open, right-side rail tooltips cover its content.
-        // Rail icons are icon-only; their tooltips must show whether or not
-        // the sidebar is open (the sidebar does not explain every rail item).
-        let show_tooltip = true;
-        let (toggle_icon, toggle_label) = if self.sidebar_open {
-            ("icons/rail-sidebar-hide.svg", "Hide sidebar")
+    /// A click on a panel's rail button: shows the panel, or hides the
+    /// sidebar when that panel is already on show.
+    fn click_panel(&mut self, panel: Panel, window: &mut Window, cx: &mut Context<Self>) {
+        if self.sidebar_open && self.panel == panel {
+            self.toggle_sidebar(cx);
         } else {
-            ("icons/rail-sidebar-show.svg", "Show sidebar")
+            self.show_panel(panel, window, cx);
+        }
+    }
+
+    /// A panel's button on the rail. `label` says what the panel has to tell
+    /// while it is closed; open, the button says that it hides it.
+    fn panel_button(
+        &self,
+        id: &'static str,
+        icon: &'static str,
+        panel: Panel,
+        label: String,
+        action: impl Action,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let key = self.rail_tooltip_key;
+        // Without a project there is nothing for a panel to show.
+        if self.project_id.is_none() || self.missing.is_some() {
+            let tip = ui::RailTip::new(format!("{} · no project open", panel.name()), key);
+            return ui::rail_button(id, icon, tip, RailState::Off);
+        }
+        let open = self.sidebar_open && self.panel == panel;
+        let (tip, state) = if open {
+            let words = format!("Hide {}", panel.name());
+            let tip = ui::RailTip::new(words, key).action(ToggleSidebar);
+            (tip, RailState::Open)
+        } else {
+            let tip = ui::RailTip::new(label, key).action(action);
+            (tip, RailState::Rest)
         };
+        ui::rail_button(id, icon, tip, state)
+            .on_click(cx.listener(move |this, _, window, cx| this.click_panel(panel, window, cx)))
+    }
+
+    /// The strip of icons at the window's edge, in three groups: the panels
+    /// of the open project, the projects, and what belongs to the whole app.
+    pub(super) fn rail(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let key = self.rail_tooltip_key;
         let changes: usize = self
             .repos
             .iter()
             .filter_map(|slot| Some(slot.store.read(cx).status()?.files.len()))
             .sum();
         let git_label = match changes {
-            0 => "Source control".to_owned(),
+            0 => Panel::SourceControl.name().to_owned(),
             1 => "Source control · 1 changed file".to_owned(),
             count => format!("Source control · {count} changed files"),
         };
         let chats_label = match self.chats_waiting {
-            0 => "Chats".to_owned(),
+            0 => Panel::Chats.name().to_owned(),
             1 => "Chats · 1 is waiting for you".to_owned(),
             count => format!("Chats · {count} are waiting for you"),
+        };
+        let has_project = self.project_id.is_some() && self.missing.is_none();
+        let ci_failed = has_project
+            && self
+                .selected_repo()
+                .github
+                .read(cx)
+                .branch_ci(cx)
+                .is_some_and(|ci| ci.state == CheckState::Failure);
+        let github_label = if ci_failed {
+            "GitHub · CI failed on this branch".to_owned()
+        } else {
+            Panel::GitHub.name().to_owned()
         };
         v_flex()
             .w(size::rail())
@@ -107,83 +153,69 @@ impl Workspace {
             .gap(space::s1())
             .pb(space::s1())
             .child(
-                ui::rail_button(
+                self.panel_button(
                     "rail-files",
                     "icons/rail-files.svg",
-                    "Explorer",
-                    showing(Panel::Files),
-                    self.rail_tooltip_key,
-                    show_tooltip,
+                    Panel::Files,
+                    Panel::Files.name().to_owned(),
+                    ShowExplorer,
+                    cx,
                 )
-                .on_click(dispatch(ShowExplorer))
                 .test_support(),
             )
             .child(
-                ui::rail_button(
+                self.panel_button(
                     "rail-git",
                     "icons/rail-source-control.svg",
+                    Panel::SourceControl,
                     git_label,
-                    showing(Panel::SourceControl),
-                    self.rail_tooltip_key,
-                    show_tooltip,
+                    ShowSourceControl,
+                    cx,
                 )
-                .when(changes > 0, |button| {
-                    button.child(ui::rail_dot(color::git_modified()))
+                .when(has_project && changes > 0, |button| {
+                    button.child(ui::rail_count(changes, color::rail_count()))
                 })
-                .on_click(dispatch(ShowSourceControl))
                 .test_support(),
             )
             .child(
-                ui::rail_button(
+                self.panel_button(
                     "rail-github",
                     "icons/github.svg",
-                    "GitHub",
-                    showing(Panel::GitHub),
-                    self.rail_tooltip_key,
-                    show_tooltip,
+                    Panel::GitHub,
+                    github_label,
+                    ShowGitHub,
+                    cx,
                 )
-                .on_click(dispatch(ShowGitHub))
+                .when(ci_failed, |button| {
+                    button.child(ui::rail_dot(color::danger()))
+                })
                 .test_support(),
             )
             .child(
-                ui::rail_button(
+                self.panel_button(
                     "rail-chats",
                     "icons/rail-chat.svg",
+                    Panel::Chats,
                     chats_label,
-                    showing(Panel::Chats),
-                    self.rail_tooltip_key,
-                    show_tooltip,
+                    ShowChats,
+                    cx,
                 )
-                .when(self.chats_waiting > 0, |button| {
-                    button.child(ui::rail_dot(color::info()))
+                .when(has_project && self.chats_waiting > 0, |button| {
+                    button.child(ui::rail_count(self.chats_waiting, color::info()))
                 })
-                .on_click(dispatch(ShowChats))
                 .test_support(),
             )
             .child(
-                ui::rail_button(
-                    "rail-terminal",
-                    "icons/rail-terminal.svg",
-                    "New terminal",
-                    false,
-                    self.rail_tooltip_key,
-                    show_tooltip,
-                )
-                .on_click(dispatch(NewTerminal))
-                .test_support(),
+                // Inset hairline between the panels and the projects.
+                div()
+                    .w(size::project_avatar())
+                    .h(px(1.))
+                    .flex_shrink_0()
+                    .my(space::s1())
+                    .bg(color::separator()),
             )
-            .child(
-                ui::rail_button(
-                    "rail-browser",
-                    "icons/rail-browser.svg",
-                    "New browser tab",
-                    false,
-                    self.rail_tooltip_key,
-                    show_tooltip,
-                )
-                .on_click(dispatch(NewBrowserTab))
-                .test_support(),
-            )
+            .child(self.project_rail(cx))
+            .children(crate::provider_updates::menu::rail(&self.updates, key, cx))
             // The design system is a main-pane tab, not a sidebar panel: the
             // button just opens (or turns to) that tab. Off unless asked for
             // on the About settings page.
@@ -196,38 +228,19 @@ impl Workspace {
                         ui::rail_button(
                             "rail-gallery",
                             "icons/rail-gallery.svg",
-                            "Design system",
-                            false,
-                            self.rail_tooltip_key,
-                            show_tooltip,
+                            ui::RailTip::new("Design system", key).action(OpenDesignSystem),
+                            RailState::Rest,
                         )
                         .on_click(dispatch(OpenDesignSystem))
                         .test_support()
                     }),
             )
             .child(
-                // Inset hairline between the navigation icons and projects.
-                div()
-                    .w(size::project_avatar())
-                    .h(px(1.))
-                    .flex_shrink_0()
-                    .my(space::s1())
-                    .bg(color::separator()),
-            )
-            .child(self.project_rail(cx))
-            .children(crate::provider_updates::menu::rail(
-                &self.updates,
-                self.rail_tooltip_key,
-                cx,
-            ))
-            .child(
                 ui::rail_button(
                     "rail-usage",
                     "icons/rail-usage.svg",
-                    "Usage",
-                    false,
-                    self.rail_tooltip_key,
-                    show_tooltip,
+                    ui::RailTip::new("Usage", key).action(OpenUsage),
+                    RailState::Rest,
                 )
                 .on_click(dispatch(OpenUsage))
                 .test_support(),
@@ -236,24 +249,10 @@ impl Workspace {
                 ui::rail_button(
                     "rail-settings",
                     "icons/rail-settings.svg",
-                    "Settings",
-                    false,
-                    self.rail_tooltip_key,
-                    show_tooltip,
+                    ui::RailTip::new("Settings", key).action(OpenSettings),
+                    RailState::Rest,
                 )
                 .on_click(dispatch(OpenSettings))
-                .test_support(),
-            )
-            .child(
-                ui::rail_button(
-                    "rail-sidebar",
-                    toggle_icon,
-                    toggle_label,
-                    false,
-                    self.rail_tooltip_key,
-                    show_tooltip,
-                )
-                .on_click(dispatch(ToggleSidebar))
                 .test_support(),
             )
     }
