@@ -16,8 +16,18 @@ use crate::editor::file_panel::FilePanel;
 use crate::gallery::Gallery;
 use crate::git::diff_panel::{DiffPanel, DiffTarget};
 use crate::tab::{self, TabActivated, TabKind};
+use crate::terminals::{self, TerminalPanel};
 
 use super::{Pane, Workspace};
+
+/// Why every tab is about to go.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Leaving {
+    /// They close, and what they hold ends.
+    Closing,
+    /// Another project takes the window. Terminals carry on without it.
+    Switching,
+}
 
 impl Workspace {
     // Panes and tabs ---------------------------------------------------------
@@ -277,7 +287,7 @@ impl Workspace {
     }
 
     /// Takes a tab out of the dock at once, whatever it holds. A file tab
-    /// lets go of its document.
+    /// lets go of its document, and a terminal ends with its tab.
     pub(super) fn remove_panel(
         &mut self,
         panel: PanelId,
@@ -287,6 +297,10 @@ impl Workspace {
         if let Some(view) = self.panel(panel, cx) {
             self.dock
                 .update(cx, |dock, cx| tab::remove(&view, dock, window, cx));
+            if let Some(panel) = view.as_any().downcast_ref::<Entity<TerminalPanel>>() {
+                let id = panel.read(cx).terminal().read(cx).id().clone();
+                terminals::list::close(&id, cx);
+            }
         }
     }
 
@@ -351,24 +365,43 @@ impl Workspace {
             .count()
     }
 
+    /// The open terminals with a program running.
+    fn busy_terminals(&self, cx: &App) -> usize {
+        self.panes(cx)
+            .into_iter()
+            .flat_map(|pane| pane.panels)
+            .filter_map(|panel| self.panel(panel, cx))
+            .filter(|panel| panel.as_any().is::<Entity<TerminalPanel>>())
+            .filter(|panel| tab::unsaved(panel, cx).is_some())
+            .count()
+    }
+
     /// Runs `then`, which takes every tab away, once the user has agreed to
     /// lose what the tabs hold. Runs it at once when they hold nothing.
     pub(super) fn leaving_tabs(
         &mut self,
-        title: &'static str,
+        leaving: Leaving,
         window: &mut Window,
         cx: &mut Context<Self>,
         then: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
     ) {
-        let lost = match self.unsaved_tabs(cx) {
+        let (title, unsaved) = match leaving {
+            Leaving::Closing => ("Close all tabs?", self.unsaved_tabs(cx)),
+            Leaving::Switching => (
+                "Switch project?",
+                self.unsaved_tabs(cx) - self.busy_terminals(cx),
+            ),
+        };
+        let lost = match unsaved {
             0 => {
                 then(self, window, cx);
                 return;
             }
-            1 => "One tab holds something you haven't sent or saved. It will be lost.".to_owned(),
-            count => {
-                format!("{count} tabs hold something you haven't sent or saved. It will be lost.")
-            }
+            1 => "One tab holds something unsent, unsaved or still running. It will be lost."
+                .to_owned(),
+            count => format!(
+                "{count} tabs hold something unsent, unsaved or still running. It will be lost."
+            ),
         };
         let this = cx.weak_entity();
         crate::ui::confirm(
@@ -389,16 +422,24 @@ impl Workspace {
     pub(super) fn may_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let unsaved = self.unsaved_tabs(cx);
         let working = self.chats.read(cx).busy();
-        if (unsaved == 0 && !working) || self.closing {
+        // The app ends with its last window, and every terminal with it.
+        let elsewhere = cx.windows().len() <= 1 && terminals::list::busy_elsewhere(&self.root, cx);
+        if (unsaved == 0 && !working && !elsewhere) || self.closing {
             return true;
         }
         let lost = match (working, unsaved) {
             (true, 0) => "An agent is still working in this project. Closing stops it.",
             (true, _) => {
                 "An agent is still working in this project, and some tabs hold something you \
-                 haven't sent or saved. Closing stops the agent and loses the rest."
+                 haven't sent or saved, or a program still running. Closing stops the agent and \
+                 loses the rest."
             }
-            (false, _) => "Some tabs hold something you haven't sent or saved. It will be lost.",
+            (false, 0) => {
+                "A program is still running in another project's terminal. Closing stops it."
+            }
+            (false, _) => {
+                "Some tabs hold something unsent, unsaved or still running. It will be lost."
+            }
         };
         let this = cx.weak_entity();
         crate::ui::confirm(
@@ -419,7 +460,7 @@ impl Workspace {
     /// Closes every tab in every pane, asking first when some hold something
     /// unsaved.
     pub(super) fn close_all_tabs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.leaving_tabs("Close all tabs?", window, cx, |this, window, cx| {
+        self.leaving_tabs(Leaving::Closing, window, cx, |this, window, cx| {
             let panels: Vec<PanelId> = this
                 .panes(cx)
                 .into_iter()
@@ -455,7 +496,15 @@ impl Workspace {
         }
     }
 
-    /// Opens the active tab again in a new pane beside its own.
+    fn shown_terminal(&self, panel: PanelId, cx: &App) -> Option<Entity<terminals::Terminal>> {
+        self.panel(panel, cx)?
+            .as_any()
+            .downcast_ref::<Entity<TerminalPanel>>()
+            .map(|panel| panel.read(cx).terminal().clone())
+    }
+
+    /// Opens the active tab again in a new pane beside its own; beside a
+    /// terminal, a new one in the same folder.
     pub(super) fn split(
         &mut self,
         placement: Placement,
@@ -488,12 +537,26 @@ impl Workspace {
                 self.add_panel(copy, Some(pane.node), window, cx);
                 copy_id
             }
+            _ if self.shown_terminal(shown, cx).is_some() => {
+                let folder = self
+                    .shown_terminal(shown, cx)
+                    .map(|terminal| terminal.read(cx).launch().folder.clone())
+                    .unwrap_or_else(|| self.root.clone());
+                let terminal = self.start_terminal(folder, cx);
+                let panel: Arc<dyn BasePanelView> =
+                    Arc::new(self.terminal_panel(terminal, window, cx));
+                let id = panel.panel_id(cx);
+                self.add_panel(panel, Some(pane.node), window, cx);
+                id
+            }
             _ => {
                 // Splitting a chat/history/GitHub tab used to do nothing at
                 // all; say why instead of swallowing the command.
                 window.push_notification(
-                    Notification::warning("Only file and diff tabs can be split into a new pane.")
-                        .autohide(true),
+                    Notification::warning(
+                        "Only file, diff and terminal tabs can be split into a new pane.",
+                    )
+                    .autohide(true),
                     cx,
                 );
                 return;

@@ -7,11 +7,11 @@ use gpui_kit::{Div, Focusable, Window};
 
 use crate::commands::{
     CloseAllTabs, CloseTab, CollapseFolders, CommandPalette, FocusPane1, FocusPane2, FocusPane3,
-    MoveTabToNextPane, NewChat, NextTab, OpenDesignSystem, OpenDiff, OpenFolder, OpenLatestRun,
-    OpenRepositoryOverview, OpenSettings, OpenUsage, PreviousTab, RefreshSourceControl, ShowChats,
-    ShowExplorer, ShowFileHistory, ShowGitHub, ShowGitHubCi, ShowHistory, ShowLineCommit,
-    ShowSourceControl, SplitDown, SplitRight, StageAll, ToggleDiffMode, ToggleDiffWrap,
-    ToggleInlineBlame, ToggleSidebar, UnstageAll,
+    MoveTabToNextPane, NewChat, NewTerminal, NextTab, OpenDesignSystem, OpenDiff, OpenFolder,
+    OpenLatestRun, OpenRepositoryOverview, OpenSettings, OpenUsage, PreviousTab,
+    RefreshSourceControl, ShowChats, ShowExplorer, ShowFileHistory, ShowGitHub, ShowGitHubCi,
+    ShowHistory, ShowLineCommit, ShowSourceControl, SplitDown, SplitRight, StageAll,
+    ToggleDiffMode, ToggleDiffWrap, ToggleInlineBlame, ToggleSidebar, UnstageAll,
 };
 use crate::git::repo_store::GitWrite;
 use crate::github::panel::GitHubTab;
@@ -82,6 +82,9 @@ impl Workspace {
         }))
         .on_action(cx.listener(|this, _: &NewChat, window, cx| {
             this.new_chat(window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &NewTerminal, window, cx| {
+            this.new_terminal(window, cx);
         }))
         .on_action(cx.listener(|this, _: &ShowGitHub, window, cx| {
             this.show_panel(Panel::GitHub, window, cx);

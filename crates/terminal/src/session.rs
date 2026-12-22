@@ -28,7 +28,8 @@ const SCROLLBACK: usize = 10_000;
 /// Something a session wants its owner to know.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Signal {
-    /// The screen changed. Sent once until the next [`Session::frame`].
+    /// The screen changed. Sent once until the next [`Session::frame`] or
+    /// [`Session::keep_telling`].
     Output,
     /// The program set the title, or took its own back.
     Title(Option<String>),
@@ -348,6 +349,12 @@ impl Session {
         // Before the lock: output after this frame must be told again.
         self.shared.dirty.store(false, Ordering::Release);
         Frame::of(&self.term.lock())
+    }
+
+    /// Asks for a [`Signal::Output`] again without drawing: for a terminal
+    /// that isn't on show.
+    pub fn keep_telling(&self) {
+        self.shared.dirty.store(false, Ordering::Release);
     }
 
     /// Scrolls the view by `lines`, up when positive.

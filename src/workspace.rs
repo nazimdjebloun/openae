@@ -45,6 +45,7 @@ mod rendering;
 mod repos;
 mod sidebar;
 mod status;
+mod terminal_tabs;
 #[cfg(test)]
 mod tests;
 
@@ -438,9 +439,11 @@ impl Workspace {
             Some(saved) => this.restore(saved, window, cx),
             None => this.register_panel_builders(cx),
         }
+        this.adopt_terminals(window, cx);
         crate::windows::register(
             window.window_handle().window_id(),
             this.project_id.clone(),
+            this.root.clone(),
             cx,
         );
         perf::watch_frames(window, cx);
@@ -469,6 +472,7 @@ impl Workspace {
         };
         let project = self.projects.read(cx).project(&id);
         let Some(project) = project else {
+            crate::terminals::list::close_of(&self.root, cx);
             // The current project was removed from the list: move to the
             // most recent one no other window shows, or the project prompt.
             let here = window.window_handle().window_id();

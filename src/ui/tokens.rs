@@ -17,6 +17,8 @@ use gpui_kit::{Pixels, Rgba, px};
 
 use super::runtime;
 
+pub mod terminal;
+
 pub mod color {
     use super::{Rgba, runtime};
 

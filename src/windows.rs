@@ -2,33 +2,37 @@
 //! another window is brought to the front instead of opened twice.
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 
 use gpui_kit::{AnyWindowHandle, App, Global, WindowId};
 use projects::ProjectId;
 
 #[derive(Default)]
 struct WindowProjects {
-    by_window: HashMap<WindowId, Option<ProjectId>>,
+    /// The project, and the folder it is in.
+    by_window: HashMap<WindowId, (Option<ProjectId>, PathBuf)>,
 }
 
 impl Global for WindowProjects {}
 
 /// Records that `window` shows `project` (or the project prompt).
-pub(crate) fn register(window: WindowId, project: Option<ProjectId>, cx: &mut App) {
+pub(crate) fn register(window: WindowId, project: Option<ProjectId>, root: PathBuf, cx: &mut App) {
     let global = if cx.has_global::<WindowProjects>() {
         cx.global_mut::<WindowProjects>()
     } else {
         cx.set_global(WindowProjects::default());
         cx.global_mut::<WindowProjects>()
     };
-    global.by_window.insert(window, project);
+    global.by_window.insert(window, (project, root));
 }
 
-/// Forgets a closed window.
-pub(crate) fn closed(window: WindowId, cx: &mut App) {
-    if cx.has_global::<WindowProjects>() {
-        cx.global_mut::<WindowProjects>().by_window.remove(&window);
+/// Forgets a closed window. Gives the folder it showed.
+pub(crate) fn closed(window: WindowId, cx: &mut App) -> Option<PathBuf> {
+    if !cx.has_global::<WindowProjects>() {
+        return None;
     }
+    let shown = cx.global_mut::<WindowProjects>().by_window.remove(&window);
+    shown.map(|(_, root)| root)
 }
 
 /// An open window showing `project`, other than `except`, if there is one.
@@ -44,7 +48,7 @@ pub(crate) fn window_showing(
         .global::<WindowProjects>()
         .by_window
         .iter()
-        .find_map(|(id, shown)| {
+        .find_map(|(id, (shown, _))| {
             (Some(*id) != except && shown.as_ref() == Some(project)).then_some(*id)
         })?;
     cx.windows()

@@ -21,6 +21,7 @@ mod files;
 mod gallery;
 mod git;
 mod github;
+mod terminals;
 mod usage;
 
 // Look and feel, and small platform helpers.

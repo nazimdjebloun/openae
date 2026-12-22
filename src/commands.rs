@@ -5,7 +5,7 @@
 use std::rc::Rc;
 
 use gpui_kit::component::command::{CommandGroup, CommandItem};
-use gpui_kit::{Action, App, KeyBinding, KeyBindingContextPredicate, actions};
+use gpui_kit::{Action, App, KeyBinding, KeyBindingContextPredicate, NoAction, actions};
 
 /// The key context the workspace sets on its root. Every binding is scoped to it.
 pub const CONTEXT: &str = "Workspace";
@@ -31,6 +31,8 @@ actions!(
         ShowChats,
         /// Start a new chat session.
         NewChat,
+        /// Open a terminal in the project's folder.
+        NewTerminal,
         /// Open the newest CI run on the checked-out branch.
         OpenLatestRun,
         /// Open the repository overview tab.
@@ -145,6 +147,12 @@ pub const COMMANDS: &[CommandSpec] = &[
         label: "New chat",
         group: "Chats",
         default_keys: &["ctrl-n"],
+    },
+    CommandSpec {
+        action: boxed::<NewTerminal>,
+        label: "New terminal",
+        group: "Terminal",
+        default_keys: &["ctrl-shift-t"],
     },
     CommandSpec {
         action: boxed::<ShowGitHub>,
@@ -316,7 +324,67 @@ pub const COMMANDS: &[CommandSpec] = &[
     },
 ];
 
-/// Binds every command's default keys in the [`CONTEXT`] key context.
+/// The key context of a terminal, inside the workspace's.
+pub const TERMINAL_CONTEXT: &str = "Terminal";
+
+actions!(
+    terminal,
+    [
+        /// Copy the selected text.
+        TerminalCopy,
+        /// Copy the selected text, or with none send Ctrl+C.
+        TerminalCopyOrInterrupt,
+        /// Paste the clipboard.
+        TerminalPaste,
+        /// Select everything the terminal holds.
+        TerminalSelectAll,
+        /// Clear the terminal and what scrolled off it.
+        TerminalClear,
+    ]
+);
+
+/// App shortcuts that shells and their programs need for themselves, so a
+/// focused terminal gets them: delete a word, previous command, and so on.
+const TERMINAL_KEEPS: &[&str] = &["ctrl-b", "ctrl-n", "ctrl-o", "ctrl-p", "ctrl-w", "ctrl-\\"];
+
+/// The keys a terminal has in place of the app's.
+fn terminal_bindings() -> Vec<KeyBinding> {
+    let context = Some(TERMINAL_CONTEXT);
+    let mut bindings: Vec<KeyBinding> = TERMINAL_KEEPS
+        .iter()
+        .map(|keys| KeyBinding::new(keys, NoAction, context))
+        .collect();
+    if cfg!(target_os = "macos") {
+        bindings.extend([
+            KeyBinding::new("cmd-c", TerminalCopy, context),
+            KeyBinding::new("cmd-v", TerminalPaste, context),
+            KeyBinding::new("cmd-a", TerminalSelectAll, context),
+            KeyBinding::new("cmd-k", TerminalClear, context),
+            KeyBinding::new("cmd-w", CloseTab, context),
+        ]);
+    } else {
+        bindings.extend([
+            KeyBinding::new("ctrl-shift-c", TerminalCopy, context),
+            KeyBinding::new("ctrl-insert", TerminalCopy, context),
+            KeyBinding::new("ctrl-shift-v", TerminalPaste, context),
+            KeyBinding::new("shift-insert", TerminalPaste, context),
+            KeyBinding::new("ctrl-shift-a", TerminalSelectAll, context),
+            KeyBinding::new("ctrl-shift-k", TerminalClear, context),
+            KeyBinding::new("ctrl-shift-w", CloseTab, context),
+        ]);
+    }
+    if cfg!(windows) {
+        // What Windows' own terminal does.
+        bindings.extend([
+            KeyBinding::new("ctrl-c", TerminalCopyOrInterrupt, context),
+            KeyBinding::new("ctrl-v", TerminalPaste, context),
+        ]);
+    }
+    bindings
+}
+
+/// Binds every command's default keys in the [`CONTEXT`] key context, and
+/// the terminal's own in [`TERMINAL_CONTEXT`].
 pub fn init(cx: &mut App) {
     let context: Rc<KeyBindingContextPredicate> = KeyBindingContextPredicate::parse(CONTEXT)
         .expect("the workspace context is a valid predicate")
@@ -339,6 +407,7 @@ pub fn init(cx: &mut App) {
         })
         .collect();
     cx.bind_keys(bindings);
+    cx.bind_keys(terminal_bindings());
 }
 
 /// The registry as palette groups, in [`COMMANDS`] order. Each row shows its

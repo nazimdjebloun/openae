@@ -114,9 +114,12 @@ pub fn run() {
             let settings_exit = settings.clone();
             let projects_exit = projects.clone();
             cx.on_window_closed(move |cx, window_id| {
-                crate::windows::closed(window_id, cx);
+                if let Some(root) = crate::windows::closed(window_id, cx) {
+                    crate::terminals::list::close_of(&root, cx);
+                }
                 if cx.windows().is_empty() {
                     crate::chat::pool::clear(cx);
+                    crate::terminals::list::clear(cx);
                     settings_exit.update(cx, |store, _| store.flush_blocking());
                     projects_exit.update(cx, |store, _| store.flush_blocking());
                     cx.quit();

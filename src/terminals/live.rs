@@ -1,0 +1,299 @@
+//! One running terminal: its shell, and what a tab or an agent wants to know
+//! about it.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+use futures::StreamExt as _;
+use gpui_kit::prelude::*;
+use gpui_kit::{ClipboardItem, EventEmitter, SharedString, Task};
+use terminal::{GridSize, Launch, Session, Signal, Signals};
+
+/// How long after output the running program is looked up. Also how often a
+/// terminal that isn't on show hears about output.
+const LOOK_AFTER: Duration = Duration::from_millis(500);
+
+/// The size of a terminal nobody has looked at yet.
+const UNSEEN: (u16, u16) = (120, 30);
+
+/// Who opened a terminal.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Owner {
+    /// The user.
+    User,
+}
+
+/// The shell ended.
+pub(crate) struct Ended;
+
+/// See the module's docs. It starts its shell when it is first shown or
+/// written to, so restored tabs cost nothing until they are looked at.
+pub(crate) struct Terminal {
+    id: SharedString,
+    /// The project it belongs to.
+    root: PathBuf,
+    launch: Launch,
+    owner: Owner,
+    session: Option<Arc<Session>>,
+    starting: Option<Task<()>>,
+    /// Why the shell couldn't be started.
+    problem: Option<SharedString>,
+    /// Typed before the shell was ready.
+    waiting: Vec<u8>,
+    size: GridSize,
+    title: Option<SharedString>,
+    running: Option<SharedString>,
+    /// The shell ended, with its exit code when known.
+    exit: Option<Option<i32>>,
+    /// The bell rang since the user last looked.
+    rang: bool,
+    signals: Option<Task<()>>,
+    look: Option<Task<()>>,
+}
+
+impl EventEmitter<Ended> for Terminal {}
+
+impl Terminal {
+    pub(super) fn new(id: SharedString, root: PathBuf, launch: Launch, owner: Owner) -> Self {
+        Self {
+            id,
+            root,
+            launch,
+            owner,
+            session: None,
+            starting: None,
+            problem: None,
+            waiting: Vec::new(),
+            size: GridSize::new(UNSEEN.0, UNSEEN.1),
+            title: None,
+            running: None,
+            exit: None,
+            rang: false,
+            signals: None,
+            look: None,
+        }
+    }
+
+    pub(crate) fn id(&self) -> &SharedString {
+        &self.id
+    }
+
+    pub(crate) fn root(&self) -> &Path {
+        &self.root
+    }
+
+    /// What it was started with.
+    pub(crate) fn launch(&self) -> &Launch {
+        &self.launch
+    }
+
+    pub(crate) fn owner(&self) -> &Owner {
+        &self.owner
+    }
+
+    /// The shell, once it has started.
+    pub(crate) fn session(&self) -> Option<&Arc<Session>> {
+        self.session.as_ref()
+    }
+
+    pub(crate) fn problem(&self) -> Option<&SharedString> {
+        self.problem.as_ref()
+    }
+
+    /// The program running in the shell, as of the last look.
+    pub(crate) fn running(&self) -> Option<&SharedString> {
+        self.running.as_ref()
+    }
+
+    /// Whether the shell ended, and with which code when that is known.
+    pub(crate) fn exit(&self) -> Option<Option<i32>> {
+        self.exit
+    }
+
+    pub(crate) fn rang(&self) -> bool {
+        self.rang
+    }
+
+    /// The user is looking at it.
+    pub(super) fn seen(&mut self, cx: &mut Context<Self>) {
+        if self.rang {
+            self.rang = false;
+            cx.notify();
+        }
+    }
+
+    /// Its tab's label: the title its program set, or the shell's name.
+    pub(crate) fn label(&self) -> SharedString {
+        self.title
+            .clone()
+            .unwrap_or_else(|| self.launch.shell_name().into())
+    }
+
+    /// Makes the screen this big, starting the shell if it hasn't been.
+    pub(super) fn fit(&mut self, size: GridSize, cx: &mut Context<Self>) {
+        self.size = size;
+        match &self.session {
+            Some(session) => session.resize(size),
+            None => self.start(cx),
+        }
+    }
+
+    /// Starts the shell, unless it has been already.
+    pub(crate) fn start(&mut self, cx: &mut Context<Self>) {
+        if self.session.is_some() || self.starting.is_some() || self.problem.is_some() {
+            return;
+        }
+        let (launch, size) = (self.launch.clone(), self.size);
+        let started = cx
+            .background_executor()
+            .spawn(async move { Session::start(&launch, size) });
+        self.starting = Some(cx.spawn(async move |this, cx| {
+            let started = started.await;
+            this.update(cx, |this, cx| {
+                this.starting = None;
+                match started {
+                    Ok((session, signals)) => this.adopt(session, signals, cx),
+                    Err(error) => {
+                        host::log::error("terminal", format_args!("couldn't start: {error}"));
+                        this.problem = Some(format!("Couldn't start the shell: {error}").into());
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        }));
+    }
+
+    /// Starts a new shell in the place of one that ended or never started.
+    pub(super) fn restart(&mut self, cx: &mut Context<Self>) {
+        self.session = None;
+        self.signals = None;
+        self.look = None;
+        self.problem = None;
+        self.exit = None;
+        self.title = None;
+        self.running = None;
+        self.start(cx);
+        cx.notify();
+    }
+
+    fn adopt(&mut self, session: Session, mut signals: Signals, cx: &mut Context<Self>) {
+        // The tab may have been resized while the shell was starting.
+        session.resize(self.size);
+        if !self.waiting.is_empty() {
+            session.write(std::mem::take(&mut self.waiting));
+        }
+        self.session = Some(Arc::new(session));
+        self.signals = Some(cx.spawn(async move |this, cx| {
+            while let Some(signal) = signals.next().await {
+                if this.update(cx, |this, cx| this.hear(signal, cx)).is_err() {
+                    break;
+                }
+            }
+        }));
+    }
+
+    fn hear(&mut self, signal: Signal, cx: &mut Context<Self>) {
+        match signal {
+            Signal::Output => self.look_soon(cx),
+            Signal::Title(title) => {
+                self.title = title.as_deref().and_then(tidy_title).map(Into::into);
+            }
+            Signal::Bell => self.rang = true,
+            Signal::Copy(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
+            Signal::Exited(code) => {
+                self.exit = Some(code);
+                self.running = None;
+                self.look = None;
+                cx.emit(Ended);
+            }
+        }
+        cx.notify();
+    }
+
+    /// Looks up what runs in the shell shortly: a program that starts or
+    /// ends prints something, if only the prompt.
+    fn look_soon(&mut self, cx: &mut Context<Self>) {
+        if self.look.is_some() || self.exit.is_some() {
+            return;
+        }
+        let Some(session) = self.session.clone() else {
+            return;
+        };
+        self.look = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(LOOK_AFTER).await;
+            let running = cx
+                .background_executor()
+                .spawn(async move {
+                    session.keep_telling();
+                    session.running()
+                })
+                .await;
+            this.update(cx, |this, cx| {
+                this.look = None;
+                let running = running.map(SharedString::from);
+                if this.running != running && this.exit.is_none() {
+                    this.running = running;
+                    cx.notify();
+                }
+            })
+            .ok();
+        }));
+    }
+
+    /// Sends `bytes` as if typed. Waits for the shell when it is still
+    /// starting, and starts it when it isn't.
+    pub(crate) fn write(&mut self, bytes: Vec<u8>, cx: &mut Context<Self>) {
+        match &self.session {
+            Some(session) => session.write(bytes),
+            None => {
+                self.waiting.extend(bytes);
+                self.start(cx);
+            }
+        }
+        cx.notify();
+    }
+
+    /// Pastes `text`.
+    pub(crate) fn paste(&mut self, text: &str, cx: &mut Context<Self>) {
+        match &self.session {
+            Some(session) => session.paste(text),
+            None => {
+                self.waiting.extend(terminal::keys::paste(text, false));
+                self.start(cx);
+            }
+        }
+        cx.notify();
+    }
+}
+
+/// A title as a tab can show it. Windows titles a console with its program's
+/// whole path; the name is enough.
+fn tidy_title(title: &str) -> Option<String> {
+    let title = title.trim();
+    let program = title
+        .get(title.len().saturating_sub(4)..)
+        .is_some_and(|end| end.eq_ignore_ascii_case(".exe"))
+        && title.contains(['\\', '/']);
+    let shown = if program {
+        let name = title.rsplit(['\\', '/']).next().unwrap_or(title);
+        &name[..name.len() - 4]
+    } else {
+        title
+    };
+    (!shown.is_empty()).then(|| shown.to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::tidy_title;
+
+    #[test]
+    fn a_program_path_is_shortened_to_its_name() {
+        let title = r"C:\Program Files\PowerShell\7\pwsh.exe";
+        assert_eq!(tidy_title(title).as_deref(), Some("pwsh"));
+        assert_eq!(tidy_title("vim notes.md").as_deref(), Some("vim notes.md"));
+        assert_eq!(tidy_title("  "), None);
+    }
+}

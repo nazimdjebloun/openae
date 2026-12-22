@@ -31,6 +31,7 @@ use crate::ui::tokens::{color, radius, size, space, text};
 use crate::ui::{self, PromptField};
 
 use super::Workspace;
+use super::panes::Leaving;
 
 mod avatar;
 mod confirm;
@@ -72,7 +73,7 @@ impl Workspace {
         if self.project_id.as_ref() == Some(&id) && self.missing.is_none() {
             return;
         }
-        self.leaving_tabs("Switch project?", window, cx, move |this, window, cx| {
+        self.leaving_tabs(Leaving::Switching, window, cx, move |this, window, cx| {
             this.save(cx);
             let saved = this.projects.update(cx, |store, cx| {
                 store.touch_opened(&id, cx);

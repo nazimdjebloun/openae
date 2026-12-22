@@ -154,6 +154,9 @@ pub struct Settings {
     /// Whether the rail shows the design-system button.
     #[serde(default)]
     pub show_design_system: bool,
+    /// The program new terminals run. Empty for the user's own shell.
+    #[serde(default)]
+    pub terminal_shell: String,
 }
 
 fn yes() -> bool {
@@ -199,6 +202,7 @@ impl Default for Settings {
             diff_wrap: false,
             default_chat: None,
             show_design_system: false,
+            terminal_shell: String::new(),
         }
     }
 }

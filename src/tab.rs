@@ -27,6 +27,7 @@ use crate::github::pr_file_diff::PrFileDiffPanel;
 use crate::github::pr_panel::PullRequestPanel;
 use crate::github::repo_panel::RepoPanel;
 use crate::github::run_panel::RunPanel;
+use crate::terminals::TerminalPanel;
 use crate::ui;
 
 /// The thing a tab shows.
@@ -125,6 +126,7 @@ fn as_tab(panel: &Arc<dyn BasePanelView>) -> Option<&dyn AnyTab> {
         ComposePanel,
         RepoPanel,
         ChatPanel,
+        TerminalPanel,
         Gallery,
     );
     None

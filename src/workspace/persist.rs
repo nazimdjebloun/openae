@@ -34,6 +34,7 @@ use crate::github::issue_panel::IssuePanel;
 use crate::github::pr_panel::PullRequestPanel;
 use crate::github::repo_panel::RepoPanel;
 use crate::github::run_panel::RunPanel;
+use crate::terminals::{Owner, TerminalPanel, list};
 
 /// How long after the last change a save waits.
 const SAVE_DELAY: Duration = Duration::from_secs(1);
@@ -61,6 +62,7 @@ fn restorable(panel_name: &str) -> bool {
             | "github-issue"
             | "github-run"
             | "github-repo"
+            | "terminal"
     )
 }
 
@@ -76,6 +78,11 @@ fn saved_path(root: &Path, info: &Value) -> Option<PathBuf> {
 /// The repo folder a saved tab belongs to.
 fn saved_repo(info: &Value) -> Option<PathBuf> {
     info.get("repo")?.as_str().map(PathBuf::from)
+}
+
+/// The folder a saved terminal was opened in.
+fn saved_folder(info: &Value) -> Option<PathBuf> {
+    info.get("folder")?.as_str().map(PathBuf::from)
 }
 
 /// The conversation a saved chat tab shows.
@@ -194,6 +201,27 @@ impl Workspace {
                 Arc::new(cx.new(|cx| ChatPanel::new(chats.clone(), id, title.into(), window, cx)));
             panel
         });
+        let (root, settings) = (self.root.clone(), self.settings.clone());
+        register_panel(cx, "terminal", move |context, window, cx| {
+            // Still running when the window only went to another project;
+            // after a restart, a new shell in the same folder.
+            let info = panel_info(context.info());
+            let running = info
+                .get("terminal")
+                .and_then(Value::as_str)
+                .and_then(|id| list::find(id, cx));
+            let terminal = running.unwrap_or_else(|| {
+                // The project may have moved since.
+                let folder = saved_folder(&info)
+                    .filter(|folder| folder.is_dir())
+                    .unwrap_or_else(|| root.clone());
+                let launch = super::terminal_tabs::launch_in(folder, &settings, cx);
+                list::open(root.clone(), launch, Owner::User, cx)
+            });
+            let panel: Arc<dyn BasePanelView> =
+                Arc::new(cx.new(|cx| TerminalPanel::new(terminal, window, cx)));
+            panel
+        });
         let chats = self.chats.clone();
         register_panel(cx, "design-system", move |_, window, cx| {
             let panel: Arc<dyn BasePanelView> =
@@ -241,7 +269,7 @@ impl Workspace {
     /// Whether a saved tab can come back: what it shows is still there.
     fn can_restore(&self, panel_name: &str, info: &Value, cx: &App) -> bool {
         match panel_name {
-            "history" | "design-system" => true,
+            "history" | "design-system" | "terminal" => true,
             "file" | "diff" => saved_path(&self.root, info).is_some_and(|path| path.is_file()),
             "chat" => {
                 saved_conversation(info).is_some_and(|id| self.chats.read(cx).has_conversation(id))
@@ -337,6 +365,8 @@ impl Workspace {
             self.watch_run(&run, window, cx);
         } else if let Some(repo) = any.downcast_ref::<Entity<RepoPanel>>().cloned() {
             self.watch_panel(&repo, cx);
+        } else if let Some(terminal) = any.downcast_ref::<Entity<TerminalPanel>>().cloned() {
+            self.watch_terminal(&terminal, window, cx);
         } else if let Some(gallery) = any.downcast_ref::<Entity<Gallery>>().cloned() {
             self.watch_panel(&gallery, cx);
         }
