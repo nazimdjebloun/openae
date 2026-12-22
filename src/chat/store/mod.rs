@@ -476,8 +476,9 @@ pub struct ChatStore {
     /// Every connected provider, kept so chats from one keep working while
     /// another is active.
     harnesses: HashMap<HarnessKind, Arc<dyn Harness>>,
-    /// Providers being updated: none of them starts until that is over.
-    held: HashSet<HarnessKind>,
+    /// Providers being updated, and whether each is wanted: none of them
+    /// starts until that is over.
+    held: HashMap<HarnessKind, bool>,
     /// Which program each connected provider was started from.
     programs: HashMap<HarnessKind, ProgramStamp>,
     /// Providers to start again once nothing works in them, because their
@@ -603,7 +604,7 @@ impl ChatStore {
             steered: 0,
             provider_prefs: ProviderPreferences::default(),
             harnesses: HashMap::new(),
-            held: HashSet::new(),
+            held: HashMap::new(),
             programs: HashMap::new(),
             outdated: HashSet::new(),
             connect_waiters: HashMap::new(),

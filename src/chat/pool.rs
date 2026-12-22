@@ -1,19 +1,27 @@
-//! Chat stores whose project is not on show but whose agents still work.
+//! Chat stores whose project is not on show.
 //!
-//! A window shows one project at a time. Switching away from one with an
-//! agent mid-turn parks its [`ChatStore`] here, so the agent carries on;
-//! switching back takes the same store. A parked store goes away, and its
-//! providers with it, as soon as nothing in it is running.
+//! A window shows one project at a time. Switching away from one parks its
+//! [`ChatStore`] here, so an agent mid-turn carries on; switching back takes
+//! the same store. Once nothing in it is running a store stays a while, for
+//! the user may come back, and then goes away, and its providers with it.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
-use gpui_kit::{App, Entity, Global, Subscription};
+use gpui_kit::{App, Entity, Global, Subscription, Task};
 
 use super::ChatStore;
 
+/// How long a store with nothing running stays.
+const LINGER: Duration = Duration::from_secs(10 * 60);
+/// How many such stores stay at most: each may hold a provider's process.
+const MOST_IDLE: usize = 3;
+
 struct Parked {
     store: Entity<ChatStore>,
+    /// Since when nothing runs in it, and what ends its stay.
+    idle: Option<(Instant, Task<()>)>,
     _watch: Subscription,
 }
 
@@ -22,41 +30,73 @@ struct Pool(HashMap<PathBuf, Parked>);
 
 impl Global for Pool {}
 
-/// Keeps `store` running after its window moved to another project. A store
-/// with nothing running is left to go.
+/// Keeps `store` after its window moved to another project. A store that
+/// has nothing to keep is left to go.
 pub(crate) fn park(store: Entity<ChatStore>, cx: &mut App) {
-    if !store.read(cx).busy() {
+    let chats = store.read(cx);
+    if !chats.busy() && !chats.has_connections() {
         return;
     }
-    let root = store.read(cx).root().to_path_buf();
-    let watch = cx.observe(&store, |store, cx| {
-        if store.read(cx).busy() {
-            return;
+    let root = chats.root().to_path_buf();
+    let watch = cx.observe(&store, {
+        let root = root.clone();
+        move |_, cx| {
+            let root = root.clone();
+            // Not while the store is telling its observers.
+            cx.defer(move |cx| settle(&root, cx));
         }
-        let root = store.read(cx).root().to_path_buf();
-        // Not while the store is telling its observers.
-        cx.defer(move |cx| {
-            let idle = cx
-                .default_global::<Pool>()
-                .0
-                .get(&root)
-                .map(|parked| parked.store.clone())
-                .is_some_and(|store| !store.read(cx).busy());
-            if idle {
-                cx.default_global::<Pool>().0.remove(&root);
-            }
-        });
     });
     let parked = Parked {
         store,
+        idle: None,
         _watch: watch,
     };
-    cx.default_global::<Pool>().0.insert(root, parked);
+    cx.default_global::<Pool>().0.insert(root.clone(), parked);
+    settle(&root, cx);
+}
+
+/// Starts or stops the wait after which the store parked for `root` goes.
+fn settle(root: &Path, cx: &mut App) {
+    let Some(parked) = cx.default_global::<Pool>().0.get(root) else {
+        return;
+    };
+    let (store, waiting) = (parked.store.clone(), parked.idle.is_some());
+    let busy = store.read(cx).busy();
+    if busy != waiting {
+        return;
+    }
+    let idle = (!busy).then(|| {
+        let root = root.to_path_buf();
+        let leave = cx.spawn(async move |cx| {
+            cx.background_executor().timer(LINGER).await;
+            cx.update(|cx| {
+                // Its own task goes with it, so not from inside of it.
+                cx.defer(move |cx| {
+                    cx.default_global::<Pool>().0.remove(&root);
+                });
+            });
+        });
+        (Instant::now(), leave)
+    });
+    let pool = &mut cx.default_global::<Pool>().0;
+    if let Some(parked) = pool.get_mut(root) {
+        parked.idle = idle;
+    }
+    let mut resting: Vec<(Instant, PathBuf)> = pool
+        .iter()
+        .filter_map(|(root, parked)| Some((parked.idle.as_ref()?.0, root.clone())))
+        .collect();
+    resting.sort();
+    let over = resting.len().saturating_sub(MOST_IDLE);
+    for (_, root) in resting.into_iter().take(over) {
+        pool.remove(&root);
+    }
 }
 
 /// The store parked for the project at `root`, if there is one.
 pub(crate) fn take(root: &Path, cx: &mut App) -> Option<Entity<ChatStore>> {
     let parked = cx.default_global::<Pool>().0.remove(root)?;
+    parked.store.update(cx, |store, _| store.come_back());
     Some(parked.store)
 }
 

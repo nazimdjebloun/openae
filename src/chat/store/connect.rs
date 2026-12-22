@@ -49,33 +49,28 @@ impl ChatStore {
         })
     }
 
-    /// Starts every enabled provider connecting in the background, so the
-    /// first Chats click or new conversation finds warm harnesses.
-    pub fn preconnect(&mut self, cx: &mut Context<Self>) {
-        // Headless tests never start real provider processes.
-        if cfg!(test) {
-            return;
-        }
-        for kind in HarnessKind::ALL {
-            if self.provider_enabled(kind) {
-                self.ensure_provider_connected(kind, cx);
-            }
-        }
-    }
-
     /// Connects the active provider if it is not connected yet.
     pub fn ensure_connected(&mut self, cx: &mut Context<Self>) {
         self.ensure_provider_connected(self.harness_kind, cx);
     }
 
-    /// Connects one provider if it is not connected yet. Errors surface in
+    /// Whether any provider is connected or about to be.
+    pub(crate) fn has_connections(&self) -> bool {
+        !self.harnesses.is_empty() || !self.connecting.is_empty()
+    }
+
+    /// Connects one provider if it is not connected yet: when it is first
+    /// used, so that a project whose chats stay closed runs none. Errors surface in
     /// [`ChatStore::provider_error`] once they settle.
     pub fn ensure_provider_connected(&mut self, kind: HarnessKind, cx: &mut Context<Self>) {
         if !self.provider_enabled(kind)
             || self.harnesses.contains_key(&kind)
             || self.connecting.contains(&kind)
-            || self.held.contains(&kind)
         {
+            return;
+        }
+        if let Some(wanted) = self.held.get_mut(&kind) {
+            *wanted = true;
             return;
         }
         self.connecting.insert(kind);
@@ -286,6 +281,10 @@ impl ChatStore {
     /// Re-reads one provider's catalog so the model picker has the models
     /// the CLI currently offers (account plan and model list can change).
     pub fn refresh_catalog(&mut self, kind: HarnessKind, cx: &mut Context<Self>) {
+        if !self.harnesses.contains_key(&kind) {
+            // Connecting reads it.
+            return self.ensure_provider_connected(kind, cx);
+        }
         self.load_catalog(kind, cx);
         // OpenCode's models come from its service, whichever program is
         // installed.
@@ -325,14 +324,16 @@ impl ChatStore {
     /// meanwhile waits for [`Self::release_provider`]. The caller drops the harness
     /// away from the UI thread: that ends its processes.
     pub(crate) fn hold_provider(&mut self, kind: HarnessKind) -> Option<Arc<dyn Harness>> {
-        self.held.insert(kind);
         self.outdated.remove(&kind);
-        self.harnesses.remove(&kind)
+        let harness = self.harnesses.remove(&kind);
+        *self.held.entry(kind).or_default() |= harness.is_some();
+        harness
     }
 
-    /// The update is over: connects `kind` again, on what is installed now.
+    /// The update is over: connects `kind` again, on what is installed now,
+    /// if it was in use or has been asked for since.
     pub(crate) fn release_provider(&mut self, kind: HarnessKind, cx: &mut Context<Self>) {
-        if self.held.remove(&kind) {
+        if self.held.remove(&kind) == Some(true) {
             self.ensure_provider_connected(kind, cx);
         }
     }

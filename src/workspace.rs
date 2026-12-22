@@ -340,7 +340,6 @@ impl Workspace {
             store.set_default_chat(default_chat);
             store.set_steering(steering);
             store.start_ticker(cx);
-            store.preconnect(cx);
         });
         let chats_list = cx.new(|cx| SessionList::new(chats.clone(), window, cx));
         // Chats open their tabs when the store says a conversation exists.

@@ -189,22 +189,39 @@ impl ChatStore {
                     );
                 }
             }
-            let watched = self
-                .watched
-                .get(&id)
-                .is_some_and(|watched| watched.strong_count() > 0);
-            let under_way = self.creating.contains(&id)
-                || self.applying.contains(&id)
-                || self.attaching.contains(&id)
-                || self.syncing.contains(&id)
-                || self.queued_sends.contains_key(&id)
-                || self.pending_switches.contains_key(&id);
-            if !watched && !under_way {
-                self.live.remove(&id);
-                self.used.remove(&id);
-                self.rested.remove(&id);
-                self.watched.remove(&id);
-            }
+            self.unload(&id);
+        }
+    }
+
+    /// Forgets what was loaded of an idle conversation, unless a tab shows
+    /// it or something is under way in it. Opening it reads it again.
+    fn unload(&mut self, id: &str) {
+        let watched = self
+            .watched
+            .get(id)
+            .is_some_and(|watched| watched.strong_count() > 0);
+        let under_way = self.creating.contains(id)
+            || self.applying.contains(id)
+            || self.attaching.contains(id)
+            || self.syncing.contains(id)
+            || self.queued_sends.contains_key(id)
+            || self.pending_switches.contains_key(id);
+        if watched || under_way || self.at_work(id) {
+            return;
+        }
+        self.live.remove(id);
+        self.used.remove(id);
+        self.rested.remove(id);
+        self.watched.remove(id);
+    }
+
+    /// A window shows the project again. Another one may have changed its
+    /// chats meanwhile, so what nothing goes on in is read again.
+    pub(crate) fn come_back(&mut self) {
+        self.reload_lists();
+        let loaded: Vec<String> = self.live.keys().cloned().collect();
+        for id in loaded {
+            self.unload(&id);
         }
     }
 
