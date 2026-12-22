@@ -1,6 +1,7 @@
 //! A commit's changed files, and opening one's diff.
 
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use git::git_status::{FileStatus, repo_base};
 use git::{Change, ChangedFile, CommitId};
@@ -18,7 +19,7 @@ use crate::ui::{self, color, size, space, text};
 
 /// A commit's or a compare's changed files, for gpui-component's `List`.
 pub struct Files {
-    pub(super) files: Vec<ChangedFile>,
+    pub(super) files: Arc<[ChangedFile]>,
 }
 
 impl ListDelegate for Files {

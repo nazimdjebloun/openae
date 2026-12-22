@@ -16,7 +16,6 @@ use gpui_kit::{AnyElement, ClipboardItem, Div, FontWeight, TestSupportExt, Windo
 use projects::state::relative_path;
 
 use super::commit_list::chip;
-use super::file_cards::shown;
 use super::{Detail, HistoryPanel, HistoryScope};
 use crate::ui::{self, color, radius, size, space, text};
 use crate::when::{ago, date, unix_now};
@@ -55,7 +54,7 @@ pub(super) fn compare_head(from: CommitId, to: CommitId) -> Div {
 }
 
 impl Render for HistoryPanel {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let store = self.repo.read(cx);
         let body = if store.info().is_none() {
             let message = if store.last_read().is_none() {
@@ -91,7 +90,7 @@ impl Render for HistoryPanel {
                                 .size_full()
                                 .border_l_1()
                                 .border_color(color::border_subtle())
-                                .child(self.detail_view(cx)),
+                                .child(self.detail_view(window, cx)),
                         ),
                 )
                 .into_any_element()
@@ -195,7 +194,7 @@ impl HistoryPanel {
         )
     }
 
-    pub(super) fn detail_view(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn detail_view(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let (head, diff) = match &self.detail {
             Detail::Empty => {
                 return ui::note("Select a commit to see what it changed.").into_any_element();
@@ -206,18 +205,17 @@ impl HistoryPanel {
             Detail::Compare { from, to, diff } => (compare_head(*from, *to), &**diff),
         };
         let files = self.files.read(cx).delegate().files.clone();
-        let (drawn, left_out) = if self.show_all_files {
-            (files.len(), 0)
-        } else {
-            shown(files.len())
-        };
         let any_open = self.cards.any_open();
-        let cards: Vec<AnyElement> = files
-            .iter()
-            .take(drawn)
-            .enumerate()
-            .map(|(ix, file)| self.file_card(ix, file, cx))
-            .collect();
+        let panel = cx.weak_entity();
+        // Named after what is on show: the rows of another commit start over.
+        let cards = ui::diff_card_list(
+            format!("history-cards-{:?}-{:?}", self.anchor, self.selected),
+            files.iter().map(|file| file.path.as_str()),
+            &self.cards,
+            window,
+            cx,
+            |ix| self.file_card(ix, &files[ix], &panel),
+        );
         v_flex()
             .size_full()
             .child(head)
@@ -271,31 +269,7 @@ impl HistoryPanel {
                                         .child("No files changed."),
                                 )
                             })
-                            .children(cards)
-                            .when(left_out > 0, |list| {
-                                list.child(
-                                    h_flex()
-                                        .px(space::s1())
-                                        .gap(space::s2())
-                                        .items_center()
-                                        .child(
-                                            div()
-                                                .text_size(text::xs())
-                                                .text_color(color::text_tertiary())
-                                                .child(format!("{left_out} more files not shown.")),
-                                        )
-                                        .child(
-                                            Button::new("history-show-all-files")
-                                                .label(format!("Show all {} files", files.len()))
-                                                .ghost()
-                                                .xsmall()
-                                                .on_click(cx.listener(|this, _, _, cx| {
-                                                    this.show_all_files = true;
-                                                    cx.notify();
-                                                })),
-                                        ),
-                                )
-                            }),
+                            .child(cards),
                     )
                     .child(
                         div().absolute().inset_0().child(

@@ -8,6 +8,8 @@
 //! cards show, and which are open, is a [`DiffCards`]; a folded card keeps
 //! its diff, so it opens again at once.
 
+use std::borrow::Cow;
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -28,6 +30,7 @@ use super::diff::diff_view;
 use super::diff_steps::{DiffChange, DiffSteps, change_map};
 use super::file_icon::file_icon;
 use super::git_mark::git_color;
+use super::lazy_rows::lazy_rows;
 use super::moves::{chevron, copy_button, unfold};
 use super::skeleton::skeleton_code;
 use crate::editor::highlight::color_diff;
@@ -45,6 +48,8 @@ const MAX_DIFF: f32 = 360.;
 const TAB: &str = "    ";
 /// The room kept for a diff still being read.
 const READING: f32 = 104.;
+/// A folded card, borders included.
+const FOLDED: f32 = 40.;
 /// "Expand all" opens at most this many cards, as each one is a diff.
 pub const MAX_EXPANDED: usize = 40;
 
@@ -93,6 +98,9 @@ pub struct FileDiff {
     last_line: usize,
     /// Unchanged lines after the last change, left out of the diff.
     tail: usize,
+    /// How wide it was last laid out, kept here so that a card that scrolls
+    /// back into view has its height at once.
+    width: Rc<Cell<Pixels>>,
 }
 
 /// What is under a card's head.
@@ -150,6 +158,7 @@ impl DiffBody {
             rows,
             texts,
             tail: read.tail,
+            width: Rc::default(),
         })
     }
 }
@@ -538,11 +547,8 @@ fn card_body(
                     None => widget,
                 }
             };
-            let width =
-                window.use_keyed_state(("diff-card-width", diff.state.entity_id()), cx, |_, _| {
-                    px(0.)
-                });
-            let height = diff.height(*width.read(cx), window, cx);
+            let width = diff.width.clone();
+            let height = diff.height(width.get(), window, cx);
             let view = diff_view(&diff.state, false, true, decorate, window, cx);
             let content = div()
                 .relative()
@@ -550,9 +556,8 @@ fn card_body(
                 .child(view)
                 .child(
                     canvas(
-                        move |bounds, window, cx| {
-                            if *width.read(cx) != bounds.size.width {
-                                width.update(cx, |width, _| *width = bounds.size.width);
+                        move |bounds, window, _| {
+                            if width.replace(bounds.size.width) != bounds.size.width {
                                 window.on_next_frame(|window, _| window.refresh());
                             }
                         },
@@ -582,6 +587,37 @@ fn card_body(
         )
         .children(steps)
         .into_any_element()
+}
+
+/// A column of `cards`, one for each of `paths`, of which only those in sight
+/// are built: a commit can change thousands of files. `card` builds the one
+/// at a place in `paths`. It goes inside whatever scrolls the cards.
+pub fn diff_card_list<'a>(
+    id: impl Into<SharedString>,
+    paths: impl Iterator<Item = &'a str>,
+    cards: &DiffCards,
+    window: &mut Window,
+    cx: &mut App,
+    mut card: impl FnMut(usize) -> AnyElement,
+) -> AnyElement {
+    // An open card has another height than a folded one, so it is another
+    // row: folding them all leaves no tall gaps out of sight.
+    let keys: Vec<Cow<str>> = paths
+        .map(|path| match cards.is_open(path) {
+            true => Cow::Owned(format!("{path}/open")),
+            false => Cow::Borrowed(path),
+        })
+        .collect();
+    let keys: Vec<&str> = keys.iter().map(AsRef::as_ref).collect();
+    lazy_rows(
+        id,
+        &keys,
+        px(FOLDED),
+        space::s2(),
+        window,
+        cx,
+        |ix, _, _, _| card(ix),
+    )
 }
 
 /// A line of quiet words inside a card, or where cards would be.

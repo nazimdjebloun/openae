@@ -329,7 +329,7 @@ impl HistoryPanel {
         let same =
             shown_before.is_some() && shown_before == newer && matches!(detail, Detail::Commit(_));
         self.files.update(cx, |list, cx| {
-            list.delegate_mut().files = files;
+            list.delegate_mut().files = files.into();
             list.set_selected_index(None, window, cx);
             cx.notify();
         });
@@ -339,7 +339,6 @@ impl HistoryPanel {
             return cx.notify();
         }
         // Another commit: its own cards, the first one open.
-        self.show_all_files = false;
         self.cards.clear();
         self.card_reads.clear();
         self.files_scroll

@@ -47,7 +47,8 @@ pub use dialog::{
 };
 pub use diff::{diff_toolbar, diff_view};
 pub use diff_card::{
-    DiffBody, DiffCard, DiffCards, MAX_EXPANDED, PatchRead, card_note, change_totals, expand_label,
+    DiffBody, DiffCard, DiffCards, MAX_EXPANDED, PatchRead, card_note, change_totals,
+    diff_card_list, expand_label,
 };
 pub use diff_steps::{DiffChange, DiffSteps};
 pub use dock::OpenAeDockSkin;

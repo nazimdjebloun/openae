@@ -8,7 +8,7 @@ use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, FontWeight, div, px};
+use gpui_kit::{AnyElement, FontWeight, WeakEntity, Window, div, px};
 
 use super::{DIFF_WIDTH, PullRequestPanel, Read, file_mark, standing_in};
 use crate::github::panel::{since, since_short};
@@ -42,6 +42,7 @@ impl PullRequestPanel {
     pub(in crate::github::pr_panel) fn commits(
         &self,
         read: &Read,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let list = match standing_in(&read.commits, || skeleton_list(8), "No commits yet.") {
@@ -69,7 +70,7 @@ impl PullRequestPanel {
                 Some(message.clone()),
                 None,
             ),
-            Part::Ready(detail) => self.commit_detail_view(detail, cx),
+            Part::Ready(detail) => self.commit_detail_view(detail, window, cx),
         };
         h_resizable("pr-commits-split")
             .child(
@@ -143,7 +144,12 @@ impl PullRequestPanel {
 
     /// The selected commit's detail: its message, who wrote it, and its
     /// files as cards.
-    fn commit_detail_view(&self, detail: &ForgeCommit, cx: &mut Context<Self>) -> AnyElement {
+    fn commit_detail_view(
+        &self,
+        detail: &ForgeCommit,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let body = crate::git::history_panel::view::reflow(
             detail
                 .message
@@ -208,13 +214,19 @@ impl PullRequestPanel {
             );
         let any_open = self.commit_cards.any_open();
         let left_out = detail.files.len().saturating_sub(MAX_CARDS);
-        let cards: Vec<AnyElement> = detail
-            .files
-            .iter()
-            .take(MAX_CARDS)
-            .enumerate()
-            .map(|(ix, file)| self.commit_file_card(ix, file, cx))
-            .collect();
+        let panel = cx.weak_entity();
+        let cards = ui::diff_card_list(
+            format!("pr-commit-cards-{}", detail.sha),
+            detail
+                .files
+                .iter()
+                .take(MAX_CARDS)
+                .map(|file| file.path.as_str()),
+            &self.commit_cards,
+            window,
+            cx,
+            |ix| self.commit_file_card(ix, &detail.files[ix], &panel),
+        );
         let total = h_flex()
             .h(px(24.))
             .gap(space::s2())
@@ -239,7 +251,7 @@ impl PullRequestPanel {
             v_flex()
                 .gap(space::s2())
                 .child(total)
-                .children(cards)
+                .child(cards)
                 .when(left_out > 0, |list| {
                     list.child(card_note(format!(
                         "{left_out} more files not shown (GitHub sends the first {MAX_CARDS})."
@@ -262,8 +274,8 @@ impl PullRequestPanel {
 
     /// A commit detail file's card: the same as a pull request file's,
     /// without the pull request's own actions.
-    fn commit_file_card(&self, ix: usize, file: &PrFile, cx: &mut Context<Self>) -> AnyElement {
-        let (toggled, target) = (cx.weak_entity(), file.clone());
+    fn commit_file_card(&self, ix: usize, file: &PrFile, panel: &WeakEntity<Self>) -> AnyElement {
+        let (toggled, target) = (panel.clone(), file.clone());
         DiffCard::new(
             format!("pr-commit-file-{ix}"),
             &file.path,

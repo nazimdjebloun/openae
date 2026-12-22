@@ -116,9 +116,6 @@ pub struct HistoryPanel {
     detail: Detail,
     /// The file cards and which are open, and the reads still running.
     cards: crate::ui::DiffCards,
-    /// Past the card cap, the detail shows every file instead of the first
-    /// [`file_cards::MAX_CARDS`] when the user asks for the rest.
-    show_all_files: bool,
     card_reads: HashMap<String, Task<()>>,
     /// The detail's file cards scroll together.
     files_scroll: ScrollHandle,
@@ -177,7 +174,15 @@ impl HistoryPanel {
             };
             ListState::new(rows, window, cx)
         });
-        let files = cx.new(|cx| ListState::new(Files { files: Vec::new() }, window, cx));
+        let files = cx.new(|cx| {
+            ListState::new(
+                Files {
+                    files: Arc::default(),
+                },
+                window,
+                cx,
+            )
+        });
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search commits"));
         let focus = cx.focus_handle();
         let subscriptions = vec![
@@ -237,7 +242,6 @@ impl HistoryPanel {
             anchor: None,
             detail: Detail::Empty,
             cards: crate::ui::DiffCards::default(),
-            show_all_files: false,
             card_reads: HashMap::new(),
             files_scroll: ScrollHandle::new(),
             log_error: None,

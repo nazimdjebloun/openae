@@ -14,15 +14,12 @@ use git::diff::patch_between;
 use git::{ChangedFile, read_file_text};
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, SharedString};
+use gpui_kit::{AnyElement, SharedString, WeakEntity};
 
 use super::file_list::change_mark;
 use super::{Detail, HistoryPanel};
 use crate::git::diff_panel::DiffSource;
 use crate::ui::{self, DiffBody, DiffCard, MAX_EXPANDED, PatchRead};
-
-/// Cards drawn at most; a larger commit says how many more there are.
-pub(super) const MAX_CARDS: usize = 300;
 
 impl HistoryPanel {
     /// What the detail's diffs compare, for the commit or compare on show.
@@ -141,9 +138,9 @@ impl HistoryPanel {
         &self,
         ix: usize,
         file: &ChangedFile,
-        cx: &mut Context<Self>,
+        panel: &WeakEntity<Self>,
     ) -> AnyElement {
-        let toggled = cx.weak_entity();
+        let (toggled, opened) = (panel.clone(), panel.clone());
         let card = DiffCard::new(
             format!("history-file-{ix}"),
             &file.path,
@@ -160,10 +157,10 @@ impl HistoryPanel {
                 Lucide::ExternalLink,
                 "Open in a diff tab",
             )
-            .on_click(cx.listener(move |this, _, _, cx| {
+            .on_click(move |_, _, cx| {
                 cx.stop_propagation();
-                this.open_file(ix, cx);
-            })),
+                opened.update(cx, |this, cx| this.open_file(ix, cx)).ok();
+            }),
         );
         if file.binary {
             card.into_any_element()
@@ -172,11 +169,4 @@ impl HistoryPanel {
                 .into_any_element()
         }
     }
-}
-
-/// How many cards a commit of `files` files draws, and how many it leaves
-/// out.
-pub(super) fn shown(files: usize) -> (usize, usize) {
-    let drawn = files.min(MAX_CARDS);
-    (drawn, files - drawn)
 }

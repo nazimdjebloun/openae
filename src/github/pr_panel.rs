@@ -711,9 +711,9 @@ impl Render for PullRequestPanel {
         // own scrolling, so data arriving never moves the title or tabs.
         let strip = write::strip(self, Self::tab_writes, window, cx);
         let body = match self.tab {
-            PrTab::Files => self.files(&read, cx),
+            PrTab::Files => self.files(&read, window, cx),
             PrTab::Conversation => self.conversation(&read, window, cx),
-            PrTab::Commits => self.commits(&read, cx),
+            PrTab::Commits => self.commits(&read, window, cx),
             PrTab::Checks => self.checks(&read, cx),
         };
         v_flex()
