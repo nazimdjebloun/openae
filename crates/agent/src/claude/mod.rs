@@ -25,7 +25,6 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::thread::JoinHandle;
 use std::time::Duration;
 
 use parking_lot::Mutex;
@@ -82,7 +81,6 @@ pub struct ClaudeHarness {
     /// Held while a session's process starts, so two callers never start
     /// two processes on one conversation.
     starting: Mutex<HashMap<String, Arc<Mutex<()>>>>,
-    readers: Mutex<Vec<JoinHandle<()>>>,
     catalog: Mutex<Catalog>,
     directories: Mutex<HashMap<String, PathBuf>>,
     last_directory: Mutex<Option<PathBuf>>,
@@ -98,10 +96,8 @@ impl Drop for ClaudeHarness {
         for session in &sessions {
             stop_session(session);
         }
-        let readers = std::mem::take(&mut *self.readers.lock());
-        for reader in readers {
-            let _ = reader.join();
-        }
+        // The reader threads end with their pipes. They aren't waited for:
+        // a program Claude left behind can hold one open for long.
     }
 }
 
@@ -123,7 +119,6 @@ impl ClaudeHarness {
             rx,
             sessions: Mutex::new(HashMap::new()),
             starting: Mutex::new(HashMap::new()),
-            readers: Mutex::new(Vec::new()),
             catalog: Mutex::new(Catalog::default()),
             directories: Mutex::new(HashMap::new()),
             last_directory: Mutex::new(None),
@@ -230,18 +225,12 @@ impl ClaudeHarness {
         }
     }
 
-    /// Runs `body` on a named thread the harness joins when it goes away.
+    /// Runs `body`, which reads a pipe to its end, on a named thread.
     fn keep_reader(&self, name: &str, body: impl FnOnce() + Send + 'static) -> bool {
-        let Ok(handle) = std::thread::Builder::new()
+        std::thread::Builder::new()
             .name(name.to_string())
             .spawn(body)
-        else {
-            return false;
-        };
-        let mut readers = self.readers.lock();
-        readers.retain(|reader| !reader.is_finished());
-        readers.push(handle);
-        true
+            .is_ok()
     }
 
     /// The session with a running process: the one it has, or a new one

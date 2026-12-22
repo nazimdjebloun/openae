@@ -28,7 +28,6 @@ use std::path::Path;
 use std::process::{Child, ChildStdin, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, OnceLock};
-use std::thread::JoinHandle;
 use std::time::Duration;
 
 use parking_lot::Mutex;
@@ -69,8 +68,6 @@ pub struct CodexHarness {
     shared: Arc<Shared>,
     rx: crossbeam_channel::Receiver<SessionUpdate>,
     child: Mutex<Option<Child>>,
-    reader: Option<JoinHandle<()>>,
-    stderr_reader: Option<JoinHandle<()>>,
 }
 
 /// State shared between the harness methods and the reader thread.
@@ -214,17 +211,14 @@ struct OwnToolCall {
 impl Drop for CodexHarness {
     fn drop(&mut self) {
         self.shared.stop.store(true, Ordering::Relaxed);
+        // Codex runs programs of its own, such as a `git fetch` for its
+        // plugins, and a package manager's copy of it runs inside `node`.
         if let Some(mut child) = self.child.lock().take() {
-            let _ = child.kill();
-            let _ = child.wait();
+            host::process::kill_tree(&mut child);
         }
         drop(self.shared.writer.lock().take());
-        if let Some(reader) = self.reader.take() {
-            let _ = reader.join();
-        }
-        if let Some(stderr_reader) = self.stderr_reader.take() {
-            let _ = stderr_reader.join();
-        }
+        // The reader threads end with their pipes. They aren't waited for:
+        // a program Codex left behind can hold one open for long.
     }
 }
 
@@ -260,32 +254,25 @@ impl CodexHarness {
             tools: OnceLock::new(),
         });
         let reader_shared = shared.clone();
-        let reader = match std::thread::Builder::new()
+        if let Err(error) = std::thread::Builder::new()
             .name("openae-agent-codex-reader".to_string())
             .spawn(move || run_reader(stdout, reader_shared))
         {
-            Ok(reader) => reader,
-            Err(error) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(HarnessError::Unreachable(format!(
-                    "failed to start the Codex reader thread: {error}"
-                )));
-            }
-        };
-        let stderr_reader = stderr.and_then(|stderr| {
+            host::process::kill_tree(&mut child);
+            return Err(HarnessError::Unreachable(format!(
+                "failed to start the Codex reader thread: {error}"
+            )));
+        }
+        if let Some(stderr) = stderr {
             let stderr_shared = shared.clone();
-            std::thread::Builder::new()
+            let _ = std::thread::Builder::new()
                 .name("openae-agent-codex-stderr".to_string())
-                .spawn(move || run_stderr(stderr, stderr_shared))
-                .ok()
-        });
+                .spawn(move || run_stderr(stderr, stderr_shared));
+        }
         let harness = Self {
             shared,
             rx,
             child: Mutex::new(Some(child)),
-            reader: Some(reader),
-            stderr_reader,
         };
         let init = harness.rpc(
             "initialize",
