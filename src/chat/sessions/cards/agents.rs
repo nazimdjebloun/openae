@@ -76,7 +76,7 @@ pub(super) fn agents_pill(context: &RowContext, id: &str, count: usize) -> AnyEl
 
 /// The line for the sub-agents a row leaves out. A click opens the thread
 /// with all of them in its side panel.
-pub(super) fn more_line(context: &RowContext, id: &str, left: usize) -> AnyElement {
+pub(super) fn more_line(context: &RowContext, id: &str, left: usize, spine: Pixels) -> AnyElement {
     let inset = space::s2() + space::s1();
     let open = context.on_store(id, |store, id, cx| store.show_activity(id, None, cx));
     h_flex()
@@ -88,7 +88,7 @@ pub(super) fn more_line(context: &RowContext, id: &str, left: usize) -> AnyEleme
         .min_w_0()
         .h(px(AGENT_LINE))
         .flex_shrink_0()
-        .pl(inset + px(7.))
+        .pl(spine)
         .pr(inset)
         .gap(space::s2())
         .items_center()
@@ -113,13 +113,15 @@ pub(super) fn more_line(context: &RowContext, id: &str, left: usize) -> AnyEleme
         .into_any_element()
 }
 
-/// One working sub-agent under an opened row. A click opens the thread with
+/// One working sub-agent under an opened row, hanging from the line `spine`
+/// in from the row's edge. A click opens the thread with
 /// that sub-agent in its side panel.
 pub(super) fn agent_line(
     context: &RowContext,
     id: &str,
     ix: usize,
     agent: &AgentLine,
+    spine: Pixels,
 ) -> AnyElement {
     let delay = ix.min(5) as f32 * 0.1;
     let inset = space::s2() + space::s1();
@@ -139,7 +141,7 @@ pub(super) fn agent_line(
         .min_w_0()
         .h(px(AGENT_LINE))
         .flex_shrink_0()
-        .pl(inset + px(7.))
+        .pl(spine)
         .pr(inset)
         .gap(space::s2())
         .items_center()

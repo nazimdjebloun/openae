@@ -1,4 +1,8 @@
 //! The two-line frame both kinds of row share, and its small parts.
+//!
+//! Every part keeps one place in every state. Who does the work leads the
+//! row, as tall as both lines, so titles share one edge and a logo never
+//! moves.
 
 use gpui_kit::base::ObservedElement;
 use gpui_kit::{Div, Stateful};
@@ -6,16 +10,13 @@ use gpui_kit::{Div, Stateful};
 use super::super::*;
 use crate::ui::glyph::{on, snap};
 
-/// The two-line frame both kinds of row share: a mark, then two lines. A
-/// `centered` mark (a provider's logo) sits in the middle of the row; a state
-/// glyph sits beside the title.
+/// A row: `avatar`, then two lines.
 pub(super) fn frame(
     id: String,
     label: String,
     selected: bool,
     wash: Option<AnyElement>,
-    mark: AnyElement,
-    centered: bool,
+    avatar: AnyElement,
     first: Div,
     second: Div,
 ) -> ObservedElement<Stateful<Div>> {
@@ -29,10 +30,9 @@ pub(super) fn frame(
         .w_full()
         .min_w_0()
         .h(size::chat_thread_row())
-        .items_start()
-        .px(space::s2() + space::s1())
-        .py(px(6.) * (space::s1() / px(4.)))
-        .gap(space::s2())
+        .px(space::s2())
+        .gap(px(10.))
+        .items_center()
         .rounded(radius::LG)
         .cursor_pointer()
         .hover(|row| row.bg(color::hover()))
@@ -52,23 +52,7 @@ pub(super) fn frame(
                     fill.opacity(v.clamp(0., 1.))
                 }),
         )
-        .child(
-            div()
-                .relative()
-                .flex_shrink_0()
-                .map(|mark| {
-                    if centered {
-                        mark.self_center()
-                    } else {
-                        mark.mt(px(1.5))
-                    }
-                })
-                .size(px(15.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(mark),
-        )
+        .child(avatar)
         .child(
             v_flex()
                 .relative()

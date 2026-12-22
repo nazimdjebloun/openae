@@ -32,7 +32,6 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Icon, Sizable as _, h_flex, v_flex};
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     Animation, AnimationExt, AnyElement, App, DismissEvent, Entity, FocusHandle, Focusable,
@@ -314,8 +313,7 @@ fn section_header(
 }
 
 /// The provider marks for a row, deduped by provider: oldest first, the
-/// active provider last (on top of the stack). Each mark is labelled
-/// on hover.
+/// active provider last.
 fn avatar_providers(
     participations: &[ProviderParticipation],
     active: HarnessKind,
@@ -333,7 +331,6 @@ fn avatar_providers(
     if !seen.iter().any(|id| id == active.id()) {
         providers.push((active.id().to_owned(), true));
     }
-    // Older providers first so the current one paints on top.
     providers.sort_by_key(|(_, current)| *current);
     providers
         .into_iter()
@@ -341,62 +338,6 @@ fn avatar_providers(
             HarnessKind::from_id(&provider_id).map(|kind| (Harness::from(kind), current))
         })
         .collect()
-}
-
-/// The provider avatar stack for a row: bare brand marks overlapping
-/// like profile pictures, oldest at the back, the active provider on
-/// top (painted last). Past three providers the stack ends in `+N`.
-fn avatar_cluster(
-    participations: &[ProviderParticipation],
-    active: HarnessKind,
-    row_id: &str,
-) -> AnyElement {
-    let known = avatar_providers(participations, active);
-    let (shown, overflow) = if known.len() > 3 {
-        (known[..2].to_vec(), Some(known.len() - 2))
-    } else {
-        (known, None)
-    };
-    let shown_count = shown.len();
-    let mut stack = h_flex().flex_shrink_0().items_center();
-    for (index, (harness, current)) in shown.into_iter().enumerate() {
-        let tooltip = if current {
-            format!(
-                "{} · {} · current provider",
-                harness.name(),
-                harness.maker()
-            )
-        } else {
-            format!(
-                "{} · {} · earlier provider",
-                harness.name(),
-                harness.maker()
-            )
-        };
-        stack = stack.child(
-            div()
-                .id(format!("avatar-{row_id}-{index}"))
-                .when(index > 0, |avatar| avatar.ml(px(-5.)))
-                .size(px(13.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(harness.logo(px(12.)))
-                .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx)),
-        );
-    }
-    if let Some(overflow) = overflow {
-        stack = stack.child(
-            div()
-                .id(format!("avatar-{row_id}-overflow"))
-                .when(shown_count > 0, |avatar| avatar.ml(px(1.)))
-                .text_size(text::xs())
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(color::text_secondary())
-                .child(format!("+{overflow}")),
-        );
-    }
-    stack.into_any_element()
 }
 
 /// One compact status note under the list: what went wrong.

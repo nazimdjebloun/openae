@@ -63,6 +63,7 @@ impl ChatStore {
             this.apply_batch(updates, sample.kind, cx);
             this.age_sample(sample.id, &sample.turn);
         }
+        this.move_samples();
         this.shelve_samples();
         this.reload_lists();
         this.start_ticker(cx);
@@ -131,6 +132,33 @@ impl ChatStore {
         self.sessions_db
             .touch_conversation(id, touched)
             .log_err("chat", "date a sample conversation");
+    }
+
+    /// Says of a few samples that another provider worked on them first.
+    fn move_samples(&mut self) {
+        let hours_ago = when::unix_now() - 3 * HOUR;
+        for (id, before) in [
+            ("sample-permission", HarnessKind::Claude),
+            ("sample-limited", HarnessKind::Codex),
+            ("sample-finished", HarnessKind::OpenCode),
+            ("sample-seen", HarnessKind::Claude),
+        ] {
+            let model = models(before).into_iter().next().map(|model| ModelSpec {
+                provider_id: model.provider_id,
+                model_id: model.model_id,
+                name: model.name,
+            });
+            self.sessions_db
+                .ensure_participation(
+                    id,
+                    before.id(),
+                    &format!("{}-before", native(id)),
+                    None,
+                    model.as_ref(),
+                    hours_ago,
+                )
+                .log_err("chat", "give a sample an earlier provider");
+        }
     }
 
     /// Puts the last few samples where the closed sections show them.

@@ -55,12 +55,12 @@ pub(super) fn state_words(row: &RowData, face: &Face, key: &str) -> AnyElement {
 
 /// The color behind a row: breathing while it waits for an answer, a flash
 /// that settles when it fails, one that leaves when it finishes.
-pub(super) fn wash(state: State, key: &str) -> Option<AnyElement> {
+pub(super) fn wash(face: &Face, key: &str) -> Option<AnyElement> {
     let layer = div().absolute().inset_0().rounded(radius::LG);
     let id = SharedString::from(format!("thread-wash-{key}"));
-    match state {
+    match face.state {
         State::NeedsInput => {
-            let tint = color::info();
+            let tint = face.tint;
             if still() {
                 return Some(layer.bg(tint.opacity(0.08)).into_any_element());
             }

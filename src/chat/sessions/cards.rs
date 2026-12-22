@@ -1,23 +1,25 @@
 //! The rows: an openAE thread with its sub-agents folded under it, and a
 //! session found in a provider.
 //!
-//! The state sits in front of the title as a glyph and under it in words.
-//! Only rows that want something are colored; a thread with nothing to say
-//! shows its provider's mark in the glyph's place.
+//! Its providers lead a row; under the title is what the thread does, its
+//! state in front of it, and the right edge has the time over the sub-agents.
+//! Only rows that want something are colored.
 
 use gpui_kit::{MouseButton, MouseDownEvent};
 
-use crate::ui::glyph::snap;
+use crate::ui::glyph::{Board, board, snap};
 
 use super::*;
 
 mod actions;
 mod agents;
+mod avatar;
 mod frame;
 mod status;
 
 use actions::{more_button, quick_actions};
 use agents::{AGENT_LINE, AGENTS_FOOT, agent_line, agents_pill, listed, more_line};
+use avatar::{AVATAR, avatar, found};
 use frame::{frame, time_mark, title_line};
 use status::{state_words, wash};
 
@@ -68,6 +70,8 @@ pub(super) fn row_gap() -> Pixels {
 
 /// One openAE thread: its row, and its sub-agents folded under it.
 pub(super) fn thread(context: &RowContext, row: &RowData) -> AnyElement {
+    // The line the sub-agents hang from is under the middle of the avatar.
+    let spine = space::s2() + px(AVATAR / 2.);
     let count = row.agents.len();
     let (shown, lines_high) = listed(count);
     let open = context.open_agents.contains(&row.id);
@@ -75,12 +79,11 @@ pub(super) fn thread(context: &RowContext, row: &RowData) -> AnyElement {
         v_flex()
             .relative()
             .w_full()
-            // The line the sub-agents hang from, under the state glyph.
             .child(
                 div()
                     .absolute()
                     .top_0()
-                    .left(space::s2() + space::s1() + px(7.))
+                    .left(spine)
                     .h(px(
                         (AGENT_LINE * lines_high as f32 - AGENT_LINE / 2.).max(0.)
                     ))
@@ -91,9 +94,9 @@ pub(super) fn thread(context: &RowContext, row: &RowData) -> AnyElement {
                 row.agents[..shown]
                     .iter()
                     .enumerate()
-                    .map(|(ix, agent)| agent_line(context, &row.id, ix, agent)),
+                    .map(|(ix, agent)| agent_line(context, &row.id, ix, agent, spine)),
             )
-            .children((shown < count).then(|| more_line(context, &row.id, count - shown)))
+            .children((shown < count).then(|| more_line(context, &row.id, count - shown, spine)))
     });
     v_flex()
         .w_full()
@@ -115,7 +118,7 @@ pub(super) fn thread(context: &RowContext, row: &RowData) -> AnyElement {
 
 fn thread_row(context: &RowContext, row: &RowData) -> AnyElement {
     let now = context.now;
-    let face = face(row, now);
+    let mut face = face(row, now);
     let state = face.state;
     // Changes when the state does, so its entrance plays then.
     let key = format!("{}-{state:?}", row.id);
@@ -126,20 +129,26 @@ fn thread_row(context: &RowContext, row: &RowData) -> AnyElement {
     let filed = row.deleted_at.is_some() || row.archived_at.is_some() || row.done_at.is_some();
     let dimmed = filed || matches!(state, State::Snoozed | State::Interrupted);
 
-    let mark = if state == State::Rest {
-        div()
-            .opacity(if filed { 0.6 } else { 1. })
-            .child(Harness::from(row.provider).logo(px(13.)))
-            .into_any_element()
-    } else {
+    // The avatar already says which provider it is.
+    if state == State::Rest
+        && let Some(model) = &row.model
+    {
+        face.words.clone_from(model);
+    }
+
+    // At work the mark says at what, and a permission has its key; every other
+    // state is on the board.
+    let mark = if state == State::Working || face.glyph == Glyph::Permission {
         glyph(
             SharedString::from(format!("thread-glyph-{key}-{}", face.glyph.key())),
             face.glyph,
-            15.,
+            12.,
             face.tint,
         )
+    } else {
+        let id = SharedString::from(format!("thread-board-{}", row.id));
+        board(id, as_board(state), 12.).into_any_element()
     };
-
     let quiet_for = (now - row.last_activity).max(0);
     let time = match face.since {
         Some(since) => when::elapsed((now - since).max(0)),
@@ -163,19 +172,23 @@ fn thread_row(context: &RowContext, row: &RowData) -> AnyElement {
             .into_any_element()
         });
 
-    // At rest the row's mark already is its provider.
-    let marks =
-        state != State::Rest || avatar_providers(&row.participations, row.provider).len() > 1;
     let agents = row.agents.len();
     let second = h_flex()
-        .child(state_words(row, &face, &key))
+        .child(
+            h_flex()
+                .flex_1()
+                .min_w_0()
+                .gap(px(6.))
+                .items_center()
+                .child(mark)
+                .child(state_words(row, &face, &key)),
+        )
         .children(
             hovered
                 .then(|| quick_actions(context, row, state))
                 .flatten(),
         )
-        .children((agents > 0 && !answering).then(|| agents_pill(context, &row.id, agents)))
-        .children(marks.then(|| avatar_cluster(&row.participations, row.provider, &row.id)));
+        .children((agents > 0 && !answering).then(|| agents_pill(context, &row.id, agents)));
 
     let open = context.on_store(&row.id, |store, id, cx| store.open_conversation(id, cx));
     let (hover_list, hover_id) = (context.list.clone(), row.id.clone());
@@ -185,9 +198,8 @@ fn thread_row(context: &RowContext, row: &RowData) -> AnyElement {
         format!("conversation-{}", row.id),
         format!("{}, {}", row.title, face.words),
         context.active_id.as_deref() == Some(row.id.as_str()),
-        wash(state, &key),
-        mark,
-        state == State::Rest,
+        wash(&face, &key),
+        avatar(row, if filed { 0.6 } else { 1. }),
         first,
         second,
     )
@@ -210,6 +222,21 @@ fn thread_row(context: &RowContext, row: &RowData) -> AnyElement {
         },
     )
     .into_any_element()
+}
+
+/// The board that stands for `state`.
+fn as_board(state: State) -> Board {
+    match state {
+        State::Working | State::Retrying => Board::Working,
+        State::Waiting => Board::Waiting,
+        State::NeedsInput => Board::Asking,
+        State::Limit => Board::Limit,
+        State::Failed => Board::Failed,
+        State::Queued => Board::Queued,
+        State::Done => Board::Done,
+        State::Interrupted => Board::Stopped,
+        State::Snoozed | State::Rest => Board::Idle,
+    }
 }
 
 /// One session found in a provider that openAE doesn't hold yet: the same row,
@@ -243,13 +270,6 @@ pub(super) fn external(
         None => format!("{provider} · {project}"),
     };
     let native = &session.native_session_id;
-    let mark: AnyElement = match kind {
-        Some(kind) => Harness::from(kind).logo(px(13.)).into_any_element(),
-        None => Icon::new(Lucide::MessageSquare)
-            .size(px(13.))
-            .text_color(color::text_tertiary())
-            .into_any_element(),
-    };
     let first = h_flex()
         .child(title_line(
             format!("external-title-{native}"),
@@ -284,8 +304,7 @@ pub(super) fn external(
         title,
         false,
         None,
-        mark,
-        true,
+        found(kind),
         first,
         second,
     )

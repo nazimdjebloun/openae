@@ -354,8 +354,8 @@ pub(super) fn face(row: &RowData, now: i64) -> Face {
         SessionLiveStatus::WaitingPermission(request) => {
             return plain(
                 State::NeedsInput,
-                Glyph::Ask,
-                color::info(),
+                Glyph::Permission,
+                color::permission(),
                 &asked(&request.title),
                 "The agent is waiting for your permission",
             );
