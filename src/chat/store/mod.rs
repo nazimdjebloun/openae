@@ -245,6 +245,9 @@ pub struct LiveSession {
     /// entries, `None` for live-only entries such as reasoning or a tool
     /// still running.
     pub persisted: Vec<Option<i64>>,
+    /// When each stored message of the user was sent, in Unix seconds, by
+    /// its row id.
+    pub said_at: HashMap<i64, i64>,
     /// The reply streaming now.
     pub streaming_text: String,
     /// The reasoning streaming now. Never persisted or handed off.
@@ -293,6 +296,7 @@ impl LiveSession {
             usage: Usage::default(),
             entries: Vec::new(),
             persisted: Vec::new(),
+            said_at: HashMap::new(),
             streaming_text: String::new(),
             streaming_thinking: String::new(),
             held: Vec::new(),
@@ -308,6 +312,12 @@ impl LiveSession {
             has_older: false,
             oldest_seq: None,
         }
+    }
+
+    /// When the user sent entry `index`, if it is a stored message of theirs.
+    pub fn said_at_ms(&self, index: usize) -> Option<i64> {
+        let id = (*self.persisted.get(index)?)?;
+        self.said_at.get(&id).map(|seconds| seconds * 1000)
     }
 
     /// Whether a turn, background work or a handoff is under way.

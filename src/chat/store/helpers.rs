@@ -163,6 +163,23 @@ pub(super) fn entry_from_canonical(message: &CanonicalMessage) -> Option<Transcr
     }
 }
 
+/// Adds a stored message to the end of the transcript.
+pub(super) fn push_stored(live: &mut LiveSession, message: &CanonicalMessage) {
+    if let Some(entry) = entry_from_canonical(message) {
+        remember_when_said(live, message);
+        live.entries.push(entry);
+        live.persisted.push(Some(message.id));
+    }
+}
+
+/// Keeps when a message of the user was sent: what the agent started since
+/// belongs to it.
+pub(super) fn remember_when_said(live: &mut LiveSession, message: &CanonicalMessage) {
+    if message.kind == sessions::MessageKind::User {
+        live.said_at.insert(message.id, message.created_at);
+    }
+}
+
 /// Persists live entries that are not stored canonically yet. Reasoning is
 /// skipped: private chain-of-thought never becomes canonical data.
 pub(super) fn flush_live_entries(

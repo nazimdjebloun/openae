@@ -113,6 +113,7 @@ fn copied_conversation_omits_private_reasoning() {
             },
         ],
         persisted: vec![None; 4],
+        said_at: std::collections::HashMap::new(),
         streaming_text: String::new(),
         streaming_thinking: "still private".to_owned(),
         held: Vec::new(),

@@ -15,7 +15,7 @@ use agent::TranscriptItem;
 use agent::events::TranscriptEntry;
 use sessions::{MessageKind, OrderedMessage};
 
-use super::helpers::entry_from_canonical;
+use super::helpers::push_stored;
 use super::*;
 
 impl ChatStore {
@@ -180,10 +180,7 @@ impl ChatStore {
         live.has_older =
             messages.len() == loaded && messages.first().is_some_and(|message| message.seq > 1);
         for message in &messages {
-            if let Some(entry) = entry_from_canonical(message) {
-                live.entries.push(entry);
-                live.persisted.push(Some(message.id));
-            }
+            push_stored(live, message);
         }
         restore_live_only(live, live_only);
     }

@@ -2,7 +2,8 @@
 
 use super::activity::load_activities;
 use super::helpers::{
-    entry_from_canonical, model_ref_from_spec, model_spec_from_ref, visible_handoff,
+    entry_from_canonical, model_ref_from_spec, model_spec_from_ref, push_stored,
+    remember_when_said, visible_handoff,
 };
 use super::*;
 
@@ -281,10 +282,7 @@ impl ChatStore {
         live.has_older = messages.len() == HISTORY_PAGE
             && messages.first().is_some_and(|message| message.seq > 1);
         for message in &messages {
-            if let Some(entry) = entry_from_canonical(message) {
-                live.entries.push(entry);
-                live.persisted.push(Some(message.id));
-            }
+            push_stored(&mut live, message);
         }
         live
     }
@@ -323,6 +321,7 @@ impl ChatStore {
             Vec::with_capacity(older.len() + live.persisted.len());
         for message in &older {
             if let Some(entry) = entry_from_canonical(message) {
+                remember_when_said(live, message);
                 entries.push(entry);
                 persisted.push(Some(message.id));
             }

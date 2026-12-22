@@ -140,15 +140,22 @@ impl WorkingKind {
 /// leaves this function; only the count of reasoning blocks is kept.
 pub fn build_rows(live: &LiveSession) -> Vec<ChatRow> {
     let turn_active = !matches!(live.status, SessionLiveStatus::Idle);
+    let turn_start = turn_start(live);
     let entries = &live.entries;
-    // Work that no step in sight started goes under the last one.
+    // Work that no step in sight started goes with the turn it began in.
     let mut unplaced: Vec<&ActivityInfo> = live.activities.iter().collect();
+    let mut turns: Vec<Turn> = Vec::new();
     let mut rows = Vec::new();
     let mut index = 0usize;
 
     while let Some(entry) = entries.get(index) {
         match entry {
             TranscriptEntry::User { text } => {
+                turns.push(Turn {
+                    row: rows.len(),
+                    message: live.persisted.get(index).copied().flatten(),
+                    from_ms: live.said_at_ms(index),
+                });
                 rows.push(ChatRow::User { text: text.clone() });
                 index += 1;
             }
@@ -202,7 +209,7 @@ pub fn build_rows(live: &LiveSession) -> Vec<ChatRow> {
                                 name.clone(),
                                 summary.clone(),
                                 *ok,
-                                turn_active,
+                                turn_active && index >= turn_start,
                             ));
                             index += 1;
                         }
@@ -216,6 +223,16 @@ pub fn build_rows(live: &LiveSession) -> Vec<ChatRow> {
                 };
                 let (placed, rest) = unplaced.into_iter().partition::<Vec<_>, _>(started);
                 unplaced = rest;
+                // A command that is a step of its own is in the group
+                // already. It is worth a second line only when it goes on
+                // after its turn.
+                unplaced.retain(|info| {
+                    let step = group
+                        .tools
+                        .iter()
+                        .find(|tool| info.native_id.as_deref() == Some(tool.key.as_str()));
+                    step.is_none_or(|step| info.status.is_active() && !step.state.is_running())
+                });
                 let agents = agents_block(format!("agents:{}", group.key), &placed);
                 rows.push(ChatRow::Activity(group));
                 rows.extend(agents);
@@ -223,14 +240,7 @@ pub fn build_rows(live: &LiveSession) -> Vec<ChatRow> {
         }
     }
 
-    // With the turn's last step, before what was said once it was over.
-    let after_steps = rows
-        .iter()
-        .rposition(|row| !matches!(row, ChatRow::Assistant { .. }))
-        .filter(|at| matches!(rows[*at], ChatRow::Activity(_) | ChatRow::Agents(_)))
-        .map_or(rows.len(), |at| at + 1);
-    let unplaced = agents_block("agents".to_owned(), &unplaced);
-    rows.splice(after_steps..after_steps, unplaced);
+    place_in_turns(live, &turns, &unplaced, &mut rows);
 
     if !live.streaming_text.is_empty() {
         rows.push(ChatRow::Assistant {
@@ -286,6 +296,83 @@ pub fn build_rows(live: &LiveSession) -> Vec<ChatRow> {
     }
 
     rows
+}
+
+/// A message of the user and what followed it.
+struct Turn {
+    /// The message's row.
+    row: usize,
+    /// Its stored id.
+    message: Option<i64>,
+    /// When it was sent, when that is known.
+    from_ms: Option<i64>,
+}
+
+/// The entry the running turn starts at. What came before it is over, even a
+/// step that never said how it ended.
+fn turn_start(live: &LiveSession) -> usize {
+    let Some(since) = live
+        .execution
+        .as_ref()
+        .filter(|execution| execution.state.is_active())
+        .map(|execution| execution.created_at * 1000)
+    else {
+        return 0;
+    };
+    (0..live.entries.len())
+        .find(|index| live.said_at_ms(*index).is_some_and(|said| said >= since))
+        .unwrap_or(0)
+}
+
+/// Puts work that names no step in sight with the turn it began in: after
+/// that turn's last step, before what was said once it was over. Work of a
+/// turn that isn't loaded is left out, rather than shown under a message it
+/// has nothing to do with; the activity panel has all of it.
+fn place_in_turns(
+    live: &LiveSession,
+    turns: &[Turn],
+    unplaced: &[&ActivityInfo],
+    rows: &mut Vec<ChatRow>,
+) {
+    let timed = turns.iter().any(|turn| turn.from_ms.is_some());
+    // Only the end of a long turn is loaded: what began since that turn did
+    // is still its own.
+    let newest_since = live
+        .execution
+        .as_ref()
+        .map(|execution| execution.created_at * 1000);
+    let mut by_turn: Vec<Vec<&ActivityInfo>> = vec![Vec::new(); turns.len().max(1)];
+    let newest = by_turn.len() - 1;
+    for info in unplaced {
+        let began = info.started_at_ms.or(info.completed_at_ms);
+        let turn = match began {
+            None => info.status.is_active().then_some(newest),
+            Some(began) if timed => turns
+                .iter()
+                .rposition(|turn| turn.from_ms.is_some_and(|from| from <= began)),
+            Some(began) => newest_since
+                .is_none_or(|since| since <= began)
+                .then_some(newest),
+        };
+        if let Some(turn) = turn {
+            by_turn[turn].push(info);
+        }
+    }
+    // From the last turn back, so the rows still to be used stay where they
+    // are.
+    for (index, activities) in by_turn.iter().enumerate().rev() {
+        let from = turns.get(index).map_or(0, |turn| turn.row + 1);
+        let to = turns.get(index + 1).map_or(rows.len(), |turn| turn.row);
+        let at = rows[from..to]
+            .iter()
+            .rposition(|row| matches!(row, ChatRow::Activity(_) | ChatRow::Agents(_)))
+            .map_or(to, |last| from + last + 1);
+        let key = match turns.get(index).and_then(|turn| turn.message) {
+            Some(message) => format!("agents-of:{message}"),
+            None => "agents".to_owned(),
+        };
+        rows.splice(at..at, agents_block(key, activities));
+    }
 }
 
 fn agents_block(key: String, activities: &[&ActivityInfo]) -> Option<ChatRow> {

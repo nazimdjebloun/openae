@@ -7,7 +7,9 @@
 //! sent somewhere the user didn't choose.
 
 use super::calls::SendTarget;
-use super::helpers::{hold_request, model_spec_from_ref, native_key, resume_execution};
+use super::helpers::{
+    hold_request, model_spec_from_ref, native_key, remember_when_said, resume_execution,
+};
 use super::*;
 
 impl ChatStore {
@@ -262,7 +264,11 @@ impl ChatStore {
         let Some(live) = self.live.get_mut(conversation_id) else {
             return false;
         };
+        // They were about the turn before.
+        live.notices.clear();
+        live.errors.clear();
         live.persisted.resize(live.entries.len(), None);
+        remember_when_said(live, &stored);
         live.entries.push(TranscriptEntry::User { text });
         live.persisted.push(Some(stored.id));
         live.streaming_text.clear();
