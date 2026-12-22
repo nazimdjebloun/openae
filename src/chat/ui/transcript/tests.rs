@@ -242,7 +242,11 @@ fn stable_row_keys_survive_older_history_being_prepended() {
         ],
         SessionLiveStatus::Idle,
     );
-    let before = stable_row_keys(&build_rows(&live));
+    let keys = |live: &LiveSession| {
+        let marks: Vec<_> = build_rows(live).iter().map(RowMark::new).collect();
+        stable_row_keys(&marks)
+    };
+    let before = keys(&live);
     let mut older = vec![
         TranscriptEntry::User {
             text: "older question".to_owned(),
@@ -253,7 +257,7 @@ fn stable_row_keys_survive_older_history_being_prepended() {
     ];
     older.append(&mut live.entries);
     live.entries = older;
-    let after = stable_row_keys(&build_rows(&live));
+    let after = keys(&live);
     assert_eq!(before.len(), 2);
     assert_eq!(after.len(), 4);
     assert_eq!(&after[2..], &before[..]);

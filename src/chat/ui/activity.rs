@@ -146,7 +146,7 @@ fn runs_tests(command: &str) -> bool {
 }
 
 /// One tool call in an activity group.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ActivityTool {
     /// Stable key for this call's expand/collapse state.
     pub key: String,
@@ -284,7 +284,7 @@ fn tab_name(result: &str) -> Option<String> {
 }
 
 /// A run of consecutive tool calls and reasoning steps.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ActivityGroup {
     /// Stable key for the group's collapse state.
     pub key: String,

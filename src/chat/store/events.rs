@@ -45,11 +45,11 @@ impl ChatStore {
                         break;
                     }
                 }
-                // A short coalescing window lets a frame's worth of token
-                // deltas land in one apply pass instead of one per delta.
+                // Token deltas come faster than frames: a frame's worth lands
+                // in one apply pass, as nobody sees the ones between.
                 if batch.len() < 512 {
                     cx.background_executor()
-                        .timer(Duration::from_millis(4))
+                        .timer(Duration::from_millis(16))
                         .await;
                     while let Ok(next) = async_rx.try_recv() {
                         batch.push(next);

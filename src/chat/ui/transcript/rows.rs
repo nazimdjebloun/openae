@@ -12,7 +12,7 @@ use crate::chat::ui::activity_monitor;
 use crate::ui::glyph::Glyph;
 
 /// One row of the conversation, derived from the live session each frame.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum ChatRow {
     /// A message the person sent.
     User { text: String },
@@ -40,7 +40,7 @@ pub enum ChatRow {
 }
 
 /// Sub-agents and background work, in the order they started.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct AgentsBlock {
     /// Stable key for the block's fold state.
     pub key: String,
@@ -57,7 +57,7 @@ impl AgentsBlock {
 }
 
 /// One sub-agent or background task as the transcript shows it.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct AgentStep {
     pub id: String,
     pub title: String,
@@ -444,14 +444,33 @@ fn row_base_identity(row: &ChatRow) -> String {
     }
 }
 
+/// What tells the virtual list whether a row is the same one, and whether it
+/// still reads the same. Making it reads all of the row's text, so a row that
+/// didn't change keeps the one it has.
+#[derive(Clone)]
+pub struct RowMark {
+    identity: String,
+    pub fingerprint: u64,
+}
+
+impl RowMark {
+    pub fn new(row: &ChatRow) -> Self {
+        Self {
+            identity: row_base_identity(row),
+            fingerprint: row_fingerprint(row),
+        }
+    }
+}
+
 /// Stable per-row keys that survive prepending older messages. Duplicate
 /// content gets an occurrence suffix.
-pub fn stable_row_keys(rows: &[ChatRow]) -> Vec<String> {
+pub fn stable_row_keys(marks: &[RowMark]) -> Vec<String> {
     let mut occurrences: std::collections::HashMap<String, usize> =
         std::collections::HashMap::new();
-    rows.iter()
-        .map(|row| {
-            let base = row_base_identity(row);
+    marks
+        .iter()
+        .map(|mark| {
+            let base = &mark.identity;
             let seen = occurrences.entry(base.clone()).or_insert(0);
             let key = format!("{base}#{seen}");
             *seen += 1;
@@ -462,21 +481,16 @@ pub fn stable_row_keys(rows: &[ChatRow]) -> Vec<String> {
 
 /// A content fingerprint for a row, so a changed streaming or progress row is
 /// remeasured without disturbing the scroll position of the rows above it.
-pub fn row_fingerprint(row: &ChatRow) -> u64 {
+fn row_fingerprint(row: &ChatRow) -> u64 {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     std::mem::discriminant(row).hash(&mut hasher);
     match row {
-        ChatRow::User { text } | ChatRow::Assistant { text, .. } => {
-            text.hash(&mut hasher);
-            matches!(
-                row,
-                ChatRow::Assistant {
-                    streaming: true,
-                    ..
-                }
-            )
-            .hash(&mut hasher);
-        }
+        // Their text is in their key: with other text they are other rows.
+        ChatRow::User { .. }
+        | ChatRow::Assistant {
+            streaming: false, ..
+        } => {}
+        ChatRow::Assistant { text, .. } => text.hash(&mut hasher),
         ChatRow::Activity(group) => {
             group.key.hash(&mut hasher);
             group.thoughts.hash(&mut hasher);

@@ -27,7 +27,7 @@ use self::message_rail::Rail;
 use self::rows::RowView;
 use crate::chat::store::{ChatEvent, ChatStore};
 use crate::chat::ui::activity::ActivityTool;
-use crate::chat::ui::transcript::{self, ChatRow};
+use crate::chat::ui::transcript::{self, ChatRow, RowMark};
 use crate::ui::space;
 
 /// What the transcript asks of the tab around it.
@@ -122,7 +122,8 @@ pub struct TranscriptView {
     scroller: Entity<MessageScrollerState>,
     rows: Rc<Vec<ChatRow>>,
     keys: Vec<String>,
-    fingerprints: Vec<u64>,
+    /// One for each row.
+    marks: Vec<RowMark>,
     /// Shared with the rows while they draw, so a frame copies nothing.
     opened: Rc<Opened>,
     /// The files the tool rows name, looked up off the UI thread.
@@ -164,7 +165,7 @@ impl TranscriptView {
             scroller,
             rows: Rc::new(Vec::new()),
             keys: Vec::new(),
-            fingerprints: Vec::new(),
+            marks: Vec::new(),
             opened: Rc::default(),
             links: FileLinks::default(),
             clocks: Rc::default(),
@@ -208,11 +209,31 @@ impl TranscriptView {
                 .map(transcript::build_rows)
                 .unwrap_or_default()
         };
-        let keys: Vec<String> = transcript::stable_row_keys(&rows);
-        let fingerprints: Vec<u64> = rows.iter().map(transcript::row_fingerprint).collect();
-        if keys == self.keys && fingerprints == self.fingerprints {
+        // Most rounds are about another chat, or add a few words to the last
+        // row: what stayed is only compared, which is far cheaper than
+        // reading it all again.
+        if rows == *self.rows {
             return false;
         }
+        let mut said_more = false;
+        let marks: Vec<RowMark> = rows
+            .iter()
+            .enumerate()
+            .map(|(index, row)| match self.marks.get(index) {
+                Some(mark) if self.rows.get(index) == Some(row) => mark.clone(),
+                _ => {
+                    said_more |= !matches!(
+                        row,
+                        ChatRow::Assistant {
+                            streaming: true,
+                            ..
+                        } | ChatRow::Working { .. }
+                    );
+                    RowMark::new(row)
+                }
+            })
+            .collect();
+        let keys = transcript::stable_row_keys(&marks);
         // A fresh scroller starts tail-following; keep that intent across the
         // diff below so the first layout (or a streaming delta) lands at the
         // newest row rather than at the top of the history.
@@ -234,7 +255,7 @@ impl TranscriptView {
         let redrawn: Vec<usize> = (0..prefix)
             .map(|index| (index, index))
             .chain((1..=suffix).map(|back| (old_len - back, new_len - back)))
-            .filter(|&(old, new)| self.fingerprints[old] != fingerprints[new])
+            .filter(|&(old, new)| self.marks[old].fingerprint != marks[new].fingerprint)
             .map(|(_, new)| new)
             .collect();
         self.scroller.update(cx, |scroller, cx| {
@@ -253,7 +274,8 @@ impl TranscriptView {
         });
 
         if old_len > 0 && keys.last() != self.keys.last()
-            || fingerprints.last() != self.fingerprints.last()
+            || marks.last().map(|mark| mark.fingerprint)
+                != self.marks.last().map(|mark| mark.fingerprint)
         {
             self.unseen = !follow_tail && self.scroller.read(cx).is_scrolled_up();
         }
@@ -275,8 +297,11 @@ impl TranscriptView {
 
         self.rows = Rc::new(rows);
         self.keys = keys;
-        self.fingerprints = fingerprints;
-        self.look_up_links(cx);
+        self.marks = marks;
+        // A reply is looked through once it is whole.
+        if said_more {
+            self.look_up_links(cx);
+        }
         true
     }
 
