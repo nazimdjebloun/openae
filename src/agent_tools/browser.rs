@@ -7,6 +7,7 @@
 //! and nothing of a site nobody agreed to is given to the agent.
 
 use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -170,6 +171,21 @@ pub(super) fn specs() -> Vec<ToolSpec> {
             &["page", "element", "text"],
         ),
         tool(
+            "browser_upload",
+            "Give a page files",
+            "Puts files of the project in a page's file field, by the number of the field or of \
+             the button or label that stands for it.",
+            json!({
+                "files": {
+                    "type": "array",
+                    "items": { "type": "string" },
+                    "minItems": 1,
+                    "description": "Paths in the project, such as \"assets/logo.png\"."
+                }
+            }),
+            &["page", "element", "files"],
+        ),
+        tool(
             "browser_press",
             "Press a key on a page",
             "Presses a key where the page's cursor is.",
@@ -204,9 +220,14 @@ pub(super) fn specs() -> Vec<ToolSpec> {
         tool(
             "browser_wait",
             "Wait for a page",
-            "Waits until a page shows some text, or without one until it has loaded.",
+            "Waits until a page shows some text or no longer does, or without one until it has \
+             loaded.",
             json!({
                 "for": { "type": "string", "description": "The text to wait for." },
+                "gone": {
+                    "type": "string",
+                    "description": "Instead of \"for\": the text to see the end of, such as \"Loading\"."
+                },
                 "seconds": {
                     "type": "integer",
                     "minimum": 1,
@@ -294,6 +315,15 @@ fn free(caller: &Caller, url: Option<&Url>, cx: &App) -> bool {
             .is_some_and(|sites| sites.contains(&site(url)))
 }
 
+/// Whether `tool` may do its work at `url` without asking. Files leave the
+/// computer for good, so for those agreeing to the site isn't enough.
+fn may(caller: &Caller, tool: &str, url: Option<&Url>, cx: &App) -> bool {
+    match url {
+        Some(url) if tool == "browser_upload" => address::is_local(url),
+        url => free(caller, url, cx),
+    }
+}
+
 /// Whether the user has to agree first, and to what exactly.
 pub(super) fn consent(caller: &Caller, tool: &str, arguments: &Value, cx: &mut App) -> Consent {
     let now = about(caller, tool, arguments, cx).ok().flatten();
@@ -329,7 +359,7 @@ fn asks(caller: &Caller, tool: &str, arguments: &Value, cx: &App) -> Result<Cons
     let Some(url) = about(caller, tool, arguments, cx)? else {
         return Ok(Consent::Free);
     };
-    if free(caller, Some(&url), cx) {
+    if may(caller, tool, Some(&url), cx) {
         return Ok(Consent::Free);
     }
     let site = site(&url);
@@ -344,12 +374,38 @@ fn asks(caller: &Caller, tool: &str, arguments: &Value, cx: &App) -> Result<Cons
             detail.extend(lines(text(arguments, "text").unwrap_or_default()));
             format!("Enter this on {site}?")
         }
+        "browser_upload" => {
+            let files = files(caller, arguments)?;
+            detail.extend(files.iter().map(|file| {
+                let file = file.strip_prefix(&caller.root).unwrap_or(file);
+                super::terminals::visible(&file.to_string_lossy())
+            }));
+            format!("Give these files to {site}?")
+        }
         "browser_click" | "browser_press" | "browser_dialog" => {
             format!("Use the page on {site}?")
         }
         _ => format!("Look at the page on {site}?"),
     };
     Ok(Consent::Ask { title, detail })
+}
+
+/// The files a call names, each inside the project.
+fn files(caller: &Caller, arguments: &Value) -> Result<Vec<PathBuf>, String> {
+    let named = arguments.get("files").and_then(Value::as_array);
+    let files = named
+        .into_iter()
+        .flatten()
+        .map(|file| {
+            let file = file.as_str().ok_or("\"files\" is a list of paths.")?;
+            address::in_project(&caller.root.join(file), &caller.root)
+                .ok_or_else(|| format!("There is no file \"{file}\" in the project."))
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    if files.is_empty() {
+        return Err("Give \"files\": the paths of the files.".to_owned());
+    }
+    Ok(files)
 }
 
 /// `text` as lines the user is shown before they agree, with nothing in it
@@ -437,7 +493,7 @@ pub(super) fn call(
         .calls
         .remove(&key(caller, tool, arguments));
     let agreed = asked.unwrap_or_else(|| now.as_ref().map(site));
-    if !free(caller, now.as_ref(), cx) && now.as_ref().map(site) != agreed {
+    if !may(caller, tool, now.as_ref(), cx) && now.as_ref().map(site) != agreed {
         return Task::ready(ToolAnswer::failed(
             "The page went to another site meanwhile, so nothing was done. browser_list says \
              where it is.",
@@ -549,16 +605,24 @@ enum Work {
     Read,
     Click(usize, Button, usize),
     Fill(usize, String, bool),
+    Give(usize, Vec<PathBuf>),
     Press(String, browser::Held),
     Hover(usize),
     Scroll(f64),
-    Wait(Option<String>, u64),
+    Wait(Awaited, u64),
     Photograph,
     Console(bool),
     Network(bool),
     Run(String),
     Answer(bool, Option<String>),
     Resize(Room),
+}
+
+/// What to wait for.
+enum Awaited {
+    Text(String),
+    Gone(String),
+    Loaded,
 }
 
 impl Work {
@@ -568,6 +632,11 @@ impl Work {
             text(arguments, name)
                 .map(str::to_owned)
                 .ok_or_else(|| format!("Give \"{name}\"."))
+        };
+        let named = |name: &str| {
+            text(arguments, name)
+                .filter(|text| !text.is_empty())
+                .map(str::to_owned)
         };
         let element = || {
             arguments
@@ -592,6 +661,7 @@ impl Work {
                 Self::Click(element()?, button, if on("double") { 2 } else { 1 })
             }
             "browser_fill" => Self::Fill(element()?, words("text")?, on("enter")),
+            "browser_upload" => Self::Give(element()?, files(caller, arguments)?),
             "browser_press" => {
                 let key = words("key")?;
                 let (key, held) =
@@ -606,9 +676,11 @@ impl Work {
                     .ok_or("Give \"down\": how many points to scroll.")?,
             ),
             "browser_wait" => Self::Wait(
-                text(arguments, "for")
-                    .filter(|text| !text.is_empty())
-                    .map(str::to_owned),
+                match (named("for"), named("gone")) {
+                    (Some(text), _) => Awaited::Text(text),
+                    (None, Some(text)) => Awaited::Gone(text),
+                    (None, None) => Awaited::Loaded,
+                },
                 arguments
                     .get("seconds")
                     .and_then(Value::as_u64)
@@ -768,6 +840,10 @@ async fn carry_out(page: &Arc<Page>, work: Work) -> Result<Found, Trouble> {
             }
             after
         }
+        Work::Give(element, files) => {
+            page.give(element, &files).await?;
+            after
+        }
         Work::Press(key, held) => {
             page.press(&key, held).await?;
             after
@@ -780,7 +856,7 @@ async fn carry_out(page: &Arc<Page>, work: Work) -> Result<Found, Trouble> {
             page.scroll(down).await?;
             Found::Note("Scrolled.".to_owned())
         }
-        Work::Wait(text, seconds) => wait(page, text, seconds).await?,
+        Work::Wait(what, seconds) => wait(page, what, seconds).await?,
         Work::Photograph => Found::Picture(page.photograph().await?),
         Work::Console(serious) => console(page, serious),
         Work::Network(failed) => network(page, failed),
@@ -807,21 +883,23 @@ async fn carry_out(page: &Arc<Page>, work: Work) -> Result<Found, Trouble> {
     })
 }
 
-async fn wait(page: &Page, text: Option<String>, seconds: u64) -> Result<Found, Trouble> {
+async fn wait(page: &Page, what: Awaited, seconds: u64) -> Result<Found, Trouble> {
     let started = Instant::now();
     loop {
-        let there = match &text {
+        let over = match &what {
             // A page on its way elsewhere can't say; the next look can.
-            Some(text) => page.shows(text).await.unwrap_or(false),
-            None => !page.state().loading,
+            Awaited::Text(text) => page.shows(text).await.unwrap_or(false),
+            Awaited::Gone(text) => !page.shows(text).await.unwrap_or(true),
+            Awaited::Loaded => !page.state().loading,
         };
-        if there {
+        if over {
             return Ok(Found::Outline { whole: false });
         }
         if started.elapsed() >= Duration::from_secs(seconds) {
-            return Ok(Found::Note(match text {
-                Some(text) => format!("\"{text}\" did not show in {seconds} seconds."),
-                None => format!("Still loading after {seconds} seconds."),
+            return Ok(Found::Note(match what {
+                Awaited::Text(text) => format!("\"{text}\" did not show in {seconds} seconds."),
+                Awaited::Gone(text) => format!("\"{text}\" still shows after {seconds} seconds."),
+                Awaited::Loaded => format!("Still loading after {seconds} seconds."),
             }));
         }
         smol::Timer::after(LOOK_EVERY).await;

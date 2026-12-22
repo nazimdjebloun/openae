@@ -444,6 +444,7 @@ fn own_tool_words(name: &str) -> Option<&'static str> {
         "browser_read" => "Read a page",
         "browser_click" => "Clicked on a page",
         "browser_fill" => "Filled in a page",
+        "browser_upload" => "Gave a page files",
         "browser_press" => "Pressed a key on a page",
         "browser_hover" => "Pointed at a page",
         "browser_scroll" => "Scrolled a page",

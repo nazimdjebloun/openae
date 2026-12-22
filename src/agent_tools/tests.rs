@@ -270,13 +270,44 @@ async fn a_page_that_went_elsewhere_is_asked_about_again(cx: &mut TestAppContext
         agents.consent("one", "browser_read", this.clone(), cx),
         Consent::Free
     );
+    std::fs::write(root.join("logo.txt"), "logo").expect("a file");
+    let mut upload = this.clone();
+    upload["element"] = json!(1);
+    upload["files"] = json!(["logo.txt"]);
+    assert_eq!(
+        agents.consent("one", "browser_upload", upload.clone(), cx),
+        Consent::Free
+    );
     // It leads to another site before the call comes.
     page.update(cx, |page, cx| page.go(go("example.com"), cx));
     let (ok, text) = agents.call("one", "browser_read", this.clone(), cx);
     assert!(!ok && text.contains("another site"), "{text}");
     assert!(matches!(
-        agents.consent("one", "browser_read", this, cx),
+        agents.consent("one", "browser_read", this.clone(), cx),
         Consent::Ask { .. }
+    ));
+    // The site is agreed to, but not to giving it files.
+    agents.on_a_thread(cx, {
+        let this = this.clone();
+        move |tools| tools.remember("one", "browser_read", &this)
+    });
+    assert_eq!(
+        agents.consent("one", "browser_read", this, cx),
+        Consent::Free
+    );
+    let (ok, text) = agents.call("one", "browser_upload", upload.clone(), cx);
+    assert!(!ok && text.contains("another site"), "{text}");
+    let Consent::Ask { title, detail } =
+        agents.consent("one", "browser_upload", upload.clone(), cx)
+    else {
+        panic!("giving files has to be asked");
+    };
+    assert_eq!(title, "Give these files to example.com?");
+    assert_eq!(detail.last().map(String::as_str), Some("logo.txt"));
+    upload["files"] = json!(["../secret.txt"]);
+    assert!(matches!(
+        agents.consent("one", "browser_upload", upload, cx),
+        Consent::Refused(_)
     ));
 }
 
@@ -321,9 +352,11 @@ async fn an_agent_works_a_page_by_its_outline(cx: &mut TestAppContext) {
         "<title>Shop</title><input aria-label=Name><button onclick=\"\
          console.error('no shop');o.textContent='Hello '+document.querySelector('input').value\"\
          >Greet</button><button onclick=\"o.textContent=confirm('Sure?')\">Ask</button>\
-         <a href=index.html target=_blank>Again</a><p id=o>",
+         <a href=index.html target=_blank>Again</a><input type=file aria-label=Picture \
+         onchange=\"o.textContent='Got '+this.files[0].name\"><p id=o>",
     )
     .expect("a page");
+    std::fs::write(root_of(&agents, cx).join("logo.txt"), "logo").expect("a file");
     cx.update(|cx| {
         crate::browser::engine::browser(cx)
             .update(cx, |browser, _| browser.use_for_test(program.into()));
@@ -346,11 +379,12 @@ async fn an_agent_works_a_page_by_its_outline(cx: &mut TestAppContext) {
             .parse()
             .expect("a number")
     };
-    let (name, greet, ask, again) = (
+    let (name, greet, ask, again, picture) = (
         number("Name"),
         number("Greet"),
         number("Ask"),
         number("Again"),
+        number("Picture"),
     );
     let mut work = |tool: &'static str, more: Value| {
         let mut arguments = json!({ "page": id });
@@ -373,6 +407,13 @@ async fn an_agent_works_a_page_by_its_outline(cx: &mut TestAppContext) {
     );
     let answered = work("browser_dialog", json!({ "accept": true }));
     assert!(answered.contains("true"), "{answered}");
+    let gone = work("browser_wait", json!({ "gone": "Hello Sam" }));
+    assert!(!gone.contains("still shows"), "{gone}");
+    let given = work(
+        "browser_upload",
+        json!({ "element": picture, "files": ["logo.txt"] }),
+    );
+    assert!(given.contains("Got logo.txt"), "{given}");
     assert!(work("browser_run", json!({ "script": "1 + 1" })).ends_with('2'));
     assert!(work("browser_screenshot", json!({})).ends_with("image/png"));
     let popup = work("browser_click", json!({ "element": again }));

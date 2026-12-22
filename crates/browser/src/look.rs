@@ -2,6 +2,7 @@
 //! parts by the numbers the outline gives them.
 
 use std::fmt::Write as _;
+use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
@@ -181,6 +182,44 @@ impl Page {
             Some(why) => return Err(Trouble::Refused(why.to_owned())),
             None => {}
         }
+        Ok(())
+    }
+
+    /// Puts files in a file field, or in the one a label or button stands
+    /// for, as if the user had picked them.
+    pub async fn give(&self, number: usize, files: &[PathBuf]) -> Result<(), Trouble> {
+        const FIELD: &str = r#"function() {
+            const files = "input[type=file]";
+            if (this.matches(files)) return this;
+            if (this.control && this.control.matches(files)) return this.control;
+            for (let at = this; at; at = at.parentElement) {
+                const found = at.querySelectorAll(files);
+                if (found.length === 1) return found[0];
+                if (found.length > 1) break;
+            }
+            throw new Error("That is no field for files.");
+        }"#;
+        let node = self.node(number)?;
+        let found = self
+            .ask("DOM.resolveNode", json!({ "backendNodeId": node }))
+            .await?;
+        let field = self
+            .ask(
+                "Runtime.callFunctionOn",
+                json!({
+                    "objectId": found["object"]["objectId"],
+                    "functionDeclaration": FIELD,
+                }),
+            )
+            .await?;
+        if let Some(why) = thrown(&field) {
+            return Err(Trouble::Refused(why));
+        }
+        self.ask(
+            "DOM.setFileInputFiles",
+            json!({ "files": files, "objectId": field["result"]["objectId"] }),
+        )
+        .await?;
         Ok(())
     }
 

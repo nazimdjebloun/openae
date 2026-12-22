@@ -66,7 +66,7 @@ fn whole(address: &str, project: &Path) -> Result<Url, String> {
 }
 
 /// `file` when it is a file inside the project, links followed.
-fn in_project(file: &Path, project: &Path) -> Option<std::path::PathBuf> {
+pub fn in_project(file: &Path, project: &Path) -> Option<std::path::PathBuf> {
     // Only looking at a network path already signs in to that computer.
     if cfg!(windows) && file.to_string_lossy().starts_with(r"\\") {
         return None;
