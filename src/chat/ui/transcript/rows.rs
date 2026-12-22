@@ -248,6 +248,11 @@ pub fn build_rows(live: &LiveSession) -> Vec<ChatRow> {
             streaming: true,
         });
     }
+    for text in live.waiting_messages() {
+        rows.push(ChatRow::User {
+            text: text.to_owned(),
+        });
+    }
 
     if let SessionLiveStatus::Retrying {
         attempt,

@@ -391,6 +391,15 @@ impl ClaudeHarness {
     }
 }
 
+/// One message of the user, as `claude` reads it.
+fn user_message(text: &str) -> serde_json::Value {
+    json!({
+        "type": "user",
+        "message": { "role": "user", "content": text },
+        "parent_tool_use_id": null
+    })
+}
+
 impl Harness for ClaudeHarness {
     fn capabilities(&self) -> Capabilities {
         Capabilities {
@@ -529,18 +538,26 @@ impl Harness for ClaudeHarness {
     fn send(&self, session: &SessionRef, text: &str) -> Result<(), HarnessError> {
         let shared = self.session_shared(session)?;
         shared.interrupt_requested.store(false, Ordering::Relaxed);
-        let message = json!({
-            "type": "user",
-            "message": { "role": "user", "content": text },
-            "parent_tool_use_id": null
-        });
         // Before the write: the turn may already be over once it returns.
         shared.state.lock().status = SessionLiveStatus::Running;
-        if let Err(error) = write_session_json(&shared, &message) {
+        if let Err(error) = write_session_json(&shared, &user_message(text)) {
             shared.state.lock().status = SessionLiveStatus::Idle;
             return Err(error);
         }
         Ok(())
+    }
+
+    /// Claude reads what arrives during a turn between two steps of it, and
+    /// starts a turn by itself for what came too late.
+    fn steer(&self, session: &SessionRef, text: &str) -> Result<(), HarnessError> {
+        let working = self.live_session(session).filter(|shared| {
+            let state = shared.state.lock();
+            !matches!(state.status, SessionLiveStatus::Idle)
+        });
+        match working {
+            Some(shared) => write_session_json(&shared, &user_message(text)),
+            None => self.send(session, text),
+        }
     }
 
     fn interrupt(&self, session: &SessionRef) -> Result<(), HarnessError> {

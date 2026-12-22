@@ -268,8 +268,8 @@ impl ChatPanel {
     }
 
     /// Sends the composer's text, if any, and clears it only when the store
-    /// accepted the send. Blocked sends (a handoff preparing, a running turn)
-    /// keep the draft in the input.
+    /// accepted the send. Blocked sends (a handoff preparing, a running turn
+    /// that takes no messages) keep the draft in the input.
     fn submit(
         &mut self,
         conversation_id: &str,
@@ -280,7 +280,8 @@ impl ChatPanel {
         if text.is_empty() && self.attachments.is_empty() {
             return;
         }
-        if self.store.read(cx).send_blocked(conversation_id).is_some() {
+        let store = self.store.read(cx);
+        if !store.steers(conversation_id) && store.send_blocked(conversation_id).is_some() {
             self.hold_message(cx);
             return;
         }
@@ -657,6 +658,7 @@ impl Render for ChatPanel {
                 &snapshot.status,
                 SessionLiveStatus::Running | SessionLiveStatus::Retrying { .. }
             );
+        let steers = self.store.read(cx).steers(&self.conversation_id);
         let hint_override: Option<SharedString> = if preparing {
             let destination = snapshot
                 .handoff
@@ -671,6 +673,8 @@ impl Render for ChatPanel {
                 .is_some_and(|execution| execution.state == ExecutionState::Queued)
         {
             Some(SharedString::from("Queued..."))
+        } else if running && steers {
+            Some(SharedString::from("Enter to send while the agent works"))
         } else {
             None
         };
@@ -683,9 +687,8 @@ impl Render for ChatPanel {
         let picker = self.picker.clone();
         let mode_picker = self.mode_picker.clone();
         let focused = self.focus.is_focused(window);
-        let can_send = (!input.read(cx).value().trim().is_empty() || !self.attachments.is_empty())
-            && !preparing
-            && !execution_active;
+        let written = !input.read(cx).value().trim().is_empty() || !self.attachments.is_empty();
+        let can_send = written && !preparing && (!execution_active || steers);
         let send = cx.listener(|this, _, window, cx| {
             let conversation_id = this.conversation_id.clone();
             this.submit(&conversation_id, window, cx);
@@ -721,7 +724,9 @@ impl Render for ChatPanel {
                 &input,
                 &picker,
                 Some(mode_picker.into_any_element()),
-                running,
+                // The button stops the agent until there is something to
+                // send it.
+                running && !(steers && written),
                 can_send,
                 focused,
                 &chips,

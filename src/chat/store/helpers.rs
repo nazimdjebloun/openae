@@ -180,6 +180,70 @@ pub(super) fn remember_when_said(live: &mut LiveSession, message: &CanonicalMess
     }
 }
 
+/// A message sent while the agent was at work.
+#[derive(Clone, Debug)]
+pub(crate) struct Steered {
+    pub(super) number: u64,
+    pub(super) text: String,
+    /// The provider has it.
+    pub(super) taken: bool,
+}
+
+/// Gives the messages the provider took their place in the conversation,
+/// unless the agent is in the middle of saying something: that comes first.
+pub(super) fn place_steered(db: &SessionStore, live: &mut LiveSession, now: i64) {
+    let speaking = !live.streaming_text.is_empty() || !live.streaming_thinking.is_empty();
+    if !speaking {
+        place_steered_where(db, live, now, |steered| steered.taken);
+    }
+}
+
+/// [`place_steered`] for all of them, when a new turn shows that the provider
+/// has them.
+pub(super) fn place_all_steered(db: &SessionStore, live: &mut LiveSession, now: i64) {
+    place_steered_where(db, live, now, |_| true);
+}
+
+fn place_steered_where(
+    db: &SessionStore,
+    live: &mut LiveSession,
+    now: i64,
+    ready: impl Fn(&Steered) -> bool,
+) {
+    if !live.steered.iter().any(&ready) {
+        return;
+    }
+    let (placed, waiting): (Vec<_>, Vec<_>) = std::mem::take(&mut live.steered)
+        .into_iter()
+        .partition(ready);
+    live.steered = waiting;
+    let conversation_id = live.conversation_id.clone();
+    let provider = live.harness.id();
+    let execution_id = live.execution.as_ref().map(|execution| execution.id);
+    // What came before goes to disk first, so it is read back in this order.
+    // A step still running is brought up to date there when it ends.
+    flush_live_entries(
+        db,
+        &conversation_id,
+        live,
+        provider,
+        execution_id,
+        None,
+        now,
+    );
+    for steered in placed {
+        let mut message = NewMessage::user(steered.text.clone(), Some(provider.to_owned()), now);
+        message.execution_id = execution_id;
+        match db
+            .append_message(&conversation_id, message)
+            .log_err("chat", "store a message sent during the turn")
+        {
+            Some(stored) => push_stored(live, &stored),
+            None => push_live_entry(live, TranscriptEntry::User { text: steered.text }),
+        }
+    }
+}
+
 /// Persists live entries that are not stored canonically yet. Reasoning is
 /// skipped: private chain-of-thought never becomes canonical data.
 pub(super) fn flush_live_entries(

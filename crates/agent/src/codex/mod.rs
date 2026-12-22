@@ -772,6 +772,39 @@ impl Harness for CodexHarness {
         Ok(())
     }
 
+    fn steer(&self, session: &SessionRef, text: &str) -> Result<(), HarnessError> {
+        let thread_id = &session.provider_session_id;
+        let running = || {
+            self.shared
+                .state
+                .lock()
+                .active_turns
+                .get(thread_id)
+                .cloned()
+        };
+        let Some(turn_id) = running() else {
+            return self.send(session, text);
+        };
+        let steered = self.rpc(
+            "turn/steer",
+            Some(json!({
+                "threadId": thread_id,
+                "expectedTurnId": turn_id,
+                "input": [{ "type": "text", "text": text }]
+            })),
+        );
+        match steered {
+            Ok(_) => Ok(()),
+            // The turn ended while the message was on its way.
+            Err(HarnessError::BadResponse(why))
+                if why.contains("no active turn") || running().as_ref() != Some(&turn_id) =>
+            {
+                self.send(session, text)
+            }
+            Err(error) => Err(error),
+        }
+    }
+
     fn interrupt(&self, session: &SessionRef) -> Result<(), HarnessError> {
         let thread_id = session.provider_session_id.clone();
         let turn_id = self

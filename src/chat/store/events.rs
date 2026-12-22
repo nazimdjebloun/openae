@@ -2,8 +2,8 @@
 
 use super::helpers::{
     EventEffect, coalesce_updates, finish_current_execution, flush_live_entries, hold_request,
-    mark_execution_running, native_key, push_agent_error, push_live_entry, push_notice,
-    resume_execution,
+    mark_execution_running, native_key, place_all_steered, place_steered, push_agent_error,
+    push_live_entry, push_notice, resume_execution,
 };
 use super::*;
 
@@ -292,6 +292,9 @@ impl ChatStore {
                     &mut live.execution,
                     now,
                 );
+                // One that came too late for the turn before started this
+                // one.
+                place_all_steered(&db, &mut live, now);
                 db.touch_conversation(conversation_id, now)
                     .log_err("chat", "record the conversation's activity");
             }
@@ -302,6 +305,7 @@ impl ChatStore {
                 if !text.is_empty() {
                     push_live_entry(&mut live, TranscriptEntry::AssistantText { text });
                 }
+                place_steered(&db, &mut live, now);
             }
             AgentEvent::ThinkingStarted => live.streaming_thinking.clear(),
             AgentEvent::ThinkingDelta { delta } => live.streaming_thinking.push_str(&delta),
@@ -344,6 +348,7 @@ impl ChatStore {
                         },
                     ),
                 }
+                place_steered(&db, &mut live, now);
             }
             AgentEvent::ToolProgress { id, summary } => {
                 if let Some(TranscriptEntry::Tool {
@@ -356,15 +361,26 @@ impl ChatStore {
                 }
             }
             AgentEvent::ToolCompleted { id, ok, summary: result } => {
-                if let Some(TranscriptEntry::Tool {
-                    ok: entry_ok,
-                    summary: entry_summary,
-                    ..
-                }) = live.entries.iter_mut().find(
-                    |entry| matches!(entry, TranscriptEntry::Tool { id: entry_id, .. } if *entry_id == id),
-                ) {
+                let step = live.entries.iter_mut().enumerate().find_map(|(index, entry)| {
+                    match entry {
+                        TranscriptEntry::Tool {
+                            id: entry_id,
+                            ok,
+                            summary,
+                            ..
+                        } if *entry_id == id => Some((index, ok, summary)),
+                        _ => None,
+                    }
+                });
+                if let Some((index, entry_ok, entry_summary)) = step {
                     *entry_ok = Some(ok);
                     *entry_summary = agent::images::merge_result(entry_summary, result);
+                    // Stored before it was done, for a message that came
+                    // meanwhile.
+                    if let Some(Some(row)) = live.persisted.get(index) {
+                        db.finish_tool_message(*row, ok, entry_summary)
+                            .log_err("chat", "store how a step ended");
+                    }
                 }
             }
             AgentEvent::PermissionAsked(request) => {
@@ -527,6 +543,7 @@ fn end_turn(db: &SessionStore, live: &mut LiveSession, outcome: TurnOutcome, now
         None,
         now,
     );
+    place_steered(db, live, now);
     db.touch_conversation(&conversation_id, now)
         .log_err("chat", "record the conversation's activity");
 }

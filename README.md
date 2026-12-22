@@ -59,7 +59,8 @@ a tab like any other, so you arrange your work the way you need it:
 
 - **Chat with agents.** Claude Code, Codex and OpenCode side by side, each
   with its own models and permission modes. You see every tool call, answer
-  permission requests in place, follow subagents and background tasks, and can
+  permission requests in place, send messages while an agent works, follow
+  subagents and background tasks, and can
   hand a conversation from one agent to another.
 - **Terminals.** Your own shell in a tab, with the icons prompts use built
   in. Agents can open terminals too, for a dev server or a program that

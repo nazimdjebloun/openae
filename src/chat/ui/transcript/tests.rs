@@ -19,6 +19,7 @@ fn session(entries: Vec<TranscriptEntry>, status: SessionLiveStatus) -> LiveSess
         said_at: std::collections::HashMap::new(),
         streaming_text: String::new(),
         streaming_thinking: String::new(),
+        steered: Vec::new(),
         held: Vec::new(),
         notices: Vec::new(),
         errors: Vec::new(),

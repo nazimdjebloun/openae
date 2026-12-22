@@ -8,7 +8,8 @@
 
 use super::calls::SendTarget;
 use super::helpers::{
-    hold_request, model_spec_from_ref, native_key, remember_when_said, resume_execution,
+    Steered, hold_request, model_spec_from_ref, native_key, place_steered, remember_when_said,
+    resume_execution,
 };
 use super::modes::new_chat_mode;
 use super::*;
@@ -27,6 +28,9 @@ impl ChatStore {
         let text = text.trim().to_owned();
         if text.is_empty() {
             return false;
+        }
+        if self.steers(conversation_id) {
+            return self.steer(conversation_id, text, cx);
         }
         if let Some(reason) = self.send_blocked(conversation_id) {
             self.note(conversation_id, reason, cx);
@@ -79,6 +83,83 @@ impl ChatStore {
             return Some("A turn is already running. Wait for it to finish or stop it first.");
         }
         None
+    }
+
+    /// Takes the settings' choice of whether a message reaches an agent that
+    /// is at work.
+    pub fn set_steering(&mut self, on: bool) {
+        self.steering = on;
+    }
+
+    /// Whether a message sent now joins the running turn instead of waiting
+    /// for its end. One meant for another provider or model has to wait: the
+    /// turn goes on with the one it has.
+    pub fn steers(&self, conversation_id: &str) -> bool {
+        self.steering
+            && self.live.get(conversation_id).is_some_and(|live| {
+                live.execution
+                    .as_ref()
+                    .is_some_and(|execution| execution.state.is_active())
+            })
+            && self.pending_switch(conversation_id).is_none()
+            && !self.queued_sends.contains_key(conversation_id)
+            && !self.applying.contains(conversation_id)
+            && !self.creating.contains(conversation_id)
+            && !self.handoff_preparing(conversation_id)
+            && self.send_target(conversation_id).is_some()
+    }
+
+    /// Hands a message to the agent in the middle of its turn. It shows
+    /// below what is being written and takes its place in the conversation
+    /// once that is complete, which is also when the agent reads it.
+    fn steer(&mut self, conversation_id: &str, text: String, cx: &mut Context<Self>) -> bool {
+        let Some(target) = self.send_target(conversation_id) else {
+            return false;
+        };
+        let Some(live) = self.live.get_mut(conversation_id) else {
+            return false;
+        };
+        self.steered += 1;
+        let number = self.steered;
+        live.steered.push(Steered {
+            number,
+            text: text.clone(),
+            taken: false,
+        });
+        self.changed(cx);
+        self.transcript_changed(conversation_id, cx);
+        let id = conversation_id.to_owned();
+        let session = target.session;
+        let prompt = text.clone();
+        self.provider_call(
+            target.harness,
+            move |harness| harness.steer(&session, &prompt),
+            move |this, taken, cx| {
+                let db = this.sessions_db.clone();
+                let Some(live) = this.live.get_mut(&id) else {
+                    return;
+                };
+                let waiting = live.steered.iter().position(|one| one.number == number);
+                match taken {
+                    Ok(()) => {
+                        if let Some(waiting) = waiting {
+                            live.steered[waiting].taken = true;
+                            place_steered(&db, live, when::unix_now());
+                        }
+                        this.transcript_changed(&id, cx);
+                    }
+                    Err(error) => {
+                        if let Some(waiting) = waiting {
+                            live.steered.remove(waiting);
+                            this.return_text(&id, text, cx);
+                        }
+                        this.report(&id, "Couldn't send the message", error, cx);
+                    }
+                }
+            },
+            cx,
+        );
+        true
     }
 
     /// Whether a turn is in flight, as far as openAE knows.

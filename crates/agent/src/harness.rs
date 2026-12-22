@@ -144,6 +144,13 @@ pub trait Harness: Send + Sync {
     /// once answered.
     fn send(&self, session: &SessionRef, text: &str) -> Result<(), HarnessError>;
 
+    /// Add a prompt to the turn that is running: the agent reads it once the
+    /// step it is on is done, and carries on with both. When the turn is
+    /// over by the time it arrives, it starts one like [`Harness::send`].
+    fn steer(&self, session: &SessionRef, text: &str) -> Result<(), HarnessError> {
+        self.send(session, text)
+    }
+
     /// Stop the running turn, if any.
     fn interrupt(&self, session: &SessionRef) -> Result<(), HarnessError>;
 

@@ -1,6 +1,6 @@
-//! The General page's "New chats" group: the model every new chat starts on
-//! and its reasoning effort, picked in the same popup as in a chat, from what
-//! the providers offer now.
+//! The General page's "Chats" group: the model every new chat starts on and
+//! its reasoning effort, picked in the same popup as in a chat, from what the
+//! providers offer now, and what a message does while the agent works.
 
 use agent::events::ModelRef;
 use gpui_kit::component::input::{InputEvent, InputState};
@@ -272,23 +272,41 @@ impl SettingsWindow {
         }
     }
 
-    pub(super) fn new_chats_group(&self, cx: &mut Context<Self>) -> Div {
-        let changed = self.current(cx).default_chat.is_some();
+    pub(super) fn chats_group(&self, cx: &mut Context<Self>) -> Div {
+        let current = self.current(cx);
         group(
-            "New chats",
-            vec![row(
-                "Default model",
-                "The model and reasoning effort every new chat starts with.",
-                self.with_reset(
-                    "reset-default-model",
-                    changed,
-                    div()
-                        .w(size::settings_model_field())
-                        .child(self.default_model.clone()),
-                    |settings| settings.default_chat = None,
-                    cx,
+            "Chats",
+            vec![
+                row(
+                    "Default model",
+                    "The model and reasoning effort every new chat starts with.",
+                    self.with_reset(
+                        "reset-default-model",
+                        current.default_chat.is_some(),
+                        div()
+                            .w(size::settings_model_field())
+                            .child(self.default_model.clone()),
+                        |settings| settings.default_chat = None,
+                        cx,
+                    ),
                 ),
-            )],
+                row(
+                    "Send messages while the agent works",
+                    "It reads them between steps. Off, they wait until it's done.",
+                    self.with_reset(
+                        "reset-steer-agents",
+                        !current.steer_agents,
+                        self.switch(
+                            "steer-agents",
+                            current.steer_agents,
+                            |settings: &mut Settings, on| settings.steer_agents = on,
+                            cx,
+                        ),
+                        |settings: &mut Settings| settings.steer_agents = true,
+                        cx,
+                    ),
+                ),
+            ],
         )
     }
 }

@@ -252,6 +252,9 @@ pub struct LiveSession {
     pub streaming_text: String,
     /// The reasoning streaming now. Never persisted or handed off.
     pub streaming_thinking: String,
+    /// Messages sent during the turn that have no place among the entries
+    /// yet, oldest first.
+    pub(super) steered: Vec<helpers::Steered>,
     /// What the agent waits on the user for, oldest first. Several can be
     /// open at once: parallel tool calls and subagents each ask for
     /// themselves.
@@ -299,6 +302,7 @@ impl LiveSession {
             said_at: HashMap::new(),
             streaming_text: String::new(),
             streaming_thinking: String::new(),
+            steered: Vec::new(),
             held: Vec::new(),
             notices: Vec::new(),
             errors: Vec::new(),
@@ -312,6 +316,11 @@ impl LiveSession {
             has_older: false,
             oldest_seq: None,
         }
+    }
+
+    /// Messages sent during the turn that the agent hasn't got to yet.
+    pub fn waiting_messages(&self) -> impl Iterator<Item = &str> {
+        self.steered.iter().map(|steered| steered.text.as_str())
     }
 
     /// When the user sent entry `index`, if it is a stored message of theirs.
@@ -451,6 +460,10 @@ pub struct ChatStore {
     harness_kind: HarnessKind,
     /// What new chats start on, from settings.
     default_chat: Option<settings::DefaultChat>,
+    /// Whether messages reach an agent that is at work, from settings.
+    steering: bool,
+    /// How many did, which numbers them.
+    steered: u64,
     /// Provider switches and default models from the shared settings.
     provider_prefs: ProviderPreferences,
     /// Every connected provider, kept so chats from one keep working while
@@ -568,6 +581,8 @@ impl ChatStore {
             errors: HashMap::new(),
             harness_kind: HarnessKind::default(),
             default_chat: None,
+            steering: false,
+            steered: 0,
             provider_prefs: ProviderPreferences::default(),
             harnesses: HashMap::new(),
             held: HashSet::new(),

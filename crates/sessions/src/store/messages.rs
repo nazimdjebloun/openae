@@ -55,6 +55,15 @@ impl SessionStore {
         Ok(row)
     }
 
+    /// Records how a tool call ended that was stored while it still ran.
+    pub fn finish_tool_message(&self, id: i64, ok: bool, text: &str) -> Result<(), SessionError> {
+        self.connection.lock().execute(
+            "UPDATE canonical_messages SET tool_ok = ?1, text = ?2 WHERE id = ?3",
+            params![i64::from(ok), text, id],
+        )?;
+        Ok(())
+    }
+
     /// The canonical history of a conversation up to `up_to_seq`, oldest
     /// first.
     pub fn messages(

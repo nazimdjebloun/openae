@@ -314,9 +314,11 @@ impl Workspace {
         });
         let provider_prefs = settings_snapshot.providers.clone();
         let default_chat = settings_snapshot.default_chat.clone();
+        let steering = settings_snapshot.steer_agents;
         chats.update(cx, |store, cx| {
             store.set_provider_prefs(provider_prefs, cx);
             store.set_default_chat(default_chat);
+            store.set_steering(steering);
             store.start_ticker(cx);
             store.preconnect(cx);
         });
@@ -399,6 +401,7 @@ impl Workspace {
             this.chats.update(cx, |store, cx| {
                 store.set_provider_prefs(settings.providers.clone(), cx);
                 store.set_default_chat(settings.default_chat.clone());
+                store.set_steering(settings.steer_agents);
             });
             let sort = crate::files::file_tree::sort_order(settings.explorer_sort);
             this.tree.update(cx, |tree, cx| {

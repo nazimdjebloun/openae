@@ -153,6 +153,10 @@ pub struct Settings {
     /// What every new chat starts on. `None` leaves it to the provider.
     #[serde(default)]
     pub default_chat: Option<DefaultChat>,
+    /// A message sent while the agent works goes to it at once. Off, it waits
+    /// until the agent is done.
+    #[serde(default = "yes")]
+    pub steer_agents: bool,
     /// Whether the rail shows the design-system button.
     #[serde(default)]
     pub show_design_system: bool,
@@ -219,6 +223,7 @@ impl Default for Settings {
             diff_side_by_side: false,
             diff_wrap: false,
             default_chat: None,
+            steer_agents: true,
             show_design_system: false,
             terminal_shell: String::new(),
             terminal_icon_font: String::new(),

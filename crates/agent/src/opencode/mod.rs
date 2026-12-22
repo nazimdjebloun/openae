@@ -510,6 +510,12 @@ impl Harness for OpenCodeHarness {
         Ok(())
     }
 
+    fn steer(&self, session: &SessionRef, text: &str) -> Result<(), HarnessError> {
+        let path = format!("/api/session/{}/prompt", session.provider_session_id);
+        self.post_json(&path, Some(json!({ "text": text, "delivery": "steer" })))?;
+        Ok(())
+    }
+
     fn interrupt(&self, session: &SessionRef) -> Result<(), HarnessError> {
         let path = format!("/api/session/{}/interrupt", session.provider_session_id);
         self.post_json(&path, None)?;

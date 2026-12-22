@@ -626,7 +626,7 @@ impl SettingsWindow {
                     ),
                 ],
             ),
-            self.new_chats_group(cx),
+            self.chats_group(cx),
         ]
     }
 
