@@ -14,6 +14,10 @@ use image::{DynamicImage, Frame, ImageDecoder as _, ImageReader};
 const MAX_FILE: u64 = 64 * 1024 * 1024;
 /// How many previews are kept decoded.
 const KEPT: usize = 120;
+/// The most memory they take. A screen full of them is far below it.
+const KEPT_BYTES: usize = 96 * 1024 * 1024;
+/// The previews kept whatever they take: they may be on screen.
+const ALWAYS_KEPT: usize = 8;
 
 /// A picture at the size it is drawn, in the screen's own pixels. Left to the
 /// graphics card, a large picture in a small place comes out smudged.
@@ -58,6 +62,12 @@ impl Loaded {
     /// `scale` of them for each of ours.
     pub(super) fn drawn(&self, scale: f32) -> Size<Pixels> {
         self.image.size(0).map(|side| px(side.0 as f32 / scale))
+    }
+
+    /// The memory the decoded pixels take.
+    fn weight(&self) -> usize {
+        let size = self.image.size(0);
+        usize::try_from(i64::from(size.width.0) * i64::from(size.height.0) * 4).unwrap_or(0)
     }
 
     /// `1280 × 720 · 240 KB`.
@@ -178,25 +188,65 @@ fn draw(bytes: &[u8], wanted: &Wanted, svg: &SvgRenderer) -> Option<Loaded> {
 
 /// The previews kept, the one shown last at the back.
 #[derive(Default)]
-struct Shelf(VecDeque<Wanted>);
+struct Shelf {
+    kept: VecDeque<Kept>,
+    /// What they take together.
+    bytes: usize,
+}
+
+struct Kept {
+    wanted: Wanted,
+    /// Nothing until it is read.
+    bytes: usize,
+}
 
 impl Global for Shelf {}
+
+impl Shelf {
+    /// Puts `wanted` at the back, and gives what there is no more room for.
+    fn show(&mut self, wanted: &Wanted, bytes: usize) -> Vec<Wanted> {
+        let same = |kept: &Kept| kept.wanted == *wanted;
+        match self.kept.back_mut().filter(|kept| same(kept)) {
+            Some(last) => {
+                self.bytes = self.bytes - last.bytes + bytes;
+                last.bytes = bytes;
+            }
+            None => {
+                let at = self.kept.iter().position(same);
+                if let Some(old) = at.and_then(|at| self.kept.remove(at)) {
+                    self.bytes -= old.bytes;
+                }
+                self.bytes += bytes;
+                self.kept.push_back(Kept {
+                    wanted: wanted.clone(),
+                    bytes,
+                });
+            }
+        }
+        let mut gone = Vec::new();
+        while self.kept.len() > KEPT || (self.bytes > KEPT_BYTES && self.kept.len() > ALWAYS_KEPT) {
+            let Some(old) = self.kept.pop_front() else {
+                break;
+            };
+            self.bytes -= old.bytes;
+            gone.push(old.wanted);
+        }
+        gone
+    }
+}
 
 /// The picture, for a preview. Starts reading it the first time, and draws
 /// the asking view again once it is there.
 pub(super) fn look(wanted: &Wanted, window: &mut Window, cx: &mut App) -> Look {
-    let shelf = &mut cx.default_global::<Shelf>().0;
-    if shelf.back() != Some(wanted) {
-        if let Some(at) = shelf.iter().position(|kept| kept == wanted) {
-            shelf.remove(at);
-        }
-        shelf.push_back(wanted.clone());
-    }
-    let old = (shelf.len() > KEPT).then(|| shelf.pop_front()).flatten();
-    if let Some(old) = old {
+    let look = peek(wanted, window, cx);
+    let bytes = match &look {
+        Look::Ready(loaded) => loaded.weight(),
+        Look::Loading | Look::Missing => 0,
+    };
+    for old in cx.default_global::<Shelf>().show(wanted, bytes) {
         forget(&old, Some(window), cx);
     }
-    peek(wanted, window, cx)
+    look
 }
 
 /// [`look`] without keeping count: the caller has to [`forget`] it.
