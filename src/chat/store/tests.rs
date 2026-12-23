@@ -518,25 +518,6 @@ fn handoff_compacts_switches_in_place_and_next_send_delivers_package(cx: &mut Te
         let handoffs = state.session_store().handoffs(&id).expect("handoffs");
         assert_eq!(handoffs.len(), 1);
         assert_eq!(handoffs[0].summary_version, 1);
-        for section in [
-            "## Objective",
-            "## Decisions",
-            "## Current Task and Progress",
-            "## Completed Work",
-            "## Architecture Decisions",
-            "## Files and Paths",
-            "## Code Changes",
-            "## Tool Results",
-            "## Errors and Resolution",
-            "## Project State",
-            "## Constraints",
-            "## Prior Provider Information",
-        ] {
-            assert!(
-                handoffs[0].summary.contains(section),
-                "summary missing {section}"
-            );
-        }
         assert!(handoffs[0].summary.contains("app-sessions"));
         assert!(handoffs[0].summary.contains("src/chat/store.rs"));
         assert!(handoffs[0].summary.contains("claude → codex"));

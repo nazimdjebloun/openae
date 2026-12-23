@@ -1,10 +1,11 @@
 //! Provider-independent conversation compaction and handoff delivery.
 //!
-//! The compaction is deterministic and extractive: it reads only canonical,
-//! visible conversation data (user messages, assistant replies and tool
-//! outcomes) and never reasoning. Every required handoff section is present
-//! in the output, and the whole summary is bounded by the destination
-//! provider's character budget.
+//! The summary is a selection, not a rewrite: what the user first asked for,
+//! the files the agents changed, and the newest messages word for word, as
+//! many as the destination provider's character budget holds. It says how
+//! much it left out. It reads only canonical, visible conversation data (user
+//! messages, assistant replies and tool outcomes) and never reasoning, and
+//! the same history always gives the same summary.
 //!
 //! A completed summary is not sent immediately. When the user sends their
 //! next message, [`build_handoff_package`] combines the summary, any recent
@@ -49,417 +50,194 @@ pub struct CompactionInput {
     pub budget_chars: usize,
 }
 
-/// Compacts canonical history into a bounded, structured handoff summary.
+/// The least room worth filling with part of a message.
+const MIN_PART: usize = 160;
+
+/// The most of a tool call that is kept. Their stored text is a short line.
+const TOOL_CHARS: usize = 300;
+
+/// Compacts canonical history into a bounded handoff summary.
 pub fn compact_conversation(input: &CompactionInput) -> String {
     let budget = input.budget_chars.max(400);
-    let user_messages: Vec<&CanonicalMessage> = input
-        .messages
-        .iter()
-        .filter(|message| message.kind == MessageKind::User)
-        .collect();
-    let assistant_messages: Vec<&CanonicalMessage> = input
-        .messages
-        .iter()
-        .filter(|message| message.kind == MessageKind::Assistant)
-        .collect();
-    let tool_messages: Vec<&CanonicalMessage> = input
-        .messages
-        .iter()
-        .filter(|message| message.kind == MessageKind::Tool)
-        .collect();
+    let about = section("About this conversation", &about(input));
+    let files = section("Files changed", &changed_files(input, budget / 6));
+    let messages = &input.messages;
+    let room = budget.saturating_sub(char_count(&about) + char_count(&files) + 160);
 
-    let mut sections: Vec<(String, String)> = Vec::new();
-
-    // Objective -------------------------------------------------------------
-    let objective = if user_messages.is_empty() {
-        "No user message was recorded before this handoff.".to_owned()
-    } else {
-        let mut lines = Vec::new();
-        for message in user_messages.iter().take(2) {
-            let cleaned = one_line(&message.text, 360);
-            if !cleaned.is_empty() && !lines.contains(&cleaned) {
-                lines.push(cleaned);
-            }
-        }
-        if lines.is_empty() {
-            "No user message was recorded before this handoff.".to_owned()
-        } else {
-            lines
-                .into_iter()
-                .enumerate()
-                .map(|(index, line)| format!("{}. {line}", index + 1))
-                .collect::<Vec<_>>()
-                .join("\n")
-        }
-    };
-    sections.push(("Objective".to_owned(), objective));
-
-    // Decisions -------------------------------------------------------------
-    let decision_lines = matching_lines(
-        &user_messages,
-        &assistant_messages,
-        &[
-            "decided",
-            "decision",
-            "we will",
-            "we'll",
-            "agreed",
-            "instead",
-            "chose",
-            "choose ",
-            "will use",
-            "should use",
-            "let's use",
-            "switched to",
-            "keep ",
-        ],
-        6,
-        220,
-    );
-    sections.push((
-        "Decisions".to_owned(),
-        bullets_or(
-            &decision_lines,
-            "No explicit decisions were recorded in the canonical history.",
-        ),
-    ));
-
-    // Current task / progress ----------------------------------------------
-    let mut progress = Vec::new();
-    if let Some(last_user) = user_messages.last() {
-        progress.push(format!(
-            "Latest request: {}",
-            one_line(&last_user.text, 320)
-        ));
-    }
-    if let Some(last_assistant) = assistant_messages.last() {
-        let tail = last_non_empty_line(&last_assistant.text, 320);
-        if !tail.is_empty() {
-            progress.push(format!("Latest assistant update: {tail}"));
+    // Everything, when it fits. Otherwise the first request and, when a long
+    // turn has pushed it out, the latest one are kept beside the newest
+    // messages.
+    let mut newest = Newest::that_fit(messages, room);
+    let mut pinned = String::new();
+    if !newest.is_everything() {
+        let mut requests = messages
+            .iter()
+            .enumerate()
+            .filter(|(_, message)| message.kind == MessageKind::User);
+        let first = requests.next();
+        let latest = requests.next_back();
+        for (title, request) in [("First request", first), ("Latest request", latest)] {
+            let Some((_, message)) = request.filter(|(index, _)| *index < newest.start) else {
+                continue;
+            };
+            let text = section(title, &cut_middle(message.text.trim(), budget / 6));
+            let left = room.saturating_sub(char_count(&pinned) + char_count(&text));
+            pinned.push_str(&text);
+            newest = Newest::that_fit(messages, left);
         }
     }
-    if let Some(active_tool) = tool_messages
-        .iter()
-        .rev()
-        .find(|tool| tool.tool_ok.is_none())
-    {
-        progress.push(format!(
-            "Tool still in progress: {} — {}",
-            tool_name(active_tool),
-            one_line(&active_tool.text, 180)
-        ));
-    }
-    if progress.is_empty() {
-        progress.push("No task progress was recorded before the handoff.".to_owned());
-    }
-    sections.push(("Current Task and Progress".to_owned(), progress.join("\n")));
 
-    // Completed work --------------------------------------------------------
-    let mut completed = Vec::new();
-    let mut tool_counts: Vec<(String, usize)> = Vec::new();
-    for tool in &tool_messages {
-        if tool.tool_ok == Some(true) {
-            let name = tool_name(tool).to_owned();
-            if let Some((_, count)) = tool_counts.iter_mut().find(|(seen, _)| *seen == name) {
-                *count += 1;
-            } else {
-                tool_counts.push((name, 1));
-            }
-        }
-    }
-    if !tool_counts.is_empty() {
-        completed.push(format!(
-            "Successful tools: {}",
-            tool_counts
-                .iter()
-                .map(|(name, count)| format!("{name} ×{count}"))
-                .collect::<Vec<_>>()
-                .join(", ")
-        ));
-    }
-    for line in matching_lines(
-        &[],
-        &assistant_messages,
-        &[
-            "completed",
-            "finished",
-            "implemented",
-            "added",
-            "fixed",
-            "updated",
-            "created",
-            "done",
-            "verified",
-            "passes",
-        ],
-        5,
-        200,
-    ) {
-        completed.push(line);
-    }
-    sections.push((
-        "Completed Work".to_owned(),
-        bullets_or(
-            &completed,
-            "No completed work was explicitly recorded in the canonical history.",
-        ),
-    ));
+    let mut out = String::from("# Conversation handoff summary\n\n");
+    out.push_str(&about);
+    out.push_str(&pinned);
+    out.push_str(&files);
+    out.push_str(&section("Newest messages", &newest.text(messages.len())));
+    cut_middle(out.trim_end(), budget)
+}
 
-    // Outstanding work ------------------------------------------------------
-    let outstanding = matching_lines(
-        &user_messages,
-        &assistant_messages,
-        &[
-            "todo",
-            "remaining",
-            "next step",
-            "follow-up",
-            "follow up",
-            "pending",
-            "still need",
-            "not yet",
-            "open question",
-            "unfinished",
-            "to do",
-        ],
-        6,
-        220,
-    );
-    sections.push((
-        "Outstanding Work".to_owned(),
-        bullets_or(
-            &outstanding,
-            "No explicit outstanding items were recorded. Continue from the latest request.",
-        ),
-    ));
+/// One titled part of the summary.
+fn section(title: &str, body: &str) -> String {
+    format!("## {title}\n{body}\n\n")
+}
 
-    // Architecture decisions ------------------------------------------------
-    let architecture = matching_lines(
-        &user_messages,
-        &assistant_messages,
-        &[
-            "architecture",
-            "module",
-            "crate",
-            "schema",
-            "database",
-            "sqlite",
-            "table",
-            "trait",
-            "interface",
-            "api",
-            "pattern",
-            "layer",
-            "boundary",
-            "token",
-            "design",
-            "component",
-            "provider-independent",
-            "canonical",
-        ],
-        6,
-        220,
-    );
-    sections.push((
-        "Architecture Decisions".to_owned(),
-        bullets_or(
-            &architecture,
-            "No explicit architecture decisions were recorded; use the technical choices under Decisions.",
-        ),
-    ));
+/// The conversation's name and folder, and the providers it ran on.
+fn about(input: &CompactionInput) -> String {
+    let mut path = input.prior_providers.clone();
+    if path.last() != Some(&input.from_provider) {
+        path.push(input.from_provider.clone());
+    }
+    path.push(input.to_provider.clone());
+    format!(
+        "Title: {}\nProject folder: `{}`\nProviders: {}\nPrivate reasoning is not included.",
+        one_line(&input.title, 120),
+        input.project_root,
+        path.join(" → ")
+    )
+}
 
-    // Files -----------------------------------------------------------------
+/// The files successful edits touched, latest first, in at most about `max`
+/// characters.
+fn changed_files(input: &CompactionInput, max: usize) -> String {
     let mut files: Vec<String> = Vec::new();
-    for message in &input.messages {
-        for token in path_tokens(&message.text) {
-            if !files.contains(&token) {
-                files.push(token);
-            }
-            if files.len() >= 14 {
-                break;
+    let edits = input.messages.iter().rev().filter(|message| {
+        message.kind == MessageKind::Tool
+            && message.tool_ok == Some(true)
+            && is_edit_tool(tool_name(message))
+    });
+    for edit in edits {
+        for path in path_tokens(&edit.text) {
+            let path = inside(&path, &input.project_root);
+            if !files.contains(&path) {
+                files.push(path);
             }
         }
-        if files.len() >= 14 {
+    }
+    if files.is_empty() {
+        return "No edits were recorded; commands may still have changed files.".to_owned();
+    }
+    let mut out = String::new();
+    for (index, file) in files.iter().enumerate() {
+        let line = format!("- `{file}`\n");
+        if char_count(&out) + char_count(&line) > max {
+            out.push_str(&format!("- and {} more\n", files.len() - index));
             break;
         }
+        out.push_str(&line);
     }
-    sections.push((
-        "Files and Paths".to_owned(),
-        bullets_or(
-            &files
-                .iter()
-                .map(|path| format!("`{path}`"))
-                .collect::<Vec<_>>(),
-            "No file paths were mentioned in the canonical history.",
-        ),
-    ));
+    out.trim_end().to_owned()
+}
 
-    // Code changes ----------------------------------------------------------
-    let mut changes = Vec::new();
-    for tool in &tool_messages {
-        if is_edit_tool(tool_name(tool)) {
-            let state = match tool.tool_ok {
+/// `path` as seen from the project folder, when it lies inside it.
+fn inside(path: &str, root: &str) -> String {
+    let path = path.replace('\\', "/");
+    let root = root.replace('\\', "/");
+    let root = root.trim_end_matches('/');
+    match path.get(..root.len()) {
+        Some(start) if !root.is_empty() && start.eq_ignore_ascii_case(root) => path[root.len()..]
+            .strip_prefix('/')
+            .map_or_else(|| path.clone(), str::to_owned),
+        _ => path,
+    }
+}
+
+/// The end of a conversation, as much of it as fits.
+struct Newest {
+    /// The oldest message in it.
+    start: usize,
+    /// Whether only part of that message fits.
+    cut: bool,
+    /// The messages, oldest first.
+    messages: Vec<String>,
+}
+
+impl Newest {
+    /// Takes messages from the newest back until `room` characters are used.
+    /// The one that no longer fits is cut rather than dropped.
+    fn that_fit(messages: &[CanonicalMessage], room: usize) -> Self {
+        let mut newest = Self {
+            start: messages.len(),
+            cut: false,
+            messages: Vec::new(),
+        };
+        let mut left = room;
+        for (index, message) in messages.iter().enumerate().rev() {
+            let text = message_text(message);
+            let length = char_count(&text) + 2;
+            if length > left {
+                if left >= MIN_PART {
+                    newest.start = index;
+                    newest.cut = true;
+                    newest.messages.push(cut_middle(&text, left - 2));
+                }
+                break;
+            }
+            left -= length;
+            newest.start = index;
+            newest.messages.push(text);
+        }
+        newest.messages.reverse();
+        newest
+    }
+
+    fn is_everything(&self) -> bool {
+        self.start == 0 && !self.cut
+    }
+
+    fn text(&self, total: usize) -> String {
+        if total == 0 {
+            return "Nothing was said before this handoff.".to_owned();
+        }
+        let mut out = if self.is_everything() {
+            format!("The whole conversation, {total} messages, word for word.\n\n")
+        } else {
+            format!(
+                "The last {} of {total} messages, word for word; the earlier ones are left out.\n\n",
+                self.messages.len()
+            )
+        };
+        out.push_str(&self.messages.join("\n\n"));
+        out
+    }
+}
+
+/// One message as the destination provider reads it.
+fn message_text(message: &CanonicalMessage) -> String {
+    match message.kind {
+        MessageKind::User => format!("User: {}", message.text.trim()),
+        MessageKind::Assistant => format!("Assistant: {}", message.text.trim()),
+        MessageKind::Tool => {
+            let state = match message.tool_ok {
                 Some(true) => "succeeded",
                 Some(false) => "failed",
                 None => "incomplete",
             };
-            changes.push(format!(
-                "{} ({state}): {}",
-                tool_name(tool),
-                one_line(&tool.text, 180)
-            ));
-            if changes.len() >= 8 {
-                break;
-            }
+            format!(
+                "Tool {} ({state}): {}",
+                tool_name(message),
+                one_line(&message.text, TOOL_CHARS)
+            )
         }
     }
-    sections.push((
-        "Code Changes".to_owned(),
-        bullets_or(
-            &changes,
-            "No file edits were recorded in the canonical history.",
-        ),
-    ));
-
-    // Tool results ----------------------------------------------------------
-    let mut tools = Vec::new();
-    for tool in tool_messages
-        .iter()
-        .rev()
-        .take(10)
-        .collect::<Vec<_>>()
-        .into_iter()
-        .rev()
-    {
-        let state = match tool.tool_ok {
-            Some(true) => "succeeded",
-            Some(false) => "failed",
-            None => "incomplete",
-        };
-        tools.push(format!(
-            "{} ({state}): {}",
-            tool_name(tool),
-            one_line(&tool.text, 180)
-        ));
-    }
-    sections.push((
-        "Tool Results".to_owned(),
-        bullets_or(
-            &tools,
-            "No tool calls were recorded in the canonical history.",
-        ),
-    ));
-
-    // Errors and resolution -------------------------------------------------
-    let mut errors: Vec<String> = Vec::new();
-    for tool in &tool_messages {
-        if tool.tool_ok == Some(false) {
-            let line = format!(
-                "Tool {} failed: {}",
-                tool_name(tool),
-                one_line(&tool.text, 180)
-            );
-            if !errors.contains(&line) {
-                errors.push(line);
-            }
-        }
-    }
-    for line in matching_lines(
-        &user_messages,
-        &assistant_messages,
-        &[
-            "error",
-            "failed",
-            "failure",
-            "fix",
-            "fixed",
-            "resolved",
-            "workaround",
-            "bug",
-            "failing",
-            "panic",
-        ],
-        6,
-        220,
-    ) {
-        if !errors.contains(&line) {
-            errors.push(line);
-        }
-    }
-    errors.truncate(8);
-    sections.push((
-        "Errors and Resolution".to_owned(),
-        bullets_or(&errors, "No errors or resolutions were recorded."),
-    ));
-
-    // Project state ---------------------------------------------------------
-    let ok_tools = tool_messages
-        .iter()
-        .filter(|tool| tool.tool_ok == Some(true))
-        .count();
-    let failed_tools = tool_messages
-        .iter()
-        .filter(|tool| tool.tool_ok == Some(false))
-        .count();
-    let open_tools = tool_messages
-        .iter()
-        .filter(|tool| tool.tool_ok.is_none())
-        .count();
-    sections.push((
-        "Project State".to_owned(),
-        format!(
-            "Project root: `{}`\nCanonical messages: {} ({} user, {} assistant, {} tool: {ok_tools} succeeded, {failed_tools} failed, {open_tools} incomplete).",
-            input.project_root,
-            input.messages.len(),
-            user_messages.len(),
-            assistant_messages.len(),
-            tool_messages.len()
-        ),
-    ));
-
-    // Constraints -----------------------------------------------------------
-    let constraints = matching_lines(
-        &user_messages,
-        &[],
-        &[
-            "must",
-            "never",
-            "do not",
-            "don't",
-            "constraint",
-            "keep ",
-            "preserve",
-            "only ",
-            "avoid",
-            "required",
-            "should not",
-        ],
-        6,
-        220,
-    );
-    sections.push((
-        "Constraints".to_owned(),
-        bullets_or(&constraints, "No explicit user constraints were recorded."),
-    ));
-
-    // Prior provider information -------------------------------------------
-    let mut history = input.prior_providers.clone();
-    if history.last().map(String::as_str) != Some(input.from_provider.as_str()) {
-        history.push(input.from_provider.clone());
-    }
-    history.push(input.to_provider.clone());
-    sections.push((
-        "Prior Provider Information".to_owned(),
-        format!(
-            "Conversation \"{}\" is moving from {} to {}. Provider path: {}.\nProvider-native session ids do not transfer between providers. Continue from this summary and the canonical conversation history; private reasoning and chain-of-thought are intentionally excluded.",
-            input.title,
-            input.from_provider,
-            input.to_provider,
-            history.join(" → ")
-        ),
-    ));
-
-    render_bounded(&sections, budget)
 }
 
 /// Builds the provider prompt delivered with the user's next message after a
@@ -485,106 +263,12 @@ pub fn build_handoff_package(
         out.push_str("(none)\n");
     } else {
         for message in recent {
-            match message.kind {
-                MessageKind::User => {
-                    out.push_str("User: ");
-                    out.push_str(message.text.trim());
-                    out.push('\n');
-                }
-                MessageKind::Assistant => {
-                    out.push_str("Assistant: ");
-                    out.push_str(message.text.trim());
-                    out.push('\n');
-                }
-                MessageKind::Tool => {
-                    out.push_str(&format_tool_line(message));
-                    out.push('\n');
-                }
-            }
+            out.push_str(&message_text(message));
+            out.push('\n');
         }
     }
     out.push_str("\n## New user message\n\n");
     out.push_str(new_user_message.trim());
-    out
-}
-
-fn render_bounded(sections: &[(String, String)], budget: usize) -> String {
-    let mut bodies: Vec<String> = sections
-        .iter()
-        .map(|(_, body)| body.trim().to_owned())
-        .collect();
-    let render = |bodies: &[String]| -> String {
-        let mut out = String::from("# Conversation handoff summary\n\n");
-        for ((title, _), body) in sections.iter().zip(bodies) {
-            out.push_str("## ");
-            out.push_str(title);
-            out.push('\n');
-            out.push_str(body);
-            out.push_str("\n\n");
-        }
-        out.trim_end().to_owned()
-    };
-
-    loop {
-        let rendered = render(&bodies);
-        if rendered.chars().count() <= budget {
-            return rendered;
-        }
-        let Some(index) = bodies
-            .iter()
-            .enumerate()
-            .filter(|(_, body)| body.chars().count() > 48)
-            .max_by_key(|(index, body)| (body.chars().count(), std::cmp::Reverse(*index)))
-            .map(|(index, _)| index)
-        else {
-            break;
-        };
-        let total = rendered.chars().count();
-        let excess = total - budget;
-        let current = bodies[index].chars().count();
-        let target = current.saturating_sub(excess.max(1)).max(48);
-        bodies[index] = truncate_chars(&bodies[index], target);
-    }
-
-    let rendered = render(&bodies);
-    truncate_chars(&rendered, budget)
-}
-
-fn bullets_or(lines: &[String], fallback: &str) -> String {
-    if lines.is_empty() {
-        fallback.to_owned()
-    } else {
-        lines
-            .iter()
-            .map(|line| format!("- {line}"))
-            .collect::<Vec<_>>()
-            .join("\n")
-    }
-}
-
-fn matching_lines(
-    user: &[&CanonicalMessage],
-    assistant: &[&CanonicalMessage],
-    cues: &[&str],
-    limit: usize,
-    max_chars: usize,
-) -> Vec<String> {
-    let mut out = Vec::new();
-    for message in user.iter().chain(assistant.iter()) {
-        for line in message.text.lines() {
-            let normalized = one_line(line, max_chars);
-            if normalized.is_empty() {
-                continue;
-            }
-            let lower = normalized.to_lowercase();
-            if cues.iter().any(|cue| lower.contains(cue)) && !out.contains(&normalized) {
-                out.push(normalized);
-                if out.len() >= limit {
-                    return out;
-                }
-            }
-        }
-    }
     out
 }
 
@@ -593,23 +277,32 @@ fn one_line(text: &str, max_chars: usize) -> String {
     truncate_chars(&normalized, max_chars)
 }
 
-fn last_non_empty_line(text: &str, max_chars: usize) -> String {
-    text.lines()
-        .rev()
-        .map(|line| one_line(line, max_chars))
-        .find(|line| !line.is_empty())
-        .unwrap_or_default()
+fn char_count(text: &str) -> usize {
+    text.chars().count()
 }
 
 fn truncate_chars(text: &str, max_chars: usize) -> String {
-    if text.chars().count() <= max_chars {
+    if char_count(text) <= max_chars {
         return text.to_owned();
-    }
-    if max_chars == 0 {
-        return String::new();
     }
     let mut out: String = text.chars().take(max_chars.saturating_sub(1)).collect();
     out.push('…');
+    out
+}
+
+/// `text` in at most `max` characters, leaving out its middle: what a message
+/// is about is mostly at its start, and what came of it at its end.
+fn cut_middle(text: &str, max: usize) -> String {
+    const LEFT_OUT: &str = " […] ";
+    let count = char_count(text);
+    if count <= max {
+        return text.to_owned();
+    }
+    let keep = max.saturating_sub(char_count(LEFT_OUT));
+    let end = keep / 2;
+    let mut out: String = text.chars().take(keep - end).collect();
+    out.push_str(LEFT_OUT);
+    out.extend(text.chars().skip(count - end));
     out
 }
 
@@ -617,13 +310,21 @@ fn tool_name(message: &CanonicalMessage) -> &str {
     message.tool_name.as_deref().unwrap_or("tool")
 }
 
+/// Whether a tool of any provider changes files: `Edit`, `MultiEdit`,
+/// `NotebookEdit` and `Write`, `fileChange`, `edit`, `write` and `patch`.
 fn is_edit_tool(name: &str) -> bool {
-    let lower = name.to_lowercase();
-    [
-        "edit", "write", "patch", "apply", "create", "replace", "delete", "rename",
-    ]
-    .iter()
-    .any(|cue| lower.contains(cue))
+    matches!(
+        name.to_lowercase().replace(['_', '-'], "").as_str(),
+        "edit"
+            | "editfile"
+            | "multiedit"
+            | "notebookedit"
+            | "write"
+            | "writefile"
+            | "filechange"
+            | "patch"
+            | "applypatch"
+    )
 }
 
 fn path_tokens(text: &str) -> Vec<String> {
@@ -664,19 +365,6 @@ fn path_tokens(text: &str) -> Vec<String> {
         }
     }
     paths
-}
-
-fn format_tool_line(message: &CanonicalMessage) -> String {
-    let state = match message.tool_ok {
-        Some(true) => "succeeded",
-        Some(false) => "failed",
-        None => "incomplete",
-    };
-    format!(
-        "Tool {} ({state}): {}",
-        tool_name(message),
-        message.text.trim()
-    )
 }
 
 #[cfg(test)]
@@ -753,49 +441,67 @@ mod tests {
     }
 
     #[test]
-    fn summary_contains_every_handoff_section_and_provider_information() {
-        let summary = compact_conversation(&sample_input(16_000));
-        for heading in [
-            "## Objective",
-            "## Decisions",
-            "## Current Task and Progress",
-            "## Completed Work",
-            "## Outstanding Work",
-            "## Architecture Decisions",
-            "## Files and Paths",
-            "## Code Changes",
-            "## Tool Results",
-            "## Errors and Resolution",
-            "## Project State",
-            "## Constraints",
-            "## Prior Provider Information",
-        ] {
-            assert!(
-                summary.contains(heading),
-                "missing {heading} in:\n{summary}"
-            );
+    fn a_short_conversation_is_kept_word_for_word() {
+        let input = sample_input(16_000);
+        let summary = compact_conversation(&input);
+        for message in &input.messages {
+            assert!(summary.contains(&message.text), "missing {}", message.text);
         }
-        assert!(summary.contains("app-sessions"));
-        assert!(summary.contains("src/chat/store.rs"));
-        assert!(summary.contains("write_file"));
-        assert!(summary.contains("never delete provider native sessions"));
+        assert!(summary.contains("The whole conversation, 6 messages"));
+        assert!(!summary.contains("## First request"));
         assert!(summary.contains("opencode → claude → codex"));
-        assert!(summary.contains("chain-of-thought are intentionally excluded"));
+        // Only edits that worked changed a file.
+        assert!(summary.contains("## Files changed\n- `src/chat/store.rs`\n\n"));
     }
 
     #[test]
-    fn summary_is_deterministic_and_respects_the_destination_budget() {
-        let input = sample_input(1_500);
-        let first = compact_conversation(&input);
-        let second = compact_conversation(&input);
-        assert_eq!(first, second);
-        assert!(
-            first.chars().count() <= 1_500,
-            "summary was {} chars",
-            first.chars().count()
-        );
-        assert!(first.contains("## Prior Provider Information"));
-        assert!(first.contains("## Objective"));
+    fn a_long_conversation_keeps_its_requests_and_its_newest_messages() {
+        let mut messages = vec![message(1, MessageKind::User, "Port the parser to Rust.")];
+        for seq in 2..200 {
+            messages.push(message(
+                seq,
+                MessageKind::Assistant,
+                &format!("Step {seq} of the port. {}", "Detail. ".repeat(20)),
+            ));
+        }
+        messages.push(message(200, MessageKind::User, "Now the lexer."));
+        for seq in 201..400 {
+            let mut tool = message(
+                seq,
+                MessageKind::Tool,
+                &"D:/work/openae/src/lexer.rs ".repeat(6),
+            );
+            tool.tool_name = Some("Edit".to_owned());
+            tool.tool_ok = Some(true);
+            messages.push(tool);
+        }
+        messages.push(message(400, MessageKind::Assistant, "The lexer is ported."));
+        let input = CompactionInput {
+            messages,
+            ..sample_input(4_000)
+        };
+        let summary = compact_conversation(&input);
+        assert_eq!(summary, compact_conversation(&input));
+        let length = char_count(&summary);
+        assert!((3_600..=4_000).contains(&length), "{length} chars");
+        assert!(summary.contains("## First request\nPort the parser to Rust."));
+        assert!(summary.contains("## Latest request\nNow the lexer."));
+        assert!(summary.contains("- `src/lexer.rs`"));
+        assert!(summary.ends_with("Assistant: The lexer is ported."));
+        assert!(!summary.contains("Step 2 of the port"));
+    }
+
+    #[test]
+    fn a_message_larger_than_the_budget_keeps_both_ends() {
+        let text = format!("Start. {} The end.", "é".repeat(10_000));
+        let input = CompactionInput {
+            messages: vec![message(1, MessageKind::User, &text)],
+            ..sample_input(1_500)
+        };
+        let summary = compact_conversation(&input);
+        assert!(char_count(&summary) <= 1_500);
+        assert!(summary.contains("User: Start."));
+        assert!(summary.ends_with("The end."));
     }
 
     #[test]
