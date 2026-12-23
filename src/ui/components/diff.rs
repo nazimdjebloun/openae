@@ -23,6 +23,10 @@ use crate::ui::tokens::{color, size, space, text};
 /// keep the width of their text instead of spanning the pane. So the view
 /// watches its own size and draws once more whenever that size changes.
 ///
+/// Its colors and changed words arrive from the background after it is first
+/// drawn. A tab keeps its last picture until one of its own views changes, and
+/// the diff's state isn't a view, so this watches the state for it.
+///
 /// `extra` adds to the widget, such as gutter markers.
 pub fn diff_view(
     state: &Entity<DiffState>,
@@ -43,6 +47,9 @@ pub fn diff_view(
     } else {
         diff
     };
+    window.use_keyed_state(("diff-watch", state.entity_id()), cx, |_, cx| {
+        cx.observe(state, |_, _, cx| cx.notify())
+    });
     let drawn = window.use_keyed_state(("diff-drawn-size", state.entity_id()), cx, |_, _| {
         Size::<Pixels>::default()
     });
