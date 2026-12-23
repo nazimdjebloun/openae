@@ -63,6 +63,12 @@ impl ChatStore {
                 *current != before
             }
             None => {
+                if fresh.title.is_empty() {
+                    fresh.title = fresh
+                        .description
+                        .clone()
+                        .unwrap_or_else(|| "Background task".to_owned());
+                }
                 activities.push(fresh);
                 true
             }
@@ -541,10 +547,39 @@ pub(super) fn activity_info_from_record(record: &ActivityRecord) -> Option<Activ
 
 /// Loads a conversation's persisted activities for its live session.
 pub(super) fn load_activities(store: &SessionStore, conversation_id: &str) -> Vec<ActivityInfo> {
-    store
+    let mut activities: Vec<ActivityInfo> = store
         .activities(conversation_id)
         .unwrap_or_default()
         .iter()
         .filter_map(activity_info_from_record)
-        .collect()
+        .collect();
+    tidy_claude_tasks(&mut activities);
+    activities
+}
+
+/// Older versions stored every command `claude` waited for as background work
+/// next to its step, a subagent's own ones too, and named some by their id.
+fn tidy_claude_tasks(activities: &mut Vec<ActivityInfo>) {
+    let of_subagents: HashSet<String> = activities
+        .iter()
+        .flat_map(|activity| &activity.tools)
+        .map(|tool| tool.id.clone())
+        .collect();
+    activities.retain_mut(|activity| {
+        if activity.provider != HarnessKind::Claude.id() {
+            return true;
+        }
+        if Some(&activity.title) == activity.native_id.as_ref()
+            && let Some(description) = &activity.description
+        {
+            activity.title = description.clone();
+        }
+        let waited_for = activity.kind != ActivityKind::Subagent && activity.scope.is_none();
+        let Some(step) = activity.parent_id.take_if(|_| waited_for) else {
+            return true;
+        };
+        let of_subagent = of_subagents.contains(&step);
+        activity.native_id = Some(step);
+        !of_subagent
+    });
 }

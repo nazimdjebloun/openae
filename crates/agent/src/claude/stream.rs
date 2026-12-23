@@ -13,6 +13,7 @@ use serde_json::Value;
 use self::limits::{map_rate_limit, outcome_from_result, usage_from_result};
 pub use self::requests::map_control_request;
 pub(super) use self::requests::{permission_from_can_use_tool, question_from_ask_user_question};
+use self::tasks::Task;
 use super::transcript::{call_summary, tool_result_summary};
 use super::wire::text_of;
 use crate::activity::{ActivityInfo, ActivityKind, ActivityStatus, ActivityToolCall};
@@ -33,10 +34,9 @@ pub struct StreamMapper {
     /// subagent frames (which carry the tool-use id as their parent)
     /// resolve to the subagent's stable activity id.
     task_by_tool_use: BTreeMap<String, String>,
-    /// Task id -> universal kind learned from `task_started` /
-    /// `background_tasks_changed`, so later updates for a subagent do
-    /// not overwrite its kind with the generic background-task default.
-    task_kinds: BTreeMap<String, ActivityKind>,
+    /// Task id -> what `task_started` and `background_tasks_changed` told
+    /// about it; later frames only bring its id.
+    tasks: BTreeMap<String, Task>,
 }
 
 #[derive(Clone, Copy)]
@@ -86,15 +86,6 @@ impl StreamMapper {
             })
             .unwrap_or(parent_tool_use_id);
         format!("claude:{task}")
-    }
-
-    /// The kind learned for a task, or the generic background-task
-    /// default when no started/background-list frame named it yet.
-    fn known_task_kind(&self, task_id: &str) -> ActivityKind {
-        self.task_kinds
-            .get(task_id)
-            .copied()
-            .unwrap_or(ActivityKind::BackgroundTask)
     }
 
     /// Maps one streamed subagent frame onto its activity. Text deltas
@@ -262,7 +253,7 @@ impl StreamMapper {
                     .unwrap_or("Subagent"),
             );
             stub.native_id = agent_id.map(str::to_string);
-            stub.parent_id = Some(parent.to_string());
+            stub.parent_id = Some(self.step_of(parent));
             stub.agent_type = text_of(message.get("subagent_type")).map(str::to_string);
             stub.description = text_of(message.get("task_description")).map(str::to_string);
             if let Some(model) = text_of(message.pointer("/message/model"))
