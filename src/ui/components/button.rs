@@ -14,7 +14,7 @@
 use std::rc::Rc;
 
 use gpui_kit::base::motion as ui_motion;
-use gpui_kit::component::button::{Button as LegacyButton, ButtonVariants as _};
+use gpui_kit::component::button::{Button as KitButton, ButtonVariants as _};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Disableable as _, Icon, Selectable as _, Sizable as _};
@@ -91,9 +91,9 @@ type OnClick = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 /// Fills the menu a dropdown button opens.
 type BuildMenu = Box<dyn Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu>;
 
-/// Which size to ask a legacy utility button for.
+/// The size to ask gpui-component's button for.
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
-enum LegacySize {
+enum KitSize {
     XSmall,
     Small,
     #[default]
@@ -267,7 +267,7 @@ pub struct Button {
     explicit_kind: bool,
     outline: bool,
     size: ButtonSize,
-    legacy_size: LegacySize,
+    kit_size: KitSize,
     disabled: bool,
     loading: bool,
     tooltip: Option<SharedString>,
@@ -290,7 +290,7 @@ impl Button {
             explicit_kind: false,
             outline: false,
             size: ButtonSize::Regular,
-            legacy_size: LegacySize::Medium,
+            kit_size: KitSize::Medium,
             disabled: false,
             loading: false,
             tooltip: None,
@@ -350,8 +350,8 @@ impl Button {
         self
     }
 
-    /// Marks a button as an outline button. In the new style this maps to the
-    /// Secondary surface; legacy utility buttons keep their gpui outline.
+    /// Marks a button as an outline button. This maps to the
+    /// Secondary surface; gpui-component's buttons keep their own outline.
     pub fn outline(mut self) -> Self {
         self.outline = true;
         if !self.explicit_kind {
@@ -363,14 +363,14 @@ impl Button {
     /// Compact panel-sized button.
     pub fn small(mut self) -> Self {
         self.size = ButtonSize::Small;
-        self.legacy_size = LegacySize::Small;
+        self.kit_size = KitSize::Small;
         self
     }
 
     /// Tiny inline-sized button.
     pub fn xsmall(mut self) -> Self {
         self.size = ButtonSize::ExtraSmall;
-        self.legacy_size = LegacySize::XSmall;
+        self.kit_size = KitSize::XSmall;
         self
     }
 
@@ -408,8 +408,8 @@ impl Button {
         self
     }
 
-    /// Attaches a dropdown menu. Menu-anchor buttons keep using the legacy
-    /// gpui button so popup anchoring behaves exactly as before.
+    /// Attaches a dropdown menu, which gpui-component's button opens and
+    /// anchors.
     pub fn dropdown_menu(
         mut self,
         menu: impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static,
@@ -418,28 +418,28 @@ impl Button {
         self
     }
 
-    /// Shows the legacy dropdown caret.
+    /// Shows a caret beside the label, for a button that opens a menu.
     pub fn dropdown_caret(mut self, dropdown_caret: bool) -> Self {
         self.dropdown_caret = dropdown_caret;
         self
     }
 
-    /// Marks a fallback utility button as selected.
+    /// Marks a utility button as selected.
     pub fn selected(mut self, selected: bool) -> Self {
         self.selected = Some(selected);
         self
     }
 
-    /// Utility controls with icon-only content, menus, selection state or a
-    /// caller-owned focus handle keep the gpui-component implementation.
-    fn uses_legacy(&self) -> bool {
+    /// Whether gpui-component's button draws this one: icon-only buttons,
+    /// menu anchors and buttons with a selected state.
+    fn uses_kit(&self) -> bool {
         self.label.is_none()
             || self.dropdown_menu.is_some()
             || self.dropdown_caret
             || self.selected.is_some()
     }
 
-    fn render_legacy(self, _window: &mut Window, _cx: &mut App) -> gpui_kit::AnyElement {
+    fn render_kit(self, _window: &mut Window, _cx: &mut App) -> gpui_kit::AnyElement {
         let Self {
             id,
             label,
@@ -447,7 +447,7 @@ impl Button {
             kind,
             explicit_kind,
             outline,
-            legacy_size,
+            kit_size,
             disabled,
             loading,
             tooltip,
@@ -459,7 +459,7 @@ impl Button {
             ..
         } = self;
 
-        let mut button = LegacyButton::new(id);
+        let mut button = KitButton::new(id);
         if explicit_kind {
             button = match kind {
                 ButtonKind::Primary => button.primary(),
@@ -471,10 +471,10 @@ impl Button {
         if outline {
             button = button.outline();
         }
-        match legacy_size {
-            LegacySize::XSmall => button = button.xsmall(),
-            LegacySize::Small => button = button.small(),
-            LegacySize::Medium => {}
+        match kit_size {
+            KitSize::XSmall => button = button.xsmall(),
+            KitSize::Small => button = button.small(),
+            KitSize::Medium => {}
         }
         if let Some(label) = label {
             button = button.label(label);
@@ -518,8 +518,8 @@ impl Styled for Button {
 
 impl RenderOnce for Button {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        if self.uses_legacy() {
-            return self.render_legacy(window, cx);
+        if self.uses_kit() {
+            return self.render_kit(window, cx);
         }
 
         let Self {
