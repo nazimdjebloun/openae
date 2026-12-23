@@ -1,12 +1,15 @@
 //! Reads OpenCode's session, transcript and usage payloads into openAE's
 //! universal rows.
 
+use std::collections::HashMap;
+
 use serde_json::{Value, json};
 
 use super::wire::{array_of, num_of, text_field, text_of, truncate};
+use crate::activity::ActivityStatus;
 use crate::events::{
     AgentKindRef, ModeAccess, ModelEfforts, ModelRef, ModelWindow, SessionRef, SessionSummary,
-    StepWork, TokenCounts, TranscriptEntry, TranscriptItem, Usage,
+    StepWork, TokenCounts, TranscriptEntry, TranscriptItem, Usage, WorkEnd,
 };
 
 /// Reads a session-list response into [`SessionSummary`] rows.
@@ -153,7 +156,84 @@ fn step_work(part: &Value) -> Option<StepWork> {
         command: command.map(str::to_string),
         ran_ms: ms_of(part, "/time/ran").zip(ms_of(part, "/time/completed")),
         goes_on: is_subagent(metadata) || (ended && left_running(metadata)),
+        ended: call_end(part),
     })
+}
+
+/// How a call ended that took what it ran with it. `None` while it runs, and
+/// when what it started went on without it.
+fn call_end(part: &Value) -> Option<WorkEnd> {
+    let metadata = part.pointer("/state/metadata");
+    let interrupted = || metadata?.get("interrupted")?.as_bool();
+    let status = match text_of(part.pointer("/state/status"))? {
+        "completed" if left_running(metadata) => return None,
+        "completed" => ActivityStatus::Completed,
+        "error" if interrupted() == Some(true) => ActivityStatus::Cancelled,
+        "error" => ActivityStatus::Failed,
+        _ => return None,
+    };
+    Some(WorkEnd {
+        status,
+        at_ms: ms_of(part, "/time/completed"),
+        exit_code: exit_of(metadata),
+    })
+}
+
+fn exit_of(metadata: Option<&Value>) -> Option<i64> {
+    metadata?.get("exit")?.as_i64()
+}
+
+/// How work ended that went on after its call. OpenCode writes that into the
+/// session as a message of its own, on a later page as often as not.
+#[derive(Default)]
+pub(super) struct Ends(HashMap<String, WorkEnd>);
+
+impl Ends {
+    /// Reads one page of the history. Pages come oldest first.
+    pub(super) fn learn(&mut self, response: &Value) {
+        for message in array_of(response, "data").into_iter().flatten() {
+            if text_of(message.get("type")) == Some("synthetic") {
+                self.learn_end(message);
+                continue;
+            }
+            // A subagent that was sent on runs again.
+            for part in array_of(message, "content").into_iter().flatten() {
+                let metadata = part.pointer("/state/metadata");
+                if let Some(id) = work_of(metadata).filter(|_| left_running(metadata)) {
+                    self.0.remove(id);
+                }
+            }
+        }
+    }
+
+    fn learn_end(&mut self, message: &Value) {
+        let metadata = message.get("metadata");
+        let id = text_field(metadata, "shellID").or_else(|| text_field(metadata, "childID"));
+        let (Some(id), Some(state)) = (id, text_field(metadata, "state")) else {
+            return;
+        };
+        let status = ActivityStatus::from_provider(state, ActivityStatus::Running);
+        if status.is_active() {
+            return;
+        }
+        let end = WorkEnd {
+            status,
+            at_ms: ms_of(message, "/time/created"),
+            exit_code: exit_of(metadata),
+        };
+        self.0.insert(id.to_string(), end);
+    }
+
+    /// Adds the ends to the calls that started the work.
+    pub(super) fn tell(&self, items: &mut [TranscriptItem]) {
+        for work in items.iter_mut().filter_map(|item| item.work.as_mut()) {
+            if work.ended.is_none()
+                && let Some(id) = &work.native_id
+            {
+                work.ended = self.0.get(id).copied();
+            }
+        }
+    }
 }
 
 /// The id of the job a tool call says it started: a shell's, or the session

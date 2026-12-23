@@ -234,6 +234,58 @@ impl ChatStore {
         !linked.is_empty()
     }
 
+    /// Gives work that ended while nobody listened the end its provider's
+    /// history tells. Until then it reads as interrupted. Returns whether
+    /// any did.
+    pub(super) fn settle_activities(
+        &mut self,
+        conversation_id: &str,
+        items: &[TranscriptItem],
+    ) -> bool {
+        let Some(live) = self.chats.live_mut(conversation_id) else {
+            return false;
+        };
+        let cut_off = |activity: &ActivityInfo| {
+            matches!(
+                activity.status,
+                ActivityStatus::Interrupted | ActivityStatus::Stopped
+            )
+        };
+        if !live.activities.iter().any(cut_off) {
+            return false;
+        }
+        let provider = live.harness.id();
+        let mut settled = Vec::new();
+        for item in items {
+            let (TranscriptEntry::Tool { id: step, .. }, Some(work)) = (&item.entry, &item.work)
+            else {
+                continue;
+            };
+            let Some(end) = work.ended else {
+                continue;
+            };
+            let Some(at) = live.activities.iter().position(|activity| {
+                activity.provider == provider
+                    && cut_off(activity)
+                    && (activity.native_id.as_ref() == Some(step)
+                        || activity.parent_id.as_ref() == Some(step)
+                        || (work.native_id.is_some() && activity.native_id == work.native_id))
+            }) else {
+                continue;
+            };
+            let activity = &mut Arc::make_mut(&mut live.activities)[at];
+            activity.status = end.status;
+            activity.completed_at_ms = end.at_ms.or(activity.completed_at_ms);
+            activity.exit_code = end.exit_code.or(activity.exit_code);
+            activity.error = None;
+            settled.push(activity.clone());
+        }
+        for activity in &settled {
+            self.persist_activity_snapshot(conversation_id, activity);
+        }
+        !settled.is_empty()
+    }
+
     /// Persists the current snapshot of one activity by id.
     fn persist_activity_by_id(&self, conversation_id: &str, live: &LiveSession, id: &str) {
         if let Some(activity) = live.activities.iter().find(|activity| activity.id == id) {

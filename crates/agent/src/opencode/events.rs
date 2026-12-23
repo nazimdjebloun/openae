@@ -1,6 +1,6 @@
 //! Maps OpenCode's event stream onto the universal agent events.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io::BufRead;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -46,6 +46,9 @@ pub(super) struct Lineage {
     pub(super) askers: HashMap<String, String>,
     /// Job id -> the tool call that started it. Jobs don't say, the calls do.
     steps: HashMap<String, Step>,
+    /// Jobs of subagents that were running when their conversation was
+    /// attached. They are shown in it, so it has to hear how they end.
+    adopted: HashSet<String>,
 }
 
 /// A tool call that started a job.
@@ -139,6 +142,42 @@ impl Lineage {
                 self.add_step(job, id, work.goes_on);
             }
         }
+    }
+
+    /// Learns from a job that runs as `conversation` is attached whose it is.
+    pub(super) fn learn_job(&mut self, info: &Value, conversation: &str) {
+        let Some(session) = text_of(info.get("sessionID")) else {
+            return;
+        };
+        if session != conversation {
+            // Any subagents in between are not told.
+            self.parents
+                .entry(session.to_string())
+                .or_insert_with(|| conversation.to_string());
+            if let Some(job) = text_of(info.get("id")) {
+                self.adopted.insert(job.to_string());
+            }
+        }
+        if let Some(child) = text_of(info.get("childSessionID")) {
+            self.parents.insert(child.to_string(), session.to_string());
+        }
+    }
+
+    /// The update for an adopted job, under the conversation that shows it.
+    fn adopted_job(&self, event: &Value) -> Option<SessionUpdate> {
+        if text_of(event.get("type")) != Some("experimental.job.updated") {
+            return None;
+        }
+        let info = event.pointer("/data/info")?;
+        if !self.adopted.contains(text_of(info.get("id"))?) {
+            return None;
+        }
+        Some(SessionUpdate {
+            session: SessionRef {
+                provider_session_id: self.root(text_of(info.get("sessionID"))?).to_string(),
+            },
+            event: AgentEvent::ActivityUpdated(job_activity(info)?),
+        })
     }
 
     /// Ties a job to the tool call that started it, or makes the two one when
@@ -248,6 +287,9 @@ impl EventStream {
                 lineage.learn(&event);
                 let subscribed = self.subscribed.lock();
                 let mut updates = map_stream_event(&event, &subscribed, &lineage.parents);
+                if updates.is_empty() {
+                    updates.extend(lineage.adopted_job(&event));
+                }
                 for update in &mut updates {
                     if let AgentEvent::ActivityUpdated(activity) = &mut update.event {
                         lineage.place(activity);

@@ -695,6 +695,19 @@ pub struct StepWork {
     /// The work is more than the call: it goes on in the background, or is a
     /// subagent. Otherwise it is the call itself.
     pub goes_on: bool,
+    /// How it ended, when the history tells. Nobody may have listened then.
+    pub ended: Option<WorkEnd>,
+}
+
+/// How the work behind a tool call ended.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct WorkEnd {
+    /// Finished, failed or cancelled.
+    pub status: crate::activity::ActivityStatus,
+    /// When, Unix milliseconds.
+    pub at_ms: Option<i64>,
+    /// The exit code, for a command.
+    pub exit_code: Option<i64>,
 }
 
 /// A model the provider can run, offered by [`crate::Harness::catalog`]

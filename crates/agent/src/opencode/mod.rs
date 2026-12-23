@@ -44,7 +44,7 @@ mod events;
 mod own_tools;
 mod wire;
 
-use self::data::transcript_items as parse_transcript_items;
+use self::data::{Ends, transcript_items as parse_transcript_items};
 pub use self::data::{
     agent_catalog, effort_catalog, model_catalog, session_summaries, transcript_entries,
     transcript_items,
@@ -295,10 +295,12 @@ impl OpenCodeHarness {
         let base = format!("/api/session/{session_id}/message");
         let mut url = format!("{base}?order=asc&limit={PAGE_LIMIT}");
         let mut items = Vec::new();
+        let mut ends = Ends::default();
         let mut seen_cursors = BTreeSet::new();
         loop {
             let response = self.get_json(&url)?;
             items.extend(parse_transcript_items(&response));
+            ends.learn(&response);
             let next = response
                 .get("cursor")
                 .and_then(|cursor| cursor.get("next"))
@@ -313,6 +315,7 @@ impl OpenCodeHarness {
             // Cursor pages must not repeat the first page's `order`.
             url = format!("{base}?limit={PAGE_LIMIT}&cursor={}", encode_query(next));
         }
+        ends.tell(&mut items);
         Ok(items)
     }
 }
@@ -429,6 +432,9 @@ impl Harness for OpenCodeHarness {
                 self.lineage.lock().learn_history(&history);
             }
             for item in items {
+                self.lineage
+                    .lock()
+                    .learn_job(item, &session.provider_session_id);
                 if let Some(mut activity) = job_activity(item) {
                     self.lineage.lock().place(&mut activity);
                     let _ = self.tx.send(SessionUpdate {

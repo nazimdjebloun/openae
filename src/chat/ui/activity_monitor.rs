@@ -39,8 +39,11 @@ pub struct ActivitySummary {
     pub processes_active: usize,
     /// Activities that ended (kept for history in the panel).
     pub terminal: usize,
-    /// Ended activities that failed or were interrupted.
+    /// Ended activities that failed.
     pub failed: usize,
+    /// Ended activities that were cut off, by openAE closing for example.
+    /// They neither finished nor failed.
+    pub interrupted: usize,
 }
 
 impl ActivitySummary {
@@ -54,8 +57,10 @@ impl ActivitySummary {
             }
         } else {
             self.terminal += 1;
-            if matches!(status, ActivityStatus::Failed | ActivityStatus::Interrupted) {
-                self.failed += 1;
+            match status {
+                ActivityStatus::Failed => self.failed += 1,
+                ActivityStatus::Interrupted => self.interrupted += 1,
+                _ => {}
             }
         }
     }
@@ -98,12 +103,25 @@ impl ActivitySummary {
             });
         }
         if parts.is_empty() {
-            if self.failed > 0 {
-                return format!("{} finished · {} failed", self.terminal, self.failed);
-            }
-            return format!("{} finished", self.terminal);
+            return self.ended_label(|count| count.to_string());
         }
         parts.join(" · ")
+    }
+
+    /// How everything ended: "3 finished · 1 failed", "2 interrupted".
+    /// `counted` puts the first count into words.
+    fn ended_label(self, counted: impl Fn(usize) -> String) -> String {
+        let finished = self.terminal - self.interrupted;
+        if finished == 0 && self.interrupted > 0 {
+            return format!("{} interrupted", counted(self.interrupted));
+        }
+        let mut label = format!("{} finished", counted(finished));
+        for (count, how) in [(self.failed, "failed"), (self.interrupted, "interrupted")] {
+            if count > 0 {
+                label.push_str(&format!(" · {count} {how}"));
+            }
+        }
+        label
     }
 }
 
@@ -132,12 +150,7 @@ pub fn agents_label(agents: &[AgentStep]) -> String {
     if summary.active_total() > 0 || !only_agents {
         return summary.counter_label();
     }
-    let count = agents.len();
-    let mut label = format!("{count} agent{} finished", plural(count));
-    if summary.failed > 0 {
-        label.push_str(&format!(" · {} failed", summary.failed));
-    }
-    label
+    summary.ended_label(|count| format!("{count} agent{}", plural(count)))
 }
 
 /// The provider mark for an activity: the real brand logo when the
@@ -443,6 +456,7 @@ mod tests {
             processes_active: 2,
             terminal: 4,
             failed: 1,
+            interrupted: 0,
         };
         assert_eq!(
             summary.counter_label(),

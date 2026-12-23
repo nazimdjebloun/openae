@@ -110,7 +110,8 @@ impl ChatStore {
             .filter(|id| id.is_some())
             .count()
             .max(HISTORY_PAGE);
-        if self.link_activities(conversation_id, &items) {
+        let linked = self.link_activities(conversation_id, &items);
+        if self.settle_activities(conversation_id, &items) || linked {
             self.transcript_changed(conversation_id, cx);
         }
         // What is said from now on is stored after this.

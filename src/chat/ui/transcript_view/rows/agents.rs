@@ -49,8 +49,13 @@ impl RowView {
                 ),
             )
         } else {
+            let cut_off = block
+                .agents
+                .iter()
+                .all(|agent| agent.status == ActivityStatus::Interrupted);
+            let mark = if cut_off { Glyph::Stopped } else { Glyph::Done };
             (
-                resting(Glyph::Done, MARK, color::text_tertiary()).into_any_element(),
+                resting(mark, MARK, color::text_tertiary()).into_any_element(),
                 div()
                     .min_w_0()
                     .truncate()
