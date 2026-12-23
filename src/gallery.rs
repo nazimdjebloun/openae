@@ -362,10 +362,8 @@ impl Gallery {
 
     /// The section on show under its title, or the overview.
     fn page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
-        let Some(&(section, title, about)) = self
-            .section
-            .checked_sub(1)
-            .and_then(|ix| SECTIONS.get(ix))
+        let Some(&(section, title, about)) =
+            self.section.checked_sub(1).and_then(|ix| SECTIONS.get(ix))
         else {
             return self.overview(cx);
         };
@@ -548,12 +546,11 @@ fn columns(exhibits: Vec<Div>) -> Div {
         .flex_wrap()
         .items_stretch()
         .gap(space::s4())
-        .children(exhibits.into_iter().map(|exhibit| {
-            v_flex()
-                .flex_1()
-                .min_w(px(320.))
-                .child(exhibit.flex_1())
-        }))
+        .children(
+            exhibits
+                .into_iter()
+                .map(|exhibit| v_flex().flex_1().min_w(px(320.)).child(exhibit.flex_1())),
+        )
 }
 
 /// A small label over part of an exhibit, in the settings pages' style.

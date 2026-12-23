@@ -111,9 +111,7 @@ impl Gallery {
             .child(exhibit("User message", user))
             .child(exhibit(
                 "Pictures a tool saw, one and many",
-                stack()
-                    .child(sample_pictures(1))
-                    .child(sample_pictures(12)),
+                stack().child(sample_pictures(1)).child(sample_pictures(12)),
             ))
             .child(exhibit("Agent response, with code", reply))
             .child(exhibit(

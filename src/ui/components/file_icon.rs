@@ -133,16 +133,23 @@ const LIGHT_SURFACE: f32 = 0.86;
 /// on light glass although the icon is not pale all over. Elsewhere a pale
 /// color in a mixed icon sits on a darker shape and must stay as drawn.
 const PALE_PARTS: [&str; 11] = [
-    "auto", "bun", "netlify", "opencode", "san", "scons", "toml", "turborepo", "unocss", "xmake",
+    "auto",
+    "bun",
+    "netlify",
+    "opencode",
+    "san",
+    "scons",
+    "toml",
+    "turborepo",
+    "unocss",
+    "xmake",
     "zeabur",
 ];
 
 /// A file icon with its pale colors deepened until they show on a light
 /// surface, keeping their hue. `None` when it needs no change.
 fn deepen_for_light(path: &str, svg: &str) -> Option<String> {
-    let name = path
-        .strip_prefix("icons/material/")?
-        .strip_suffix(".svg")?;
+    let name = path.strip_prefix("icons/material/")?.strip_suffix(".svg")?;
     let colors = paint_colors(svg);
     let pale = colors
         .iter()

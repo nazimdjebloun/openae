@@ -120,11 +120,8 @@ impl Gallery {
             .child(framed(note("Nothing to commit.")))
             .child(framed(ui::note_error("The repository can't be read.")));
         let warning = div().w(px(420.)).max_w_full().child(
-            note_line("Changes on disk aren't being watched.".into()).child(
-                Button::new("gallery-note-fix")
-                    .label("Try again")
-                    .xsmall(),
-            ),
+            note_line("Changes on disk aren't being watched.".into())
+                .child(Button::new("gallery-note-fix").label("Try again").xsmall()),
         );
         v_flex()
             .gap(space::s4())
