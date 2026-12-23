@@ -585,13 +585,11 @@ pub(crate) use started::{Progress, Started};
 use state::{Chat, Chats, Providers, Reading};
 pub use unsent::{PutAway, Standing};
 
+pub(crate) use connect::wait_for_ends;
+
 impl Drop for ChatStore {
     fn drop(&mut self) {
-        for provider in self.providers.iter_mut() {
-            if let Some(harness) = provider.harness.take() {
-                connect::retire(harness);
-            }
-        }
+        self.end_agents();
     }
 }
 
@@ -682,6 +680,44 @@ impl ChatStore {
     pub fn busy(&self) -> bool {
         self.chats.iter().any(|(_, chat)| chat.sending())
             || self.chats.lives().any(LiveSession::working)
+    }
+
+    /// The agents at work, or with a message on its way to them.
+    pub(crate) fn working_agents(&self) -> Vec<HarnessKind> {
+        HarnessKind::ALL
+            .into_iter()
+            .filter(|kind| self.has_work_on(*kind))
+            .collect()
+    }
+
+    /// Lets go of every provider, and ends what its agents are on.
+    pub(in crate::chat) fn end_agents(&mut self) {
+        for kind in HarnessKind::ALL {
+            if let Some(harness) = self.providers[kind].harness.take() {
+                connect::end(harness, self.work_of(kind));
+            }
+        }
+    }
+
+    /// What the agents of `kind` are on, to end it.
+    fn work_of(&self, kind: HarnessKind) -> Vec<connect::Work> {
+        self.chats
+            .lives()
+            .filter(|live| live.harness == kind && live.working())
+            .filter_map(|live| {
+                Some(connect::Work {
+                    session: SessionRef {
+                        provider_session_id: live.native_session_id.clone()?,
+                    },
+                    background: live
+                        .activities
+                        .iter()
+                        .filter(|activity| activity.status.is_active())
+                        .filter_map(|activity| activity.stop_handle.clone())
+                        .collect(),
+                })
+            })
+            .collect()
     }
 
     /// The provider new chats start on.

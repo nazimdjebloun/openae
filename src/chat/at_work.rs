@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Entity, EntityId, Global};
+use gpui_kit::{App, Entity, EntityId, Global, WeakEntity};
 
 use super::ChatStore;
 
@@ -24,7 +24,13 @@ pub(crate) struct AtWork {
 /// on in it. Changes only when a project's state does, not with every word
 /// of a reply.
 #[derive(Default)]
-pub(crate) struct AgentsAtWork(HashMap<EntityId, (PathBuf, AtWork)>);
+pub(crate) struct AgentsAtWork(HashMap<EntityId, Tracked>);
+
+struct Tracked {
+    store: WeakEntity<ChatStore>,
+    root: PathBuf,
+    state: AtWork,
+}
 
 struct Shared(Entity<AgentsAtWork>);
 
@@ -48,13 +54,18 @@ impl AgentsAtWork {
             return;
         }
         let root = store.read(cx).root().to_path_buf();
-        self.0.insert(id, (root, state_of(store, cx)));
+        let tracked = Tracked {
+            store: store.downgrade(),
+            root,
+            state: state_of(store, cx),
+        };
+        self.0.insert(id, tracked);
         cx.observe(store, move |this, store, cx| {
             let now = state_of(&store, cx);
-            if let Some((_, known)) = this.0.get_mut(&id)
-                && *known != now
+            if let Some(known) = this.0.get_mut(&id)
+                && known.state != now
             {
-                *known = now;
+                known.state = now;
                 cx.notify();
             }
         })
@@ -69,13 +80,27 @@ impl AgentsAtWork {
 
     /// What goes on in the project at `root`.
     pub(crate) fn of(&self, root: &Path) -> AtWork {
-        self.0.values().filter(|(path, _)| path == root).fold(
+        self.0.values().filter(|tracked| tracked.root == root).fold(
             AtWork::default(),
-            |sum, (_, state)| AtWork {
-                waiting: sum.waiting + state.waiting,
-                working: sum.working || state.working,
+            |sum, tracked| AtWork {
+                waiting: sum.waiting + tracked.state.waiting,
+                working: sum.working || tracked.state.working,
             },
         )
+    }
+}
+
+/// Ends the agents of every project: openAE is closing. They have when
+/// [`wait_for_ends`](super::store::wait_for_ends) returns.
+pub(crate) fn end_all(cx: &mut App) {
+    let stores: Vec<_> = AgentsAtWork::shared(cx)
+        .read(cx)
+        .0
+        .values()
+        .filter_map(|tracked| tracked.store.upgrade())
+        .collect();
+    for store in stores {
+        store.update(cx, |store, _| store.end_agents());
     }
 }
 

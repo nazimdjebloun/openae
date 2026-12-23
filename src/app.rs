@@ -3,6 +3,7 @@
 //! the empty project prompt.
 
 use std::path::PathBuf;
+use std::time::Duration;
 
 use gpui_kit::component::TitleBar;
 use gpui_kit::prelude::*;
@@ -19,6 +20,9 @@ use crate::ui::size;
 /// The app's SQLite file for openAE-owned conversations, executions, handoffs
 /// and session discovery, beside `state.json`.
 pub const SESSIONS_FILE: &str = "sessions.db";
+
+/// How long agents get to stop before openAE quits anyway.
+const LONGEST_END: Duration = Duration::from_secs(5);
 
 /// `openae [folder]`. Without a folder, openAE reopens the last project when
 /// "Reopen last project" is on, or shows the project prompt.
@@ -130,6 +134,7 @@ pub fn run() {
                     crate::browser::list::close_of(&root, cx);
                 }
                 if cx.windows().is_empty() {
+                    crate::chat::at_work::end_all(cx);
                     crate::chat::pool::clear(cx);
                     crate::terminals::list::clear(cx);
                     crate::browser::list::clear(cx);
@@ -137,7 +142,7 @@ pub fn run() {
                     sessions_exit.finish();
                     settings_exit.update(cx, |store, _| store.flush_blocking());
                     projects_exit.update(cx, |store, _| store.flush_blocking());
-                    cx.quit();
+                    quit_when_ended(cx);
                 }
             })
             .detach();
@@ -167,6 +172,19 @@ pub fn run() {
             launch.open(project_id, cx);
             cx.activate(true);
         });
+}
+
+/// Quits once the agents have stopped, or when that takes too long.
+fn quit_when_ended(cx: &mut App) {
+    let ended = cx
+        .background_executor()
+        .spawn(async { crate::chat::store::wait_for_ends() });
+    let too_long = cx.background_executor().timer(LONGEST_END);
+    cx.spawn(async move |cx| {
+        smol::future::or(ended, too_long).await;
+        cx.update(|cx| cx.quit());
+    })
+    .detach();
 }
 
 /// Puts panics in the log too: a release build has no console to show them.

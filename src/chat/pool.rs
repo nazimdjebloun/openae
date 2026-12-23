@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 use gpui_kit::{App, Entity, Global, Subscription, Task};
 
 use super::ChatStore;
+use super::store::HarnessKind;
 
 /// How long a store with nothing running stays.
 const LINGER: Duration = Duration::from_secs(10 * 60);
@@ -91,6 +92,15 @@ fn settle(root: &Path, cx: &mut App) {
     for (_, root) in resting.into_iter().take(over) {
         pool.remove(&root);
     }
+}
+
+/// The agents at work in parked projects.
+pub(crate) fn working_agents(cx: &App) -> Vec<HarnessKind> {
+    cx.try_global::<Pool>()
+        .into_iter()
+        .flat_map(|pool| pool.0.values())
+        .flat_map(|parked| parked.store.read(cx).working_agents())
+        .collect()
 }
 
 /// The store parked for the project at `root`, if there is one.

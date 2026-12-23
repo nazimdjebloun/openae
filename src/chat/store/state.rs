@@ -202,10 +202,6 @@ impl Providers {
     pub(super) fn iter(&self) -> impl Iterator<Item = &Provider> {
         self.0.iter()
     }
-
-    pub(super) fn iter_mut(&mut self) -> impl Iterator<Item = &mut Provider> {
-        self.0.iter_mut()
-    }
 }
 
 impl Index<HarnessKind> for Providers {

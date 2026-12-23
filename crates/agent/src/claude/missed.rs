@@ -1,8 +1,9 @@
 //! What a session did while openAE wasn't there.
 //!
-//! `claude` finishes what it was doing when openAE closes: background work
-//! runs to its end and is answered. Nobody hears of it then, but `claude`
-//! writes it all down in the session's file.
+//! openAE ends `claude` when it closes. When it can't, because it crashed or
+//! was killed, `claude` goes on: background work runs to its end and is
+//! answered. Nobody hears of it then, but `claude` writes it all down in the
+//! session's file.
 
 use std::collections::HashMap;
 use std::fs::{self, File};

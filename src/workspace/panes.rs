@@ -377,7 +377,7 @@ impl Workspace {
     }
 
     /// The open tabs that hold something unsaved.
-    fn unsaved_tabs(&self, cx: &App) -> usize {
+    pub(super) fn unsaved_tabs(&self, cx: &App) -> usize {
         self.panes(cx)
             .into_iter()
             .flat_map(|pane| pane.panels)
@@ -436,50 +436,6 @@ impl Workspace {
                 this.update(cx, |this, cx| then(this, window, cx)).ok();
             },
         );
-    }
-
-    /// Whether the window can close now. When that would lose something it
-    /// can't yet: the user is asked, and the window closes if they agree.
-    pub(super) fn may_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let unsaved = self.unsaved_tabs(cx);
-        let working = self.chats.read(cx).busy();
-        // The app ends with its last window, and every terminal with it.
-        let elsewhere = cx.windows().len() <= 1 && terminals::list::busy_elsewhere(&self.root, cx);
-        let updating = cx.windows().len() <= 1 && self.updates.read(cx).installing();
-        if (unsaved == 0 && !working && !elsewhere && !updating) || self.closing {
-            return true;
-        }
-        let lost = match (working, unsaved) {
-            _ if updating => {
-                "An agent is being updated. Closing openAE now can leave the update half done."
-            }
-            (true, 0) => "An agent is still working in this project. Closing stops it.",
-            (true, _) => {
-                "An agent is still working in this project, and some tabs hold something you \
-                 haven't sent or saved, or a program still running. Closing stops the agent and \
-                 loses the rest."
-            }
-            (false, 0) => {
-                "A program is still running in another project's terminal. Closing stops it."
-            }
-            (false, _) => {
-                "Some tabs hold something unsent, unsaved or still running. It will be lost."
-            }
-        };
-        let this = cx.weak_entity();
-        crate::ui::confirm(
-            window,
-            cx,
-            "Close this window?",
-            lost,
-            "Close window",
-            true,
-            move |window, cx| {
-                this.update(cx, |this, _| this.closing = true).ok();
-                window.remove_window();
-            },
-        );
-        false
     }
 
     /// Closes every tab in every pane, asking first when some hold something

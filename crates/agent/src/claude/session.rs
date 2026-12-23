@@ -214,7 +214,21 @@ pub(super) fn new_session_id() -> String {
     )
 }
 
+/// Ends the process of a session that has nothing running.
 pub(super) fn stop_session(session: &SessionShared) {
+    stop(session, |child| {
+        let _ = child.kill();
+        let _ = child.wait();
+    });
+}
+
+/// Ends the process of a session and the commands it runs, which would go on
+/// without it.
+pub(super) fn end_session(session: &SessionShared) {
+    stop(session, host::process::kill_tree);
+}
+
+fn stop(session: &SessionShared, end: impl FnOnce(&mut Child)) {
     let (child, waiters) = {
         let mut state = session.state.lock();
         state.alive = false;
@@ -224,8 +238,7 @@ pub(super) fn stop_session(session: &SessionShared) {
     // The process goes first: a write stuck on its full pipe fails then,
     // and only then is the writer free to be taken.
     if let Some(mut child) = child {
-        let _ = child.kill();
-        let _ = child.wait();
+        end(&mut child);
     }
     session.writer.lock().take();
     for (_, waiter) in waiters {

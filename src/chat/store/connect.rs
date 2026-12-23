@@ -1,5 +1,9 @@
 //! Connecting providers and reading what they offer.
 
+use std::thread::JoinHandle;
+
+use parking_lot::Mutex;
+
 use super::*;
 
 impl ChatStore {
@@ -299,11 +303,14 @@ impl ChatStore {
 
     /// Whether something in this project works on `kind`, or is about to.
     pub(crate) fn busy_with(&self, kind: HarnessKind) -> bool {
-        self.providers[kind].connecting
-            || self
-                .chats
-                .lives()
-                .any(|live| live.harness == kind && live.working())
+        self.providers[kind].connecting || self.has_work_on(kind)
+    }
+
+    /// Whether `kind` works in a chat, or a message is on its way to it.
+    pub(super) fn has_work_on(&self, kind: HarnessKind) -> bool {
+        self.chats
+            .lives()
+            .any(|live| live.harness == kind && live.working())
             || self.chats.iter().any(|(id, chat)| {
                 chat.sending() && self.chats.live(id).is_none_or(|live| live.harness == kind)
             })
@@ -374,5 +381,38 @@ impl ChatStore {
 /// Lets go of a provider without making the window wait: closing one ends
 /// its processes and threads.
 pub(super) fn retire(harness: Arc<dyn Harness>) {
-    std::thread::spawn(move || drop(harness));
+    end(harness, Vec::new());
+}
+
+/// What a session is on: its turn, and what it runs in the background by
+/// their stop handles.
+pub(super) struct Work {
+    pub(super) session: SessionRef,
+    pub(super) background: Vec<String>,
+}
+
+/// The providers being let go of.
+static ENDING: Mutex<Vec<JoinHandle<()>>> = Mutex::new(Vec::new());
+
+/// Like [`retire`], after ending `work`.
+pub(super) fn end(harness: Arc<dyn Harness>, work: Vec<Work>) {
+    let ending = std::thread::spawn(move || {
+        std::thread::scope(|scope| {
+            for work in &work {
+                scope.spawn(|| harness.end_work(&work.session, &work.background));
+            }
+        });
+        drop(harness);
+    });
+    let mut all = ENDING.lock();
+    all.retain(|other| !other.is_finished());
+    all.push(ending);
+}
+
+/// Waits until every provider let go of has ended.
+pub(crate) fn wait_for_ends() {
+    for ending in std::mem::take(&mut *ENDING.lock()) {
+        // One that panicked is over too.
+        let _ = ending.join();
+    }
 }

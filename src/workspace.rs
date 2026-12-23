@@ -38,6 +38,7 @@ use crate::ui::{self, OpenAeDockSkin, color, size, text};
 mod agent_tabs;
 mod browser_tabs;
 mod chat_tabs;
+mod closing;
 mod command_handlers;
 mod file_tabs;
 mod github_tabs;

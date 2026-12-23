@@ -56,6 +56,11 @@ pub use self::events::{
 use self::own_tools::OwnTools;
 use self::wire::{array_of, encode_query, parse_json, text_of};
 
+/// How often, and how far apart, a session whose jobs were cancelled is told
+/// to stop once more.
+const WAKE_CHECKS: usize = 5;
+const WAKE_PAUSE: Duration = Duration::from_millis(150);
+
 /// A connection to the OpenCode server.
 pub struct OpenCodeHarness {
     base: String,
@@ -630,6 +635,26 @@ impl Harness for OpenCodeHarness {
 
     /// Stops an activity through its real provider handle: a job cancel
     /// for subagent/shell jobs, a shell delete for standalone shells.
+    fn end_work(&self, session: &SessionRef, background: &[String]) {
+        // The turn first, or it could start more.
+        let turn = self.interrupt(session);
+        let jobs = background
+            .iter()
+            .map(|handle| self.stop_activity(session, "", Some(handle)));
+        for error in std::iter::once(turn).chain(jobs).filter_map(Result::err) {
+            host::log::warn("opencode", format_args!("couldn't end work: {error}"));
+        }
+        if background.is_empty() {
+            return;
+        }
+        // The agent hears that its subagent was cancelled, and starts a turn
+        // to say so.
+        for _ in 0..WAKE_CHECKS {
+            std::thread::sleep(WAKE_PAUSE);
+            let _ = self.interrupt(session);
+        }
+    }
+
     fn stop_activity(
         &self,
         _session: &SessionRef,

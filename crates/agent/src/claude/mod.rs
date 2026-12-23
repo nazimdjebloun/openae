@@ -58,9 +58,9 @@ pub use self::wire::parse_line;
 
 use self::catalog::{ModeOffer, catalog_from_initialize};
 use self::session::{
-    Held, HeldReply, SessionShared, SessionState, claude_command, control_request, new_session_id,
-    run_session_reader, run_stderr_reader, send_control_success, settle, stop_session,
-    write_session_json,
+    Held, HeldReply, SessionShared, SessionState, claude_command, control_request, end_session,
+    new_session_id, run_session_reader, run_stderr_reader, send_control_success, settle,
+    stop_session, write_session_json,
 };
 use self::transcript::{directory_from_transcript, projects_dir};
 use self::wire::text_of;
@@ -132,9 +132,12 @@ impl Drop for ClaudeHarness {
             let mut map = self.sessions.lock();
             map.drain().map(|(_, session)| session).collect()
         };
-        for session in &sessions {
-            stop_session(session);
-        }
+        // At once: openAE waits for this when it closes.
+        std::thread::scope(|scope| {
+            for session in &sessions {
+                scope.spawn(|| end_session(session));
+            }
+        });
         // The reader threads end with their pipes. They aren't waited for:
         // a program Claude left behind can hold one open for long.
     }

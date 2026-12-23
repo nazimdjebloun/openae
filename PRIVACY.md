@@ -46,7 +46,7 @@ the sign-ins they already have.
   for your limits.
 - **Opening a chat** can read that chat's own history from the agent. Claude
   Code keeps it in a file under `~/.claude`, and openAE reads the end of it for
-  what Claude finished after openAE was closed, together with the notes Claude
+  what Claude did while openAE wasn't running, together with the notes Claude
   keeps there on which of its sessions are running. It is added to openAE's own
   copy of the chat and goes nowhere else.
 

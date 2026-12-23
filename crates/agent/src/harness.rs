@@ -117,6 +117,11 @@ pub trait Harness: Send + Sync {
     /// would never happen then.
     fn rest(&self, _session: &SessionRef) {}
 
+    /// openAE closes: ends the session's turn and its `background` work, named
+    /// by their stop handles. Only for a provider that would carry on without
+    /// openAE; the others end when the harness is dropped.
+    fn end_work(&self, _session: &SessionRef, _background: &[String]) {}
+
     /// A message to the session is likely soon: get ready what
     /// [`Harness::send`] would have to wait for.
     fn warm(&self, _session: &SessionRef) -> Result<(), HarnessError> {

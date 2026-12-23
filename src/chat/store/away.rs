@@ -1,9 +1,10 @@
 //! Catching up with what a provider did after openAE closed.
 //!
-//! `claude` finishes what it is on when openAE goes away: background work
-//! runs to its end and gets its reply. When the chat is opened again, that is
-//! read from the provider's history, put behind what is stored, and the work
-//! gets the end it had. Nothing that is stored already is touched.
+//! openAE ends its agents when it closes, but not when it crashes or is
+//! killed. `claude` then finishes what it is on: background work runs to its
+//! end and gets its reply. When the chat is opened again, that is read from
+//! the provider's history, put behind what is stored, and the work gets the
+//! end it had. Nothing that is stored already is touched.
 
 use agent::activity::ActivityStatus;
 use agent::events::{Missed, TranscriptEntry, TranscriptItem};

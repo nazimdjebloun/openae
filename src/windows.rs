@@ -35,6 +35,12 @@ pub(crate) fn closed(window: WindowId, cx: &mut App) -> Option<PathBuf> {
     shown.map(|(_, root)| root)
 }
 
+/// Whether at most one window shows a project. Settings and usage don't.
+pub(crate) fn only_one(cx: &App) -> bool {
+    cx.try_global::<WindowProjects>()
+        .is_none_or(|shown| shown.by_window.len() <= 1)
+}
+
 /// An open window showing `project`, other than `except`, if there is one.
 pub(crate) fn window_showing(
     project: &ProjectId,
