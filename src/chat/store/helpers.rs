@@ -287,7 +287,10 @@ pub(super) fn flush_live_entries(
         let mut message = message;
         message.execution_id = execution_id;
         message.handoff_id = handoff_id;
-        if let Ok(stored) = db.append_message(conversation_id, message) {
+        if let Some(stored) = db
+            .append_message(conversation_id, message)
+            .log_err("chat", "store a message")
+        {
             live.persisted[index] = Some(stored.id);
         }
     }
@@ -309,16 +312,21 @@ pub(super) fn mark_execution_running(
     let id = match active {
         Some(execution) => {
             if execution.state != ExecutionState::Running {
-                let _ = db.mark_execution_running(execution.id, native_session_id, now);
+                db.mark_execution_running(execution.id, native_session_id, now)
+                    .log_err("chat", "store that the turn runs");
             }
             execution.id
         }
-        None => match db.create_execution(conversation_id, kind.id(), native_session_id, now) {
-            Ok(execution) => {
-                let _ = db.mark_execution_running(execution.id, native_session_id, now);
+        None => match db
+            .create_execution(conversation_id, kind.id(), native_session_id, now)
+            .log_err("chat", "store a turn")
+        {
+            Some(execution) => {
+                db.mark_execution_running(execution.id, native_session_id, now)
+                    .log_err("chat", "store that the turn runs");
                 execution.id
             }
-            Err(_) => return,
+            None => return,
         },
     };
     if let Ok(Some(execution)) = db.execution(id) {
@@ -361,16 +369,21 @@ pub(super) fn mark_execution_waiting(
     let id = match active {
         Some(execution) => {
             if execution.state != ExecutionState::WaitingForInput {
-                let _ = db.mark_execution_waiting(execution.id, now);
+                db.mark_execution_waiting(execution.id, now)
+                    .log_err("chat", "store that the turn waits");
             }
             execution.id
         }
-        None => match db.create_execution(conversation_id, kind.id(), native_session_id, now) {
-            Ok(execution) => {
-                let _ = db.mark_execution_waiting(execution.id, now);
+        None => match db
+            .create_execution(conversation_id, kind.id(), native_session_id, now)
+            .log_err("chat", "store a turn")
+        {
+            Some(execution) => {
+                db.mark_execution_waiting(execution.id, now)
+                    .log_err("chat", "store that the turn waits");
                 execution.id
             }
-            Err(_) => return,
+            None => return,
         },
     };
     if let Ok(Some(execution)) = db.execution(id) {
@@ -386,7 +399,8 @@ pub(super) fn resume_execution(
     if let Some(execution) = live_execution.as_ref()
         && execution.state == ExecutionState::WaitingForInput
     {
-        let _ = db.mark_execution_resumed(execution.id, now);
+        db.mark_execution_resumed(execution.id, now)
+            .log_err("chat", "store that the turn goes on");
         if let Ok(Some(execution)) = db.execution(execution.id) {
             *live_execution = Some(execution);
         }
@@ -412,15 +426,20 @@ pub(super) fn finish_current_execution(
         .or_else(|| db.active_execution(conversation_id).ok().flatten());
     let id = match active {
         Some(execution) => {
-            let _ = db.finish_execution(execution.id, state, now, error);
+            db.finish_execution(execution.id, state, now, error)
+                .log_err("chat", "store how the turn ended");
             execution.id
         }
-        None => match db.create_execution(conversation_id, kind.id(), native_session_id, now) {
-            Ok(execution) => {
-                let _ = db.finish_execution(execution.id, state, now, error);
+        None => match db
+            .create_execution(conversation_id, kind.id(), native_session_id, now)
+            .log_err("chat", "store a turn")
+        {
+            Some(execution) => {
+                db.finish_execution(execution.id, state, now, error)
+                    .log_err("chat", "store how the turn ended");
                 execution.id
             }
-            Err(_) => return,
+            None => return,
         },
     };
     if let Ok(Some(execution)) = db.execution(id) {
