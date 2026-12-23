@@ -67,7 +67,7 @@ pub fn new_conversation_id() -> String {
 #[derive(Clone)]
 pub struct SessionStore {
     connection: Arc<Mutex<Connection>>,
-    /// Shows other running ADEs that this database is in use.
+    /// Shows other running copies of openAE that this database is in use.
     _claim: Option<Arc<Claim>>,
 }
 

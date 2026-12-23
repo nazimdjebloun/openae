@@ -821,6 +821,5 @@ mod tests {
         let message = NewMessage::user("hi", Some("opencode".into()), 1)
             .with_provider_key(Some("m:user".into()));
         assert_eq!(message.provider_key.as_deref(), Some("m:user"));
-        let _ = HashSet::<i64>::new();
     }
 }

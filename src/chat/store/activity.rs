@@ -254,6 +254,20 @@ impl ChatStore {
     }
 }
 
+/// What an activity known only by its id most likely is: `claude:<task>` and
+/// `<provider>:sub:<agent>` are background work, the rest a process. Claude's
+/// tasks and shell commands look alike, and the provider's first snapshot
+/// corrects a wrong guess.
+fn stub_kind(id: &str) -> ActivityKind {
+    let (provider, rest) = id.split_once(':').unwrap_or((id, ""));
+    let claude_task = provider == "claude" && !rest.is_empty();
+    if claude_task || id.contains(":sub:") {
+        ActivityKind::BackgroundTask
+    } else {
+        ActivityKind::Process
+    }
+}
+
 /// Finds an activity by id or creates a minimal stub for output or a
 /// tool that arrived before the provider's first snapshot.
 fn ensure_activity_stub<'a>(
@@ -266,14 +280,7 @@ fn ensure_activity_stub<'a>(
         return &mut activities[position];
     }
     let provider = id.split(':').next().unwrap_or("unknown").to_string();
-    let kind =
-        if id.contains(":sub:") || provider == "claude" && id.len() > 7 && !id.contains("cmd") {
-            // Claude ids are `claude:<task>`; subagent tasks and bash tasks
-            // share the shape, and a later snapshot corrects the kind.
-            ActivityKind::BackgroundTask
-        } else {
-            ActivityKind::Process
-        };
+    let kind = stub_kind(id);
     let mut stub = ActivityInfo::new(
         id.to_string(),
         provider,
