@@ -558,6 +558,12 @@ fn samples() -> Vec<Sample> {
         // openAE's own tools, as every provider reports them.
         tool("w4", "mcp__openae__terminal_open", "[about: npm run dev]"),
         tool_done("w4", true, "t1 \"dev server\" (pwsh): running node"),
+        tool("w7", "mcp__openae__pr_read", "[about: PR #42]"),
+        tool_done(
+            "w7",
+            true,
+            "https://github.com/octo/app/pull/42\nPR #42 Fix the sidebar scroll (open)",
+        ),
         tool(
             "w5",
             "mcp__openae__browser_click",

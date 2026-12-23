@@ -52,9 +52,10 @@ pub(crate) fn keep_asked(asked: &str, result: String) -> String {
 /// says more than looking at what came of it.
 pub(crate) fn weight(tool: &str) -> u8 {
     match tool {
-        "terminal_list" | "browser_list" | "browser_console" | "browser_network" => 0,
-        "conversation_read" | "terminal_read" | "terminal_wait" | "browser_read"
-        | "browser_wait" | "browser_screenshot" => 1,
+        "terminal_list" | "browser_list" | "browser_console" | "browser_network" | "tab_list" => 0,
+        "conversation_read" | "github_list" | "pr_read" | "issue_read" | "ci_read" | "ci_wait"
+        | "chat_wait" | "terminal_read" | "terminal_wait" | "browser_read" | "browser_wait"
+        | "browser_screenshot" => 1,
         // Mostly to read something off the page.
         "browser_run" => 2,
         _ => 3,
@@ -78,6 +79,11 @@ fn words(tool: &str, input: &Value) -> String {
             .collect()
     };
     let quoted = |text: String| format!("\"{text}\"");
+    let number = |name: &str| input.get(name).and_then(Value::as_u64);
+    let pull = || match number("pull") {
+        Some(number) => format!("PR #{number}"),
+        None => "this branch's PR".to_owned(),
+    };
     let words = match tool {
         "terminal_open" => text("command").or_else(|| text("name")),
         "terminal_write" => {
@@ -114,6 +120,34 @@ fn words(tool: &str, input: &Value) -> String {
             });
             Some(names.collect::<Vec<_>>().join(", "))
         }
+        "file_open" => text("file").map(|file| match number("line") {
+            Some(line) => format!("{file}:{line}"),
+            None => file,
+        }),
+        "file_note" | "diff_open" => text("file"),
+        "history_open" => text("file").or_else(|| text("commit").map(|at| format!("at {at}"))),
+        "github_open" => Some(match (number("issue"), number("run")) {
+            (Some(issue), _) => format!("issue #{issue}"),
+            (None, Some(_)) => "a CI run".to_owned(),
+            (None, None) => pull(),
+        }),
+        "github_list" => Some(
+            match text("kind").as_deref() {
+                Some("issue") => "issues",
+                Some("run") => "CI runs",
+                _ => "pull requests",
+            }
+            .to_owned(),
+        ),
+        "pr_read" | "pr_reply" => Some(pull()),
+        "pr_draft" => Some("a pull request".to_owned()),
+        "issue_read" => number("issue").map(|issue| format!("issue #{issue}")),
+        "ci_read" | "ci_wait" => Some(match (number("run"), number("pull")) {
+            (None, Some(pull)) => format!("CI of PR #{pull}"),
+            _ => "CI".to_owned(),
+        }),
+        "ci_rerun" => Some("CI".to_owned()),
+        "chat_start" => text("title").map(quoted),
         // What is filled in may be a password: it isn't repeated.
         _ => None,
     };
@@ -145,6 +179,10 @@ mod tests {
         assert_eq!(about("terminal_write", typed), "npm test enter");
         let files = json!({ "files": ["a/logo.png", "b.txt"] });
         assert_eq!(about("browser_upload", files), "logo.png, b.txt");
+        assert_eq!(about("pr_read", json!({ "pull": 12 })), "PR #12");
+        assert_eq!(about("pr_read", json!({})), "this branch's PR");
+        let line = json!({ "file": "src/a.rs", "line": 4 });
+        assert_eq!(about("file_open", line), "src/a.rs:4");
         // Sent as text.
         assert_eq!(about("terminal_open", json!(r#"{"command":"ls"}"#)), "ls");
         assert_eq!(asked("Bash", &json!({ "command": "ls" })), None);

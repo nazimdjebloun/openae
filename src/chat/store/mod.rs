@@ -223,6 +223,18 @@ pub enum ChatEvent {
         tab: crate::agent_tools::TabLink,
         place: crate::agent_tools::Place,
     },
+    /// An agent wants a tab opened, or to know which are open. A window
+    /// that hears it has to answer.
+    TabAsked(crate::agent_tools::TabAsk),
+    /// An agent wants to know which repo the window shows.
+    RepoAsked(crate::agent_tools::RepoAsk),
+    /// A pull request, issue or CI run the chat links to should open beside
+    /// it.
+    OpenWeb {
+        /// The openAE conversation whose chat links to it.
+        conversation_id: String,
+        link: forge::WebLink,
+    },
 }
 
 /// How many canonical messages a conversation opens with. Older messages
@@ -523,6 +535,12 @@ pub struct ChatStore {
     filter: SessionFilter,
     /// The activity a conversation's tab was asked to show, until it does.
     asked_activity: Option<(String, Option<String>)>,
+    /// The chats agents started since openAE was opened, and how many.
+    started: Vec<Started>,
+    agents_started: usize,
+    /// Tabs agents asked for while no window showed the project, and the
+    /// conversation of each.
+    kept_tabs: Vec<(String, crate::agent_tools::Opening)>,
     /// Kept so dropping the store cancels the ticker instead of leaving a
     /// timer loop behind (important for short-lived test contexts).
     ticker_task: Option<Task<()>>,
@@ -552,6 +570,7 @@ mod open;
 pub mod samples;
 mod send;
 mod staging;
+mod started;
 mod state;
 #[cfg(test)]
 mod test_support;
@@ -562,6 +581,7 @@ mod unsent;
 pub use database::Database;
 use lists::Lists;
 pub use modes::{EffortChoice, ModeChoice};
+pub(crate) use started::{Progress, Started};
 use state::{Chat, Chats, Providers, Reading};
 pub use unsent::{PutAway, Standing};
 
@@ -605,6 +625,9 @@ impl ChatStore {
             reading_lists: Reading::default(),
             filter,
             asked_activity: None,
+            started: Vec::new(),
+            agents_started: 0,
+            kept_tabs: Vec::new(),
             ticker_task: None,
             refresh_count: 0,
         };
@@ -634,6 +657,19 @@ impl ChatStore {
             path,
             line,
             edited,
+        });
+    }
+
+    /// Asks the workspace to open what a chat links to on GitHub beside it.
+    pub fn request_open_web(
+        &mut self,
+        conversation_id: &str,
+        link: forge::WebLink,
+        cx: &mut Context<Self>,
+    ) {
+        cx.emit(ChatEvent::OpenWeb {
+            conversation_id: conversation_id.to_owned(),
+            link,
         });
     }
 

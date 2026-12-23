@@ -49,12 +49,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // A repo log is the selected repo's; a file's is its own repo's.
-        let slot = match &scope {
-            HistoryScope::File(path) => self.repo_slot(path),
-            HistoryScope::Repo => self.selected_repo(),
-        };
-        let (root, repo) = (slot.root.clone(), slot.store.clone());
+        let (_, repo) = self.history_repo(&scope);
         let existing = self
             .find_tab(cx, |history: &HistoryPanel| {
                 *history.scope() == scope && *history.repo() == repo
@@ -70,8 +65,7 @@ impl Workspace {
                 history
             }
             None => {
-                let history = cx.new(|cx| HistoryPanel::new(root, repo, scope, window, cx));
-                self.watch_history(&history, window, cx);
+                let history = self.history_panel(scope, window, cx);
                 self.open_tab(history.clone(), window, cx);
                 history
             }
@@ -79,6 +73,29 @@ impl Workspace {
         if let Some(commit) = commit {
             history.update(cx, |history, cx| history.show_commit(commit, window, cx));
         }
+    }
+
+    /// The folder and the repo of a history tab for `scope`: a repo log is
+    /// the selected repo's, a file's is its own repo's.
+    pub(super) fn history_repo(&self, scope: &HistoryScope) -> (PathBuf, Entity<RepoStore>) {
+        let slot = match scope {
+            HistoryScope::File(path) => self.repo_slot(path),
+            HistoryScope::Repo => self.selected_repo(),
+        };
+        (slot.root.clone(), slot.store.clone())
+    }
+
+    /// A new History tab for `scope`.
+    pub(super) fn history_panel(
+        &mut self,
+        scope: HistoryScope,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<HistoryPanel> {
+        let (root, repo) = self.history_repo(&scope);
+        let history = cx.new(|cx| HistoryPanel::new(root, repo, scope, window, cx));
+        self.watch_history(&history, window, cx);
+        history
     }
 
     /// Turns to the interactive rebase onto `base` in `repo`, or opens one.

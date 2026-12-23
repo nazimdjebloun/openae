@@ -34,6 +34,18 @@ impl Workspace {
         }) {
             return;
         }
+        let panel = self.chat_tab(conversation_id, title, window, cx);
+        self.open_tab(panel, window, cx);
+    }
+
+    /// A new tab for a conversation.
+    pub(super) fn chat_tab(
+        &mut self,
+        conversation_id: String,
+        title: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<ChatPanel> {
         let panel = cx.new(|cx| {
             ChatPanel::new(
                 self.chats.clone(),
@@ -44,7 +56,7 @@ impl Workspace {
             )
         });
         self.watch_panel(&panel, cx);
-        self.open_tab(panel, window, cx);
+        panel
     }
 
     /// A conversation left the list: closes its tab, and offers to undo it

@@ -1,0 +1,298 @@
+//! Chats agents start: one asks another agent to do something, in a chat of
+//! its own that the user can read, steer and stop like any other.
+//!
+//! Also the tabs agents asked for while no window showed the project.
+
+use super::helpers::model_spec_from_ref;
+use super::{
+    Chat, ChatStore, Context, Duration, ExecutionState, HarnessKind, LiveSession, ModeAccess,
+    ModelRef, NewConversation, Task, new_conversation_id, when,
+};
+use crate::agent_tools::Opening;
+
+/// How many chats one chat may have at work at a time.
+const MOST_AT_WORK: usize = 3;
+
+/// A chat an agent started.
+#[derive(Debug, Clone)]
+pub(crate) struct Started {
+    /// What the agent that started it calls it, such as `a1`.
+    pub(crate) handle: String,
+    pub(crate) conversation: String,
+    pub(crate) title: String,
+    /// The conversation it was started from.
+    by: String,
+}
+
+/// How a chat that was started goes.
+pub(crate) enum Progress {
+    Working,
+    /// Its agent waits for the user: to allow something, or to answer.
+    Waiting,
+    Done,
+    /// It ended without an answer, and why if it is known.
+    Failed(Option<String>),
+}
+
+/// What a new conversation starts with.
+pub(super) struct Draft {
+    pub(super) kind: HarnessKind,
+    pub(super) title: String,
+    pub(super) model: Option<ModelRef>,
+    pub(super) effort: Option<String>,
+    pub(super) mode: Option<String>,
+}
+
+impl ChatStore {
+    /// Makes a conversation, which is a local draft until something is sent
+    /// in it. No tab is asked for.
+    pub(super) fn make_draft(&mut self, draft: Draft, cx: &mut Context<Self>) -> String {
+        let Draft {
+            kind,
+            title,
+            model,
+            effort,
+            mode,
+        } = draft;
+        let id = new_conversation_id();
+        let conversation = NewConversation {
+            id: id.clone(),
+            project_root: self.project_root_string(),
+            title: title.clone(),
+            active_provider: kind.id().to_owned(),
+            active_native_session_id: None,
+            agent: mode.clone(),
+            // Saved with the draft, so the default still holds after a
+            // restart.
+            model: model.as_ref().map(model_spec_from_ref),
+            external_origin: None,
+            created_at: when::unix_now(),
+        };
+        self.with_database(
+            move |db| db.create_conversation(conversation),
+            move |this, saved, cx| {
+                if let Err(error) = saved {
+                    this.providers[kind].error =
+                        Some(format!("couldn't save conversation: {error}").into());
+                    this.changed(cx);
+                }
+            },
+            cx,
+        );
+        let mut live = LiveSession::blank(id.clone(), kind);
+        live.title = title;
+        live.agent = mode;
+        live.model = model.or_else(|| self.preferred_model(kind));
+        self.chats.load(live);
+        if effort.is_some() {
+            self.store_effort(&id, effort.as_deref());
+        }
+        self.reload_lists(cx);
+        id
+    }
+
+    /// Whether the agent of `by` may start one more chat now, or why not.
+    pub(crate) fn may_start(&self, by: &str, kind: HarnessKind) -> Result<(), String> {
+        if self
+            .started
+            .iter()
+            .any(|started| started.conversation == by)
+        {
+            return Err(
+                "This chat was started by another agent, so it can't start chats itself."
+                    .to_owned(),
+            );
+        }
+        if !self.provider_enabled(kind) {
+            return Err(format!("{} is switched off in settings.", kind.label()));
+        }
+        let at_work = self
+            .started
+            .iter()
+            .filter(|started| started.by == by && self.at_work(&started.conversation))
+            .count();
+        if at_work >= MOST_AT_WORK {
+            return Err(format!(
+                "{MOST_AT_WORK} chats you started are still at work. Wait for one with chat_wait."
+            ));
+        }
+        Ok(())
+    }
+
+    /// Connects `kind`, and answers once it has said what it offers.
+    pub(crate) fn when_ready(
+        &mut self,
+        kind: HarnessKind,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<(), String>> {
+        /// How long a provider gets to say what it offers.
+        const TRIES: usize = 60;
+        let connected = self.connected(kind, cx);
+        cx.spawn(async move |this, cx| {
+            match connected.recv().await {
+                Ok(connected) => connected.map(|_| ())?,
+                Err(_) => return Err(format!("{} couldn't be started.", kind.label())),
+            }
+            for _ in 0..TRIES {
+                let known = this.read_with(cx, |this, _| this.providers[kind].catalog.is_some());
+                if known.unwrap_or(false) {
+                    return Ok(());
+                }
+                cx.background_executor()
+                    .timer(Duration::from_millis(250))
+                    .await;
+            }
+            Err(format!("{} didn't say what it offers.", kind.label()))
+        })
+    }
+
+    /// Starts a chat with `kind` for the agent of `by`, and sends `message`
+    /// in it. It may do no more without asking than the chat it comes from.
+    pub(crate) fn start_for_agent(
+        &mut self,
+        by: &str,
+        kind: HarnessKind,
+        title: String,
+        message: &str,
+        cx: &mut Context<Self>,
+    ) -> Result<Started, String> {
+        self.may_start(by, kind)?;
+        let same = self.harness_of_conversation(by) == kind;
+        let mode = self.mode_no_looser(by, kind)?;
+        let model = same.then(|| self.active_model_of(by)).flatten();
+        let conversation = self.make_draft(
+            Draft {
+                kind,
+                title: title.clone(),
+                model,
+                effort: None,
+                mode: Some(mode),
+            },
+            cx,
+        );
+        // Its agent would name it after the line that says who wrote.
+        self.rename_conversation(&conversation, &title, cx);
+        let message = self.signed(by, message);
+        self.changed(cx);
+        if !self.send(&conversation, message, cx) {
+            return Err("The chat was made, but the message couldn't be sent in it.".to_owned());
+        }
+        self.agents_started += 1;
+        let started = Started {
+            handle: format!("a{}", self.agents_started),
+            conversation,
+            title,
+            by: by.to_owned(),
+        };
+        self.started.push(started.clone());
+        Ok(started)
+    }
+
+    /// Sends `message` in a chat the agent of `by` started.
+    pub(crate) fn send_for_agent(
+        &mut self,
+        by: &str,
+        started: &Started,
+        message: &str,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let id = started.conversation.as_str();
+        if !self.steers(id)
+            && let Some(why) = self.send_blocked(id)
+        {
+            return Err(why.to_owned());
+        }
+        let message = self.signed(by, message);
+        self.send(id, message, cx)
+            .then_some(())
+            .ok_or_else(|| "The message couldn't be sent.".to_owned())
+    }
+
+    /// `message` as the other agent gets it. It stands among the user's own
+    /// messages, so it says whose it is.
+    fn signed(&self, by: &str, message: &str) -> String {
+        let title = self
+            .chats
+            .live(by)
+            .map(|live| live.title.clone())
+            .or_else(|| self.row(by).map(|row| row.record.title.clone()))
+            .unwrap_or_default();
+        format!("(From the agent in the chat \u{201c}{title}\u{201d})\n\n{message}")
+    }
+
+    /// The chat the agent of `by` started and calls `handle`.
+    pub(crate) fn started_by(&self, by: &str, handle: &str) -> Option<&Started> {
+        self.started
+            .iter()
+            .find(|started| started.by == by && started.handle == handle)
+    }
+
+    pub(crate) fn progress(&self, conversation: &str) -> Progress {
+        let live = self.chats.live(conversation);
+        if live.is_some_and(|live| !live.held.is_empty()) {
+            return Progress::Waiting;
+        }
+        let sending = self.chats.get(conversation).is_some_and(Chat::sending);
+        if sending || self.at_work(conversation) {
+            return Progress::Working;
+        }
+        let state = live
+            .and_then(|live| live.execution.as_ref())
+            .or_else(|| self.row(conversation)?.execution.as_ref())
+            .map(|execution| execution.state);
+        match state {
+            Some(ExecutionState::Completed) => Progress::Done,
+            _ => Progress::Failed(
+                live.and_then(|live| live.errors.last())
+                    .map(|error| error.detail.clone()),
+            ),
+        }
+    }
+
+    /// The mode for a chat with `kind` that allows no more than `by`'s own.
+    fn mode_no_looser(&self, by: &str, kind: HarnessKind) -> Result<String, String> {
+        let unknown = || format!("{} didn't say what it offers.", kind.label());
+        let catalog = self.providers[kind].catalog.as_ref().ok_or_else(unknown)?;
+        if self.harness_of_conversation(by) == kind {
+            let own = self.chats.live(by).and_then(|live| live.agent.clone());
+            let default = || catalog.agents.first().map(|mode| mode.id.clone());
+            return own.or_else(default).ok_or_else(unknown);
+        }
+        let access = if self.allows_all(by) {
+            ModeAccess::Full
+        } else {
+            // One that can't say what it allows is taken to ask.
+            self.picked_access(by).unwrap_or(ModeAccess::Ask)
+        };
+        catalog
+            .mode_for_access(Some(access))
+            .filter(|mode| match mode.access {
+                Some(allows) => allows <= access,
+                None => access == ModeAccess::Full,
+            })
+            .map(|mode| mode.id.clone())
+            .ok_or_else(|| {
+                format!(
+                    "{} would be allowed more than this chat is, so it can't be started from \
+                     here. Leave out \"agent\" to start one like yourself.",
+                    kind.label()
+                )
+            })
+    }
+
+    // Tabs that wait ---------------------------------------------------------
+
+    /// Keeps a tab the agent of `conversation` asked for until a window shows
+    /// the project.
+    pub(crate) fn keep_tab(&mut self, conversation: String, opening: Opening) {
+        /// More than anyone goes through on coming back.
+        const MOST: usize = 12;
+        self.kept_tabs.push((conversation, opening));
+        let over = self.kept_tabs.len().saturating_sub(MOST);
+        self.kept_tabs.drain(..over);
+    }
+
+    pub(crate) fn take_kept_tabs(&mut self) -> Vec<(String, Opening)> {
+        std::mem::take(&mut self.kept_tabs)
+    }
+}

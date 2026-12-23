@@ -22,6 +22,7 @@ use super::forge_store::ForgeStore;
 use super::panel::Need;
 use super::widgets::{banner, framed, plain_pill};
 use super::write::{self, Writes};
+use crate::agent_tools::PullDraft;
 use crate::tab::{TabActivated, TabPanel};
 use crate::ui::glyph::{Glyph, resting};
 use crate::ui::{self, Button, color, size, space, text};
@@ -54,6 +55,8 @@ pub struct ComposePanel {
     body: Entity<TextareaState>,
     base: Entity<InputState>,
     draft: bool,
+    /// What an agent filled in, until the user writes something else.
+    filled: Option<PullDraft>,
     writes: Writes,
     focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
@@ -81,9 +84,12 @@ impl BasePanel for ComposePanel {
 }
 
 impl ComposePanel {
+    /// A form for `kind`, filled in from what an agent drafted if given. That
+    /// one doesn't take the keyboard: the user is still in the chat.
     pub fn new(
         store: Entity<ForgeStore>,
         kind: ComposeKind,
+        draft: Option<&PullDraft>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -118,20 +124,61 @@ impl ComposePanel {
             cx.subscribe(&title, notify),
             cx.subscribe(&base, notify),
         ];
-        // The title takes the keys first.
-        let handle = title.focus_handle(cx);
-        window.defer(cx, move |window, cx| window.focus(&handle, cx));
-        Self {
+        if draft.is_none() {
+            // The title takes the keys first.
+            let handle = title.focus_handle(cx);
+            window.defer(cx, move |window, cx| window.focus(&handle, cx));
+        }
+        let mut this = Self {
             store,
             kind,
             title,
             body,
             base,
             draft: false,
+            filled: None,
             writes: Writes::default(),
             focus,
             _subscriptions: subscriptions,
+        };
+        if let Some(draft) = draft {
+            this.fill(draft, window, cx);
         }
+        this
+    }
+
+    fn fill(&mut self, draft: &PullDraft, window: &mut Window, cx: &mut Context<Self>) {
+        let (title, body) = (draft.title.clone(), draft.body.clone());
+        self.title
+            .update(cx, |input, cx| input.set_value(title, window, cx));
+        self.body
+            .update(cx, |input, cx| input.set_value(body, window, cx));
+        if let Some(base) = draft.base.clone() {
+            self.base
+                .update(cx, |input, cx| input.set_value(base, window, cx));
+        }
+        self.draft = draft.draft;
+        self.filled = Some(draft.clone());
+        cx.notify();
+    }
+
+    /// Fills the form in again. `false` when the user has written in it: that
+    /// is not an agent's to replace.
+    pub fn refill(
+        &mut self,
+        draft: &PullDraft,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let (title, body) = (self.title.read(cx).value(), self.body.read(cx).value());
+        let untouched = match &self.filled {
+            Some(filled) => *title == *filled.title && *body == *filled.body,
+            None => body.trim().is_empty(),
+        };
+        if untouched && !self.writes.busy() {
+            self.fill(draft, window, cx);
+        }
+        untouched
     }
 
     pub fn store(&self) -> &Entity<ForgeStore> {

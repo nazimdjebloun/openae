@@ -187,7 +187,7 @@ impl Workspace {
 
     /// Adds `panel` to the pane beside the one at `chat`, made now when there
     /// is none.
-    fn put_beside(
+    pub(super) fn put_beside(
         &mut self,
         panel: Arc<dyn BasePanelView>,
         chat: Option<NodeId>,
@@ -241,19 +241,19 @@ impl Workspace {
 
     /// What the active pane shows. That can be another tab than the last one
     /// that had the keyboard.
-    fn shown_tab(&self, cx: &App) -> Option<PanelId> {
+    pub(super) fn shown_tab(&self, cx: &App) -> Option<PanelId> {
         self.active_pane(cx).and_then(|pane| pane.displayed())
     }
 
     /// The open chat of `conversation`, and the pane it is in.
-    fn chat_pane(&self, conversation: &str, cx: &App) -> Option<(PanelId, Pane)> {
+    pub(super) fn chat_pane(&self, conversation: &str, cx: &App) -> Option<(PanelId, Pane)> {
         let chat = self.find_tab(cx, |chat: &ChatPanel| {
             chat.conversation_id() == conversation
         })?;
         Some((chat, self.pane_of(chat, cx)?))
     }
 
-    fn pane_of(&self, panel: PanelId, cx: &App) -> Option<Pane> {
+    pub(super) fn pane_of(&self, panel: PanelId, cx: &App) -> Option<Pane> {
         let mut panes = self.panes(cx).into_iter();
         panes.find(|pane| pane.panels.contains(&panel))
     }
@@ -273,7 +273,7 @@ impl Workspace {
         }
     }
 
-    fn place_tab(
+    pub(super) fn place_tab(
         &mut self,
         panel: PanelId,
         conversation: &str,
@@ -333,7 +333,7 @@ impl Workspace {
 
     /// The panes stacked with the one at `node`, from the top, or that one
     /// alone.
-    fn column(&self, node: NodeId, cx: &App) -> Vec<NodeId> {
+    pub(super) fn column(&self, node: NodeId, cx: &App) -> Vec<NodeId> {
         let mut column = vec![node];
         if let Some(tree) = self.dock.read(cx).layout(DockPlacement::Center) {
             tree.root().walk(&mut |split| {
@@ -355,7 +355,7 @@ impl Workspace {
         column
     }
 
-    fn split_off(
+    pub(super) fn split_off(
         &self,
         panel: PanelId,
         node: NodeId,
@@ -367,7 +367,7 @@ impl Workspace {
             .update(cx, |dock, cx| dock.split_at(node, panel, side, window, cx));
     }
 
-    fn move_tab(
+    pub(super) fn move_tab(
         &self,
         panel: PanelId,
         node: NodeId,
@@ -419,7 +419,7 @@ impl Workspace {
             .map(|pane| pane.node)
     }
 
-    fn kind_of_panel(&self, panel: PanelId, cx: &App) -> Option<TabKind> {
+    pub(super) fn kind_of_panel(&self, panel: PanelId, cx: &App) -> Option<TabKind> {
         tab::kind_of(&self.panel(panel, cx)?, cx)
     }
 
@@ -497,7 +497,7 @@ impl Workspace {
 /// Which diff shows everything in `path` that is not committed, if git sees
 /// a change at all. While nothing of it is staged that is the unstaged one,
 /// whose changes can be staged and discarded. Blocking.
-fn changed_since(path: &Path) -> Option<DiffSource> {
+pub(crate) fn changed_since(path: &Path) -> Option<DiffSource> {
     let text = |version| read_file_text(path, version, MAX_PREVIEW_BYTES).ok();
     let head = text(FileVersion::Head)?;
     let same = |other: Option<&str>| match (head.as_deref(), other) {

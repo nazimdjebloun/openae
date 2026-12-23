@@ -112,7 +112,7 @@ impl GitHub {
                 None,
             ),
             Open::Compose(kind) => (
-                cx.new(|cx| ComposePanel::new(store, kind, window, cx))
+                cx.new(|cx| ComposePanel::new(store, kind, None, window, cx))
                     .into(),
                 None,
             ),

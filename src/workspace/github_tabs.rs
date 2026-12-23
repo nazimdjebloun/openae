@@ -10,6 +10,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{Entity, Window};
 
 use super::Workspace;
+use crate::agent_tools::PullDraft;
 use crate::git::diff_panel::DiffPrefsChanged;
 use crate::github::compose_panel::{ComposeEvent, ComposeKind, ComposePanel};
 use crate::github::dispatch_panel::DispatchPanel;
@@ -34,9 +35,21 @@ impl Workspace {
         }) {
             return;
         }
+        let panel = self.pull_request_panel(store, number, window, cx);
+        self.open_tab(panel, window, cx);
+    }
+
+    /// A new tab for pull request `number`.
+    pub(super) fn pull_request_panel(
+        &mut self,
+        store: &Entity<ForgeStore>,
+        number: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<PullRequestPanel> {
         let panel = cx.new(|cx| PullRequestPanel::new(store.clone(), number, window, cx));
         self.watch_pull_request(&panel, window, cx);
-        self.open_tab(panel, window, cx);
+        panel
     }
 
     /// Tracks a pull request's tab, and opens what it asks for.
@@ -113,9 +126,21 @@ impl Workspace {
         }) {
             return;
         }
+        let panel = self.issue_panel(store, number, window, cx);
+        self.open_tab(panel, window, cx);
+    }
+
+    /// A new tab for issue `number`.
+    pub(super) fn issue_panel(
+        &mut self,
+        store: &Entity<ForgeStore>,
+        number: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<IssuePanel> {
         let panel = cx.new(|cx| IssuePanel::new(store.clone(), number, window, cx));
         self.watch_panel(&panel, cx);
-        self.open_tab(panel, window, cx);
+        panel
     }
 
     /// Turns to CI run `id`'s tab, or opens one.
@@ -131,9 +156,21 @@ impl Workspace {
         }) {
             return;
         }
+        let panel = self.run_panel(store, id, window, cx);
+        self.open_tab(panel, window, cx);
+    }
+
+    /// A new tab for CI run `id`.
+    pub(super) fn run_panel(
+        &mut self,
+        store: &Entity<ForgeStore>,
+        id: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<RunPanel> {
         let panel = cx.new(|cx| RunPanel::new(store.clone(), id, window, cx));
         self.watch_run(&panel, window, cx);
-        self.open_tab(panel, window, cx);
+        panel
     }
 
     /// Tracks a CI run's tab, and opens what it asks for.
@@ -204,8 +241,21 @@ impl Workspace {
         }) {
             return;
         }
+        let panel = self.compose_panel(store, kind, None, window, cx);
+        self.open_tab(panel, window, cx);
+    }
+
+    /// A new tab with the form for `kind`, filled in from `draft`.
+    pub(super) fn compose_panel(
+        &mut self,
+        store: &Entity<ForgeStore>,
+        kind: ComposeKind,
+        draft: Option<&PullDraft>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<ComposePanel> {
         let store = store.clone();
-        let panel = cx.new(|cx| ComposePanel::new(store.clone(), kind, window, cx));
+        let panel = cx.new(|cx| ComposePanel::new(store.clone(), kind, draft, window, cx));
         self.watch_panel(&panel, cx);
         cx.subscribe_in(
             &panel,
@@ -226,6 +276,6 @@ impl Workspace {
             },
         )
         .detach();
-        self.open_tab(panel, window, cx);
+        panel
     }
 }

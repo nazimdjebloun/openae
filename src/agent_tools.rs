@@ -1,5 +1,10 @@
-//! What openAE itself offers its agents: terminals, a browser, and the chat
-//! they work in.
+//! What openAE itself offers its agents: terminals, a browser, the tabs of
+//! its window, the project's repo on GitHub, other chats, and the one they
+//! work in.
+//!
+//! They are for showing the user something and for what an agent can't do
+//! with its own tools. There are none for reading files, searching or running
+//! Git, and none to merge, close or delete anything on GitHub.
 //!
 //! A provider calls [`AppTools`] from its own threads. Each call travels to
 //! the UI thread, where both live, and its answer travels back; the
@@ -18,15 +23,20 @@ use smol::channel::{Receiver, Sender};
 use crate::chat::store::{ChatStore, HarnessKind};
 
 mod browser;
+mod chats;
 mod conversation;
+pub(crate) mod github;
 mod links;
 mod sharing;
+mod tabs;
 mod terminals;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use github::{RepoAsk, ShownRepo};
 pub(crate) use links::{TabLink, file_address, file_at};
 pub(crate) use sharing::{Given, Owner, sharing_line};
+pub(crate) use tabs::{FileNote, Opening, Placing, PullDraft, TabAsk, TabWork, Target};
 
 /// The answer to a call nobody is left to make.
 const GONE: &str = "The project was closed in openAE.";
@@ -34,7 +44,26 @@ const GONE: &str = "The project was closed in openAE.";
 /// Said with what a call did, for the reply the agent writes next. Left to
 /// themselves, some explain to the user which tool they called, and how.
 const PLAINLY: &str = "(In your reply, say this in everyday words: the user sees neither tool \
-     names nor ids such as p1 or t1.)";
+     names nor ids such as p1, t1 or f2.)";
+
+/// What a tool gave as the user reads it: without what is said to the agent
+/// about it. Chats keep only the start of it, so any part can be cut short.
+pub(crate) fn for_people(given: &str) -> String {
+    let (given, _) = given.split_once("(In your reply,").unwrap_or((given, ""));
+    let mut lines = Vec::new();
+    let mut after_note = false;
+    for line in given.lines() {
+        let note = [github::CONTENT, browser::CONTENT]
+            .iter()
+            .any(|note| note.starts_with(line.trim_end_matches('.')) && line.len() > 20);
+        // The line that sets off what follows goes with it.
+        if !note && !(after_note && line.starts_with("--")) {
+            lines.push(line);
+        }
+        after_note = note;
+    }
+    lines.join("\n").trim().to_owned()
+}
 
 /// Something a provider wants to know or have done.
 pub(crate) struct Asked {
@@ -94,12 +123,20 @@ impl AppTools {
     }
 }
 
+/// Every tool an agent is offered.
+pub(crate) fn offered() -> Vec<ToolSpec> {
+    let mut tools = terminals::specs();
+    tools.extend(browser::specs());
+    tools.extend(tabs::specs());
+    tools.extend(github::specs());
+    tools.extend(chats::specs());
+    tools.push(conversation::spec());
+    tools
+}
+
 impl Toolbox for AppTools {
     fn tools(&self) -> Vec<ToolSpec> {
-        let mut tools = terminals::specs();
-        tools.extend(browser::specs());
-        tools.push(conversation::spec());
-        tools
+        offered()
     }
 
     fn consent(&self, session: &str, tool: &str, arguments: &Value) -> Consent {
@@ -141,7 +178,8 @@ impl Place {
             "type": "string",
             "enum": ["tab", "beside", "below"],
             "description": "\"beside\" puts it next to this chat, so the user sees both; \
-                \"below\" under what is beside the chat, such as a terminal under a page; \
+                \"below\" under what is beside the chat, such as a terminal under a page \
+                (more go there as tabs of one place: give \"of\" to stack them); \
                 \"tab\" makes it a tab in the background."
         })
     }
@@ -172,12 +210,10 @@ impl Place {
 }
 
 /// `answer` saying where the tab of what was just opened is, under its first
-/// line: what follows it may be a page's or a program's own words.
-fn placed(mut answer: ToolAnswer, place: Place, show: &str) -> ToolAnswer {
-    let place = match place {
-        Place::Tab => format!("{} {show} can put it beside the chat.", place.words()),
-        place => place.words().to_owned(),
-    };
+/// line: what follows it may be a page's or a program's own words. `moved` is
+/// where it went from there, if it did.
+fn placed(mut answer: ToolAnswer, place: Place, moved: Option<String>) -> ToolAnswer {
+    let place = moved.unwrap_or_else(|| place.words().to_owned());
     if let Some(ToolContent::Text(text)) = answer.content.first_mut() {
         let line = text.find('\n').unwrap_or(text.len());
         text.insert_str(line, &format!("\n{place}\n{PLAINLY}"));
@@ -201,41 +237,80 @@ pub(crate) fn serve(kind: HarnessKind, asks: Receiver<Asked>, cx: &mut Context<C
     .detach();
 }
 
-fn answer(store: &ChatStore, caller: Option<Caller>, asked: Asked, cx: &mut Context<ChatStore>) {
+/// The tools that go together.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kit {
+    Terminals,
+    Browser,
+    Tabs,
+    GitHub,
+    Chats,
+    ThisChat,
+}
+
+impl Kit {
+    /// The one `tool` belongs to. Terminals say that there is no such tool.
+    fn of(tool: &str) -> Self {
+        match tool {
+            sessions::READ_TOOL => Self::ThisChat,
+            "file_open" | "file_note" | "diff_open" | "history_open" | "tab_list" | "tab_show"
+            | "tab_close" => Self::Tabs,
+            "github_open" | "github_list" | "pr_read" | "pr_reply" | "pr_draft" | "issue_read"
+            | "ci_read" | "ci_wait" | "ci_rerun" => Self::GitHub,
+            "chat_start" | "chat_wait" | "chat_send" => Self::Chats,
+            tool if tool.starts_with("browser_") => Self::Browser,
+            _ => Self::Terminals,
+        }
+    }
+}
+
+fn answer(
+    store: &mut ChatStore,
+    caller: Option<Caller>,
+    asked: Asked,
+    cx: &mut Context<ChatStore>,
+) {
     const NO_CHAT: &str = "openAE doesn't know this session's chat.";
-    let web = asked.tool.starts_with("browser_");
-    let reads_chat = asked.tool == sessions::READ_TOOL;
+    let kit = Kit::of(&asked.tool);
+    let (tool, arguments) = (asked.tool.as_str(), &asked.arguments);
     match asked.reply {
         Reply::Consent(reply) => {
-            let consent = match caller {
-                Some(_) if reads_chat => Consent::Free,
-                Some(caller) => {
-                    let consent = if web {
-                        browser::consent(&caller, &asked.tool, &asked.arguments, cx)
-                    } else {
-                        terminals::consent(&caller, &asked.tool, &asked.arguments, cx)
-                    };
-                    match consent {
+            let allow_all = caller.as_ref().is_some_and(|caller| caller.allow_all);
+            let consent = match &caller {
+                Some(caller) => match kit {
+                    Kit::Tabs | Kit::ThisChat => Task::ready(Consent::Free),
+                    Kit::GitHub => github::consent(caller, tool, arguments, cx),
+                    Kit::Chats => Task::ready(chats::consent(store, caller, tool, arguments)),
+                    Kit::Browser => Task::ready(browser::consent(caller, tool, arguments, cx)),
+                    Kit::Terminals => Task::ready(terminals::consent(caller, tool, arguments, cx)),
+                },
+                None => Task::ready(Consent::Refused(NO_CHAT.to_owned())),
+            };
+            cx.background_executor()
+                .spawn(async move {
+                    let consent = match consent.await {
                         // They said yes to all of it with the chat's mode.
                         // What openAE refuses stays refused.
-                        Consent::Ask { .. } if caller.allow_all => Consent::Free,
+                        Consent::Ask { .. } if allow_all => Consent::Free,
                         consent => consent,
-                    }
-                }
-                None => Consent::Refused(NO_CHAT.to_owned()),
-            };
-            let _ = reply.try_send(consent);
+                    };
+                    let _ = reply.try_send(consent);
+                })
+                .detach();
         }
         Reply::Answer(reply) => {
             if let Some(caller) = &caller {
                 links::rename(caller, cx);
             }
-            let given = match caller {
-                Some(caller) if reads_chat => {
-                    conversation::call(store, &caller, &asked.arguments, cx)
-                }
-                Some(caller) if web => browser::call(&caller, &asked.tool, &asked.arguments, cx),
-                Some(caller) => terminals::call(&caller, &asked.tool, &asked.arguments, cx),
+            let given = match &caller {
+                Some(caller) => match kit {
+                    Kit::ThisChat => conversation::call(store, caller, arguments, cx),
+                    Kit::Tabs => tabs::call(caller, tool, arguments, cx),
+                    Kit::GitHub => github::call(caller, tool, arguments, cx),
+                    Kit::Chats => chats::call(store, caller, tool, arguments, cx),
+                    Kit::Browser => browser::call(caller, tool, arguments, cx),
+                    Kit::Terminals => terminals::call(caller, tool, arguments, cx),
+                },
                 None => Task::ready(ToolAnswer::failed(NO_CHAT)),
             };
             cx.background_executor()
@@ -244,10 +319,10 @@ fn answer(store: &ChatStore, caller: Option<Caller>, asked: Asked, cx: &mut Cont
                 })
                 .detach();
         }
-        // Nothing done in a terminal is allowed ahead of time.
+        // Only a site can be allowed ahead of time.
         Reply::Remember => {
-            if let Some(caller) = caller.filter(|_| web) {
-                browser::remember(&caller, &asked.tool, &asked.arguments, cx);
+            if let Some(caller) = caller.filter(|_| kit == Kit::Browser) {
+                browser::remember(&caller, tool, arguments, cx);
             }
         }
     }

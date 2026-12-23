@@ -77,6 +77,19 @@ chat, or turn that on in Settings → Terminal. A tab you send is for that
 chat's agent alone, until you press Stop sharing or close it. What an agent
 reads goes to its AI provider.
 
+**GitHub and agents.** While you are signed in, an agent can read the pull
+requests, issues and CI runs of the project you have open, through openAE and
+with your sign-in; it never gets your token, and other repositories are out of
+its reach this way. openAE asks you before an agent writes or runs anything on
+GitHub, unless you let the chat do everything. A pull request it prepares is a
+filled-in form: nothing is sent until you press Create. What an agent reads
+goes to its AI provider.
+
+**Tabs.** An agent can ask which tabs are open in the project and how they are
+arranged: names of files, pages and terminals, and which lines are selected.
+Terminals and pages you don't share, and what other chats are about, are left
+out.
+
 **Browser.** Browser tabs run in a Chromium of openAE's own, apart from the
 browser you use. Its reporting, syncing and background updates are turned off.
 Cookies and sign-ins are kept in memory and forgotten when openAE closes; there

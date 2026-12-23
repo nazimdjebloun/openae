@@ -60,7 +60,7 @@ a tab like any other, so you arrange your work the way you need it:
 - **Chat with agents.** Claude Code, Codex and OpenCode side by side, each
   with its own models and permission modes. You see every tool call, answer
   permission requests in place, send messages while an agent works, follow
-  subagents and background tasks, and can
+  subagents and background tasks and stop them, and can
   hand a conversation from one agent to another.
 - **Terminals.** Your own shell in a tab, with the icons prompts use built
   in. Agents can open terminals too, for a dev server or a program that
@@ -74,10 +74,15 @@ a tab like any other, so you arrange your work the way you need it:
 - **Hand a tab to an agent.** Right-click a file, terminal or browser tab and
   add it to a chat, or copy its link and paste it in one. That chat's agent
   works in that very tab, and you can take it back at any time.
+- **Ask to see something.** Agents work in the background by default. Ask one to
+  show you a file, a diff, a pull request, a CI run or a dev server, and it
+  opens it in a tab beside the chat, or stacks tabs one above the other. Links
+  to pull requests, issues and CI runs in an answer open there too.
 - **Git.** Stage files or single lines, commit, branch, stash, sync, merge,
   rebase, and read history, diffs and blame.
 - **GitHub.** Pull requests with reviews and checks, issues, CI runs with
-  their logs, and your notifications.
+  their logs, and your notifications. Agents can read these, prepare a pull
+  request for you to create, and ask to reply or to run CI again.
 - **Files.** A fast, syntax-highlighted viewer. Files open read-only for now.
 - **Your look.** Dark, light and custom themes, and a command palette.
 

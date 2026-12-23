@@ -6,6 +6,8 @@ use gpui_kit::prelude::*;
 use gpui_kit::{Context, Div, FontWeight, div, px};
 
 use super::{Gallery, columns, exhibit, noop};
+use crate::agent_tools::FileNote;
+use crate::editor::notes::{Notes, notes_bar};
 use crate::ui::{
     self, Button, CONFIRM_WIDTH, DIALOG_WIDTH, PromptField, alert, card, chip, color, confirm,
     confirmation_card, dialog_frame, dialog_primary_button, dialog_secondary_button, list_item,
@@ -123,8 +125,27 @@ impl Gallery {
             note_line("Changes on disk aren't being watched.".into())
                 .child(Button::new("gallery-note-fix").label("Try again").xsmall()),
         );
+        let left = Notes::new(vec![
+            FileNote {
+                line: 12,
+                text: "The offset is reset here on every frame, so the list jumps back.".into(),
+            },
+            FileNote {
+                line: 40,
+                text: "Keeping it in the view would do.".into(),
+            },
+        ]);
+        let left = left.map(|notes| {
+            div().w(px(480.)).max_w_full().child(notes_bar(
+                &notes,
+                Box::new(noop),
+                Box::new(noop),
+                Box::new(noop),
+            ))
+        });
         v_flex()
             .gap(space::s4())
+            .children(left.map(|bar| exhibit("An agent's notes on a file", bar)))
             .child(exhibit("Card", glass))
             .child(exhibit("Notes: loading, empty, failed", notes))
             .child(exhibit("Warning line, with what fixes it", warning))

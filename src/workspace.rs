@@ -35,6 +35,7 @@ use crate::settings_store::SettingsStore;
 use crate::tab::{self};
 use crate::ui::{self, OpenAeDockSkin, color, size, text};
 
+mod agent_tabs;
 mod browser_tabs;
 mod chat_tabs;
 mod command_handlers;
@@ -53,6 +54,8 @@ mod tab_menu;
 mod terminal_tabs;
 #[cfg(test)]
 mod tests;
+
+pub(crate) use file_tabs::changed_since;
 
 /// A click handler that runs a command, so a button and its shortcut share
 /// one handler.
@@ -163,6 +166,8 @@ pub struct Workspace {
     last_chat: Option<PanelId>,
     /// The open menu of a tab.
     tab_menu: Option<tab_menu::TabMenu>,
+    /// What agents call the tabs, and which they opened.
+    agent_tabs: agent_tabs::AgentTabs,
     /// Held by the workspace root, so commands reach it even when nothing
     /// inside has focus.
     focus: FocusHandle,
@@ -382,6 +387,12 @@ impl Workspace {
                     tab,
                     place,
                 } => this.move_agents_tab(tab, conversation_id, *place, window, cx),
+                ChatEvent::TabAsked(ask) => this.tabs_asked(ask, window, cx),
+                ChatEvent::RepoAsked(ask) => this.repo_asked(ask, cx),
+                ChatEvent::OpenWeb {
+                    conversation_id,
+                    link,
+                } => this.open_web_link(conversation_id, link, window, cx),
                 ChatEvent::Changed
                 | ChatEvent::TranscriptUpdated { .. }
                 | ChatEvent::ShowActivity { .. }
@@ -492,6 +503,7 @@ impl Workspace {
             active_panel: None,
             last_chat: None,
             tab_menu: None,
+            agent_tabs: agent_tabs::AgentTabs::default(),
             focus,
             palette: None,
             persist: persist::Persistence {
@@ -527,6 +539,7 @@ impl Workspace {
         }
         this.adopt_terminals(window, cx);
         this.adopt_pages(window, cx);
+        this.open_kept_tabs(window, cx);
         crate::windows::register(
             window.window_handle().window_id(),
             this.project_id.clone(),

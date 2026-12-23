@@ -2,8 +2,9 @@
 
 use sessions::SessionError;
 
-use super::helpers::{hold_request, model_spec_from_ref, native_key, turn_ended, turn_runs};
+use super::helpers::{hold_request, native_key, turn_ended, turn_runs};
 use super::staging::read_live;
+use super::started::Draft;
 use super::*;
 
 impl ChatStore {
@@ -32,40 +33,16 @@ impl ChatStore {
             ),
             None => (None, None),
         };
-        let now = when::unix_now();
-        let id = new_conversation_id();
-        let project_root = self.project_root_string();
-        let conversation = NewConversation {
-            id: id.clone(),
-            project_root,
-            title: "New chat".to_owned(),
-            active_provider: kind.id().to_owned(),
-            active_native_session_id: None,
-            agent: None,
-            // Saved with the draft, so the default still holds after a
-            // restart.
-            model: model.as_ref().map(model_spec_from_ref),
-            external_origin: None,
-            created_at: now,
-        };
-        self.with_database(
-            move |db| db.create_conversation(conversation),
-            move |this, saved, cx| {
-                if let Err(error) = saved {
-                    this.providers[kind].error =
-                        Some(format!("couldn't save conversation: {error}").into());
-                    this.changed(cx);
-                }
+        let id = self.make_draft(
+            Draft {
+                kind,
+                title: "New chat".to_owned(),
+                model,
+                effort,
+                mode: None,
             },
             cx,
         );
-        let mut live = LiveSession::blank(id.clone(), kind);
-        live.model = model.or_else(|| self.preferred_model(kind));
-        self.chats.load(live);
-        if effort.is_some() {
-            self.store_effort(&id, effort.as_deref());
-        }
-        self.reload_lists(cx);
         cx.notify();
         cx.emit(ChatEvent::Changed);
         cx.emit(ChatEvent::Opened {

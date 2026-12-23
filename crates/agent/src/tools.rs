@@ -17,10 +17,17 @@ use serde_json::{Value, json};
 pub const SERVER: &str = "openae";
 
 /// How to use the tools, for agents whose app passes this on.
-const GUIDE: &str = "These are the terminals and browser pages of openAE, the app the user talks \
-    to you in, and conversation_read, which gives you earlier messages of this chat. The user sees them as tabs. When you tell the user about one, use its name or say \
-    \"the terminal\" or \"the page\": the user sees neither tool names, their arguments, nor ids \
-    such as p1 or t1.";
+const GUIDE: &str = "These belong to openAE, the app the user talks to you in: its terminals and \
+    browser pages, the tabs of its window, the project's repository on GitHub, and \
+    conversation_read, which gives you earlier messages of this chat. \
+    Work quietly. Find things out with your own tools and say what you found in the chat, run \
+    commands in your own shell, and start dev servers and watchers as your own background jobs. \
+    Open a terminal or a tab only when the user asks to see something or to use theirs; you may \
+    offer it. A browser page you may open by yourself to test what you build. \
+    When you name a pull request, an issue or a CI run, link it to its page on GitHub, as in \
+    [PR #12](https://github.com/owner/repo/pull/12): the user opens it beside the chat. \
+    When you tell the user about a terminal, a page or a tab, use its name: the user sees neither \
+    tool names, their arguments, nor ids such as p1, t1 or f2.";
 
 /// One tool, as an agent sees it.
 #[derive(Debug, Clone, PartialEq)]
@@ -150,10 +157,17 @@ pub fn full_name(tool: &str) -> String {
 }
 
 /// Whether agreeing to `action` can cover the rest of the session. Typing
-/// into a terminal can do anything, and files given to a site are out of the
-/// user's hands, so each time is asked on its own.
+/// into a terminal can do anything, files given to a site are out of the
+/// user's hands, and so is what is said under their name or to another
+/// agent, so each time is asked on its own.
 pub fn can_remember(action: &str) -> bool {
-    !own_tool(action).is_some_and(|tool| tool.starts_with("terminal_") || tool == "browser_upload")
+    !own_tool(action).is_some_and(|tool| {
+        tool.starts_with("terminal_")
+            || matches!(
+                tool,
+                "browser_upload" | "pr_reply" | "ci_rerun" | "chat_start" | "chat_send"
+            )
+    })
 }
 
 /// Answers one Model Context Protocol message from `session`.
@@ -264,6 +278,7 @@ mod tests {
     fn typing_in_a_terminal_is_asked_every_time() {
         assert!(!can_remember("mcp__openae__terminal_write"));
         assert!(!can_remember("mcp__openae__browser_upload"));
+        assert!(!can_remember("mcp__openae__pr_reply"));
         assert!(can_remember("mcp__openae__browser_open"));
         assert!(can_remember("Bash"));
         assert_eq!(own_tool("mcp__other__terminal_write"), None);

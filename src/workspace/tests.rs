@@ -674,6 +674,7 @@ fn an_agent_puts_pages_beside_its_chat_below_or_behind_it(cx: &mut TestAppContex
     cx.update(|_, cx| crate::browser::list::clear(cx));
 }
 
+mod agents;
 mod blame;
 mod commit_box;
 mod diffs;

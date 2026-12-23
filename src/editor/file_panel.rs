@@ -8,13 +8,16 @@ use crate::tab::{TabKind, TabPanel};
 use files_core::documents::DocumentId;
 use gpui_kit::AnyElement;
 use gpui_kit::component::dock::{BasePanel, PanelEvent, PanelInfo, PanelState};
+use gpui_kit::component::v_flex;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     App, Entity, EventEmitter, FocusHandle, Focusable, SharedString, Subscription, Window, div,
 };
 use projects::state::relative_path;
 
+use crate::agent_tools::FileNote;
 use crate::editor::file_view::FileView;
+use crate::editor::notes::{Notes, notes_bar};
 use crate::files::documents::Documents;
 use crate::git::repo_store::RepoStore;
 use crate::tab::TabActivated;
@@ -25,6 +28,8 @@ pub struct FilePanel {
     /// The project root, so a saved layout names the file relative to it.
     root: PathBuf,
     view: Entity<FileView>,
+    /// What an agent has to say about its lines.
+    notes: Option<Notes>,
     /// Held by the panel's root. Focusing it passes focus on to the view.
     focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
@@ -66,6 +71,7 @@ impl FilePanel {
             documents,
             root,
             view,
+            notes: None,
             focus,
             _subscriptions: subscriptions,
         }
@@ -92,6 +98,29 @@ impl FilePanel {
 
     pub fn view(&self) -> &Entity<FileView> {
         &self.view
+    }
+
+    /// Shows an agent's notes on the file, from the first on, in place of
+    /// those there were.
+    pub fn set_notes(&mut self, notes: Vec<FileNote>, cx: &mut Context<Self>) {
+        self.notes = Notes::new(notes);
+        self.show_note(cx);
+    }
+
+    fn step_note(&mut self, back: bool, cx: &mut Context<Self>) {
+        if let Some(notes) = &mut self.notes {
+            notes.step(back);
+        }
+        self.show_note(cx);
+    }
+
+    fn show_note(&mut self, cx: &mut Context<Self>) {
+        if let Some(notes) = &self.notes {
+            let line = notes.shown().line;
+            self.view
+                .update(cx, |view, cx| view.show_lines(line, line, cx));
+        }
+        cx.notify();
     }
 }
 
@@ -130,11 +159,24 @@ impl BasePanel for FilePanel {
 }
 
 impl Render for FilePanel {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div()
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let notes = self.notes.as_ref().map(|notes| {
+            notes_bar(
+                notes,
+                Box::new(cx.listener(|this, _, _, cx| this.step_note(true, cx))),
+                Box::new(cx.listener(|this, _, _, cx| this.step_note(false, cx))),
+                Box::new(cx.listener(|this, _, _, cx| {
+                    this.notes = None;
+                    this.view.update(cx, |view, cx| view.stop_pointing(cx));
+                    cx.notify();
+                })),
+            )
+        });
+        v_flex()
             .size_full()
             .track_focus(&self.focus)
-            .child(self.view.clone())
+            .children(notes)
+            .child(div().flex_1().min_h_0().child(self.view.clone()))
     }
 }
 

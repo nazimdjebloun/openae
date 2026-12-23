@@ -15,7 +15,8 @@ use parking_lot::Mutex;
 use serde_json::{Value, json};
 use terminal::{Reader, Session, keys};
 
-use super::{Caller, Place, TabLink};
+use super::tabs::{self, Placing, placed_input};
+use super::{Caller, TabLink};
 use crate::agent_tools::Owner;
 use crate::chat::store::{ChatEvent, ChatStore};
 use crate::terminals::{Terminal, list};
@@ -60,13 +61,13 @@ pub(super) fn specs() -> Vec<ToolSpec> {
         ToolSpec {
             name: "terminal_open",
             title: "Open a terminal",
-            description: "Opens a terminal in a tab the user can see and type in. Use it for what \
-                keeps running or needs answers, such as a dev server, a watcher, a REPL or an \
-                interactive program; use your usual shell tool for commands that just finish. \
-                It stays open until you close it. Returns its id, its shell and the first output.",
-            input: json!({
-                "type": "object",
-                "properties": {
+            description: "Opens a terminal the user can see and type in. Only when they ask to \
+                see something run or to use their terminal. Otherwise run everything in your own \
+                shell, and dev servers and watchers as your own background job. If you have no \
+                way to run something in the background, you may use this. It stays open until you \
+                close it. Returns its id, its shell and the first output.",
+            input: placed_input(
+                json!({
                     "command": {
                         "type": "string",
                         "description": "What to run in it, in the user's shell. Leave out for a bare shell."
@@ -78,10 +79,10 @@ pub(super) fn specs() -> Vec<ToolSpec> {
                     "name": {
                         "type": "string",
                         "description": "A short name for its tab, such as \"dev server\"."
-                    },
-                    "where": Place::input()
-                }
-            }),
+                    }
+                }),
+                &[],
+            ),
         },
         ToolSpec {
             name: "terminal_read",
@@ -105,7 +106,8 @@ pub(super) fn specs() -> Vec<ToolSpec> {
             title: "Type in a terminal",
             description: "Types text in a terminal, then presses Enter unless told not to, and \
                 returns what it printed. Presses keys such as ctrl-c with \"keys\". The user is \
-                shown the exact text first.",
+                shown the exact text first. Commands they don't ask to see belong in your own \
+                shell.",
             input: json!({
                 "type": "object",
                 "properties": {
@@ -145,19 +147,6 @@ pub(super) fn specs() -> Vec<ToolSpec> {
                     }
                 },
                 "required": ["terminal"]
-            }),
-        },
-        ToolSpec {
-            name: "terminal_show",
-            title: "Show a terminal",
-            description: "Moves the tab of a terminal that is open.",
-            input: json!({
-                "type": "object",
-                "properties": {
-                    "terminal": terminal,
-                    "where": Place::input()
-                },
-                "required": ["terminal", "where"]
             }),
         },
         ToolSpec {
@@ -290,13 +279,15 @@ fn listed(caller: &Caller, cx: &App) -> ToolAnswer {
     ToolAnswer::text(lines.join("\n"))
 }
 
+/// Moves a terminal for a Codex chat from before there was `tab_show`: it
+/// keeps the tools it started with.
 fn show(
     caller: &Caller,
     arguments: &Value,
     cx: &mut Context<ChatStore>,
 ) -> Result<Task<ToolAnswer>, String> {
     let (terminal, _) = find(caller, arguments, cx)?;
-    let place = Place::read(arguments)?.ok_or("Give \"where\".")?;
+    let place = super::Place::read(arguments)?.ok_or("Give \"where\".")?;
     let id = terminal.update(cx, |terminal, _| {
         terminal.set_place(&caller.conversation, place);
         terminal.id().clone()
@@ -316,7 +307,8 @@ fn open(
 ) -> Result<Task<ToolAnswer>, String> {
     let folder = folder(caller, arguments)?;
     let command = command(arguments)?;
-    let place = Place::read(arguments)?.unwrap_or_default();
+    let to = Placing::read(arguments)?;
+    let place = to.at_first();
     let mine = list::of(&caller.root, cx)
         .iter()
         .filter(|terminal| owned(terminal.read(cx), caller))
@@ -351,8 +343,13 @@ fn open(
         reader
     });
     cx.emit(ChatEvent::TerminalOpened);
+    let handle = terminal.read(cx).handle();
+    let moved = tabs::place(&caller.conversation, handle, to, cx);
     let settled = settle(&terminal, reader, cx);
-    Ok(cx.spawn(async move |_, _| super::placed(settled.await, place, "terminal_show")))
+    Ok(cx.spawn(async move |_, _| {
+        let moved = moved.await;
+        super::placed(settled.await, place, moved)
+    }))
 }
 
 fn read(caller: &Caller, arguments: &Value, cx: &mut App) -> Result<Task<ToolAnswer>, String> {

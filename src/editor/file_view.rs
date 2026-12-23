@@ -9,13 +9,17 @@
 //! more until they are shown. Their blame waits the same way.
 
 use std::cell::RefCell;
+use std::ops::Range;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
 use files_core::documents::{DocumentId, DocumentState};
 use files_core::file_content::{self, Indent};
-use gpui_kit::component::input::{Editor, EditorState, GutterStyle, Position, RopeExt as _};
+use gpui_kit::component::input::{
+    Editor, EditorState, GutterStyle, LineDecoration, LineDecorationCollection,
+    LineDecorationProvider, Position, RopeExt as _,
+};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     App, Div, Entity, FocusHandle, Focusable, FontFeatures, SharedString, Subscription, Window,
@@ -28,7 +32,7 @@ use crate::editor::status_bar::{Caret, TabStatus};
 use crate::files::documents::{DocumentEvent, Documents};
 use crate::git::repo_store::RepoStore;
 use crate::perf;
-use crate::ui::{self, space};
+use crate::ui::{self, color, space};
 
 mod blame;
 
@@ -48,6 +52,11 @@ pub struct FileView {
     caret_row: Option<u32>,
     /// A line (0-based) to put the caret on once the editor is built.
     pending_row: Option<u32>,
+    /// Lines (0-based) to select once the editor is built, without taking
+    /// the keyboard.
+    pending_lines: Option<(u32, u32)>,
+    /// The lines an agent points at, until the caret goes elsewhere.
+    pointed: Option<Pointed>,
     /// Shared with the editor's [`BlameHints`].
     note: Rc<RefCell<Option<BlameNote>>>,
     /// How the text indents, worked out when it loads.
@@ -115,6 +124,8 @@ impl FileView {
             inline_blame,
             caret_row: None,
             pending_row: None,
+            pending_lines: None,
+            pointed: None,
             note: Rc::new(RefCell::new(None)),
             indent: None,
             text: None,
@@ -156,6 +167,46 @@ impl FileView {
             None => self.pending_row = Some(row),
         }
         cx.notify();
+    }
+
+    /// Selects lines `from` to `to` (from 1) and scrolls to them, without
+    /// taking the keyboard: now if the text is on show, else once it is. One
+    /// line gets the caret only.
+    pub fn show_lines(&mut self, from: u32, to: u32, cx: &mut Context<Self>) {
+        let (from, to) = (from.saturating_sub(1), to.saturating_sub(1));
+        match self.editor.clone() {
+            Some(editor) => self.point_at(&editor, from, to, cx),
+            None => {
+                self.pending_row = None;
+                self.pending_lines = Some((from, to));
+            }
+        }
+        cx.notify();
+    }
+
+    /// Takes the band off the lines [`Self::show_lines`] pointed at.
+    pub fn stop_pointing(&mut self, cx: &mut Context<Self>) {
+        self.pending_lines = None;
+        if let Some(pointed) = self.pointed.take() {
+            pointed.band.dispose(cx);
+        }
+    }
+
+    /// The first and last line (from 1) of what is selected, if anything is.
+    pub fn selected_lines(&self, cx: &App) -> Option<(u32, u32)> {
+        let editor = self.editor.as_ref()?.read(cx);
+        let selected = editor.selected_range();
+        if selected.is_empty() {
+            return None;
+        }
+        let text = editor.text();
+        let (from, to) = (
+            text.offset_to_point(selected.start),
+            text.offset_to_point(selected.end),
+        );
+        // A selection that ends where a line starts doesn't have that line.
+        let last = to.row - usize::from(to.column == 0 && to.row > from.row);
+        Some((from.row as u32 + 1, last as u32 + 1))
     }
 
     /// What the status bar shows for this tab: the caret and selection
@@ -285,11 +336,20 @@ impl FileView {
             let handle = editor.read(cx).focus_handle(cx);
             window.defer(cx, move |window, cx| window.focus(&handle, cx));
         }
-        self._caret = Some(cx.observe(&editor, |this, _, cx| this.follow_caret(cx)));
+        self._caret = Some(cx.observe(&editor, |this, editor, cx| {
+            this.follow_caret(cx);
+            let selected = editor.read(cx).selected_range();
+            if let Some(pointed) = this.pointed.take_if(|pointed| pointed.selected != selected) {
+                pointed.band.dispose(cx);
+            }
+        }));
         if let Some(row) = self.pending_row.take() {
             editor.update(cx, |editor, cx| {
                 editor.set_cursor_position(Position::new(row, 0), window, cx);
             });
+        }
+        if let Some((from, to)) = self.pending_lines.take() {
+            self.point_at(&editor, from, to, cx);
         }
         self.editor = Some(editor.clone());
         if self.inline_blame {
@@ -297,6 +357,52 @@ impl FileView {
         }
         self.follow_caret(cx);
         Some(editor)
+    }
+
+    /// Selects lines `from` to `to` (from 0), and puts a band over them: what
+    /// is selected only shows in the tab that has the keyboard.
+    fn point_at(
+        &mut self,
+        editor: &Entity<EditorState>,
+        from: u32,
+        to: u32,
+        cx: &mut Context<Self>,
+    ) {
+        self.stop_pointing(cx);
+        self.pointed = Some(editor.update(cx, |editor, cx| {
+            let text = editor.text();
+            let last = text.lines_len().saturating_sub(1);
+            let (from, to) = ((from as usize).min(last), (to as usize).min(last));
+            let start = text.line_start_offset(from);
+            let end = if from == to {
+                start
+            } else {
+                text.line_end_offset(to)
+            };
+            editor.set_selected_range(start..end, cx);
+            Pointed {
+                selected: editor.selected_range(),
+                band: editor.create_line_decorations_collection(Rc::new(Band(from..to + 1)), cx),
+            }
+        }));
+    }
+}
+
+/// Lines an agent points at.
+struct Pointed {
+    /// What was selected for it.
+    selected: Range<usize>,
+    band: LineDecorationCollection,
+}
+
+/// A band over some lines, from 0.
+struct Band(Range<usize>);
+
+impl LineDecorationProvider for Band {
+    fn line_decorations(&self, rows: Range<usize>, _: &App) -> Vec<LineDecoration> {
+        (self.0.start.max(rows.start)..self.0.end.min(rows.end))
+            .map(|row| LineDecoration::new(row).with_background(color::hover().into()))
+            .collect()
     }
 }
 
