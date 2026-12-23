@@ -245,9 +245,9 @@ pub fn apply(cx: &mut App) {
         // surfaces.
         k.muted = c(color::block_surface());
         k.muted_foreground = c(color::text_secondary());
-        k.link = c(color::accent());
-        k.link_hover = c(color::accent_hover());
-        k.link_active = c(color::accent_pressed());
+        k.link = c(color::link());
+        k.link_hover = c(color::link());
+        k.link_active = c(color::link());
 
         // Interaction.
         k.accent = c(color::hover());

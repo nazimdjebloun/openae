@@ -262,6 +262,11 @@ pub mod color {
         runtime::palette().info
     }
 
+    /// A link: blue as on the web, whatever the accent.
+    pub fn link() -> Rgba {
+        info()
+    }
+
     /// An agent asking for permission; a question is [`info`].
     pub fn permission() -> Rgba {
         runtime::palette().permission
