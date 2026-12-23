@@ -9,7 +9,7 @@ use gpui_kit::{
 };
 
 use super::{MARK, RowView, TranscriptEvent, TranscriptView, quiet_time, step, step_line};
-use crate::chat::ui::activity_monitor::{agents_label, now_ms, step_mark};
+use crate::chat::ui::activity_monitor::{agents_label, now_ms, step_mark, summarize_steps};
 use crate::chat::ui::transcript::{AgentStep, AgentsBlock};
 use crate::ui::glyph::{Glyph, glyph, resting, shimmer, swap};
 use crate::ui::{self, color, radius, space, text, tight};
@@ -49,13 +49,14 @@ impl RowView {
                 ),
             )
         } else {
-            let cut_off = block
-                .agents
-                .iter()
-                .all(|agent| agent.status == ActivityStatus::Interrupted);
-            let mark = if cut_off { Glyph::Stopped } else { Glyph::Done };
+            let mark = summarize_steps(&block.agents).ending_mark();
+            let tint = if mark == Glyph::Error {
+                color::danger()
+            } else {
+                color::text_tertiary()
+            };
             (
-                resting(mark, MARK, color::text_tertiary()).into_any_element(),
+                resting(mark, MARK, tint).into_any_element(),
                 div()
                     .min_w_0()
                     .truncate()

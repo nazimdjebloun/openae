@@ -44,6 +44,9 @@ pub struct ActivitySummary {
     /// Ended activities that were cut off, by openAE closing for example.
     /// They neither finished nor failed.
     pub interrupted: usize,
+    /// Ended activities that somebody or something stopped. They didn't
+    /// finish either.
+    pub stopped: usize,
 }
 
 impl ActivitySummary {
@@ -60,6 +63,7 @@ impl ActivitySummary {
             match status {
                 ActivityStatus::Failed => self.failed += 1,
                 ActivityStatus::Interrupted => self.interrupted += 1,
+                ActivityStatus::Cancelled | ActivityStatus::Stopped => self.stopped += 1,
                 _ => {}
             }
         }
@@ -108,20 +112,59 @@ impl ActivitySummary {
         parts.join(" · ")
     }
 
-    /// How everything ended: "3 finished · 1 failed", "2 interrupted".
+    /// Ended activities that did what they were started for.
+    fn finished(self) -> usize {
+        self.terminal - self.failed - self.interrupted - self.stopped
+    }
+
+    /// How everything ended: "2 finished · 1 failed", "2 stopped".
     /// `counted` puts the first count into words.
     fn ended_label(self, counted: impl Fn(usize) -> String) -> String {
-        let finished = self.terminal - self.interrupted;
-        if finished == 0 && self.interrupted > 0 {
-            return format!("{} interrupted", counted(self.interrupted));
-        }
-        let mut label = format!("{} finished", counted(finished));
-        for (count, how) in [(self.failed, "failed"), (self.interrupted, "interrupted")] {
-            if count > 0 {
+        let ways = [
+            (self.finished(), "finished"),
+            (self.failed, "failed"),
+            (self.interrupted, "interrupted"),
+            (self.stopped, "stopped"),
+        ];
+        let mut label = String::new();
+        for (count, how) in ways.into_iter().filter(|(count, _)| *count > 0) {
+            if label.is_empty() {
+                label = format!("{} {how}", counted(count));
+            } else {
                 label.push_str(&format!(" · {count} {how}"));
             }
         }
         label
+    }
+
+    /// The mark of how everything ended: a tick only when all of it finished.
+    pub fn ending_mark(self) -> Glyph {
+        if self.failed > 0 {
+            Glyph::Error
+        } else if self.interrupted + self.stopped > 0 {
+            Glyph::Stopped
+        } else {
+            Glyph::Done
+        }
+    }
+
+    /// How everything ended, where there is no need to say how much there
+    /// was: "All finished", "Stopped", "2 finished · 1 stopped".
+    pub fn ending(self) -> String {
+        let all = |count: usize| count == self.terminal;
+        if self.terminal == 0 {
+            String::new()
+        } else if all(self.finished()) {
+            "All finished".to_owned()
+        } else if all(self.failed) {
+            "Failed".to_owned()
+        } else if all(self.interrupted) {
+            "Interrupted".to_owned()
+        } else if all(self.stopped) {
+            "Stopped".to_owned()
+        } else {
+            self.ended_label(|count| count.to_string())
+        }
     }
 }
 
@@ -130,7 +173,7 @@ fn plural(count: usize) -> &'static str {
 }
 
 /// Counts a conversation's activities.
-pub fn summarize(activities: &[ActivityInfo]) -> ActivitySummary {
+pub fn summarize<'a>(activities: impl IntoIterator<Item = &'a ActivityInfo>) -> ActivitySummary {
     let mut summary = ActivitySummary::default();
     for activity in activities {
         summary.count(activity.kind, activity.status);
@@ -138,12 +181,18 @@ pub fn summarize(activities: &[ActivityInfo]) -> ActivitySummary {
     summary
 }
 
-/// The words for a block of activities in the transcript.
-pub fn agents_label(agents: &[AgentStep]) -> String {
+/// Counts the activities of a block in the transcript.
+pub fn summarize_steps(agents: &[AgentStep]) -> ActivitySummary {
     let mut summary = ActivitySummary::default();
     for agent in agents {
         summary.count(agent.kind, agent.status);
     }
+    summary
+}
+
+/// The words for a block of activities in the transcript.
+pub fn agents_label(agents: &[AgentStep]) -> String {
+    let summary = summarize_steps(agents);
     let only_agents = agents
         .iter()
         .all(|agent| agent.kind == ActivityKind::Subagent);
@@ -457,6 +506,7 @@ mod tests {
             terminal: 4,
             failed: 1,
             interrupted: 0,
+            stopped: 0,
         };
         assert_eq!(
             summary.counter_label(),
@@ -472,7 +522,7 @@ mod tests {
             failed: 1,
             ..ActivitySummary::default()
         };
-        assert_eq!(done.counter_label(), "3 finished · 1 failed");
+        assert_eq!(done.counter_label(), "2 finished · 1 failed");
     }
 
     #[test]

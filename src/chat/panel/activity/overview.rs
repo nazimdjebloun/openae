@@ -104,7 +104,7 @@ impl Page {
             blank(
                 Glyph::Agents(3),
                 "Nothing running",
-                "What has finished is listed below.",
+                "What has ended is listed below.",
             )
         } else {
             v_flex()

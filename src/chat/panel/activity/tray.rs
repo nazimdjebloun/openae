@@ -112,19 +112,14 @@ fn running_words(activities: &[ActivityInfo]) -> String {
 
 /// How everything the card is about ended.
 fn ending_words(batch: &[&ActivityInfo]) -> (Glyph, Rgba, String) {
-    let failed = batch
-        .iter()
-        .filter(|activity| activity.status == ActivityStatus::Failed)
-        .count();
-    if failed == 0 {
-        return (Glyph::Done, color::success(), "All finished".to_owned());
-    }
-    let words = if failed == batch.len() {
-        "Failed".to_owned()
-    } else {
-        format!("{} finished · {failed} failed", batch.len() - failed)
+    let ended = summarize(batch.iter().copied());
+    let mark = ended.ending_mark();
+    let tint = match mark {
+        Glyph::Done => color::success(),
+        Glyph::Error => color::danger(),
+        _ => color::text_tertiary(),
     };
-    (Glyph::Error, color::danger(), words)
+    (mark, tint, ended.ending())
 }
 
 impl ChatPanel {

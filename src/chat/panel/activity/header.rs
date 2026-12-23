@@ -35,7 +35,7 @@ impl ChatPanel {
         if snapshot.activities.is_empty() && !open {
             return None;
         }
-        let working = summarize(&snapshot.activities).active_total();
+        let working = summarize(snapshot.activities.iter()).active_total();
         let toggle = cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_activity_panel(cx));
         let tip = if open {
             "Close activity"
@@ -117,7 +117,8 @@ impl ChatPanel {
             )
             .children(selected.and_then(|info| self.activity_stepper(info, snapshot, cx)))
         } else {
-            let working = summarize(&snapshot.activities).active_total();
+            let summary = summarize(snapshot.activities.iter());
+            let working = summary.active_total();
             let agents = Glyph::Agents(working.clamp(1, 6) as u8);
             let (mark, words) = if working > 0 {
                 let words = shimmer(
@@ -129,16 +130,11 @@ impl ChatPanel {
                 );
                 (glyph("activity-orbit", agents, 16., color::accent()), words)
             } else {
-                let words = if snapshot.activities.is_empty() {
-                    ""
-                } else {
-                    "All finished"
-                };
                 (
                     resting(Glyph::Agents(3), 16., color::text_tertiary()).into_any_element(),
                     div()
                         .text_color(color::text_tertiary())
-                        .child(words)
+                        .child(summary.ending())
                         .into_any_element(),
                 )
             };
