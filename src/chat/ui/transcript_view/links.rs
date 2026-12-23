@@ -7,9 +7,11 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+use forge::{RemoteRepo, WebItem, WebLink};
 use gpui_kit::{App, Context, SharedString, Task, WeakEntity, Window};
 
 use super::TranscriptView;
+use crate::agent_tools::github::remote_of;
 use crate::agent_tools::{file_address, file_at};
 use crate::chat::ui::activity::{ActivityTool, ToolCategory, listed_file, resolve_mention};
 use crate::chat::ui::seen::{self, Seen};
@@ -68,9 +70,9 @@ pub(super) fn text_key(text: &str) -> u64 {
     hasher.finish()
 }
 
-/// `text` with each file it names in `code` made a link to it, or `None`
-/// when there are none.
-fn with_file_links(text: &str, find: impl Fn(&str) -> Option<String>) -> Option<String> {
+/// `text` with what `link` makes of each line that isn't code, or `None`
+/// when it changes none.
+fn by_line(text: &str, link: impl Fn(&str) -> Option<String>) -> Option<String> {
     let mut linked = String::with_capacity(text.len());
     let mut fence: Option<&str> = None;
     let mut any = false;
@@ -91,11 +93,27 @@ fn with_file_links(text: &str, find: impl Fn(&str) -> Option<String>) -> Option<
         let indent = line.len() - start.len();
         let listed =
             start.starts_with(['-', '*', '+']) || start.starts_with(|c: char| c.is_ascii_digit());
-        // Code, or a line with links of its own.
-        if fence.is_some() || (indent >= 4 && !listed) || line.contains("](") {
-            linked.push_str(line);
-            continue;
+        let changed = if fence.is_some() || (indent >= 4 && !listed) {
+            None
+        } else {
+            link(line)
+        };
+        any |= changed.is_some();
+        linked.push_str(changed.as_deref().unwrap_or(line));
+    }
+    any.then_some(linked)
+}
+
+/// `text` with each file it names in `code` made a link to it, or `None`
+/// when there are none.
+fn with_file_links(text: &str, find: impl Fn(&str) -> Option<String>) -> Option<String> {
+    by_line(text, |line| {
+        // A line with links of its own.
+        if line.contains("](") {
+            return None;
         }
+        let mut linked = String::with_capacity(line.len());
+        let mut any = false;
         let mut rest = line;
         while let Some(open) = rest.find('`') {
             let ticks = rest[open..]
@@ -119,8 +137,111 @@ fn with_file_links(text: &str, find: impl Fn(&str) -> Option<String>) -> Option<
             rest = &rest[end..];
         }
         linked.push_str(rest);
+        any.then_some(linked)
+    })
+}
+
+/// Makes a pull request or an issue of its number.
+type Numbered = fn(u64) -> WebItem;
+
+/// What an agent calls a pull request or an issue, in front of its number.
+const NAMES: [(&str, Numbered); 5] = [
+    ("PR #", WebItem::Pull),
+    ("pull request #", WebItem::Pull),
+    ("Pull request #", WebItem::Pull),
+    ("issue #", WebItem::Issue),
+    ("Issue #", WebItem::Issue),
+];
+
+/// `text` with each pull request, issue and CI run it names made a link:
+/// their bare addresses, and `PR #12` when the project is `repo` on GitHub.
+/// `None` when there are none.
+fn with_web_links(text: &str, repo: Option<&RemoteRepo>) -> Option<String> {
+    // Most replies name none; reading them letter by letter is a waste.
+    if !text.contains(" #") && !text.contains("://") {
+        return None;
     }
-    any.then_some(linked)
+    by_line(text, |line| {
+        let mut linked = String::with_capacity(line.len());
+        let mut any = false;
+        let mut rest = line;
+        let mut before = ' ';
+        while let Some(next) = rest.chars().next() {
+            let (taken, link) = match next {
+                // Code and links stay as they are.
+                '`' => (past_code(rest), None),
+                '[' => (past_link(rest), None),
+                '<' => (rest.find('>').map_or(1, |end| end + 1), None),
+                // Inside a word, or where the link of a picture leads.
+                _ if before.is_alphanumeric() || linked.ends_with("](") => (next.len_utf8(), None),
+                _ => named_here(rest, repo).unwrap_or((next.len_utf8(), None)),
+            };
+            let words = &rest[..taken];
+            match link {
+                Some((label, link)) => {
+                    linked.push_str(&format!("[{label}](<{}>)", link.url()));
+                    any = true;
+                }
+                None => linked.push_str(words),
+            }
+            before = words.chars().next_back().unwrap_or(' ');
+            rest = &rest[taken..];
+        }
+        any.then_some(linked)
+    })
+}
+
+/// What `text` starts with, when that names something on GitHub: how long it
+/// is, and the words and address of the link to make of it. An address of
+/// anything else is passed over whole.
+fn named_here(text: &str, repo: Option<&RemoteRepo>) -> Option<(usize, Option<(String, WebLink)>)> {
+    if text.starts_with("https://") || text.starts_with("http://") {
+        let end = text
+            .find(|ch: char| ch.is_whitespace() || matches!(ch, ')' | '>' | ']' | '"' | '\'' | '`'))
+            .unwrap_or(text.len());
+        let address = text[..end].trim_end_matches(['.', ',', ';', ':', '!', '?', '*']);
+        let link = WebLink::parse(address).map(|link| {
+            let mut label = link.item.label();
+            if repo != Some(&link.repo) {
+                label = format!("{} {label}", link.repo.full_name());
+            }
+            (label, link)
+        });
+        return Some((address.len(), link));
+    }
+    let (name, item) = NAMES.iter().find(|(name, _)| text.starts_with(name))?;
+    let digits = text[name.len()..]
+        .bytes()
+        .take_while(u8::is_ascii_digit)
+        .count();
+    let end = name.len() + digits;
+    let number = text[name.len()..end].parse().ok()?;
+    let link = WebLink {
+        repo: repo?.clone(),
+        item: item(number),
+    };
+    Some((end, Some((text[..end].to_owned(), link))))
+}
+
+/// How long the code `text` starts with is.
+fn past_code(text: &str) -> usize {
+    let ticks = text.bytes().take_while(|byte| *byte == b'`').count();
+    text[ticks..]
+        .find(&text[..ticks])
+        .map_or(ticks, |inside| ticks + inside + ticks)
+}
+
+/// How long the link `text` starts with is, or its bracket when it isn't
+/// one.
+fn past_link(text: &str) -> usize {
+    let Some(middle) = text.find("](") else {
+        return 1;
+    };
+    // Another bracket opens first: this one is just a bracket.
+    if text[1..middle].contains('[') {
+        return 1;
+    }
+    text[middle..].find(')').map_or(1, |end| middle + end + 1)
 }
 
 /// The file `code` in a reply names: one of the project, or one a tool named
@@ -144,12 +265,16 @@ fn file_in_reply(root: &Path, files: &[(PathBuf, bool)], code: &str) -> Option<S
     Some(file_address(&path)? + &line.unwrap_or_default())
 }
 
-/// Goes where a link in a reply leads: a file opens beside the chat, and
-/// anything else outside of openAE.
+/// Goes where a link in a reply leads: a file, a pull request, an issue or a
+/// CI run opens beside the chat, and anything else outside of openAE.
 pub(super) fn follow(view: &WeakEntity<TranscriptView>, link: &str, cx: &mut App) {
     let Some(this) = view.upgrade() else {
         return;
     };
+    if let Some(link) = WebLink::parse(link) {
+        open_web(view, link, cx);
+        return;
+    }
     let (address, line) = match link.rsplit_once("#L") {
         Some((address, line)) => (address, line.parse().ok()),
         None => (link, None),
@@ -167,6 +292,17 @@ pub(super) fn follow(view: &WeakEntity<TranscriptView>, link: &str, cx: &mut App
     let files = &this.read(cx).links.files;
     let edited = files.iter().any(|(file, edited)| *edited && *file == path);
     super::rows::open_listed_file(view, path, line, edited, cx);
+}
+
+/// Opens what `link` leads to in a tab beside the chat.
+pub(super) fn open_web(view: &WeakEntity<TranscriptView>, link: WebLink, cx: &mut App) {
+    view.update(cx, |view, cx| {
+        let conversation_id = view.conversation_id.clone();
+        view.store.update(cx, |store, cx| {
+            store.request_open_web(&conversation_id, link, cx);
+        });
+    })
+    .ok();
 }
 
 impl TranscriptView {
@@ -218,11 +354,19 @@ impl TranscriptView {
                     (key, Named { file, seen })
                 })
                 .collect::<Vec<_>>();
+            // Only a reply that names a number needs it.
+            let repo = replies
+                .iter()
+                .any(|(_, text)| text.contains(" #"))
+                .then(|| remote_of(&root, github::DEFAULT_HOST))
+                .flatten();
             let replies = replies
                 .into_iter()
                 .map(|(key, text)| {
                     let find = |code: &str| file_in_reply(&root, &files, code);
-                    (key, with_file_links(&text, find).map(SharedString::from))
+                    let files = with_file_links(&text, find);
+                    let all = with_web_links(files.as_deref().unwrap_or(&text), repo.as_ref());
+                    (key, all.or(files).map(SharedString::from))
                 })
                 .collect::<Vec<_>>();
             (links, replies, files)
@@ -306,6 +450,42 @@ mod tests {
         assert_eq!(linked("```\n`math.rs`\n```\n"), None);
         assert_eq!(linked("[`math.rs`](https://example.com)"), None);
         assert_eq!(linked("An `open one.rs"), None);
+    }
+
+    #[test]
+    fn pull_requests_and_the_like_become_links() {
+        let repo = forge::parse_remote("github.com", "octo/app").expect("a repo");
+        let linked = |text: &str| with_web_links(text, Some(&repo));
+        let page = "https://github.com/octo/app";
+        assert_eq!(
+            linked("See PR #12, then issue #3.").as_deref(),
+            Some(
+                format!("See [PR #12](<{page}/pull/12>), then [issue #3](<{page}/issues/3>).")
+                    .as_str()
+            )
+        );
+        assert_eq!(
+            linked(&format!("It is at {page}/pull/12.")).as_deref(),
+            Some(format!("It is at [PR #12](<{page}/pull/12>).").as_str())
+        );
+        // Another repo's says whose it is.
+        let other = "https://github.com/else/lib/actions/runs/7";
+        assert_eq!(
+            linked(other).as_deref(),
+            Some(format!("[else/lib CI run](<{other}>)").as_str())
+        );
+        for same in [
+            "`PR #12`".to_owned(),
+            format!("[PR #12]({page}/pull/12)"),
+            format!("<{page}/pull/12>"),
+            "```\nPR #12\n```\n".to_owned(),
+            "a [bracket and `code`".to_owned(),
+            "XPR #12, PR #x and https://example.com/PR #".to_owned(),
+        ] {
+            assert_eq!(linked(&same), None, "{same}");
+        }
+        // Without a repo a number means nothing.
+        assert_eq!(with_web_links("See PR #12", None), None);
     }
 
     #[test]

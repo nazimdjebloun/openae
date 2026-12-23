@@ -3,6 +3,7 @@
 
 use std::path::PathBuf;
 
+use forge::WebItem;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
@@ -10,7 +11,7 @@ use gpui_kit::{AnyElement, App, Role, SharedString, WeakEntity, Window, div, px,
 
 use super::{MARK, RowView, TranscriptView, quiet_time, step, step_line};
 use crate::chat::ui::activity::{self, ActivityGroup, ActivityTool, ToolCategory, ToolState};
-use crate::chat::ui::transcript_view::links::{link_key, open_picture};
+use crate::chat::ui::transcript_view::links::{link_key, open_picture, open_web};
 use crate::ui::glyph::{Glyph, glyph, resting, shimmer, swap};
 use crate::ui::tokens;
 use crate::ui::{self, color, radius, size, space, text, tight};
@@ -353,7 +354,9 @@ impl RowView {
             .into_any_element()
     }
 
-    /// What the tool worked on. A file that exists opens at a click.
+    /// What the tool worked on. A file that exists opens at a click, and so
+    /// does a pull request, an issue or a CI run, which look like the links
+    /// they are.
     fn tool_detail(
         &self,
         index: usize,
@@ -362,7 +365,31 @@ impl RowView {
         detail: String,
     ) -> AnyElement {
         let words = div().min_w_0().truncate();
+        if let Some(link) = tool.web_link() {
+            let what = match link.item {
+                WebItem::Run(_) => "the CI run".to_owned(),
+                item => item.label(),
+            };
+            let tip = format!("Open {what} beside the chat");
+            let click_view = self.view.clone();
+            return words
+                .id(SharedString::from(format!("tool-web-{index}-{at}")))
+                .role(Role::Link)
+                .aria_label(tip.clone())
+                .cursor_pointer()
+                .text_color(color::link())
+                .underline()
+                .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+                .on_click(move |_, _, cx| {
+                    open_web(&click_view, link.clone(), cx);
+                    cx.stop_propagation();
+                })
+                .child(detail)
+                .into_any_element();
+        }
         let named = self.links.get(&link_key(tool));
+        // What GitHub gave can name files too: they aren't what this is about.
+        let named = named.filter(|_| tool.category != ToolCategory::GitHub);
         let Some((path, line)) = named.and_then(|named| named.file.clone()) else {
             return words
                 .text_color(if tool.state == ToolState::Failed {
@@ -416,14 +443,15 @@ fn brief(time: std::time::Duration) -> String {
 
 /// What a tool call printed, with a button to copy it.
 fn tool_output(index: usize, at: usize, tool: &ActivityTool) -> AnyElement {
-    let has_output = !tool.summary.trim().is_empty();
+    let output = tool.output();
+    let has_output = !output.trim().is_empty();
     let label = match tool.state {
         ToolState::Running => "Progress",
         ToolState::Stopped => "Details",
         ToolState::Done | ToolState::Failed => "Output",
     };
     let copy = has_output.then(|| {
-        let output = tool.summary.clone();
+        let output = output.clone();
         ui::copy_button(
             SharedString::from(format!("tool-copy-{index}-{at}")),
             "Copy output",
@@ -470,7 +498,7 @@ fn tool_output(index: usize, at: usize, tool: &ActivityTool) -> AnyElement {
                 .line_height(relative(1.6))
                 .text_color(color::text_secondary())
                 .child(if has_output {
-                    tool.summary.clone()
+                    output
                 } else {
                     "No output was recorded.".to_owned()
                 }),
