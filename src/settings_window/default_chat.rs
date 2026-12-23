@@ -13,7 +13,7 @@ use gpui_kit::{
 use settings::{DefaultChat, ProviderModelPreference, Settings};
 
 use super::SettingsWindow;
-use super::controls::{group, row};
+use super::controls::{Setting, group, row};
 use crate::chat::store::{EffortChoice, HarnessKind};
 use crate::chat::ui::brand::{Harness, display_model_name};
 use crate::chat::ui::harness_picker::{
@@ -281,7 +281,7 @@ impl SettingsWindow {
                     "Default model",
                     "The model and reasoning effort every new chat starts with.",
                     self.with_reset(
-                        "reset-default-model",
+                        "default-model",
                         current.default_chat.is_some(),
                         div()
                             .w(size::settings_model_field())
@@ -290,21 +290,15 @@ impl SettingsWindow {
                         cx,
                     ),
                 ),
-                row(
-                    "Send messages while the agent works",
-                    "It reads them between steps. Off, they wait until it's done.",
-                    self.with_reset(
-                        "reset-steer-agents",
-                        !current.steer_agents,
-                        self.switch(
-                            "steer-agents",
-                            current.steer_agents,
-                            |settings: &mut Settings, on| settings.steer_agents = on,
-                            cx,
-                        ),
-                        |settings: &mut Settings| settings.steer_agents = true,
-                        cx,
-                    ),
+                self.switch_row(
+                    Setting {
+                        id: "steer-agents",
+                        title: "Send messages while the agent works",
+                        about: "It reads them between steps. Off, they wait until it's done.",
+                        get: |settings| settings.steer_agents,
+                        set: |settings, on| settings.steer_agents = on,
+                    },
+                    cx,
                 ),
             ],
         )

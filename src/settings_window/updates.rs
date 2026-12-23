@@ -30,19 +30,16 @@ impl SettingsWindow {
             .on_click(move |_, _, cx| {
                 updates.update(cx, |updates, cx| updates.check(cx));
             });
-        let switch = self.switch(
-            "check-agent-updates",
-            on,
-            |settings: &mut Settings, on| settings.check_agent_updates = on,
-            cx,
-        );
+        let switch = self.switch("check-agent-updates", on, |settings, on| {
+            settings.check_agent_updates = on
+        });
         group(
             "Updates",
             vec![row(
                 "Check for agent updates",
                 "On by default. Asks npm at launch and once a day.",
                 self.with_reset(
-                    "reset-check-agent-updates",
+                    "check-agent-updates",
                     !on,
                     h_flex()
                         .gap(space::s3())

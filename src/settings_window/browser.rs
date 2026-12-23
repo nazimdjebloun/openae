@@ -4,36 +4,27 @@
 use browser::install;
 use gpui_kit::prelude::*;
 use gpui_kit::{Div, Window, div};
-use settings::Settings;
 
 use super::SettingsWindow;
-use super::controls::{group, row};
+use super::controls::{Setting, group, row};
 use crate::browser::engine::{Setup, browser};
 use crate::browser::list;
 use crate::ui::{self, Button, color, text};
 
 impl SettingsWindow {
     pub(super) fn browser_page(&self, _: &mut Window, cx: &mut Context<Self>) -> Vec<Div> {
-        let current = self.current(cx);
-        let defaults = Settings::default();
         vec![
             group(
                 "Agents",
-                vec![row(
-                    "Agents can use my browser tabs",
-                    "They see and click as you, signed in where you are.",
-                    self.with_reset(
-                        "reset-agents-use-browser",
-                        current.agents_use_browser != defaults.agents_use_browser,
-                        self.switch(
-                            "agents-use-browser",
-                            current.agents_use_browser,
-                            |settings: &mut Settings, on| settings.agents_use_browser = on,
-                            cx,
-                        ),
-                        |settings: &mut Settings| settings.agents_use_browser = false,
-                        cx,
-                    ),
+                vec![self.switch_row(
+                    Setting {
+                        id: "agents-use-browser",
+                        title: "Agents can use my browser tabs",
+                        about: "They see and click as you, signed in where you are.",
+                        get: |settings| settings.agents_use_browser,
+                        set: |settings, on| settings.agents_use_browser = on,
+                    },
+                    cx,
                 )],
             ),
             group(

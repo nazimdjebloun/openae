@@ -121,11 +121,7 @@ pub struct SettingsWindow {
     /// Which provider cards show their raw catalog error, in the same order.
     provider_errors_open: [bool; 3],
     opacity: Entity<SliderState>,
-    /// The slider's value, kept for the label beside it while dragging.
-    opacity_value: f32,
-    sidebar_width_slider: Entity<SliderState>,
-    /// The width slider's value, kept for its label while dragging.
-    sidebar_width_value: f32,
+    sidebar_width: Entity<SliderState>,
     ui_font: Entity<SelectState<Vec<&'static str>>>,
     code_font: Entity<SelectState<Vec<&'static str>>>,
     card_gap: Entity<SelectState<Vec<&'static str>>>,
@@ -167,45 +163,39 @@ impl SettingsWindow {
         .detach();
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search settings"));
         let current = settings.read(cx).settings().clone();
-        let opacity_value = f32::from(current.opacity);
         let opacity = cx.new(|_| {
             SliderState::new()
                 .min(f32::from(*settings::OPACITY_RANGE.start()))
                 .max(f32::from(*settings::OPACITY_RANGE.end()))
                 .step(1.)
-                .default_value(opacity_value)
+                .default_value(f32::from(current.opacity))
         });
         let settings_for_slider = settings.clone();
-        let opacity_changed = cx.subscribe(&opacity, move |this, _, event: &SliderEvent, cx| {
+        let opacity_changed = cx.subscribe(&opacity, move |_, _, event: &SliderEvent, cx| {
             let (SliderEvent::Change(value) | SliderEvent::Release(value)) = event;
             let value = value.start();
-            this.opacity_value = value;
             settings_for_slider.update(cx, |store, cx| {
                 store.update_settings(cx, |s| s.opacity = value.round() as u8);
             });
             cx.notify();
         });
-        let sidebar_width_value = f32::from(current.sidebar_width);
-        let sidebar_width_slider = cx.new(|_| {
+        let sidebar_width = cx.new(|_| {
             SliderState::new()
                 .min(f32::from(*settings::SIDEBAR_WIDTH_RANGE.start()))
                 .max(f32::from(*settings::SIDEBAR_WIDTH_RANGE.end()))
                 .step(1.)
-                .default_value(sidebar_width_value)
+                .default_value(f32::from(current.sidebar_width))
         });
         let settings_for_width = settings.clone();
-        let sidebar_width_changed = cx.subscribe(
-            &sidebar_width_slider,
-            move |this, _, event: &SliderEvent, cx| {
+        let sidebar_width_changed =
+            cx.subscribe(&sidebar_width, move |_, _, event: &SliderEvent, cx| {
                 let (SliderEvent::Change(value) | SliderEvent::Release(value)) = event;
                 let value = value.start();
-                this.sidebar_width_value = value;
                 settings_for_width.update(cx, |store, cx| {
                     store.update_settings(cx, |s| s.sidebar_width = value.round() as u16);
                 });
                 cx.notify();
-            },
-        );
+            });
         // Only families that can be drawn: the bundled Inter and the ones
         // installed on this machine.
         let ui_fonts = crate::ui::fonts::ui_choices(&current.ui_font);
@@ -246,8 +236,8 @@ impl SettingsWindow {
                 },
             )
         };
-        let card_gap_choices = general::GAPS.to_vec();
-        let card_gap_ix = general::gap_ix(current.card_gap);
+        let card_gap_choices: Vec<_> = general::GAPS.iter().map(|(name, _)| *name).collect();
+        let card_gap_ix = controls::position_of(general::GAPS, &current.card_gap);
         let card_gap = cx.new(|cx| {
             SelectState::new(
                 card_gap_choices,
@@ -262,12 +252,12 @@ impl SettingsWindow {
                 &card_gap,
                 move |_, _, event: &SelectEvent<Vec<&'static str>>, cx| {
                     if let SelectEvent::Confirm(Some(label)) = event {
-                        let Some(ix) = general::GAPS.iter().position(|gap| gap == label) else {
+                        let Some((_, gap)) = general::GAPS.iter().find(|(name, _)| name == label)
+                        else {
                             return;
                         };
-                        let gap = general::gap_from_ix(ix);
                         settings.update(cx, |store, cx| {
-                            store.update_settings(cx, |s| s.card_gap = gap);
+                            store.update_settings(cx, |s| s.card_gap = *gap);
                         });
                     }
                 },
@@ -347,9 +337,7 @@ impl SettingsWindow {
             provider_models_open: [false; 3],
             provider_errors_open: [false; 3],
             opacity,
-            opacity_value,
-            sidebar_width_slider,
-            sidebar_width_value,
+            sidebar_width,
             ui_font,
             code_font,
             card_gap,

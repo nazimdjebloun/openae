@@ -4,10 +4,9 @@
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, Div, div, px};
-use settings::Settings;
 
 use super::SettingsWindow;
-use super::controls::{group, row, row_label};
+use super::controls::{Setting, group, row_label};
 use crate::ui::{color, size, space, svg_image, text, wordmark};
 
 /// A row of words only. It is a column so that long text wraps inside the
@@ -25,7 +24,6 @@ fn words(title: &'static str, description: &'static str) -> Div {
 
 impl SettingsWindow {
     pub(super) fn about_page(&self, cx: &mut Context<Self>) -> Div {
-        let shown = self.current(cx).show_design_system;
         let identity = h_flex()
             .w_full()
             .min_h(size::settings_row())
@@ -76,22 +74,7 @@ impl SettingsWindow {
             ))
             .child(group(
                 "Developer",
-                vec![row(
-                    "Design system in the sidebar",
-                    "Adds a button to the sidebar rail that opens openAE's components and tokens.",
-                    self.with_reset(
-                        "reset-design-system",
-                        shown,
-                        self.switch(
-                            "show-design-system",
-                            shown,
-                            |settings: &mut Settings, on| settings.show_design_system = on,
-                            cx,
-                        ),
-                        |settings: &mut Settings| settings.show_design_system = false,
-                        cx,
-                    ),
-                )],
+                vec![self.switch_row(Setting { id: "show-design-system", title: "Design system in the sidebar", about: "Adds a button to the sidebar rail that opens openAE's components and tokens.", get: |settings| settings.show_design_system, set: |settings, on| settings.show_design_system = on }, cx)],
             ))
     }
 }

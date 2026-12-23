@@ -9,7 +9,7 @@ use gpui_kit::{App, ClickEvent, Div, SharedString, Window};
 use settings::{Scrollback, Settings};
 use terminal::Launch;
 
-use super::controls::{group, row, searching};
+use super::controls::{Setting, group, row, searching};
 use super::{Category, SettingsWindow};
 use crate::ui::{Button, fonts, size};
 
@@ -130,7 +130,7 @@ impl SettingsWindow {
                         "Icon font",
                         "Only the icons in prompts.",
                         self.with_reset(
-                            "reset-terminal-icon-font",
+                            "terminal-icon-font",
                             current.terminal_icon_font != defaults.terminal_icon_font,
                             self.icon_menu(),
                             |settings: &mut Settings| settings.terminal_icon_font = String::new(),
@@ -146,7 +146,7 @@ impl SettingsWindow {
                         "Shell",
                         "For new terminals.",
                         self.with_reset(
-                            "reset-terminal-shell",
+                            "terminal-shell",
                             current.terminal_shell != defaults.terminal_shell,
                             self.shell_menu(&current.terminal_shell),
                             |settings: &mut Settings| settings.terminal_shell = String::new(),
@@ -157,7 +157,7 @@ impl SettingsWindow {
                         "History",
                         "How far back new terminals scroll. More lines take more memory.",
                         self.with_reset(
-                            "reset-terminal-scrollback",
+                            "terminal-scrollback",
                             current.terminal_scrollback != defaults.terminal_scrollback,
                             self.scrollback_menu(current.terminal_scrollback),
                             |settings: &mut Settings| {
@@ -166,22 +166,7 @@ impl SettingsWindow {
                             cx,
                         ),
                     ),
-                    row(
-                        "Agents can use my terminals",
-                        "They read freely. Whether they ask before typing is up to the chat's permissions.",
-                        self.with_reset(
-                            "reset-agents-use-terminals",
-                            current.agents_use_terminals != defaults.agents_use_terminals,
-                            self.switch(
-                                "agents-use-terminals",
-                                current.agents_use_terminals,
-                                |settings: &mut Settings, on| settings.agents_use_terminals = on,
-                                cx,
-                            ),
-                            |settings: &mut Settings| settings.agents_use_terminals = false,
-                            cx,
-                        ),
-                    ),
+                    self.switch_row(Setting { id: "agents-use-terminals", title: "Agents can use my terminals", about: "They read freely. Whether they ask before typing is up to the chat's permissions.", get: |settings| settings.agents_use_terminals, set: |settings, on| settings.agents_use_terminals = on }, cx),
                 ],
             ),
         ]);

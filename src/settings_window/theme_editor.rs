@@ -21,7 +21,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{Div, FontWeight, Rgba, TestSupportExt as _, Window, div, px};
 
 use super::SettingsWindow;
-use super::controls::{group, group_any, row};
+use super::controls::{Choices, Setting, group, group_any, row};
 use crate::ui::icon_button;
 
 use crate::ui::InteractionExt as _;
@@ -102,24 +102,12 @@ fn appearance_label(theme: ThemePref) -> &'static str {
     }
 }
 
-/// The appearance picker options, in [`appearance_label`] order.
-const APPEARANCES: [&str; 3] = ["Dark", "Light", "System"];
-
-fn appearance_ix(theme: ThemePref) -> usize {
-    match theme {
-        ThemePref::Dark => 0,
-        ThemePref::Light => 1,
-        ThemePref::System => 2,
-    }
-}
-
-fn appearance_from_ix(ix: usize) -> ThemePref {
-    match ix {
-        1 => ThemePref::Light,
-        2 => ThemePref::System,
-        _ => ThemePref::Dark,
-    }
-}
+/// The appearance picker's options.
+const APPEARANCES: Choices<ThemePref> = &[
+    ("Dark", ThemePref::Dark),
+    ("Light", ThemePref::Light),
+    ("System", ThemePref::System),
+];
 
 impl SettingsWindow {
     /// Builds the Themes settings page.
@@ -204,26 +192,26 @@ impl SettingsWindow {
             )
             .child(toolbar_actions);
 
+        let theme = Setting {
+            id: "theme-appearance",
+            title: "Theme",
+            about: "Dark, light, or match your system. Picking a built-in palette leaves any saved theme untouched.",
+            get: |settings| settings.theme,
+            set: |settings, picked| {
+                // Re-picking the active theme's own appearance is a no-op,
+                // not a silent detach.
+                if settings.active_theme.is_none() || settings.theme != picked {
+                    settings.detach_theme();
+                    settings.theme = picked;
+                }
+            },
+        };
         let appearance = group(
             "Appearance",
             vec![row(
-                "Theme",
-                "Dark, light, or match your system. Picking a built-in palette leaves any saved theme untouched.",
-                self.segmented(
-                    "theme-appearance",
-                    &APPEARANCES,
-                    appearance_ix(current.theme),
-                    |settings, ix| {
-                        let picked = appearance_from_ix(ix);
-                        // Re-picking the active theme's own appearance is a
-                        // no-op, not a silent detach.
-                        if settings.active_theme.is_none() || settings.theme != picked {
-                            settings.detach_theme();
-                            settings.theme = picked;
-                        }
-                    },
-                    cx,
-                ),
+                theme.title,
+                theme.about,
+                self.choice(&theme, APPEARANCES, cx),
             )],
         );
 

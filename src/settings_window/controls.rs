@@ -6,10 +6,14 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ClickEvent, Div, FontWeight, Rgba, Stateful, Window, div};
+use gpui_kit::{
+    AnyElement, App, ClickEvent, Div, ElementId, FontWeight, Rgba, SharedString, Stateful, Window,
+    div,
+};
 use settings::Settings;
 
 use std::cell::RefCell;
+use std::sync::LazyLock;
 
 use super::SettingsWindow;
 
@@ -182,41 +186,23 @@ pub(super) fn stacked_row(
 
 /// The reset affordance for a row whose value differs from its default: a
 /// small RotateCcw icon button. `None` while the value already is the
-/// default, so the row stays clean. `on_reset` goes through the same update
-/// path the row's control uses.
-pub(super) fn row_reset(
-    id: &'static str,
+/// default, so the row stays clean.
+fn row_reset(
+    id: impl Into<ElementId>,
     changed: bool,
     on_reset: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Option<AnyElement> {
-    if !changed {
-        return None;
-    }
-    Some(
+    changed.then(|| {
         icon_button(id, IconName::RotateCcw, "Reset to default")
             .on_click(on_reset)
-            .into_any_element(),
-    )
-}
-
-/// Builds the click handler for a store-backed reset: it applies `reset`
-/// through the settings store, like the row's own control does.
-fn store_reset_listener(
-    reset: impl Fn(&mut Settings) + Copy + 'static,
-    cx: &mut Context<SettingsWindow>,
-) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
-    cx.listener(move |this, _, _, cx| {
-        this.settings.update(cx, |store, cx| {
-            store.update_settings(cx, |settings| reset(settings));
-        });
-        cx.notify();
+            .into_any_element()
     })
 }
 
 /// A control and its optional reset button, laid out in one line. The reset
 /// sits to the left of the control so a row's control keeps its position
 /// when the reset appears or disappears.
-fn with_reset_in(control: impl IntoElement, reset: Option<AnyElement>) -> Div {
+fn beside_reset(control: impl IntoElement, reset: Option<AnyElement>) -> Div {
     h_flex()
         .gap(space::s2())
         .items_center()
@@ -224,66 +210,148 @@ fn with_reset_in(control: impl IntoElement, reset: Option<AnyElement>) -> Div {
         .child(div().flex_shrink_0().child(control))
 }
 
+/// One setting with a value of its own: what its row says, and how the value
+/// is read and written. Its default is the one in `Settings::default()`.
+pub(super) struct Setting<T: 'static> {
+    /// The control's element id. The reset button's is `reset-<id>`.
+    pub(super) id: &'static str,
+    pub(super) title: &'static str,
+    pub(super) about: &'static str,
+    pub(super) get: fn(&Settings) -> T,
+    pub(super) set: fn(&mut Settings, T),
+}
+
+/// The options of a choice, as they are named and what each stands for.
+pub(super) type Choices<T> = &'static [(&'static str, T)];
+
+/// The position of `chosen` in `choices`.
+pub(super) fn position_of<T: PartialEq>(choices: Choices<T>, chosen: &T) -> usize {
+    choices
+        .iter()
+        .position(|(_, value)| value == chosen)
+        .unwrap_or(0)
+}
+
+/// What every setting starts as.
+static DEFAULTS: LazyLock<Settings> = LazyLock::new(Settings::default);
+
 impl SettingsWindow {
-    /// [`row_reset`] with a store-backed `reset`, for rows laid out other
-    /// than by [`Self::with_reset`].
-    pub(super) fn store_reset(
+    /// A setting shown by `control`.
+    pub(super) fn setting_row<T: PartialEq>(
+        &self,
+        setting: &Setting<T>,
+        control: impl IntoElement,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let reset = self.reset_setting(setting, cx);
+        row(setting.title, setting.about, beside_reset(control, reset))
+    }
+
+    /// An on/off setting.
+    pub(super) fn switch_row(&self, setting: Setting<bool>, cx: &mut Context<Self>) -> Div {
+        let on = (setting.get)(self.settings.read(cx).settings());
+        let control = self.switch(setting.id, on, setting.set);
+        self.setting_row(&setting, control, cx)
+    }
+
+    /// A setting that is one of a few named options, all of them on show.
+    pub(super) fn choice_row<T: Copy + PartialEq>(
+        &self,
+        setting: Setting<T>,
+        choices: Choices<T>,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let control = self.choice(&setting, choices, cx);
+        self.setting_row(&setting, control, cx)
+    }
+
+    /// A font size, stepped through the ones the store allows.
+    pub(super) fn font_size_row(&self, setting: Setting<u8>, cx: &mut Context<Self>) -> Div {
+        let size = (setting.get)(self.settings.read(cx).settings());
+        let set = setting.set;
+        let settings = self.settings.clone();
+        let control = ui::stepper(
+            setting.id,
+            size,
+            settings::FONT_SIZE_RANGE,
+            " pt",
+            move |size, _, cx| {
+                settings.update(cx, |store, cx| {
+                    store.update_settings(cx, |settings| set(settings, size));
+                });
+            },
+        );
+        self.setting_row(&setting, control, cx)
+    }
+
+    /// The button that puts `setting` back to its default, while it is not.
+    pub(super) fn reset_setting<T: PartialEq>(
+        &self,
+        setting: &Setting<T>,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let Setting { id, get, set, .. } = *setting;
+        self.reset_button(
+            id,
+            get(self.settings.read(cx).settings()) != get(&DEFAULTS),
+            move |settings| set(settings, get(&DEFAULTS)),
+            cx,
+        )
+    }
+
+    /// The reset for something in the settings that is more than one value of
+    /// its own. `changed` says whether it is not at its default, and `reset`
+    /// puts it there.
+    pub(super) fn reset_button(
         &self,
         id: &'static str,
         changed: bool,
-        reset: impl Fn(&mut Settings) + Copy + 'static,
+        reset: impl Fn(&mut Settings) + 'static,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        row_reset(id, changed, store_reset_listener(reset, cx))
+        row_reset(
+            SharedString::from(format!("reset-{id}")),
+            changed,
+            cx.listener(move |this, _, window, cx| {
+                this.settings.update(cx, |store, cx| {
+                    store.update_settings(cx, |settings| reset(settings));
+                });
+                this.sync_controls(window, cx);
+            }),
+        )
     }
 
-    /// A row's control with its reset beside it, shown only while the value
-    /// differs from the default. `changed` is true when the value is not its
-    /// default. `reset` applies the field's default through the settings
-    /// store.
+    /// `control` with [`Self::reset_button`] beside it.
     pub(super) fn with_reset(
         &self,
         id: &'static str,
         changed: bool,
         control: impl IntoElement,
-        reset: impl Fn(&mut Settings) + Copy + 'static,
+        reset: impl Fn(&mut Settings) + 'static,
         cx: &mut Context<Self>,
     ) -> Div {
-        self.with_reset_listener(id, changed, control, store_reset_listener(reset, cx))
+        beside_reset(control, self.reset_button(id, changed, reset, cx))
     }
 
-    /// [`Self::with_reset`] for a reset that does more than set one field,
-    /// such as one that also syncs this window's own control states.
-    pub(super) fn with_reset_listener(
+    /// The options of `setting` side by side; picking one applies it.
+    pub(super) fn choice<T: Copy + PartialEq>(
         &self,
-        id: &'static str,
-        changed: bool,
-        control: impl IntoElement,
-        on_reset: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    ) -> Div {
-        with_reset_in(control, row_reset(id, changed, on_reset))
-    }
-
-    /// A row of mutually exclusive options; picking one applies `change`.
-    pub(super) fn segmented(
-        &self,
-        id: &'static str,
-        options: &'static [&'static str],
-        selected: usize,
-        change: impl Fn(&mut Settings, usize) + Copy + 'static,
-        _cx: &mut Context<Self>,
+        setting: &Setting<T>,
+        choices: Choices<T>,
+        cx: &App,
     ) -> ui::SegmentedControl {
+        let Setting { id, get, set, .. } = *setting;
         let settings = self.settings.clone();
         ui::segmented_control(
-            options
+            choices
                 .iter()
                 .enumerate()
-                .map(|(ix, label)| ui::SegmentItem::new((id, ix), *label)),
-            selected,
+                .map(|(ix, (label, _))| ui::SegmentItem::new((id, ix), *label)),
+            position_of(choices, &get(self.settings.read(cx).settings())),
             false,
             move |ix, _, cx| {
                 settings.update(cx, |store, cx| {
-                    store.update_settings(cx, |settings| change(settings, ix));
+                    store.update_settings(cx, |settings| set(settings, choices[ix].1));
                 });
             },
         )
@@ -310,31 +378,12 @@ impl SettingsWindow {
         &self,
         id: &'static str,
         on: bool,
-        change: impl Fn(&mut Settings, bool) + Copy + 'static,
-        _cx: &mut Context<Self>,
+        change: fn(&mut Settings, bool),
     ) -> Stateful<Div> {
         let settings = self.settings.clone();
         ui::switch(id, on, id).on_click(move |_, _, cx| {
             settings.update(cx, |store, cx| {
                 store.update_settings(cx, |settings| change(settings, !on));
-            });
-        })
-    }
-
-    /// A number with a button either side to step it through [`FONT_SIZES`].
-    pub(super) fn stepper(
-        &self,
-        id: &'static str,
-        value: u8,
-        range: std::ops::RangeInclusive<u8>,
-        suffix: &'static str,
-        change: impl Fn(&mut Settings, u8) + Copy + 'static,
-        _cx: &mut Context<Self>,
-    ) -> Div {
-        let settings = self.settings.clone();
-        ui::stepper(id, value, range, suffix, move |next, _, cx| {
-            settings.update(cx, |store, cx| {
-                store.update_settings(cx, |settings| change(settings, next));
             });
         })
     }
