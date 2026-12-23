@@ -10,6 +10,9 @@ use crate::ui::tokens::{color, size, space, text};
 /// added and removed colors are the theme's success and danger, which come
 /// from `color::success()` and `color::danger()`.
 ///
+/// It lies clear on what holds it. The widget would fill itself with the
+/// window's tint, a second layer of it that shuts out the backdrop.
+///
 /// The widget's own file header is hidden: [`diff_toolbar`] names the file
 /// instead, and a pinned header would make restoring the scroll position
 /// after a reload drift by its height. Side by side shows whole files, so
@@ -33,6 +36,7 @@ pub fn diff_view(
         .header_visible(false)
         .sticky_header(false)
         .soft_wrap(wrap)
+        .bg(color::transparent())
         .size_full();
     let diff = if side_by_side {
         diff.hunk_separator(DiffHunkSeparator::Simple)
