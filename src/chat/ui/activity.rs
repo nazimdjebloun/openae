@@ -594,6 +594,11 @@ fn own_words(name: &str) -> Option<OwnWords> {
     };
     let own = agent::tools::own_tool(name).or_else(|| agent::tools::browser_twin(name));
     match own.unwrap_or(name) {
+        "conversation_read" => words(
+            "Reading earlier messages",
+            "Looking for",
+            "Read earlier messages",
+        ),
         "terminal_list" => words("Listing terminals", "", "Listed terminals"),
         "terminal_open" => words("Opening a terminal", "Starting", "Opened a terminal"),
         "terminal_read" => words("Reading a terminal", "", "Read a terminal"),
@@ -667,6 +672,8 @@ fn classify_tool(name: &str) -> (ToolCategory, String) {
     if let Some(words) = own_words(&lower) {
         let category = if lower.contains("browser_") || lower.contains("mcp__browser__") {
             ToolCategory::Browser
+        } else if lower.ends_with("conversation_read") {
+            ToolCategory::Read
         } else {
             ToolCategory::Terminal
         };

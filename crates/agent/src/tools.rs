@@ -18,7 +18,7 @@ pub const SERVER: &str = "openae";
 
 /// How to use the tools, for agents whose app passes this on.
 const GUIDE: &str = "These are the terminals and browser pages of openAE, the app the user talks \
-    to you in. The user sees them as tabs. When you tell the user about one, use its name or say \
+    to you in, and conversation_read, which gives you earlier messages of this chat. The user sees them as tabs. When you tell the user about one, use its name or say \
     \"the terminal\" or \"the page\": the user sees neither tool names, their arguments, nor ids \
     such as p1 or t1.";
 

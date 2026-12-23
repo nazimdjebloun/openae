@@ -113,6 +113,15 @@ impl Database {
 }
 
 impl ChatStore {
+    /// Everything said in a conversation so far, for its agent to read.
+    pub(crate) fn said_so_far(
+        &self,
+        conversation_id: &str,
+    ) -> smol::channel::Receiver<Result<Vec<CanonicalMessage>, SessionError>> {
+        let id = conversation_id.to_owned();
+        self.db.ask(move |db| db.messages(&id, None))
+    }
+
     /// Does something with the database, then `done` back here with what
     /// came of it.
     pub(super) fn with_database<T: Send + 'static>(

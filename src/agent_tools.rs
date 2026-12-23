@@ -1,4 +1,5 @@
-//! What openAE itself offers its agents: terminals and a browser.
+//! What openAE itself offers its agents: terminals, a browser, and the chat
+//! they work in.
 //!
 //! A provider calls [`AppTools`] from its own threads. Each call travels to
 //! the UI thread, where both live, and its answer travels back; the
@@ -17,6 +18,7 @@ use smol::channel::{Receiver, Sender};
 use crate::chat::store::{ChatStore, HarnessKind};
 
 mod browser;
+mod conversation;
 mod links;
 mod sharing;
 mod terminals;
@@ -96,6 +98,7 @@ impl Toolbox for AppTools {
     fn tools(&self) -> Vec<ToolSpec> {
         let mut tools = terminals::specs();
         tools.extend(browser::specs());
+        tools.push(conversation::spec());
         tools
     }
 
@@ -188,7 +191,7 @@ pub(crate) fn serve(kind: HarnessKind, asks: Receiver<Asked>, cx: &mut Context<C
         while let Ok(asked) = asks.recv().await {
             let answered = this.update(cx, |store, cx| {
                 let caller = store.caller(kind, &asked.session);
-                answer(caller, asked, cx);
+                answer(store, caller, asked, cx);
             });
             if answered.is_err() {
                 break;
@@ -198,12 +201,14 @@ pub(crate) fn serve(kind: HarnessKind, asks: Receiver<Asked>, cx: &mut Context<C
     .detach();
 }
 
-fn answer(caller: Option<Caller>, asked: Asked, cx: &mut Context<ChatStore>) {
+fn answer(store: &ChatStore, caller: Option<Caller>, asked: Asked, cx: &mut Context<ChatStore>) {
     const NO_CHAT: &str = "openAE doesn't know this session's chat.";
     let web = asked.tool.starts_with("browser_");
+    let reads_chat = asked.tool == sessions::READ_TOOL;
     match asked.reply {
         Reply::Consent(reply) => {
             let consent = match caller {
+                Some(_) if reads_chat => Consent::Free,
                 Some(caller) => {
                     let consent = if web {
                         browser::consent(&caller, &asked.tool, &asked.arguments, cx)
@@ -226,6 +231,9 @@ fn answer(caller: Option<Caller>, asked: Asked, cx: &mut Context<ChatStore>) {
                 links::rename(caller, cx);
             }
             let given = match caller {
+                Some(caller) if reads_chat => {
+                    conversation::call(store, &caller, &asked.arguments, cx)
+                }
                 Some(caller) if web => browser::call(&caller, &asked.tool, &asked.arguments, cx),
                 Some(caller) => terminals::call(&caller, &asked.tool, &asked.arguments, cx),
                 None => Task::ready(ToolAnswer::failed(NO_CHAT)),

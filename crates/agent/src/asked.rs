@@ -53,8 +53,8 @@ pub(crate) fn keep_asked(asked: &str, result: String) -> String {
 pub(crate) fn weight(tool: &str) -> u8 {
     match tool {
         "terminal_list" | "browser_list" | "browser_console" | "browser_network" => 0,
-        "terminal_read" | "terminal_wait" | "browser_read" | "browser_wait"
-        | "browser_screenshot" => 1,
+        "conversation_read" | "terminal_read" | "terminal_wait" | "browser_read"
+        | "browser_wait" | "browser_screenshot" => 1,
         // Mostly to read something off the page.
         "browser_run" => 2,
         _ => 3,
@@ -86,6 +86,7 @@ fn words(tool: &str, input: &Value) -> String {
             Some(typed.chain(pressed).collect::<Vec<_>>().join(" "))
         }
         "terminal_wait" => text("for").map(quoted),
+        "conversation_read" => text("search").map(quoted),
         "browser_open" | "browser_navigate" => {
             text("address").or_else(|| text("url")).map(|address| {
                 match address.as_str() {
