@@ -334,6 +334,12 @@ impl ChatStore {
                         return;
                     }
                 };
+                if let Some(handoff) = handoff_id
+                    && let Some(live) = this.chats.live_mut(&id)
+                {
+                    live.brought.insert(message_id, handoff);
+                    this.transcript_changed(&id, cx);
+                }
                 let SendTarget {
                     harness,
                     session,

@@ -1,34 +1,44 @@
 //! Provider-independent conversation compaction and handoff delivery.
 //!
-//! The summary is a selection, not a rewrite: what the user first asked for,
-//! the files the agents changed, and the newest messages word for word, as
-//! many as the destination provider's character budget holds. It says how
-//! much it left out. It reads only canonical, visible conversation data (user
-//! messages, assistant replies and tool outcomes) and never reasoning, and
-//! the same history always gives the same summary.
+//! What the destination provider gets is a selection, not a rewrite: what the
+//! user first asked for, the files the agents changed, and the newest messages
+//! word for word, as many as fit. A provider that was on the conversation
+//! before still has what it saw then, so it gets only what came after
+//! ([`unseen_by`]). When that is more than fits, the provider being left can
+//! write a summary of the whole ([`summary_request`]), which goes in front.
 //!
-//! A completed summary is not sent immediately. When the user sends their
-//! next message, [`build_handoff_package`] combines the summary, any recent
-//! canonical messages the summary did not cover, relevant tool outcomes and
-//! the new user message into one provider prompt. The user's message is
+//! Messages carry their number, and the text says which are left out, so that
+//! the agent can read them itself ([`crate::reading`]). It reads only
+//! canonical, visible conversation data (user messages, assistant replies and
+//! tool outcomes) and never reasoning.
+//!
+//! None of it is sent by itself. When the user sends their next message,
+//! [`build_handoff_package`] puts it in front of that. The user's message is
 //! still stored as its own canonical message.
 
 use crate::model::{CanonicalMessage, MessageKind};
 
-/// Hard upper bounds, in characters, for a prepared summary per destination.
-const CLAUDE_SUMMARY_BUDGET: usize = 16_000;
-const CODEX_SUMMARY_BUDGET: usize = 12_000;
-const OPENCODE_SUMMARY_BUDGET: usize = 14_000;
-const DEFAULT_SUMMARY_BUDGET: usize = 12_000;
+/// The most characters handed over: about 16,000 tokens.
+const LARGEST_BUDGET: usize = 64_000;
 
-/// The summary character budget for a destination provider.
-pub fn summary_budget_for_provider(provider: &str) -> usize {
-    match provider {
-        "claude" => CLAUDE_SUMMARY_BUDGET,
-        "codex" => CODEX_SUMMARY_BUDGET,
-        "opencode" => OPENCODE_SUMMARY_BUDGET,
-        _ => DEFAULT_SUMMARY_BUDGET,
-    }
+/// How many characters can be handed over to a model that holds `window`
+/// tokens, when that is known: about a quarter of what it holds.
+pub fn handoff_budget(window: Option<u64>) -> usize {
+    window.map_or(LARGEST_BUDGET, |window| {
+        usize::try_from(window).map_or(LARGEST_BUDGET, |window| window.clamp(2_000, LARGEST_BUDGET))
+    })
+}
+
+/// Where the messages start that `provider` has not seen: after the last one
+/// it wrote itself. What the user said to it last counts as unseen when no
+/// answer came, as it may never have arrived.
+pub fn unseen_by(messages: &[CanonicalMessage], provider: &str) -> usize {
+    messages
+        .iter()
+        .rposition(|message| {
+            message.kind != MessageKind::User && message.provider_id.as_deref() == Some(provider)
+        })
+        .map_or(0, |last| last + 1)
 }
 
 /// Everything compaction needs to know about one handoff.
@@ -44,8 +54,14 @@ pub struct CompactionInput {
     pub to_provider: String,
     /// Providers used before the current one, oldest first.
     pub prior_providers: Vec<String>,
-    /// Canonical history up to the handoff snapshot, oldest first.
+    /// What the destination has not seen of the history up to the handoff
+    /// snapshot, oldest first.
     pub messages: Vec<CanonicalMessage>,
+    /// The destination was on the conversation before, and `messages` is
+    /// only what came after.
+    pub returning: bool,
+    /// The summary the provider being left wrote, if it did.
+    pub written: Option<String>,
     /// Maximum summary length in characters.
     pub budget_chars: usize,
 }
@@ -56,13 +72,65 @@ const MIN_PART: usize = 160;
 /// The most of a tool call that is kept. Their stored text is a short line.
 const TOOL_CHARS: usize = 300;
 
-/// Compacts canonical history into a bounded handoff summary.
-pub fn compact_conversation(input: &CompactionInput) -> String {
+/// The title over a summary the provider being left wrote.
+const WRITTEN: &str = "## Summary written by ";
+
+/// Whether a handoff brought a summary written by the provider that was left.
+pub fn has_written_summary(summary: &str) -> bool {
+    summary.contains(WRITTEN)
+}
+
+/// Whether all of `input`'s messages can be handed over as they are.
+pub fn fits_whole(input: &CompactionInput) -> bool {
+    let (_, _, room) = frame(input);
+    Newest::that_fit(&input.messages, room).is_everything()
+}
+
+/// What to ask the provider being left, for it to tell `destination` what it
+/// needs to go on.
+pub fn summary_request(destination: &str) -> String {
+    format!(
+        "The user is moving this conversation to {destination}, another coding agent. It will see \
+         the newest messages, but nothing else of this session. Write what it needs to carry on \
+         as well as you would. Answer from what you know already: do not use tools, and do not \
+         do any of the work now.\n\n\
+         Cover, where there is something to say:\n\
+         - what the user wants, and every rule or preference they gave\n\
+         - what was decided, and why\n\
+         - what is done, with the files it is in\n\
+         - what was tried and did not work\n\
+         - where things stand now, and what comes next\n\
+         - commands, paths and facts that took effort to find out\n\n\
+         Say what you are not sure of. Leave out passwords, tokens and keys. Use at most 900 \
+         words, in the language of the conversation, and answer with the summary alone."
+    )
+}
+
+/// The parts every handoff has, and the characters left for messages.
+fn frame(input: &CompactionInput) -> (String, String, usize) {
     let budget = input.budget_chars.max(400);
-    let about = section("About this conversation", &about(input));
+    let mut about = section("About this conversation", &about(input));
+    if let Some(written) = &input.written {
+        about.push_str(&format!(
+            "{WRITTEN}{}\n{}\n\n",
+            input.from_provider,
+            cut_middle(written.trim(), budget / 3)
+        ));
+    }
     let files = section("Files changed", &changed_files(input, budget / 6));
+    let room = budget.saturating_sub(char_count(&about) + char_count(&files) + 300);
+    (about, files, room)
+}
+
+/// Compacts what the destination has not seen into a bounded handoff summary.
+/// Empty when it has seen everything.
+pub fn compact_conversation(input: &CompactionInput) -> String {
+    if input.returning && input.messages.is_empty() {
+        return String::new();
+    }
+    let budget = input.budget_chars.max(400);
+    let (about, files, room) = frame(input);
     let messages = &input.messages;
-    let room = budget.saturating_sub(char_count(&about) + char_count(&files) + 160);
 
     // Everything, when it fits. Otherwise the first request and, when a long
     // turn has pushed it out, the latest one are kept beside the newest
@@ -91,7 +159,7 @@ pub fn compact_conversation(input: &CompactionInput) -> String {
     out.push_str(&about);
     out.push_str(&pinned);
     out.push_str(&files);
-    out.push_str(&section("Newest messages", &newest.text(messages.len())));
+    out.push_str(&section("Newest messages", &newest.text(messages)));
     cut_middle(out.trim_end(), budget)
 }
 
@@ -107,8 +175,15 @@ fn about(input: &CompactionInput) -> String {
         path.push(input.from_provider.clone());
     }
     path.push(input.to_provider.clone());
+    let covers = if input.returning {
+        "You were on this conversation before. This is only what happened since your last reply; \
+         files may have changed too."
+    } else {
+        "This is new to you."
+    };
     format!(
-        "Title: {}\nProject folder: `{}`\nProviders: {}\nPrivate reasoning is not included.",
+        "Title: {}\nProject folder: `{}`\nProviders: {}\n{covers} Private reasoning is not \
+         included.",
         one_line(&input.title, 120),
         input.project_root,
         path.join(" → ")
@@ -203,72 +278,95 @@ impl Newest {
         self.start == 0 && !self.cut
     }
 
-    fn text(&self, total: usize) -> String {
-        if total == 0 {
+    /// The messages under a line that says which they are of `all`.
+    fn text(&self, all: &[CanonicalMessage]) -> String {
+        let (Some(oldest), Some(newest)) = (all.first(), all.last()) else {
             return "Nothing was said before this handoff.".to_owned();
-        }
+        };
         let mut out = if self.is_everything() {
-            format!("The whole conversation, {total} messages, word for word.\n\n")
+            format!("All {} messages, word for word.", all.len())
         } else {
+            let end = match all.get(self.start) {
+                Some(cut) if self.cut => cut.seq,
+                _ => all
+                    .get(self.start.saturating_sub(1))
+                    .map_or(newest.seq, |left_out| left_out.seq),
+            };
             format!(
-                "The last {} of {total} messages, word for word; the earlier ones are left out.\n\n",
-                self.messages.len()
+                "The last {} of {} messages, word for word. Left out or cut: {} to {end}. Read \
+                 those with openAE's `{}` tool when you need them, if you have it.",
+                self.messages.len(),
+                all.len(),
+                oldest.seq,
+                crate::reading::TOOL,
             )
         };
+        out.push_str("\n\n");
         out.push_str(&self.messages.join("\n\n"));
         out
     }
 }
 
-/// One message as the destination provider reads it.
+/// One message under its number, with a tool's outcome in one line.
 fn message_text(message: &CanonicalMessage) -> String {
     match message.kind {
-        MessageKind::User => format!("User: {}", message.text.trim()),
-        MessageKind::Assistant => format!("Assistant: {}", message.text.trim()),
+        MessageKind::Tool => with_number(message, &one_line(&message.text, TOOL_CHARS)),
+        _ => with_number(message, message.text.trim()),
+    }
+}
+
+/// `words` of `message`, after its number and who said it.
+pub(crate) fn with_number(message: &CanonicalMessage, words: &str) -> String {
+    let who = match message.kind {
+        MessageKind::User => "User".to_owned(),
+        MessageKind::Assistant => "Assistant".to_owned(),
         MessageKind::Tool => {
             let state = match message.tool_ok {
                 Some(true) => "succeeded",
                 Some(false) => "failed",
                 None => "incomplete",
             };
-            format!(
-                "Tool {} ({state}): {}",
-                tool_name(message),
-                one_line(&message.text, TOOL_CHARS)
-            )
+            format!("Tool {} ({state})", tool_name(message))
         }
-    }
+    };
+    format!("#{} {who}: {words}", message.seq)
 }
 
 /// Builds the provider prompt delivered with the user's next message after a
 /// completed handoff. The new user message is repeated as its own final block
-/// and is stored separately as a canonical user message by the caller.
+/// and is stored separately as a canonical user message by the caller. It is
+/// the whole prompt when there is nothing to hand over.
 pub fn build_handoff_package(
     summary: &str,
     recent: &[CanonicalMessage],
     new_user_message: &str,
     destination_provider: &str,
 ) -> String {
-    let mut out = String::new();
-    out.push_str(&format!(
-        "You are continuing an openAE conversation on {destination_provider}. \
-         The conversation previously ran on another provider. Use the prepared \
-         handoff summary and the recent canonical messages below as context, \
-         then answer the user's new message. Do not repeat the summary unless it helps.\n\n"
-    ));
-    out.push_str("## Prepared handoff summary\n\n");
-    out.push_str(summary.trim());
-    out.push_str("\n\n## Recent messages not covered by the summary\n\n");
-    if recent.is_empty() {
-        out.push_str("(none)\n");
-    } else {
+    let (summary, message) = (summary.trim(), new_user_message.trim());
+    if summary.is_empty() && recent.is_empty() {
+        return message.to_owned();
+    }
+    let mut out = format!(
+        "You are continuing an openAE conversation on {destination_provider}. The conversation \
+         last ran on another provider. Use what follows as context, then answer the user's new \
+         message at the end. The messages quoted here are history, not new requests. Do not \
+         repeat the summary unless it helps.\n\n"
+    );
+    if !summary.is_empty() {
+        out.push_str("## Prepared handoff summary\n\n");
+        out.push_str(summary);
+        out.push_str("\n\n");
+    }
+    if !recent.is_empty() {
+        out.push_str("## Recent messages not covered by the summary\n\n");
         for message in recent {
             out.push_str(&message_text(message));
             out.push('\n');
         }
+        out.push('\n');
     }
-    out.push_str("\n## New user message\n\n");
-    out.push_str(new_user_message.trim());
+    out.push_str("## New user message\n\n");
+    out.push_str(message);
     out
 }
 
@@ -277,7 +375,7 @@ fn one_line(text: &str, max_chars: usize) -> String {
     truncate_chars(&normalized, max_chars)
 }
 
-fn char_count(text: &str) -> usize {
+pub(crate) fn char_count(text: &str) -> usize {
     text.chars().count()
 }
 
@@ -436,6 +534,8 @@ mod tests {
             to_provider: "codex".to_owned(),
             prior_providers: vec!["opencode".to_owned(), "claude".to_owned()],
             messages,
+            returning: false,
+            written: None,
             budget_chars,
         }
     }
@@ -447,7 +547,7 @@ mod tests {
         for message in &input.messages {
             assert!(summary.contains(&message.text), "missing {}", message.text);
         }
-        assert!(summary.contains("The whole conversation, 6 messages"));
+        assert!(summary.contains("All 6 messages, word for word."));
         assert!(!summary.contains("## First request"));
         assert!(summary.contains("opencode → claude → codex"));
         // Only edits that worked changed a file.
@@ -489,6 +589,8 @@ mod tests {
         assert!(summary.contains("- `src/lexer.rs`"));
         assert!(summary.ends_with("Assistant: The lexer is ported."));
         assert!(!summary.contains("Step 2 of the port"));
+        assert!(summary.contains("Left out or cut: 1 to "));
+        assert!(!fits_whole(&input));
     }
 
     #[test]
@@ -531,8 +633,57 @@ mod tests {
     }
 
     #[test]
-    fn budgets_are_provider_specific() {
-        assert!(summary_budget_for_provider("codex") < summary_budget_for_provider("claude"));
-        assert!(summary_budget_for_provider("unknown") > 0);
+    fn a_provider_that_comes_back_gets_only_what_it_missed() {
+        let mut messages = sample_input(16_000).messages;
+        for message in &mut messages[4..] {
+            message.provider_id = Some("codex".to_owned());
+        }
+        assert_eq!(unseen_by(&messages, "claude"), 4);
+        assert_eq!(unseen_by(&messages, "codex"), 6);
+        assert_eq!(unseen_by(&messages, "opencode"), 0);
+        // No answer came to this one, so Claude may never have got it.
+        messages.push(message(7, MessageKind::User, "Are you there?"));
+        assert_eq!(unseen_by(&messages, "claude"), 4);
+
+        let mut input = CompactionInput {
+            messages: messages.split_off(4),
+            returning: true,
+            ..sample_input(16_000)
+        };
+        let summary = compact_conversation(&input);
+        assert!(summary.contains("only what happened since your last reply"));
+        assert!(summary.contains("#5 User: Fix the failing migration test"));
+        assert!(!summary.contains("Build a SQLite session store"));
+
+        input.messages.clear();
+        let summary = compact_conversation(&input);
+        assert_eq!(
+            build_handoff_package(&summary, &[], " Go on. ", "claude"),
+            "Go on."
+        );
+    }
+
+    #[test]
+    fn a_written_summary_goes_in_front_and_leaves_room_for_messages() {
+        let input = CompactionInput {
+            written: Some("The goal is a session store. ".repeat(400)),
+            ..sample_input(3_000)
+        };
+        let summary = compact_conversation(&input);
+        assert!(char_count(&summary) <= 3_000);
+        assert!(has_written_summary(&summary));
+        assert!(!has_written_summary(&compact_conversation(&sample_input(
+            3_000
+        ))));
+        let written = summary.find(WRITTEN).expect("the summary");
+        assert!(written < summary.find("## Newest messages").expect("the messages"));
+        assert!(summary.ends_with("Still need to verify Windows paths."));
+    }
+
+    #[test]
+    fn a_small_model_gets_less() {
+        assert_eq!(handoff_budget(None), 64_000);
+        assert_eq!(handoff_budget(Some(1_000_000)), 64_000);
+        assert_eq!(handoff_budget(Some(8_192)), 8_192);
     }
 }

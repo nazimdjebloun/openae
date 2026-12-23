@@ -85,7 +85,11 @@ and command output they read, goes to the AI provider behind them. They can
 contact their provider as soon as they start, and openAE starts the enabled
 ones when you open the chat list. Turn a provider off in Settings → Providers
 to stop that. If you switch a conversation to another agent, openAE gives the
-new one a summary of it, so that text goes to the second provider too.
+new one the messages it hasn't seen, so they go to the second provider too. In
+a long chat the agent you leave is first asked for a summary, unless you turn
+that off in Settings → General. An agent can also read the earlier messages of
+the chat it works in, and only that one. What was passed on is kept with the
+chat, where you can read it.
 
 What these services do with your data is covered by their own policies:
 [GitHub](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement),

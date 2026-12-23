@@ -126,6 +126,8 @@ fn copied_conversation_omits_private_reasoning() {
         execution: None,
         seen_execution_id: None,
         handoff: None,
+        handovers: Default::default(),
+        brought: Default::default(),
         activities: Arc::default(),
         has_older: false,
         oldest_seq: None,

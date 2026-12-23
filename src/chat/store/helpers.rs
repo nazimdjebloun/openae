@@ -172,11 +172,14 @@ pub(super) fn push_stored(live: &mut LiveSession, message: &CanonicalMessage) {
     }
 }
 
-/// Keeps when a message of the user was sent: what the agent started since
-/// belongs to it.
+/// Keeps when a message of the user was sent, as what the agent started since
+/// belongs to it, and the provider switch it completed.
 pub(super) fn remember_when_said(live: &mut LiveSession, message: &CanonicalMessage) {
     if message.kind == sessions::MessageKind::User {
         live.said_at.insert(message.id, message.created_at);
+        if let Some(handoff) = message.handoff_id {
+            live.brought.insert(message.id, handoff);
+        }
     }
 }
 

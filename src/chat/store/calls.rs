@@ -85,8 +85,28 @@ impl ChatStore {
         text: impl Into<String>,
         cx: &mut Context<Self>,
     ) {
+        self.say(conversation_id, text.into(), NoticeLevel::Info, cx);
+    }
+
+    /// Shows a status line about something that didn't work out.
+    pub(super) fn warn(
+        &mut self,
+        conversation_id: &str,
+        text: impl Into<String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.say(conversation_id, text.into(), NoticeLevel::Warning, cx);
+    }
+
+    fn say(
+        &mut self,
+        conversation_id: &str,
+        text: String,
+        level: NoticeLevel,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(live) = self.chats.live_mut(conversation_id) {
-            push_notice(live, text.into(), NoticeLevel::Info);
+            push_notice(live, text, level);
         }
         self.changed(cx);
         self.transcript_changed(conversation_id, cx);

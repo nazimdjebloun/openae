@@ -267,6 +267,8 @@ struct TestHandles {
     set_models: Arc<parking_lot::Mutex<Vec<(String, String)>>>,
     list_calls: Arc<std::sync::atomic::AtomicUsize>,
     transcript_items: Arc<parking_lot::Mutex<Vec<TranscriptItem>>>,
+    /// What it answers when asked on the side, or why it doesn't.
+    aside: Arc<parking_lot::Mutex<Option<Result<String, String>>>>,
 }
 
 impl TestHandles {
@@ -373,6 +375,19 @@ impl Harness for TestHarness {
             .lock()
             .push((session.provider_session_id.clone(), text.to_owned()));
         Ok(())
+    }
+
+    fn ask_aside(
+        &self,
+        _session: &SessionRef,
+        _setup: &SessionSetup,
+        _prompt: &str,
+        _give_up: &agent::GiveUp,
+    ) -> Result<String, HarnessError> {
+        let answer = self.handles.aside.lock().clone();
+        answer
+            .unwrap_or_else(|| Err("nobody asks here".to_owned()))
+            .map_err(HarnessError::Failed)
     }
 
     fn interrupt(&self, _session: &SessionRef) -> Result<(), HarnessError> {
@@ -545,7 +560,6 @@ fn handoff_compacts_switches_in_place_and_next_send_delivers_package(cx: &mut Te
     assert_eq!(native, "native-1");
     assert!(prompt.contains("## Prepared handoff summary"));
     assert!(prompt.contains("app-sessions"));
-    assert!(prompt.contains("## Recent messages not covered by the summary"));
     assert!(prompt.contains("## New user message\n\nImplement the sidebar"));
     cx.update(|cx| {
         let state = store.read(cx);
@@ -725,6 +739,61 @@ fn handoff_compacts_switches_in_place_and_next_send_delivers_package(cx: &mut Te
             .expect("conversation");
         assert_eq!(record.active_provider, "codex");
     });
+}
+
+#[gpui_kit::test]
+fn a_long_chat_goes_with_a_summary_or_without_when_none_can_be_written(cx: &mut TestAppContext) {
+    cx.dispatcher.allow_parking();
+    for answer in [
+        Ok("They want blue avatars.".to_owned()),
+        Err("usage limit".to_owned()),
+    ] {
+        let (store, id, codex_handles) = cx.update(|cx| {
+            let store = cx.new(|_| ChatStore::new(PathBuf::from(".")));
+            let (claude, claude_handles) = TestHarness::new();
+            let (codex, codex_handles) = TestHarness::new();
+            *claude_handles.aside.lock() = Some(answer.clone());
+            let id = store.update(cx, |store, cx| {
+                let by = Some("claude".to_owned());
+                let mut messages = Vec::new();
+                for at in 0..20 {
+                    messages.push(NewMessage::user(format!("Ask {at}"), by.clone(), at));
+                    messages.push(NewMessage::assistant("word ".repeat(1_000), by.clone(), at));
+                }
+                let id = store.seed_conversation_for_test(HarnessKind::Claude, "Long", messages);
+                store.providers[HarnessKind::Claude].harness = Some(test_arc(claude));
+                store.providers[HarnessKind::Codex].harness = Some(test_arc(codex));
+                store.set_summaries(true);
+                let go_on = Some("Go on".to_owned());
+                assert!(store.start_handoff(&id, HarnessKind::Codex, go_on, cx));
+                id
+            });
+            (store, id, codex_handles)
+        });
+        wait_until(cx, |cx| {
+            codex_handles.sent.lock().len() == 1
+                && store
+                    .read(cx)
+                    .live(&id)
+                    .is_some_and(|live| live.handoff.is_none())
+        });
+        let (_, prompt) = codex_handles.sent.lock()[0].clone();
+        assert!(prompt.contains("conversation_read"), "what is left out");
+        assert!(prompt.ends_with("Go on"));
+        assert_eq!(prompt.contains("They want blue avatars."), answer.is_ok());
+        cx.update(|cx| {
+            let state = store.read(cx);
+            assert_eq!(state.summary_writer(&id), None);
+            let live = state.live(&id).expect("live");
+            let told = live
+                .notices
+                .iter()
+                .any(|notice| notice.text.contains("usage limit"));
+            assert_eq!(told, answer.is_err(), "{:?}", live.notices);
+            let brought = live.brought_by(live.entries.len() - 1);
+            assert!(brought.is_some_and(|switch| prompt.contains(&switch.summary)));
+        });
+    }
 }
 
 #[gpui_kit::test]

@@ -300,6 +300,17 @@ impl SettingsWindow {
                     },
                     cx,
                 ),
+                self.switch_row(
+                    Setting {
+                        id: "summarize-switches",
+                        title: "Sum up long chats when switching agents",
+                        about: "The agent you leave writes the summary, which uses some of its \
+                                tokens. Off, the next one gets the newest messages only.",
+                        get: |settings| settings.summarize_switches,
+                        set: |settings, on| settings.summarize_switches = on,
+                    },
+                    cx,
+                ),
             ],
         )
     }

@@ -157,6 +157,10 @@ pub struct Settings {
     /// until the agent is done.
     #[serde(default = "yes")]
     pub steer_agents: bool,
+    /// When a long chat moves to another agent, the one it leaves writes a
+    /// summary for the next. Off, the next gets the newest messages alone.
+    #[serde(default = "yes")]
+    pub summarize_switches: bool,
     /// Whether the rail shows the design-system button.
     #[serde(default)]
     pub show_design_system: bool,
@@ -227,6 +231,7 @@ impl Default for Settings {
             diff_wrap: false,
             default_chat: None,
             steer_agents: true,
+            summarize_switches: true,
             show_design_system: false,
             terminal_shell: String::new(),
             terminal_icon_font: String::new(),

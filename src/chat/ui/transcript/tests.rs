@@ -29,6 +29,8 @@ fn session(entries: Vec<TranscriptEntry>, status: SessionLiveStatus) -> LiveSess
         execution: None,
         seen_execution_id: None,
         handoff: None,
+        handovers: Default::default(),
+        brought: Default::default(),
         activities: std::sync::Arc::default(),
         has_older: false,
         oldest_seq: None,

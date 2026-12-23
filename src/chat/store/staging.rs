@@ -314,6 +314,13 @@ pub(super) fn read_live(db: &SessionStore, record: &ConversationRecord) -> LiveS
         .log_err("chat", "read the last provider switch")
         .flatten()
         .filter(visible_handoff);
+    let handoffs = db
+        .handoffs(&record.id)
+        .log_err("chat", "read what was handed over")
+        .unwrap_or_default();
+    for handoff in &handoffs {
+        live.keep_handover(handoff);
+    }
     live.activities = Arc::new(load_activities(db, &record.id));
     live.oldest_seq = messages.first().map(|message| message.seq);
     live.has_older =

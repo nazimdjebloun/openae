@@ -219,7 +219,8 @@ projects and their layouts, conversations in `sessions.db`, and the log
 ## Not there yet
 
 - Editing files, apart from resolving merge conflicts.
-- Moving an agent's full session to another agent: the new one gets a summary.
+- Moving an agent's full session to another agent: the new one gets the
+  messages, with a summary when they don't fit, and can read the rest.
 - Instant GitHub updates: openAE asks GitHub on a timer. `relay/` holds an
   optional service for this that nobody hosts today.
 - Installers and signed releases.

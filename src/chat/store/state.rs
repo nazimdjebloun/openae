@@ -37,6 +37,8 @@ pub(super) struct Chat {
     /// The choice the switch being prepared was started with, staged again
     /// when it doesn't work out.
     pub(super) staged_before: Option<PendingSwitch>,
+    /// The provider it leaves is writing a summary for the next one.
+    pub(super) writer: Option<super::handoff::Writer>,
     /// A message waiting for its provider: to connect, or to be ready for
     /// the conversation after a switch.
     pub(super) queued: Option<String>,

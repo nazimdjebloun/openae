@@ -9,9 +9,9 @@
 //! native session id; executions, canonical messages and handoffs hang off
 //! the openAE conversation id and are never provider-native.
 //!
-//! Switching a conversation's provider prepares a compaction summary and
-//! waits for the user's next message to deliver it, so choosing a provider
-//! never starts a turn by itself.
+//! Switching a conversation's provider prepares what the next one has not
+//! seen and waits for the user's next message to deliver it, so choosing a
+//! provider never starts a turn by itself.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -31,14 +31,14 @@ use agent::{
     SessionSetup, Toolbox,
 };
 use gpui_kit::prelude::*;
-use gpui_kit::{EventEmitter, SharedString, Task};
+use gpui_kit::{AsyncApp, EventEmitter, SharedString, Task, WeakEntity};
 use host::log::LogErr as _;
 use sessions::{
     CanonicalMessage, CompactionInput, ConversationRecord, DiscoveredSessionInput,
     DiscoveredSessionRecord, ExecutionRecord, ExecutionState, HandoffFinalize, HandoffRecord,
     HandoffState, ModelSpec, NewConversation, NewHandoff, NewMessage, ProviderParticipation,
-    SessionFilter, SessionStore, build_handoff_package, compact_conversation, new_conversation_id,
-    summary_budget_for_provider,
+    SessionFilter, SessionStore, build_handoff_package, compact_conversation, fits_whole,
+    handoff_budget, new_conversation_id, summary_request, unseen_by,
 };
 use settings::{ProviderModelPreference, ProviderPreferences};
 
@@ -278,6 +278,11 @@ pub struct LiveSession {
     /// The newest visible handoff (preparing, failed, or completed but not
     /// yet delivered with a user message).
     pub handoff: Option<HandoffRecord>,
+    /// What each provider switch handed over, by the switch's id.
+    pub handovers: HashMap<i64, Arc<HandoffRecord>>,
+    /// The switch whose handover a message of the user brought, by the
+    /// message's row id.
+    pub brought: HashMap<i64, i64>,
     /// Long-running work reported outside the turn (subagents,
     /// background tasks, dev servers, processes), oldest first. Shared, so
     /// a view can hold them for a frame without copying what they printed.
@@ -312,6 +317,8 @@ impl LiveSession {
             execution: None,
             seen_execution_id: None,
             handoff: None,
+            handovers: HashMap::new(),
+            brought: HashMap::new(),
             activities: Arc::default(),
             has_older: false,
             oldest_seq: None,
@@ -327,6 +334,19 @@ impl LiveSession {
     pub fn said_at_ms(&self, index: usize) -> Option<i64> {
         let id = (*self.persisted.get(index)?)?;
         self.said_at.get(&id).map(|seconds| seconds * 1000)
+    }
+
+    /// Keeps what a finished switch handed over, to show it.
+    fn keep_handover(&mut self, handoff: &HandoffRecord) {
+        if handoff.state == HandoffState::Completed {
+            self.handovers.insert(handoff.id, Arc::new(handoff.clone()));
+        }
+    }
+
+    /// The switch whose handover went out with entry `index`.
+    pub fn brought_by(&self, index: usize) -> Option<&Arc<HandoffRecord>> {
+        let message = (*self.persisted.get(index)?)?;
+        self.handovers.get(self.brought.get(&message)?)
     }
 
     /// Whether a turn, background work or a handoff is under way.
@@ -466,6 +486,9 @@ pub struct ChatStore {
     default_chat: Option<settings::DefaultChat>,
     /// Whether messages reach an agent that is at work, from settings.
     steering: bool,
+    /// Whether a provider that is left sums up a long conversation, from
+    /// settings.
+    summaries: bool,
     /// How many did, which numbers them.
     steered: u64,
     /// Provider switches and default models from the shared settings.
@@ -553,6 +576,7 @@ impl ChatStore {
             harness_kind: HarnessKind::default(),
             default_chat: None,
             steering: false,
+            summaries: false,
             steered: 0,
             provider_prefs: ProviderPreferences::default(),
             providers: Providers::default(),

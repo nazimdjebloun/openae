@@ -15,10 +15,12 @@
 
 pub mod compact;
 pub mod model;
+pub mod reading;
 pub mod store;
 
 pub use compact::{
-    CompactionInput, build_handoff_package, compact_conversation, summary_budget_for_provider,
+    CompactionInput, build_handoff_package, compact_conversation, fits_whole, handoff_budget,
+    has_written_summary, summary_request, unseen_by,
 };
 pub use model::{
     ActivityRecord, CanonicalMessage, ConversationRecord, DiscoveredSessionInput,
@@ -26,4 +28,5 @@ pub use model::{
     HandoffState, MessageKind, ModelSpec, NewConversation, NewHandoff, NewMessage, OrderedMessage,
     ProviderParticipation, SessionFilter,
 };
+pub use reading::{Passage, TOOL as READ_TOOL, read_passage};
 pub use store::{SessionError, SessionStore, new_conversation_id};
