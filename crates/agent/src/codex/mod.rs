@@ -178,6 +178,8 @@ struct CodexState {
     /// child thread's items become that subagent's activity under the
     /// parent conversation instead of leaking into the main transcript.
     child_threads: HashMap<String, String>,
+    /// Subagent thread id -> the step of the conversation that started it.
+    agent_steps: HashMap<String, String>,
     /// Copies of threads that were asked something on the side, and where
     /// what happens in them goes.
     asides: HashMap<String, crossbeam_channel::Sender<aside::Heard>>,

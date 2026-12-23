@@ -125,6 +125,7 @@ fn item_started_event(item: &Value) -> Option<AgentEvent> {
             level: NoticeLevel::Info,
         }),
         "exitedReviewMode" => None,
+        "subAgentActivity" if subagent_end(item).is_some() => None,
         _ => tool_started_event(item),
     }
 }
@@ -140,6 +141,7 @@ fn item_completed_event(item: &Value) -> Option<AgentEvent> {
             level: NoticeLevel::Info,
         }),
         "enteredReviewMode" | "exitedReviewMode" => None,
+        "subAgentActivity" if subagent_end(item).is_some() => None,
         _ => tool_completed_event(item),
     }
 }
@@ -152,6 +154,61 @@ pub(super) fn subagent_activity_id(thread_id: &str) -> String {
 /// The stable universal id of a Codex command execution activity.
 pub(super) fn command_activity_id(item_id: &str) -> String {
     format!("codex:cmd:{item_id}")
+}
+
+/// How the subagent of a `subAgentActivity` item ended, when the item is there
+/// to say that. Such an item is no step of the conversation.
+pub(super) fn subagent_end(item: &Value) -> Option<ActivityStatus> {
+    match text_of(item.get("kind"))? {
+        "completed" => Some(ActivityStatus::Completed),
+        "interrupted" => Some(ActivityStatus::Cancelled),
+        _ => None,
+    }
+}
+
+/// The name of a subagent, from its path such as `/root/check_links`.
+fn subagent_name(item: &Value) -> String {
+    let path = text_of(item.get("agentPath")).unwrap_or_default();
+    let name = path.rsplit('/').next().unwrap_or_default();
+    truncate(name.replace('_', " ").trim(), 80)
+}
+
+/// Maps a `subAgentActivity` item onto its subagent, under the step `step`.
+pub fn subagent_activity(item: &Value, step: &str) -> Option<ActivityInfo> {
+    let id = text_of(item.get("agentThreadId"))?;
+    let mut activity = ActivityInfo::new(
+        subagent_activity_id(id),
+        "codex",
+        ActivityKind::Subagent,
+        subagent_name(item),
+    );
+    activity.native_id = Some(id.to_string());
+    activity.parent_id = Some(step.to_string());
+    if let Some(model) = text_of(item.get("model")).filter(|model| !model.is_empty()) {
+        activity.model = Some(model.to_string());
+        activity.model_reported = true;
+    }
+    let at = |key: &str| item.get(key).and_then(Value::as_i64);
+    match subagent_end(item) {
+        Some(end) => {
+            activity.status = end;
+            activity.completed_at_ms = at("completedAtMs").or_else(|| at("startedAtMs"));
+        }
+        None => {
+            activity.status = ActivityStatus::Running;
+            activity.started_at_ms = at("startedAtMs");
+        }
+    }
+    Some(activity)
+}
+
+/// How a subagent's turn ended, as the subagent's own end.
+pub(super) fn subagent_outcome(turn: &Value) -> (ActivityStatus, Option<String>) {
+    match turn_outcome(turn) {
+        TurnOutcome::Completed => (ActivityStatus::Completed, None),
+        TurnOutcome::Interrupted => (ActivityStatus::Cancelled, None),
+        TurnOutcome::Failed { error } => (ActivityStatus::Failed, Some(error.detail)),
+    }
 }
 
 /// Maps a `collabAgentToolCall` item onto one subagent activity per
@@ -308,6 +365,8 @@ pub(super) fn tool_identity(item: &Value) -> Option<(String, String, String)> {
             text_of(item.get("tool")).unwrap_or(kind).to_string()
         }
         "functionCallOutput" => text_of(item.get("name")).unwrap_or(kind).to_string(),
+        "subAgentActivity" if text_of(item.get("kind")) == Some("started") => "agent".to_string(),
+        "subAgentActivity" => "messageAgent".to_string(),
         _ => kind.to_string(),
     };
     Some((id, name, tool_start_summary(item, kind)))
@@ -328,6 +387,7 @@ fn tool_start_summary(item: &Value, kind: &str) -> String {
         "imageView" => text_of(item.get("path")).map(str::to_string),
         "collabAgentToolCall" => text_of(item.get("prompt")).map(str::to_string),
         "functionCallOutput" => item.get("output").map(compact_json),
+        "subAgentActivity" => Some(subagent_name(item)),
         _ => None,
     };
     truncate(raw.as_deref().unwrap_or_default(), summary_len(kind))
@@ -427,6 +487,7 @@ pub(super) fn tool_result_summary(item: &Value) -> String {
         "imageView" => text_of(item.get("path")).unwrap_or_default().to_string(),
         "functionCallOutput" => item.get("output").map(compact_json).unwrap_or_default(),
         "contextCompaction" => "compacted".to_string(),
+        "subAgentActivity" => subagent_name(item),
         _ => text_of(item.get("status"))
             .map(str::to_string)
             .unwrap_or_default(),

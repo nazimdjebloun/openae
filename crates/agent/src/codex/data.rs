@@ -2,7 +2,7 @@
 
 use serde_json::Value;
 
-use super::events::{tool_identity, tool_result_summary};
+use super::events::{subagent_end, tool_identity, tool_result_summary};
 use super::wire::{text_of, truncate};
 use crate::events::{
     ModelEfforts, ModelRef, SessionRef, SessionSummary, TokenCounts, TranscriptEntry,
@@ -133,6 +133,7 @@ fn item_transcript_entries(item: &Value) -> Vec<TranscriptEntry> {
                 }]
             }),
         "enteredReviewMode" | "contextCompaction" | "hookPrompt" => Vec::new(),
+        "subAgentActivity" if subagent_end(item).is_some() => Vec::new(),
         _ => tool_identity(item).map_or_else(Vec::new, |(id, name, _)| {
             vec![TranscriptEntry::Tool {
                 id,

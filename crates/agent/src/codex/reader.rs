@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use super::events::{
     child_thread_activity, collab_activities, command_activity, command_activity_id, error_event,
     file_change_paths, notification_event, permission_request_of, question_of, request_id_key,
-    subagent_activity_id,
+    subagent_activity, subagent_activity_id, subagent_end, subagent_outcome,
 };
 use super::wire::{text_of, truncate};
 use super::{CodexState, OwnToolCall, PendingRequest, RpcError, Shared, own_tools};
@@ -245,11 +245,28 @@ fn handle_notification(method: &str, params: &Value, shared: &Arc<Shared>) {
     // A child thread announcing itself registers its parent and becomes
     // a subagent activity under the parent conversation.
     if method == "thread/started"
-        && let Some(activity) = child_thread_activity(params.get("thread").unwrap_or(&Value::Null))
+        && let Some(mut activity) =
+            child_thread_activity(params.get("thread").unwrap_or(&Value::Null))
     {
         let parent_root = record_child_thread(shared, &activity);
+        // The step it belongs under is known when its parent told of it.
+        let state = shared.state.lock();
+        if let Some(step) = activity
+            .native_id
+            .as_ref()
+            .and_then(|child| state.agent_steps.get(child))
+        {
+            activity.parent_id = Some(step.clone());
+        }
+        drop(state);
         emit_parent_activity(shared, parent_root.as_deref(), activity);
         return;
+    }
+    if method == "item/started"
+        && let Some(item) = params.get("item")
+        && text_of(item.get("type")) == Some("subAgentActivity")
+    {
+        subagent_told(shared, &thread_id, item);
     }
     let subscribed = shared.state.lock().subscribed.contains(&thread_id);
     if !subscribed {
@@ -575,6 +592,43 @@ fn record_child_thread(
     root_parent_in(&state, &child)
 }
 
+/// Takes in what a thread says about a subagent it started: which step it
+/// belongs under, that it works or that it ended.
+fn subagent_told(shared: &Arc<Shared>, thread_id: &str, item: &Value) {
+    let Some(agent) = text_of(item.get("agentThreadId")) else {
+        return;
+    };
+    let (root, step) = {
+        let mut state = shared.state.lock();
+        // One that a subagent started goes under the step that started that
+        // subagent: its own step isn't in the conversation.
+        let step = state
+            .agent_steps
+            .get(agent)
+            .or_else(|| state.agent_steps.get(thread_id))
+            .cloned()
+            .or_else(|| text_of(item.get("id")).map(str::to_string));
+        let Some(step) = step else {
+            return;
+        };
+        if subagent_end(item).is_none() {
+            state
+                .child_threads
+                .insert(agent.to_string(), thread_id.to_string());
+            state.agent_steps.insert(agent.to_string(), step.clone());
+        }
+        let root = if state.subscribed.contains(thread_id) {
+            Some(thread_id.to_string())
+        } else {
+            root_parent_in(&state, thread_id)
+        };
+        (root, step)
+    };
+    if let Some(activity) = subagent_activity(item, &step) {
+        emit_parent_activity(shared, root.as_deref(), activity);
+    }
+}
+
 /// The root subscribed parent thread of `thread_id`, when it is a known
 /// child thread.
 fn root_parent_of(shared: &Arc<Shared>, thread_id: &str) -> Option<String> {
@@ -637,15 +691,34 @@ fn forward_child_notification(
             event,
         });
     };
-    if method == "thread/status/changed" {
-        let live = params.get("status").map(super::events::thread_status_live);
+    // Its parent tells by name what this one is, and its turns how it ended.
+    let step = shared.state.lock().agent_steps.get(child_id).cloned();
+    let snapshot = || {
+        let title = if step.is_some() { "" } else { "Subagent" };
         let mut activity = crate::activity::ActivityInfo::new(
             activity_id.clone(),
             "codex",
             crate::activity::ActivityKind::Subagent,
-            "Subagent",
+            title,
         );
         activity.native_id = Some(child_id.to_string());
+        activity
+    };
+    if method == "turn/completed"
+        && step.is_some()
+        && let Some(turn) = params.get("turn")
+    {
+        let mut activity = snapshot();
+        (activity.status, activity.error) = subagent_outcome(turn);
+        send(AgentEvent::ActivityUpdated(activity));
+        return;
+    }
+    if method == "thread/status/changed" {
+        let live = params.get("status").map(super::events::thread_status_live);
+        if step.is_some() && matches!(live, Some(SessionLiveStatus::Idle)) {
+            return;
+        }
+        let mut activity = snapshot();
         activity.status = match live {
             Some(SessionLiveStatus::Running) => crate::activity::ActivityStatus::Running,
             _ => crate::activity::ActivityStatus::Waiting,
