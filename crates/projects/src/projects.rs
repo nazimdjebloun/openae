@@ -594,7 +594,9 @@ fn icon_side(path: &Path) -> u32 {
         return head
             .get(6..)
             .unwrap_or_default()
-            .chunks_exact(16)
+            .as_chunks::<16>()
+            .0
+            .iter()
             .take(count)
             // A width of 256 doesn't fit its byte and is written as 0.
             .map(|image| if image[0] == 0 { 256 } else { image[0].into() })

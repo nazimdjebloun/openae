@@ -25,6 +25,10 @@ pub struct SessionUpdate {
 /// stream a tool's name and its arguments in separate events); consumers
 /// merge them by the tool call's `id`, letting later events update
 /// earlier ones.
+#[expect(
+    clippy::large_enum_variant,
+    reason = "only a handful exist at a time, and each is taken apart right away"
+)]
 #[derive(Debug, Clone, PartialEq)]
 pub enum AgentEvent {
     /// A turn began running: a prompt is being answered.

@@ -2,11 +2,12 @@
 
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use agent::Harness;
 use agent::events::{SessionRef, TranscriptEntry, TranscriptItem};
 use agent::opencode::OpenCodeHarness;
+use parking_lot::Mutex;
 
 fn response(body: &str) -> String {
     format!(
@@ -30,7 +31,7 @@ fn transcript_pages_follow_the_cursor_in_oldest_first_order() {
             let mut line = String::new();
             reader.read_line(&mut line).expect("request line");
             let path = line.split_whitespace().nth(1).unwrap_or("").to_string();
-            requested_by_server.lock().unwrap().push(path.clone());
+            requested_by_server.lock().push(path.clone());
             // Drain headers so the client can finish writing its request.
             let mut header = String::new();
             loop {
@@ -90,7 +91,7 @@ fn transcript_pages_follow_the_cursor_in_oldest_first_order() {
     );
     assert!(items.iter().all(|item| item.complete));
 
-    let paths = requested.lock().unwrap().clone();
+    let paths = requested.lock().clone();
     let first_page = paths
         .iter()
         .find(|path| path.contains("/api/session/ses_test/message") && !path.contains("cursor="))

@@ -258,8 +258,7 @@ fn user_themes_create_activate_edit_and_survive() {
 
 #[test]
 fn normalize_drops_unusable_themes_and_stale_active_id() {
-    let mut settings = Settings::default();
-    settings.themes = vec![
+    let themes = vec![
         UserTheme {
             id: "a".into(),
             name: "One".into(),
@@ -279,7 +278,11 @@ fn normalize_drops_unusable_themes_and_stale_active_id() {
             colors: CustomThemeColors::default(),
         },
     ];
-    settings.active_theme = Some("gone".into());
+    let mut settings = Settings {
+        themes,
+        active_theme: Some("gone".into()),
+        ..Settings::default()
+    };
     settings.normalize();
     assert_eq!(settings.themes.len(), 1);
     assert_eq!(settings.themes[0].name, "One");

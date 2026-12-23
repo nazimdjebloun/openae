@@ -22,6 +22,8 @@ use super::interaction::pressed_fill;
 use crate::ui::runtime;
 use crate::ui::tokens::{color, motion, radius, size};
 
+type OnClick = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+
 /// A small inline icon action, the one icon-button component used across
 /// openAE. Callers add `.on_click`; `.selected(true)` keeps it lit.
 #[derive(IntoElement)]
@@ -33,7 +35,7 @@ pub struct IconButton {
     danger: bool,
     compact: bool,
     action: Option<Box<dyn Action>>,
-    on_click: Option<Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>>,
+    on_click: Option<OnClick>,
 }
 
 impl IconButton {

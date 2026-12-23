@@ -111,6 +111,7 @@ impl Cell {
         self.cells(area, cursor.row, cursor.column, cells)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn write(
         &self,
         text: impl Into<SharedString>,
@@ -158,6 +159,7 @@ impl Cell {
 
     /// Draws the icons of `text`, which starts at a column of a row and has
     /// `cells` cells for each character.
+    #[allow(clippy::too_many_arguments)]
     fn draw_icons(
         &self,
         frame: &Frame,
