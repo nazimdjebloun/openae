@@ -105,7 +105,7 @@ fn sidebar_renders_all_groups_long_titles_three_providers_and_external_sessions(
                 "A very long conversation title that must truncate cleanly inside a narrow sidebar without clipping the avatars",
                 vec![NewMessage::user("Run the build", Some("claude".to_owned()), now)],
             );
-            let db = store.session_store();
+            let db = store.database().direct().clone();
             let _ = db.ensure_participation(
                 &working,
                 "codex",
@@ -143,7 +143,7 @@ fn sidebar_renders_all_groups_long_titles_three_providers_and_external_sessions(
             store.soft_delete_conversation(&trashed, cx);
             // One discovered external provider session.
             store
-                .session_store()
+                .database().direct().clone()
                 .replace_discovered_sessions(
                     "/project",
                     "claude",

@@ -1,3 +1,4 @@
+use super::staging::read_live;
 use super::*;
 use agent::events::{TokenCounts, TranscriptItem};
 use gpui_kit::{App, TestAppContext};
@@ -32,7 +33,8 @@ fn interrupted_turn_keeps_partial_reply_and_notes_the_stop(cx: &mut TestAppConte
         }));
         // Private reasoning is never persisted canonically.
         let canonical = store
-            .sessions_db
+            .db
+            .direct()
             .messages(TEST_CONVERSATION, None)
             .expect("canonical history");
         assert!(
@@ -211,15 +213,17 @@ fn handoff_refuses_while_running_and_then_switches_in_place(cx: &mut TestAppCont
         // Recorded failed handoff stays in history; a retry produces a
         // new handoff version without overwriting the failed one.
         let history = store.update(cx, |store, _| {
-            store.sessions_db.handoffs(&id).expect("history")
+            store.db.direct().handoffs(&id).expect("history")
         });
         assert_eq!(history.len(), 1);
         assert_eq!(history[0].summary_version, 1);
         assert_eq!(history[0].state, HandoffState::Failed);
         let retried = store.update(cx, |store, _| {
             store
-                .sessions_db
+                .db
+                .direct()
                 .create_handoff(NewHandoff {
+                    id: None,
                     conversation_id: id.clone(),
                     from_provider: "claude".to_owned(),
                     to_provider: "codex".to_owned(),
@@ -240,7 +244,7 @@ fn handoff_refuses_while_running_and_then_switches_in_place(cx: &mut TestAppCont
             store.cancel_handoff(&id, cx);
         });
         let history = store.update(cx, |store, _| {
-            store.sessions_db.handoffs(&id).expect("history")
+            store.db.direct().handoffs(&id).expect("history")
         });
         assert_eq!(history.len(), 2);
         assert_eq!(history[1].state, HandoffState::Cancelled);
@@ -439,7 +443,8 @@ fn self_connected_offline_test(
         let root = store.project_root_string();
         let _ =
             store
-                .sessions_db
+                .db
+                .direct()
                 .replace_discovered_sessions(&root, kind.id(), &[], when::unix_now());
     }
 }
@@ -504,13 +509,14 @@ fn handoff_compacts_switches_in_place_and_next_send_delivers_package(cx: &mut Te
         assert_eq!(handoff.state, HandoffState::Completed);
         assert!(handoff.delivered_at.is_none());
         let record = state
-            .session_store()
+            .db
+            .direct()
             .conversation(&id)
             .expect("read")
             .expect("conversation");
         assert_eq!(record.active_provider, "codex");
         assert_eq!(record.active_native_session_id.as_deref(), Some("native-1"));
-        let handoffs = state.session_store().handoffs(&id).expect("handoffs");
+        let handoffs = state.db.direct().handoffs(&id).expect("handoffs");
         assert_eq!(handoffs.len(), 1);
         assert_eq!(handoffs[0].summary_version, 1);
         assert!(handoffs[0].summary.contains("app-sessions"));
@@ -543,7 +549,7 @@ fn handoff_compacts_switches_in_place_and_next_send_delivers_package(cx: &mut Te
     assert!(prompt.contains("## New user message\n\nImplement the sidebar"));
     cx.update(|cx| {
         let state = store.read(cx);
-        let messages = state.session_store().messages(&id, None).expect("messages");
+        let messages = state.db.direct().messages(&id, None).expect("messages");
         let last = messages.last().expect("user message");
         assert_eq!(last.kind, sessions::MessageKind::User);
         assert_eq!(last.text, "Implement the sidebar");
@@ -563,11 +569,7 @@ fn handoff_compacts_switches_in_place_and_next_send_delivers_package(cx: &mut Te
         );
         assert!(live.persisted.last().is_some_and(Option::is_some));
         assert!(live.handoff.is_none());
-        let handoff = state
-            .session_store()
-            .handoffs(&id)
-            .expect("handoffs")
-            .remove(0);
+        let handoff = state.db.direct().handoffs(&id).expect("handoffs").remove(0);
         assert!(handoff.delivered_at.is_some());
     });
 
@@ -610,7 +612,7 @@ fn handoff_compacts_switches_in_place_and_next_send_delivers_package(cx: &mut Te
             live.handoff.as_ref().map(|handoff| handoff.state),
             Some(HandoffState::Completed)
         );
-        let handoffs = state.session_store().handoffs(&id).expect("handoffs");
+        let handoffs = state.db.direct().handoffs(&id).expect("handoffs");
         assert_eq!(handoffs.len(), 2);
         assert_eq!(handoffs[0].state, HandoffState::Completed);
         assert_eq!(handoffs[0].summary_version, 1);
@@ -618,7 +620,7 @@ fn handoff_compacts_switches_in_place_and_next_send_delivers_package(cx: &mut Te
         assert!(handoffs[1].summary.contains("claude → codex → opencode"));
         assert!(handoffs[1].summary.contains("Implement the sidebar"));
         assert!(handoffs[1].summary.contains("Sidebar wired."));
-        let participations = state.session_store().participations(&id).expect("parts");
+        let participations = state.db.direct().participations(&id).expect("parts");
         assert_eq!(
             participations
                 .iter()
@@ -627,7 +629,8 @@ fn handoff_compacts_switches_in_place_and_next_send_delivers_package(cx: &mut Te
             vec!["claude", "codex", "opencode"]
         );
         let record = state
-            .session_store()
+            .db
+            .direct()
             .conversation(&id)
             .expect("read")
             .expect("conversation");
@@ -636,7 +639,8 @@ fn handoff_compacts_switches_in_place_and_next_send_delivers_package(cx: &mut Te
         // Still exactly one openAE conversation for the project.
         assert_eq!(
             state
-                .session_store()
+                .db
+                .direct()
                 .conversations_for_project(&state.root().to_string_lossy())
                 .expect("conversations")
                 .len(),
@@ -666,7 +670,7 @@ fn handoff_compacts_switches_in_place_and_next_send_delivers_package(cx: &mut Te
     );
     cx.update(|cx| {
         let state = store.read(cx);
-        let messages = state.session_store().messages(&id, None).expect("messages");
+        let messages = state.db.direct().messages(&id, None).expect("messages");
         let last = messages.last().expect("last");
         assert_eq!(last.text, "Polish the avatars");
         assert_eq!(messages.len(), 5);
@@ -705,7 +709,7 @@ fn handoff_compacts_switches_in_place_and_next_send_delivers_package(cx: &mut Te
                 .iter()
                 .any(|native| native == "native-1")
         );
-        let handoffs = state.session_store().handoffs(&id).expect("handoffs");
+        let handoffs = state.db.direct().handoffs(&id).expect("handoffs");
         assert_eq!(handoffs.len(), 3);
         assert_eq!(handoffs[2].summary_version, 3);
         assert!(
@@ -714,7 +718,8 @@ fn handoff_compacts_switches_in_place_and_next_send_delivers_package(cx: &mut Te
                 .contains("claude → codex → opencode → codex")
         );
         let record = state
-            .session_store()
+            .db
+            .direct()
             .conversation(&id)
             .expect("read")
             .expect("conversation");
@@ -761,7 +766,8 @@ fn failed_handoff_keeps_previous_provider_and_retry_makes_a_new_version(cx: &mut
                 .contains("codex app-server unavailable")
         );
         let record = state
-            .session_store()
+            .db
+            .direct()
             .conversation(&id)
             .expect("read")
             .expect("conversation");
@@ -782,7 +788,7 @@ fn failed_handoff_keeps_previous_provider_and_retry_makes_a_new_version(cx: &mut
             live.handoff.as_ref().map(|handoff| handoff.state),
             Some(HandoffState::Completed)
         );
-        let handoffs = state.session_store().handoffs(&id).expect("handoffs");
+        let handoffs = state.db.direct().handoffs(&id).expect("handoffs");
         assert_eq!(handoffs.len(), 2);
         assert_eq!(handoffs[0].state, HandoffState::Failed);
         assert_eq!(handoffs[1].state, HandoffState::Completed);
@@ -800,8 +806,10 @@ fn send_is_blocked_while_a_handoff_is_preparing(cx: &mut TestAppContext) {
             vec![NewMessage::user("Hello", Some("claude".to_owned()), 10)],
         );
         let preparing = store
-            .sessions_db
+            .db
+            .direct()
             .create_handoff(NewHandoff {
+                id: None,
                 conversation_id: id.clone(),
                 from_provider: "claude".to_owned(),
                 to_provider: "codex".to_owned(),
@@ -826,7 +834,7 @@ fn send_is_blocked_while_a_handoff_is_preparing(cx: &mut TestAppContext) {
     assert!(!accepted);
     cx.update(|cx| {
         let state = store.read(cx);
-        let messages = state.session_store().messages(&id, None).expect("messages");
+        let messages = state.db.direct().messages(&id, None).expect("messages");
         assert_eq!(messages.len(), 1, "blocked send stores no message");
         assert_eq!(
             state
@@ -847,7 +855,7 @@ fn send_is_blocked_while_a_handoff_is_preparing(cx: &mut TestAppContext) {
         let live = state.live(&id).expect("live");
         assert_eq!(live.harness, HarnessKind::Claude);
         assert!(live.handoff.is_none());
-        let handoffs = state.session_store().handoffs(&id).expect("handoffs");
+        let handoffs = state.db.direct().handoffs(&id).expect("handoffs");
         assert_eq!(handoffs[0].state, HandoffState::Cancelled);
     });
 }
@@ -944,7 +952,7 @@ fn snooze_expires_archive_and_delete_never_touch_provider_sessions(cx: &mut Test
     });
     // Discovery has a row for the linked session too; it must never show
     // as a duplicate external session.
-    let db = cx.update(|cx| store.read(cx).session_store());
+    let db = cx.update(|cx| store.read(cx).db.direct().clone());
     db.replace_discovered_sessions(
         "/project",
         "claude",
@@ -985,7 +993,8 @@ fn snooze_expires_archive_and_delete_never_touch_provider_sessions(cx: &mut Test
     let past = when::unix_now() - 5;
     store.update(cx, |store, _| {
         store
-            .sessions_db
+            .db
+            .direct()
             .set_snoozed(&id, Some(past), past)
             .expect("set past snooze");
         store.reload_for_test();
@@ -1021,7 +1030,8 @@ fn snooze_expires_archive_and_delete_never_touch_provider_sessions(cx: &mut Test
         assert_eq!(row.participations.len(), 1);
         assert_eq!(
             state
-                .session_store()
+                .db
+                .direct()
                 .messages(&id, None)
                 .expect("messages")
                 .len(),
@@ -1044,7 +1054,8 @@ fn snooze_expires_archive_and_delete_never_touch_provider_sessions(cx: &mut Test
         assert!(state.external_sessions().is_empty());
         assert!(
             state
-                .session_store()
+                .db
+                .direct()
                 .conversation_for_native_session("claude", &native)
                 .expect("linked")
                 .is_some()
@@ -1058,16 +1069,11 @@ fn snooze_expires_archive_and_delete_never_touch_provider_sessions(cx: &mut Test
     });
     cx.update(|cx| {
         let state = store.read(cx);
+        assert!(state.db.direct().conversation(&id).expect("read").is_none());
         assert!(
             state
-                .session_store()
-                .conversation(&id)
-                .expect("read")
-                .is_none()
-        );
-        assert!(
-            state
-                .session_store()
+                .db
+                .direct()
                 .messages(&id, None)
                 .expect("messages")
                 .is_empty()
@@ -1090,7 +1096,8 @@ fn provider_sessions_filter_discovery_and_unsupported_providers(cx: &mut TestApp
         let now = when::unix_now();
         let id = "linked-conversation".to_owned();
         store
-            .sessions_db
+            .db
+            .direct()
             .create_conversation(NewConversation {
                 id: id.clone(),
                 project_root: store.root().to_string_lossy().to_string(),
@@ -1149,7 +1156,8 @@ fn provider_sessions_filter_discovery_and_unsupported_providers(cx: &mut TestApp
         // The linked session is not duplicated as an external row and
         // its metadata refreshed the openAE conversation.
         let record = state
-            .session_store()
+            .db
+            .direct()
             .conversation(&linked_id)
             .expect("read")
             .expect("conversation");
@@ -1247,7 +1255,8 @@ fn provider_sessions_filter_discovery_and_unsupported_providers(cx: &mut TestApp
         // Reopening the same native session resolves to the same row.
         assert_eq!(
             state
-                .session_store()
+                .db
+                .direct()
                 .conversation_for_native_session("claude", &native)
                 .expect("link"),
             Some(adopted_id)
@@ -1277,8 +1286,8 @@ fn provider_sessions_filter_discovery_and_unsupported_providers(cx: &mut TestApp
 
     // The filter choice is persisted in the session database and read
     // back by a new store (the same database, new process).
-    let db = cx.update(|cx| store.read(cx).session_store());
-    let reloaded = ChatStore::with_store(PathBuf::from("."), db);
+    let db = cx.update(|cx| store.read(cx).db.direct().clone());
+    let reloaded = ChatStore::with_store(PathBuf::from("."), Database::new(db));
     assert_eq!(reloaded.filter(), SessionFilter::AllProviderSessions);
 }
 
@@ -1289,7 +1298,7 @@ fn conversations_restore_from_disk_after_restart(cx: &mut TestAppContext) {
     let path = dir.path().join("sessions.db");
     let store = cx.new(|_| {
         let db = SessionStore::open(&path).expect("open session database");
-        ChatStore::with_store(PathBuf::from("/project"), db)
+        ChatStore::with_store(PathBuf::from("/project"), Database::new(db))
     });
     let id = store.update(cx, |store, cx| {
         let id = store.seed_conversation_for_test(
@@ -1323,7 +1332,8 @@ fn conversations_restore_from_disk_after_restart(cx: &mut TestAppContext) {
     let version = cx.update(|cx| {
         store
             .read(cx)
-            .session_store()
+            .db
+            .direct()
             .schema_version()
             .expect("schema version")
     });
@@ -1333,7 +1343,8 @@ fn conversations_restore_from_disk_after_restart(cx: &mut TestAppContext) {
     // Reopen the same SQLite file in a fresh store.
     let (reopened, _claude_handles) = cx.update(|cx| {
         let db = SessionStore::open(&path).expect("reopen session database");
-        let reopened = cx.new(|_| ChatStore::with_store(PathBuf::from("/project"), db));
+        let reopened =
+            cx.new(|_| ChatStore::with_store(PathBuf::from("/project"), Database::new(db)));
         let (claude, claude_handles) = TestHarness::new();
         reopened.update(cx, |store, _| {
             store.providers[HarnessKind::Claude].harness = Some(test_arc(claude));
@@ -1459,10 +1470,11 @@ fn provider_preferences_disable_providers_and_pick_new_chat_model(cx: &mut TestA
                 vec![NewMessage::user("Hello", Some("claude".into()), 1)],
             );
             store.handoff(&id, HarnessKind::Codex, cx);
-            assert!(store.sessions_db.latest_handoff(&id).unwrap().is_none());
+            assert!(store.db.direct().latest_handoff(&id).unwrap().is_none());
             assert_eq!(
                 store
-                    .sessions_db
+                    .db
+                    .direct()
                     .conversation(&id)
                     .unwrap()
                     .unwrap()
@@ -1487,7 +1499,8 @@ fn provider_preferences_disable_providers_and_pick_new_chat_model(cx: &mut TestA
             assert!(handles.set_models.lock().is_empty());
             assert!(
                 store
-                    .sessions_db
+                    .db
+                    .direct()
                     .participations(&draft_id)
                     .expect("participations")
                     .is_empty()
@@ -1512,15 +1525,10 @@ fn provider_preferences_disable_providers_and_pick_new_chat_model(cx: &mut TestA
             live.model.as_ref().map(|m| m.model_id.as_str()),
             Some("claude-opus")
         );
-        assert!(
-            state
-                .session_store()
-                .handoffs(&draft_id)
-                .unwrap()
-                .is_empty()
-        );
+        assert!(state.db.direct().handoffs(&draft_id).unwrap().is_empty());
         let participations = state
-            .session_store()
+            .db
+            .direct()
             .participations(&draft_id)
             .expect("participations");
         assert_eq!(participations.len(), 1);
@@ -1563,7 +1571,7 @@ fn staged_provider_switch_waits_for_send_and_can_be_undone(cx: &mut TestAppConte
         assert_eq!(state.harness_of_conversation(&id), HarnessKind::Claude);
         assert_eq!(state.staged_provider(&id), Some(HarnessKind::Codex));
         assert!(!state.handoff_preparing(&id));
-        assert!(state.session_store().handoffs(&id).unwrap().is_empty());
+        assert!(state.db.direct().handoffs(&id).unwrap().is_empty());
     });
     assert!(codex_handles.created.lock().is_empty());
     assert!(codex_handles.sent.lock().is_empty());
@@ -1576,7 +1584,7 @@ fn staged_provider_switch_waits_for_send_and_can_be_undone(cx: &mut TestAppConte
         let state = store.read(cx);
         assert!(state.pending_switch(&id).is_none());
         assert_eq!(state.harness_of_conversation(&id), HarnessKind::Claude);
-        assert!(state.session_store().handoffs(&id).unwrap().is_empty());
+        assert!(state.db.direct().handoffs(&id).unwrap().is_empty());
     });
 
     // Stage a provider and a model for it, then send: the switch runs on
@@ -1747,12 +1755,13 @@ fn new_chat_stays_a_draft_until_first_send_and_switching_back_is_free(cx: &mut T
         assert_eq!(live.harness, HarnessKind::Claude);
         assert!(
             state
-                .session_store()
+                .db
+                .direct()
                 .participations(&id)
                 .expect("participations")
                 .is_empty()
         );
-        assert!(state.session_store().handoffs(&id).unwrap().is_empty());
+        assert!(state.db.direct().handoffs(&id).unwrap().is_empty());
     });
 
     // Playing with the picker on a draft only moves the draft choice:
@@ -1803,15 +1812,17 @@ fn new_chat_stays_a_draft_until_first_send_and_switching_back_is_free(cx: &mut T
     cx.update(|cx| {
         let state = store.read(cx);
         assert_eq!(state.harness_of_conversation(&id), HarnessKind::Codex);
-        assert!(state.session_store().handoffs(&id).unwrap().is_empty());
+        assert!(state.db.direct().handoffs(&id).unwrap().is_empty());
         let record = state
-            .session_store()
+            .db
+            .direct()
             .conversation(&id)
             .expect("record")
             .expect("exists");
         assert_eq!(record.active_provider, "codex");
         let participations = state
-            .session_store()
+            .db
+            .direct()
             .participations(&id)
             .expect("participations");
         assert_eq!(participations.len(), 1);
@@ -1834,7 +1845,7 @@ fn legacy_empty_conversation_retargets_without_a_handoff(cx: &mut TestAppContext
             let id = store.seed_conversation_for_test(HarnessKind::Claude, "Legacy", vec![]);
             // Even the immediate handoff API must not compact nothing.
             store.handoff(&id, HarnessKind::Codex, cx);
-            assert!(store.sessions_db.latest_handoff(&id).unwrap().is_none());
+            assert!(store.db.direct().latest_handoff(&id).unwrap().is_none());
             id
         });
         (store, codex_handles, id)
@@ -1861,9 +1872,10 @@ fn legacy_empty_conversation_retargets_without_a_handoff(cx: &mut TestAppContext
     assert_eq!(prompt, "Start on Codex");
     cx.update(|cx| {
         let state = store.read(cx);
-        assert!(state.session_store().handoffs(&id).unwrap().is_empty());
+        assert!(state.db.direct().handoffs(&id).unwrap().is_empty());
         let participations = state
-            .session_store()
+            .db
+            .direct()
             .participations(&id)
             .expect("participations");
         assert_eq!(participations.len(), 1);
@@ -1961,10 +1973,11 @@ fn failed_first_send_keeps_the_draft_and_sends_nothing(cx: &mut TestAppContext) 
         let live = state.live(&id).expect("draft");
         assert!(live.native_session_id.is_none());
         assert!(live.entries.is_empty());
-        assert!(state.session_store().handoffs(&id).unwrap().is_empty());
+        assert!(state.db.direct().handoffs(&id).unwrap().is_empty());
         assert!(
             state
-                .session_store()
+                .db
+                .direct()
                 .participations(&id)
                 .expect("participations")
                 .is_empty()
@@ -2099,6 +2112,11 @@ fn opening_reconciles_provider_history_in_order_and_persists_provider_keys(
         (store, id, handles)
     });
 
+    let imported: Vec<i64> = cx.update(|cx| {
+        let live = store.read(cx).live(&id).expect("live");
+        live.persisted.iter().flatten().copied().collect()
+    });
+
     // Opening attaches and reconciles the provider transcript.
     cx.update(|cx| {
         store.update(cx, |store, cx| store.open_conversation(&id, cx));
@@ -2130,7 +2148,8 @@ fn opening_reconciles_provider_history_in_order_and_persists_provider_keys(
         );
         assert!(live.persisted.iter().all(Option::is_some));
         let messages = state
-            .session_store()
+            .db
+            .direct()
             .messages(&id, None)
             .expect("canonical history");
         assert_eq!(messages.len(), 4);
@@ -2149,8 +2168,7 @@ fn opening_reconciles_provider_history_in_order_and_persists_provider_keys(
         );
         // The two pre-existing rows keep their ids while moving into
         // provider order.
-        assert_eq!(messages[0].id, 2);
-        assert_eq!(messages[1].id, 1);
+        assert_eq!([messages[1].id, messages[0].id], imported[..]);
         // External rows are persisted canonically too.
         assert_eq!(
             live.persisted,
@@ -2175,7 +2193,8 @@ fn opening_reconciles_provider_history_in_order_and_persists_provider_keys(
         });
         let messages = store
             .read(cx)
-            .session_store()
+            .db
+            .direct()
             .messages(&id, None)
             .expect("canonical history");
         assert_eq!(messages.len(), 4);
@@ -2184,7 +2203,7 @@ fn opening_reconciles_provider_history_in_order_and_persists_provider_keys(
                 .iter()
                 .map(|message| message.id)
                 .collect::<Vec<_>>(),
-            vec![2, 1, messages[2].id, messages[3].id]
+            vec![imported[1], imported[0], messages[2].id, messages[3].id]
         );
     });
 }
@@ -2279,7 +2298,8 @@ fn provider_events_reconcile_external_turns_from_another_client(cx: &mut TestApp
     cx.update(|cx| {
         let messages = store
             .read(cx)
-            .session_store()
+            .db
+            .direct()
             .messages(&id, None)
             .expect("canonical history");
         assert_eq!(
@@ -2370,7 +2390,8 @@ fn activities_merge_output_and_tools_and_outlive_the_turn(cx: &mut TestAppContex
             done.completed_at_ms = Some(1_700_000_065_000);
             store.apply_event_for_test(&id, AgentEvent::ActivityUpdated(done), cx);
             let persisted = store
-                .sessions_db
+                .db
+                .direct()
                 .activities(&id)
                 .expect("persisted activities");
             assert_eq!(persisted.len(), 1);
@@ -2467,11 +2488,12 @@ fn reloaded_running_activities_never_read_as_running(cx: &mut TestAppContext) {
             // A fresh live session rebuilt from the database sees the
             // snapshot as interrupted, never running.
             let record = store
-                .sessions_db
+                .db
+                .direct()
                 .conversation(&id)
                 .expect("read conversation")
                 .expect("conversation exists");
-            let rebuilt = store.make_live_from_db(&record);
+            let rebuilt = read_live(store.db.direct(), &record);
             let activity = rebuilt
                 .activities
                 .iter()
@@ -2635,5 +2657,86 @@ fn the_permission_mode_follows_a_provider_switch_and_never_loosens(cx: &mut Test
             assert_eq!(choice.provider, HarnessKind::Claude);
             assert_eq!(choice.current.id, "default");
         });
+    });
+}
+
+/// The queue as it is in the app: nothing the window does waits for it, and
+/// what comes out is still in order.
+#[gpui_kit::test]
+fn a_turn_goes_through_the_database_queue_in_order(cx: &mut TestAppContext) {
+    cx.dispatcher.allow_parking();
+    let db = Database::queued(SessionStore::open_in_memory().expect("open"));
+    let (hold, held) = crossbeam_channel::bounded::<()>(0);
+    let (store, handles, id) = cx.update(|cx| {
+        let store = cx.new(|_| ChatStore::with_store(PathBuf::from("/project"), db.clone()));
+        store.update(cx, |store, cx| {
+            let (harness, handles) = TestHarness::new();
+            self_connected_offline_test(store, HarnessKind::Claude, harness, test_caps(true));
+            let id = store.seed_conversation_for_test(
+                HarnessKind::Claude,
+                "New chat",
+                vec![NewMessage::user("Hello", Some("claude".to_owned()), 10)],
+            );
+            // The disk is busy with something else.
+            db.write("wait", move |_| {
+                let _ = held.recv();
+                Ok(())
+            });
+            assert!(store.send(&id, "Fix the build".to_owned(), cx));
+            let live = store.live(&id).expect("live");
+            assert_eq!(live.title, "Fix the build");
+            assert_eq!(live.entries.len(), 2);
+            assert!(store.turn_active(&id));
+            (cx.entity(), handles, id)
+        })
+    });
+    assert!(handles.sent.lock().is_empty(), "it is not stored yet");
+    drop(hold);
+    wait_until(cx, |_| handles.sent.lock().len() == 1);
+    cx.update(|cx| {
+        store.update(cx, |store, cx| {
+            for event in [
+                AgentEvent::TurnStarted,
+                AgentEvent::TextStarted,
+                AgentEvent::TextDelta {
+                    delta: "Done.".to_owned(),
+                },
+                AgentEvent::TextEnded,
+                AgentEvent::TurnCompleted(TurnOutcome::Completed),
+            ] {
+                store.apply_event_to(None, &id, event, cx);
+            }
+        });
+    });
+    db.finish();
+    let said: Vec<String> = db
+        .direct()
+        .messages(&id, None)
+        .expect("messages")
+        .into_iter()
+        .map(|message| message.text)
+        .collect();
+    assert_eq!(said, ["Hello", "Fix the build", "Done."]);
+    // The list follows by itself.
+    wait_until(cx, |cx| {
+        let row = store.read(cx).row(&id);
+        row.is_some_and(|row| {
+            row.record.title == "Fix the build"
+                && row
+                    .execution
+                    .as_ref()
+                    .is_some_and(|turn| turn.state == ExecutionState::Completed)
+        })
+    });
+    cx.update(|cx| {
+        let store = store.read(cx);
+        let record = db.direct().conversation(&id).expect("read").expect("there");
+        let (live, stored) = (
+            store.live(&id).expect("live"),
+            read_live(db.direct(), &record),
+        );
+        assert_eq!(live.entries, stored.entries);
+        assert_eq!(live.persisted, stored.persisted);
+        assert_eq!(live.execution, stored.execution);
     });
 }

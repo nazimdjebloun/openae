@@ -7,9 +7,10 @@
 //! sent somewhere the user didn't choose.
 
 use super::calls::SendTarget;
+use sessions::SessionError;
+
 use super::helpers::{
-    Steered, hold_request, model_spec_from_ref, native_key, place_steered, remember_when_said,
-    resume_execution,
+    Steered, hold_request, model_spec_from_ref, native_key, place_steered, push_said, turn_resumes,
 };
 use super::modes::new_chat_mode;
 use super::*;
@@ -135,7 +136,7 @@ impl ChatStore {
             target.harness,
             move |harness| harness.steer(&session, &prompt),
             move |this, taken, cx| {
-                let db = this.sessions_db.clone();
+                let db = this.db.clone();
                 let Some(live) = this.chats.live_mut(&id) else {
                     return;
                 };
@@ -164,16 +165,15 @@ impl ChatStore {
 
     /// Whether a turn is in flight, as far as openAE knows.
     pub fn turn_active(&self, conversation_id: &str) -> bool {
-        self.chats
-            .live(conversation_id)
-            .and_then(|live| live.execution.as_ref())
-            .is_some_and(|execution| execution.state.is_active())
-            || self
-                .sessions_db
-                .active_execution(conversation_id)
-                .ok()
-                .flatten()
-                .is_some()
+        match self.chats.live(conversation_id) {
+            Some(live) => live
+                .execution
+                .as_ref()
+                .is_some_and(|execution| execution.state.is_active()),
+            None => self
+                .row(conversation_id)
+                .is_some_and(ConversationRow::working),
+        }
     }
 
     /// Sends a message on a conversation that has already started: applies
@@ -283,8 +283,8 @@ impl ChatStore {
             .collect()
     }
 
-    /// Records the turn and its user message, then hands the prompt to the
-    /// provider.
+    /// Shows the turn and its user message, stores them, then hands the
+    /// prompt to the provider. A message that can't be stored is not sent.
     fn dispatch(
         &mut self,
         conversation_id: &str,
@@ -292,132 +292,109 @@ impl ChatStore {
         text: String,
         cx: &mut Context<Self>,
     ) -> bool {
-        let now = when::unix_now();
-        let kind = target.kind;
-        let provider_id = kind.id().to_owned();
-        // Build the handoff package before storing the new user message, so
-        // "recent uncovered messages" are only earlier canonical messages.
-        let undelivered = self
-            .sessions_db
-            .undelivered_handoff(conversation_id)
-            .ok()
-            .flatten();
-        let handoff_id = undelivered.as_ref().map(|handoff| handoff.id);
-        let prompt = match &undelivered {
-            Some(handoff) => {
-                let recent = self
-                    .sessions_db
-                    .messages_after(conversation_id, handoff.context_to_seq)
-                    .unwrap_or_default();
-                build_handoff_package(&handoff.summary, &recent, &text, kind.label())
-            }
-            None => text.clone(),
-        };
-        let execution = match self.sessions_db.create_execution(
-            conversation_id,
-            &provider_id,
-            Some(&target.session.provider_session_id),
-            now,
-        ) {
-            Ok(execution) => execution,
-            Err(error) => {
-                self.report(conversation_id, "Couldn't record this turn", error, cx);
-                return false;
-            }
-        };
-        let mut user_message = NewMessage::user(text.clone(), Some(provider_id), now);
-        user_message.execution_id = Some(execution.id);
-        user_message.handoff_id = handoff_id;
-        let stored = match self
-            .sessions_db
-            .append_message(conversation_id, user_message)
-        {
-            Ok(message) => message,
-            Err(error) => {
-                self.sessions_db
-                    .finish_execution(
-                        execution.id,
-                        ExecutionState::Failed,
-                        now,
-                        Some(&error.to_string()),
-                    )
-                    .log_err("chat", "close the failed turn");
-                self.report(conversation_id, "Couldn't save this message", error, cx);
-                return false;
-            }
-        };
-        let title = self.title_from_first_message(conversation_id, &text, now);
         let Some(live) = self.chats.live_mut(conversation_id) else {
             return false;
         };
+        let now = when::unix_now();
+        let kind = target.kind;
+        let turn = ExecutionRecord::queued(
+            self.db.new_id(),
+            conversation_id,
+            kind.id(),
+            Some(&target.session.provider_session_id),
+            now,
+        );
+        let turn_id = turn.id;
+        let message_id = self.db.new_id();
         // They were about the turn before.
         live.notices.clear();
         live.errors.clear();
-        live.persisted.resize(live.entries.len(), None);
-        remember_when_said(live, &stored);
-        live.entries.push(TranscriptEntry::User { text });
-        live.persisted.push(Some(stored.id));
+        push_said(live, message_id, text.clone(), now);
         live.streaming_text.clear();
         live.streaming_thinking.clear();
-        live.execution = Some(execution.clone());
-        if let Some(title) = title {
-            live.title = title;
-        }
-        self.reload_lists();
-        self.changed(cx);
-        self.transcript_changed(conversation_id, cx);
+        live.execution = Some(turn.clone());
+        self.title_from_first_message(conversation_id, &text, now);
 
+        let mut message = NewMessage::user(text.clone(), Some(kind.id().to_owned()), now);
+        message.id = Some(message_id);
+        message.execution_id = Some(turn_id);
         let id = conversation_id.to_owned();
-        let SendTarget {
-            harness,
-            session,
-            setup,
-            ..
-        } = target;
-        self.provider_call(
-            harness,
-            move |harness| {
-                // A session whose process ended is started again here.
-                harness.attach(&session, &setup)?;
-                harness.send(&session, &prompt)
-            },
-            move |this, sent, cx| match sent {
-                Ok(()) => this.handoff_delivered(&id, handoff_id, cx),
-                Err(error) => {
-                    this.fail_turn(&id, execution.id, &error.to_string());
-                    this.report(&id, "Couldn't send the message", error, cx);
-                    this.reload_lists();
-                }
+        let conversation = id.clone();
+        self.with_database(
+            move |db| store_turn(db, &conversation, kind, &turn, message),
+            move |this, stored, cx| {
+                let (prompt, handoff_id) = match stored {
+                    Ok(stored) => stored,
+                    Err(error) => {
+                        this.take_back(&id, message_id);
+                        this.fail_turn(&id, turn_id, &error.to_string());
+                        this.report(&id, "Couldn't save this message", error, cx);
+                        this.return_text(&id, text, cx);
+                        this.reload_lists(cx);
+                        return;
+                    }
+                };
+                let SendTarget {
+                    harness,
+                    session,
+                    setup,
+                    ..
+                } = target;
+                this.provider_call(
+                    harness,
+                    move |harness| {
+                        // A session whose process ended is started again here.
+                        harness.attach(&session, &setup)?;
+                        harness.send(&session, &prompt)
+                    },
+                    move |this, sent, cx| match sent {
+                        Ok(()) => this.handoff_delivered(&id, handoff_id, cx),
+                        Err(error) => {
+                            this.fail_turn(&id, turn_id, &error.to_string());
+                            this.report(&id, "Couldn't send the message", error, cx);
+                            this.reload_lists(cx);
+                        }
+                    },
+                    cx,
+                );
             },
             cx,
         );
+        self.reload_lists(cx);
+        self.changed(cx);
+        self.transcript_changed(conversation_id, cx);
         true
     }
 
-    /// Gives an untitled conversation a readable title straight away.
-    fn title_from_first_message(
-        &self,
-        conversation_id: &str,
-        text: &str,
-        now: i64,
-    ) -> Option<String> {
-        let record = self
-            .sessions_db
-            .conversation(conversation_id)
-            .ok()
-            .flatten()?;
-        if record.title != "New chat" || record.title_locked {
-            return None;
+    /// Takes a message that could not be stored out of the transcript.
+    fn take_back(&mut self, conversation_id: &str, message_id: i64) {
+        if let Some(live) = self.chats.live_mut(conversation_id)
+            && let Some(index) = live.persisted.iter().position(|id| *id == Some(message_id))
+        {
+            live.entries.remove(index);
+            live.persisted.remove(index);
+            live.said_at.remove(&message_id);
         }
+    }
+
+    /// Gives an untitled conversation a readable title straight away.
+    fn title_from_first_message(&mut self, conversation_id: &str, text: &str, now: i64) {
+        let locked = self
+            .row(conversation_id)
+            .is_some_and(|row| row.record.title_locked);
+        let Some(live) = self.chats.live_mut(conversation_id) else {
+            return;
+        };
         let first_line = text.lines().next().unwrap_or("").trim();
-        if first_line.is_empty() {
-            return None;
+        if live.title != "New chat" || locked || first_line.is_empty() {
+            return;
         }
         let title: String = first_line.chars().take(48).collect();
-        self.sessions_db
-            .auto_title_conversation(conversation_id, &title, now)
-            .unwrap_or(false)
-            .then_some(title)
+        live.title.clone_from(&title);
+        let id = conversation_id.to_owned();
+        self.db.write("store the conversation's title", move |db| {
+            db.auto_title_conversation(&id, &title, now)
+        });
     }
 
     fn handoff_delivered(
@@ -426,50 +403,40 @@ impl ChatStore {
         handoff_id: Option<i64>,
         cx: &mut Context<Self>,
     ) {
-        if let Some(handoff_id) = handoff_id
-            && self
-                .sessions_db
-                .mark_handoff_delivered(handoff_id, when::unix_now())
-                .unwrap_or(false)
-            && let Some(live) = self.chats.live_mut(conversation_id)
-            && live.handoff.as_ref().map(|handoff| handoff.id) == Some(handoff_id)
-        {
-            live.handoff = None;
+        if let Some(handoff_id) = handoff_id {
+            let now = when::unix_now();
+            self.db
+                .write("record that the summary was sent", move |db| {
+                    db.mark_handoff_delivered(handoff_id, now)
+                });
+            if let Some(live) = self.chats.live_mut(conversation_id) {
+                live.handoff.take_if(|handoff| handoff.id == handoff_id);
+            }
         }
-        self.reload_lists();
+        self.reload_lists(cx);
         self.changed(cx);
     }
 
-    /// Closes the turn `execution_id` as failed, unless it already ended.
-    fn fail_turn(&mut self, conversation_id: &str, execution_id: i64, error: &str) {
-        let still_open = self
-            .sessions_db
-            .active_execution(conversation_id)
-            .ok()
-            .flatten()
-            .is_some_and(|active| active.id == execution_id);
-        if still_open {
-            self.sessions_db
-                .finish_execution(
-                    execution_id,
-                    ExecutionState::Failed,
-                    when::unix_now(),
-                    Some(error),
-                )
-                .log_err("chat", "close the failed turn");
+    /// Closes the turn `turn_id` as failed, unless it already ended.
+    fn fail_turn(&mut self, conversation_id: &str, turn_id: i64, error: &str) {
+        let now = when::unix_now();
+        if let Some(live) = self.chats.live_mut(conversation_id)
+            && let Some(turn) = &mut live.execution
+            && turn.id == turn_id
+            && turn.finish(ExecutionState::Failed, Some(error), now)
+        {
+            live.held.clear();
+            live.status = SessionLiveStatus::Idle;
         }
-        let latest = self
-            .sessions_db
-            .latest_execution(conversation_id)
-            .ok()
-            .flatten();
-        if let Some(live) = self.chats.live_mut(conversation_id) {
-            live.execution = latest;
-            if still_open {
-                live.held.clear();
-                live.status = SessionLiveStatus::Idle;
-            }
-        }
+        // From what is stored: the conversation may not be loaded any more.
+        let error = error.to_owned();
+        self.db.write("close the failed turn", move |db| {
+            let Some(mut turn) = db.execution(turn_id)? else {
+                return Ok(());
+            };
+            turn.finish(ExecutionState::Failed, Some(&error), now);
+            db.save_execution(&turn)
+        });
     }
 
     /// Sends the first message of a conversation that has not started yet.
@@ -534,10 +501,7 @@ impl ChatStore {
                 Ok((session, setup.mode))
             },
             move |this, created, cx| {
-                if let Some(chat) = this.chats.get_mut(&id) {
-                    chat.creating = false;
-                }
-                let session = match created {
+                match created {
                     Ok((session, mode)) => {
                         // Kept with the conversation: a later change of the
                         // default is for the chats after it.
@@ -546,23 +510,9 @@ impl ChatStore {
                         {
                             live.agent = mode;
                         }
-                        session
+                        this.start_in(&id, kind, model, session, text, cx);
                     }
-                    Err(error) => {
-                        this.report(&id, "Couldn't start the agent session", error, cx);
-                        this.return_text(&id, text, cx);
-                        return;
-                    }
-                };
-                if let Err(error) = this.bind_session(&id, kind, model, &session) {
-                    this.report(&id, "Couldn't start the agent session", error, cx);
-                    this.return_text(&id, text, cx);
-                    return;
-                }
-                this.reload_lists();
-                this.changed(cx);
-                if !this.send_started(&id, text.clone(), cx) {
-                    this.return_text(&id, text, cx);
+                    Err(error) => this.start_failed(&id, error, text, cx),
                 }
             },
             cx,
@@ -570,34 +520,65 @@ impl ChatStore {
         true
     }
 
-    /// Records the native session a draft now runs on.
-    fn bind_session(
+    /// Records the native session a draft now runs on, then sends its first
+    /// message there.
+    fn start_in(
         &mut self,
         conversation_id: &str,
         kind: HarnessKind,
         model: Option<ModelRef>,
-        session: &SessionRef,
-    ) -> Result<(), String> {
-        let native = &session.provider_session_id;
-        let spec = model.as_ref().map(model_spec_from_ref);
-        let stored = self
-            .sessions_db
-            .retarget_conversation(
-                conversation_id,
-                kind.id(),
-                spec.as_ref(),
-                Some(native),
-                when::unix_now(),
-            )
-            .map_err(|error| error.to_string())?;
-        if !stored {
-            return Err("the conversation was deleted".to_owned());
-        }
+        session: SessionRef,
+        text: String,
+        cx: &mut Context<Self>,
+    ) {
+        let native = session.provider_session_id;
+        let id = conversation_id.to_owned();
+        let conversation = id.clone();
+        let (spec, session) = (model.as_ref().map(model_spec_from_ref), native.clone());
+        self.with_database(
+            move |db| {
+                let now = when::unix_now();
+                db.retarget_conversation(
+                    &conversation,
+                    kind.id(),
+                    spec.as_ref(),
+                    Some(&session),
+                    now,
+                )
+            },
+            move |this, stored, cx| {
+                match stored {
+                    Ok(true) => {}
+                    Ok(false) => {
+                        return this.start_failed(&id, "the conversation was deleted", text, cx);
+                    }
+                    Err(error) => return this.start_failed(&id, error, text, cx),
+                }
+                this.runs_on(&id, kind, model, native);
+                this.reload_lists(cx);
+                this.changed(cx);
+                if !this.send_started(&id, text.clone(), cx) {
+                    this.return_text(&id, text, cx);
+                }
+            },
+            cx,
+        );
+    }
+
+    /// The draft has its session now.
+    fn runs_on(
+        &mut self,
+        conversation_id: &str,
+        kind: HarnessKind,
+        model: Option<ModelRef>,
+        native: String,
+    ) {
         self.native_index
-            .insert(native_key(Some(kind), native), conversation_id.to_owned());
+            .insert(native_key(Some(kind), &native), conversation_id.to_owned());
+        self.chats.entry(conversation_id).creating = false;
         let picked = self.chats.live_mut(conversation_id).map(|live| {
             live.harness = kind;
-            live.native_session_id = Some(native.clone());
+            live.native_session_id = Some(native);
             live.model = model;
             (live.agent.clone(), live.effort.clone())
         });
@@ -611,7 +592,26 @@ impl ChatStore {
                 self.store_effort(conversation_id, effort.as_deref());
             }
         }
-        Ok(())
+    }
+
+    /// The draft got no session: its first message goes back to the composer.
+    fn start_failed(
+        &mut self,
+        conversation_id: &str,
+        error: impl std::fmt::Display,
+        text: String,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(chat) = self.chats.get_mut(conversation_id) {
+            chat.creating = false;
+        }
+        self.report(
+            conversation_id,
+            "Couldn't start the agent session",
+            error,
+            cx,
+        );
+        self.return_text(conversation_id, text, cx);
     }
 
     /// Applies a staged model (and its effort) on the active provider, then
@@ -654,7 +654,7 @@ impl ChatStore {
                 }
                 this.store_model(&id, &model);
                 this.store_effort(&id, effort.as_deref());
-                this.reload_lists();
+                this.reload_lists(cx);
                 this.changed(cx);
                 if !this.send(&id, text.clone(), cx) {
                     this.return_text(&id, text, cx);
@@ -669,13 +669,11 @@ impl ChatStore {
         if let Some(live) = self.chats.live_mut(conversation_id) {
             live.model = Some(model.clone());
         }
-        self.sessions_db
-            .set_conversation_model(
-                conversation_id,
-                Some(&model_spec_from_ref(model)),
-                when::unix_now(),
-            )
-            .log_err("chat", "store the model");
+        let (id, model) = (conversation_id.to_owned(), model_spec_from_ref(model));
+        let now = when::unix_now();
+        self.db.write("store the model", move |db| {
+            db.set_conversation_model(&id, Some(&model), now)
+        });
     }
 
     /// Stops the running turn.
@@ -785,18 +783,18 @@ impl ChatStore {
     /// Takes one request off the conversation's queue and carries its turn
     /// on when it was the last.
     fn settle_held(&mut self, conversation_id: &str, request_id: &str) -> Option<HeldRequest> {
-        let db = self.sessions_db.clone();
+        let db = self.db.clone();
         let live = self.chats.live_mut(conversation_id)?;
         let request = live.settle(request_id)?;
         if live.held.is_empty() {
-            resume_execution(&db, &mut live.execution, when::unix_now());
+            turn_resumes(&db, live, when::unix_now());
         }
         Some(request)
     }
 
     /// Puts a request in the conversation's queue.
     fn hold(&mut self, conversation_id: &str, request: HeldRequest) {
-        let db = self.sessions_db.clone();
+        let db = self.db.clone();
         if let Some(live) = self.chats.live_mut(conversation_id) {
             hold_request(&db, live, request, when::unix_now());
         }
@@ -816,4 +814,31 @@ pub(super) fn apply_model(
         harness.set_effort(session, effort)?;
     }
     Ok(())
+}
+
+/// Stores a turn and the message that starts it. Returns the prompt for the
+/// provider and the handoff whose summary it brings, if there is one to
+/// bring.
+fn store_turn(
+    db: &SessionStore,
+    conversation_id: &str,
+    kind: HarnessKind,
+    turn: &ExecutionRecord,
+    mut message: NewMessage,
+) -> Result<(String, Option<i64>), SessionError> {
+    // Before the message itself is stored: the package has only what was
+    // said before it.
+    let undelivered = db.undelivered_handoff(conversation_id)?;
+    let prompt = match &undelivered {
+        Some(handoff) => {
+            let recent = db.messages_after(conversation_id, handoff.context_to_seq)?;
+            build_handoff_package(&handoff.summary, &recent, &message.text, kind.label())
+        }
+        None => message.text.clone(),
+    };
+    let handoff_id = undelivered.map(|handoff| handoff.id);
+    message.handoff_id = handoff_id;
+    db.save_execution(turn)?;
+    db.append_message(conversation_id, message)?;
+    Ok((prompt, handoff_id))
 }

@@ -1,6 +1,8 @@
 //! What the user does to a conversation as a whole: naming, putting away,
 //! deleting.
 
+use sessions::SessionError;
+
 use super::*;
 
 impl ChatStore {
@@ -15,18 +17,48 @@ impl ChatStore {
         if trimmed.is_empty() {
             return;
         }
-        let now = when::unix_now();
-        if self
-            .sessions_db
-            .rename_conversation(conversation_id, trimmed, now)
-            .unwrap_or(false)
-        {
-            if let Some(live) = self.chats.live_mut(conversation_id) {
-                live.title = trimmed.to_owned();
-            }
-            self.reload_lists();
-            self.changed(cx);
-        }
+        let title = trimmed.to_owned();
+        let shown = title.clone();
+        self.change_conversation(
+            conversation_id,
+            "rename the conversation",
+            move |db, id, now| db.rename_conversation(id, &title, now),
+            move |this, id| {
+                if let Some(live) = this.chats.live_mut(id) {
+                    live.title = shown;
+                }
+            },
+            cx,
+        );
+    }
+
+    /// Does something to a conversation as a whole, then shows the list as it
+    /// is after that. `then` runs in between, unless nothing came of it.
+    fn change_conversation(
+        &mut self,
+        conversation_id: &str,
+        what: &'static str,
+        change: impl FnOnce(&SessionStore, &str, i64) -> Result<bool, SessionError> + Send + 'static,
+        then: impl FnOnce(&mut Self, &str) + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let id = conversation_id.to_owned();
+        let conversation = id.clone();
+        self.with_database(
+            move |db| {
+                change(db, &conversation, when::unix_now())
+                    .log_err("chat", what)
+                    .unwrap_or(false)
+            },
+            move |this, changed, cx| {
+                if changed {
+                    then(this, &id);
+                    this.reload_lists(cx);
+                    this.changed(cx);
+                }
+            },
+            cx,
+        );
     }
 
     /// Snoozes a conversation: `Some(0)` indefinitely, `Some(timestamp)` until
@@ -37,15 +69,13 @@ impl ChatStore {
         until: Option<i64>,
         cx: &mut Context<Self>,
     ) {
-        let now = when::unix_now();
-        if self
-            .sessions_db
-            .set_snoozed(conversation_id, until, now)
-            .unwrap_or(false)
-        {
-            self.reload_lists();
-            self.changed(cx);
-        }
+        self.change_conversation(
+            conversation_id,
+            "snooze the conversation",
+            move |db, id, now| db.set_snoozed(id, until, now),
+            |_, _| {},
+            cx,
+        );
     }
 
     /// Archives or unarchives a conversation without discarding its history
@@ -59,15 +89,13 @@ impl ChatStore {
         if archived {
             self.stop_for_removal(conversation_id, cx);
         }
-        let now = when::unix_now();
-        if self
-            .sessions_db
-            .set_archived(conversation_id, archived, now)
-            .unwrap_or(false)
-        {
-            self.reload_lists();
-            self.changed(cx);
-        }
+        self.change_conversation(
+            conversation_id,
+            "archive the conversation",
+            move |db, id, now| db.set_archived(id, archived, now),
+            |_, _| {},
+            cx,
+        );
     }
 
     /// Acknowledges a completed execution the user has just viewed (by
@@ -81,9 +109,10 @@ impl ChatStore {
         {
             let seen = execution.id;
             live.seen_execution_id = Some(seen);
-            self.sessions_db
-                .mark_seen(conversation_id, seen)
-                .log_err("chat", "remember the turn was seen");
+            let id = conversation_id.to_owned();
+            self.db.write("remember the turn was seen", move |db| {
+                db.mark_seen(&id, seen)
+            });
             self.changed(cx);
         }
     }
@@ -161,7 +190,6 @@ impl ChatStore {
         /// How long a conversation is left as it is.
         const REST_AFTER: Duration = Duration::from_secs(10 * 60);
         for id in self.chats.idle_for(REST_AFTER) {
-            // Asks the database too, so only now.
             if self.at_work(&id) {
                 continue;
             }
@@ -196,8 +224,8 @@ impl ChatStore {
 
     /// A window shows the project again. Another one may have changed its
     /// chats meanwhile, so what nothing goes on in is read again.
-    pub(crate) fn come_back(&mut self) {
-        self.reload_lists();
+    pub(crate) fn come_back(&mut self, cx: &mut Context<Self>) {
+        self.reload_lists(cx);
         let loaded: Vec<String> = self
             .chats
             .lives()
@@ -241,50 +269,41 @@ impl ChatStore {
         done: bool,
         cx: &mut Context<Self>,
     ) {
-        let now = when::unix_now();
-        if self
-            .sessions_db
-            .set_done(conversation_id, done, now)
-            .unwrap_or(false)
-        {
-            self.reload_lists();
-            self.changed(cx);
-        }
+        self.change_conversation(
+            conversation_id,
+            "mark the conversation done",
+            move |db, id, now| db.set_done(id, done, now),
+            |_, _| {},
+            cx,
+        );
     }
 
     /// Moves an openAE conversation to trash. Provider-native sessions are never
     /// touched.
     pub fn soft_delete_conversation(&mut self, conversation_id: &str, cx: &mut Context<Self>) {
         self.stop_for_removal(conversation_id, cx);
-        let now = when::unix_now();
-        if self
-            .sessions_db
-            .soft_delete_conversation(conversation_id, now)
-            .unwrap_or(false)
-        {
-            if self.chats.live(conversation_id).is_some_and(|live| {
-                live.execution
-                    .as_ref()
-                    .is_none_or(|execution| !execution.state.is_active())
-            }) {
-                self.chats.take_live(conversation_id);
-            }
-            self.reload_lists();
-            self.changed(cx);
-        }
+        self.change_conversation(
+            conversation_id,
+            "move the conversation to the trash",
+            |db, id, now| db.soft_delete_conversation(id, now),
+            |this, id| {
+                if !this.turn_active(id) {
+                    this.chats.take_live(id);
+                }
+            },
+            cx,
+        );
     }
 
     /// Restores a conversation from trash.
     pub fn restore_conversation(&mut self, conversation_id: &str, cx: &mut Context<Self>) {
-        let now = when::unix_now();
-        if self
-            .sessions_db
-            .restore_conversation(conversation_id, now)
-            .unwrap_or(false)
-        {
-            self.reload_lists();
-            self.changed(cx);
-        }
+        self.change_conversation(
+            conversation_id,
+            "restore the conversation",
+            |db, id, now| db.restore_conversation(id, now),
+            |_, _| {},
+            cx,
+        );
     }
 
     /// Permanently deletes an openAE conversation and its rows from the local
@@ -292,14 +311,12 @@ impl ChatStore {
     /// session can reappear through discovery afterwards.
     pub fn purge_conversation(&mut self, conversation_id: &str, cx: &mut Context<Self>) {
         self.stop_for_removal(conversation_id, cx);
-        if self
-            .sessions_db
-            .purge_conversation(conversation_id)
-            .unwrap_or(false)
-        {
-            self.chats.forget(conversation_id);
-            self.reload_lists();
-            self.changed(cx);
-        }
+        self.change_conversation(
+            conversation_id,
+            "delete the conversation",
+            |db, id, _| db.purge_conversation(id),
+            |this, id| this.chats.forget(id),
+            cx,
+        );
     }
 }

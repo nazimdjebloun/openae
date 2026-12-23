@@ -191,7 +191,7 @@ pub(crate) struct Steered {
 
 /// Gives the messages the provider took their place in the conversation,
 /// unless the agent is in the middle of saying something: that comes first.
-pub(super) fn place_steered(db: &SessionStore, live: &mut LiveSession, now: i64) {
+pub(super) fn place_steered(db: &Database, live: &mut LiveSession, now: i64) {
     let speaking = !live.streaming_text.is_empty() || !live.streaming_thinking.is_empty();
     if !speaking {
         place_steered_where(db, live, now, |steered| steered.taken);
@@ -200,12 +200,12 @@ pub(super) fn place_steered(db: &SessionStore, live: &mut LiveSession, now: i64)
 
 /// [`place_steered`] for all of them, when a new turn shows that the provider
 /// has them.
-pub(super) fn place_all_steered(db: &SessionStore, live: &mut LiveSession, now: i64) {
+pub(super) fn place_all_steered(db: &Database, live: &mut LiveSession, now: i64) {
     place_steered_where(db, live, now, |_| true);
 }
 
 fn place_steered_where(
-    db: &SessionStore,
+    db: &Database,
     live: &mut LiveSession,
     now: i64,
     ready: impl Fn(&Steered) -> bool,
@@ -234,20 +234,34 @@ fn place_steered_where(
     for steered in placed {
         let mut message = NewMessage::user(steered.text.clone(), Some(provider.to_owned()), now);
         message.execution_id = execution_id;
-        match db
-            .append_message(&conversation_id, message)
-            .log_err("chat", "store a message sent during the turn")
-        {
-            Some(stored) => push_stored(live, &stored),
-            None => push_live_entry(live, TranscriptEntry::User { text: steered.text }),
-        }
+        let id = store_message(db, &conversation_id, message);
+        push_said(live, id, steered.text, now);
     }
+}
+
+/// Stores a message at the end of a conversation, and says which row it gets.
+fn store_message(db: &Database, conversation_id: &str, mut message: NewMessage) -> i64 {
+    let id = db.new_id();
+    message.id = Some(id);
+    let conversation_id = conversation_id.to_owned();
+    db.write("store a message", move |db| {
+        db.append_message(&conversation_id, message)
+    });
+    id
+}
+
+/// Adds a message of the user to the end of the transcript.
+pub(super) fn push_said(live: &mut LiveSession, id: i64, text: String, now: i64) {
+    live.persisted.resize(live.entries.len(), None);
+    live.entries.push(TranscriptEntry::User { text });
+    live.persisted.push(Some(id));
+    live.said_at.insert(id, now);
 }
 
 /// Persists live entries that are not stored canonically yet. Reasoning is
 /// skipped: private chain-of-thought never becomes canonical data.
 pub(super) fn flush_live_entries(
-    db: &SessionStore,
+    db: &Database,
     conversation_id: &str,
     live: &mut LiveSession,
     provider_id: &str,
@@ -287,162 +301,75 @@ pub(super) fn flush_live_entries(
         let mut message = message;
         message.execution_id = execution_id;
         message.handoff_id = handoff_id;
-        if let Some(stored) = db
-            .append_message(conversation_id, message)
-            .log_err("chat", "store a message")
-        {
-            live.persisted[index] = Some(stored.id);
-        }
+        live.persisted[index] = Some(store_message(db, conversation_id, message));
     }
 }
 
-/// Makes sure an active execution is running and records its start time.
-pub(super) fn mark_execution_running(
-    db: &SessionStore,
-    conversation_id: &str,
-    kind: HarnessKind,
-    native_session_id: Option<&str>,
-    live_execution: &mut Option<ExecutionRecord>,
-    now: i64,
-) {
-    let active = live_execution
-        .clone()
-        .filter(|execution| execution.state.is_active())
-        .or_else(|| db.active_execution(conversation_id).ok().flatten());
-    let id = match active {
-        Some(execution) => {
-            if execution.state != ExecutionState::Running {
-                db.mark_execution_running(execution.id, native_session_id, now)
-                    .log_err("chat", "store that the turn runs");
-            }
-            execution.id
-        }
-        None => match db
-            .create_execution(conversation_id, kind.id(), native_session_id, now)
-            .log_err("chat", "store a turn")
-        {
-            Some(execution) => {
-                db.mark_execution_running(execution.id, native_session_id, now)
-                    .log_err("chat", "store that the turn runs");
-                execution.id
-            }
-            None => return,
-        },
+/// The turn under way. An event can come without one, when its start was
+/// missed: then it begins here.
+fn current_turn<'a>(db: &Database, live: &'a mut LiveSession, now: i64) -> &'a mut ExecutionRecord {
+    let begin = || {
+        ExecutionRecord::queued(
+            db.new_id(),
+            &live.conversation_id,
+            live.harness.id(),
+            live.native_session_id.as_deref(),
+            now,
+        )
     };
-    if let Ok(Some(execution)) = db.execution(id) {
-        *live_execution = Some(execution);
+    if live
+        .execution
+        .as_ref()
+        .is_some_and(|turn| !turn.state.is_active())
+    {
+        live.execution = None;
+    }
+    live.execution.get_or_insert_with(begin)
+}
+
+/// Stores a turn as it is now.
+fn save_turn(db: &Database, turn: &ExecutionRecord) {
+    let turn = turn.clone();
+    db.write("store a turn", move |db| db.save_execution(&turn));
+}
+
+/// The agent works.
+pub(super) fn turn_runs(db: &Database, live: &mut LiveSession, now: i64) {
+    let native = live.native_session_id.clone();
+    let turn = current_turn(db, live, now);
+    if turn.run(native.as_deref(), now) {
+        save_turn(db, turn);
     }
 }
 
 /// Queues a request the turn now waits on.
-pub(super) fn hold_request(
-    db: &SessionStore,
-    live: &mut LiveSession,
-    request: HeldRequest,
-    now: i64,
-) {
+pub(super) fn hold_request(db: &Database, live: &mut LiveSession, request: HeldRequest, now: i64) {
     live.hold(request);
-    let native = live.native_session_id.clone();
-    mark_execution_waiting(
-        db,
-        &live.conversation_id,
-        live.harness,
-        native.as_deref(),
-        &mut live.execution,
-        now,
-    );
-}
-
-/// Makes sure an active execution is waiting for permission or an answer.
-pub(super) fn mark_execution_waiting(
-    db: &SessionStore,
-    conversation_id: &str,
-    kind: HarnessKind,
-    native_session_id: Option<&str>,
-    live_execution: &mut Option<ExecutionRecord>,
-    now: i64,
-) {
-    let active = live_execution
-        .clone()
-        .filter(|execution| execution.state.is_active())
-        .or_else(|| db.active_execution(conversation_id).ok().flatten());
-    let id = match active {
-        Some(execution) => {
-            if execution.state != ExecutionState::WaitingForInput {
-                db.mark_execution_waiting(execution.id, now)
-                    .log_err("chat", "store that the turn waits");
-            }
-            execution.id
-        }
-        None => match db
-            .create_execution(conversation_id, kind.id(), native_session_id, now)
-            .log_err("chat", "store a turn")
-        {
-            Some(execution) => {
-                db.mark_execution_waiting(execution.id, now)
-                    .log_err("chat", "store that the turn waits");
-                execution.id
-            }
-            None => return,
-        },
-    };
-    if let Ok(Some(execution)) = db.execution(id) {
-        *live_execution = Some(execution);
+    let turn = current_turn(db, live, now);
+    if turn.wait(now) {
+        save_turn(db, turn);
     }
 }
 
-pub(super) fn resume_execution(
-    db: &SessionStore,
-    live_execution: &mut Option<ExecutionRecord>,
-    now: i64,
-) {
-    if let Some(execution) = live_execution.as_ref()
-        && execution.state == ExecutionState::WaitingForInput
+/// The last request the turn waited on is answered.
+pub(super) fn turn_resumes(db: &Database, live: &mut LiveSession, now: i64) {
+    if let Some(turn) = &mut live.execution
+        && turn.state == ExecutionState::WaitingForInput
+        && turn.run(None, now)
     {
-        db.mark_execution_resumed(execution.id, now)
-            .log_err("chat", "store that the turn goes on");
-        if let Ok(Some(execution)) = db.execution(execution.id) {
-            *live_execution = Some(execution);
-        }
+        save_turn(db, turn);
     }
 }
 
-/// Finishes the active execution, or creates a terminal one when an event
-/// arrived without a preceding start (reattached sessions, tests).
-#[allow(clippy::too_many_arguments)]
-pub(super) fn finish_current_execution(
-    db: &SessionStore,
-    conversation_id: &str,
-    kind: HarnessKind,
-    native_session_id: Option<&str>,
-    live_execution: &mut Option<ExecutionRecord>,
+/// The turn is over.
+pub(super) fn turn_ended(
+    db: &Database,
+    live: &mut LiveSession,
     state: ExecutionState,
     error: Option<&str>,
     now: i64,
 ) {
-    let active = live_execution
-        .clone()
-        .filter(|execution| execution.state.is_active())
-        .or_else(|| db.active_execution(conversation_id).ok().flatten());
-    let id = match active {
-        Some(execution) => {
-            db.finish_execution(execution.id, state, now, error)
-                .log_err("chat", "store how the turn ended");
-            execution.id
-        }
-        None => match db
-            .create_execution(conversation_id, kind.id(), native_session_id, now)
-            .log_err("chat", "store a turn")
-        {
-            Some(execution) => {
-                db.finish_execution(execution.id, state, now, error)
-                    .log_err("chat", "store how the turn ended");
-                execution.id
-            }
-            None => return,
-        },
-    };
-    if let Ok(Some(execution)) = db.execution(id) {
-        *live_execution = Some(execution);
-    }
+    let turn = current_turn(db, live, now);
+    turn.finish(state, error, now);
+    save_turn(db, turn);
 }

@@ -408,7 +408,7 @@ impl LiveSession {
 
 /// One row of the session list: the openAE conversation plus its provider
 /// participations, latest execution and latest handoff.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub struct ConversationRow {
     pub record: ConversationRecord,
     pub participations: Vec<ProviderParticipation>,
@@ -458,7 +458,8 @@ impl ErrorLine {
 
 pub struct ChatStore {
     root: PathBuf,
-    sessions_db: SessionStore,
+    /// The session database. What is stored and read goes through its queue.
+    db: Database,
     /// The provider new chats start on.
     harness_kind: HarnessKind,
     /// What new chats start on, from settings.
@@ -476,10 +477,10 @@ pub struct ChatStore {
     /// "provider_id:native_session_id" -> openAE conversation id, so provider
     /// events resolve without a database query.
     native_index: HashMap<String, String>,
-    /// Conversations restored from the database, for the session list.
-    conversations: Vec<ConversationRow>,
-    /// Unlinked provider sessions discovered for this project.
-    external_sessions: Vec<DiscoveredSessionRecord>,
+    /// What the session list shows, as last read.
+    lists: Lists,
+    /// That is being read again.
+    reading_lists: Reading,
     filter: SessionFilter,
     /// The activity a conversation's tab was asked to show, until it does.
     asked_activity: Option<(String, Option<String>)>,
@@ -500,6 +501,7 @@ impl EventEmitter<ChatEvent> for ChatStore {}
 mod activity;
 mod calls;
 mod connect;
+mod database;
 mod events;
 mod handoff;
 mod helpers;
@@ -516,8 +518,10 @@ mod test_support;
 #[cfg(test)]
 mod tests;
 
+pub use database::Database;
+use lists::Lists;
 pub use modes::{EffortChoice, ModeChoice};
-use state::{Chat, Chats, Providers};
+use state::{Chat, Chats, Providers, Reading};
 
 impl Drop for ChatStore {
     fn drop(&mut self) {
@@ -536,16 +540,16 @@ impl ChatStore {
             clippy::expect_used,
             reason = "an empty in-memory database always opens"
         )]
-        let sessions_db = SessionStore::open_in_memory().expect("open in-memory session store");
-        Self::with_store(root, sessions_db)
+        let sessions = SessionStore::open_in_memory().expect("open in-memory session store");
+        Self::with_store(root, Database::immediate(sessions))
     }
 
     /// A store backed by the shared on-disk session database.
-    pub fn with_store(root: PathBuf, sessions_db: SessionStore) -> Self {
-        let filter = sessions_db.session_filter().unwrap_or_default();
+    pub fn with_store(root: PathBuf, db: Database) -> Self {
+        let filter = db.direct().session_filter().unwrap_or_default();
         let mut this = Self {
             root,
-            sessions_db,
+            db,
             harness_kind: HarnessKind::default(),
             default_chat: None,
             steering: false,
@@ -554,20 +558,21 @@ impl ChatStore {
             providers: Providers::default(),
             chats: Chats::default(),
             native_index: HashMap::new(),
-            conversations: Vec::new(),
-            external_sessions: Vec::new(),
+            lists: Lists::default(),
+            reading_lists: Reading::default(),
             filter,
             asked_activity: None,
             ticker_task: None,
             refresh_count: 0,
         };
-        this.reload_lists();
+        // The one read the window waits for: it says which tabs come back.
+        this.read_lists_now();
         this
     }
 
-    /// The shared session database handle.
-    pub fn session_store(&self) -> SessionStore {
-        self.sessions_db.clone()
+    /// The shared session database.
+    pub fn database(&self) -> Database {
+        self.db.clone()
     }
 
     /// Asks the workspace to open a file listed by the agent beside that
@@ -633,6 +638,9 @@ impl ChatStore {
             }
         });
         self.ticker_task = Some(task);
+        // The project's last window may have left something in the queue that
+        // the list was read ahead of.
+        self.reload_lists(cx);
     }
 
     /// One tick: expires timed snoozes and repaints while anything is
@@ -641,9 +649,8 @@ impl ChatStore {
         self.restart_outdated(cx);
         self.rest_idle(cx);
         let now = when::unix_now();
-        let mut changed = false;
-        // Only touch SQLite when a timed snooze is actually due.
-        let due = self.conversations.iter().any(|row| {
+        // Only ask SQLite when a timed snooze is actually due.
+        let due = self.lists.conversations.iter().any(|row| {
             row.record.deleted_at.is_none()
                 && row
                     .record
@@ -651,31 +658,30 @@ impl ChatStore {
                     .is_some_and(|until| until > 0 && until <= now)
         });
         if due {
-            match self.sessions_db.expire_snoozes(now) {
-                Ok(expired) if !expired.is_empty() => {
-                    changed = true;
-                    self.reload_lists();
-                }
-                _ => {}
-            }
+            self.with_database(
+                move |db| db.expire_snoozes(now).log_err("chat", "end the snoozes"),
+                |this, _, cx| this.reload_lists(cx),
+                cx,
+            );
         }
         let running = self.chats.lives().any(LiveSession::working)
             || self
+                .lists
                 .conversations
                 .iter()
                 .any(|row| row.record.deleted_at.is_none() && row.working());
-        let timed_snooze = self.conversations.iter().any(|row| {
+        let timed_snooze = self.lists.conversations.iter().any(|row| {
             row.record.deleted_at.is_none()
                 && row.record.snoozed_until.is_some_and(|until| until > 0)
         });
-        let preparing = self.conversations.iter().any(|row| {
+        let preparing = self.lists.conversations.iter().any(|row| {
             row.handoff
                 .as_ref()
                 .is_some_and(|handoff| handoff.state == HandoffState::Preparing)
         });
         // A timed snooze only shows minutes, so it repaints once a minute.
         let minute = timed_snooze && now % 60 == 0;
-        if changed || running || minute || preparing {
+        if running || minute || preparing {
             cx.notify();
             cx.emit(ChatEvent::Changed);
         }

@@ -7,7 +7,7 @@ pub(super) struct TileMenu {
     pub(super) this: WeakEntity<Workspace>,
     pub(super) projects: Entity<ProjectStore>,
     pub(super) settings: Entity<crate::settings_store::SettingsStore>,
-    pub(super) sessions: sessions::SessionStore,
+    pub(super) sessions: crate::chat::Database,
     pub(super) project: Project,
 }
 

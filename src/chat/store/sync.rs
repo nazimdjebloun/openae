@@ -13,7 +13,7 @@ use std::collections::HashMap;
 
 use agent::TranscriptItem;
 use agent::events::TranscriptEntry;
-use sessions::{MessageKind, OrderedMessage};
+use sessions::{MessageKind, OrderedMessage, SessionError};
 
 use super::helpers::push_stored;
 use super::*;
@@ -103,128 +103,154 @@ impl ChatStore {
                 return;
             }
         };
-        let messages = self
-            .sessions_db
-            .messages(conversation_id, None)
-            .unwrap_or_default();
-        let boundary = self.provider_segment_boundary(conversation_id, kind, native_session_id);
-        let now = when::unix_now();
-        let Some(plan) = plan_provider_sync(&messages, kind.id(), boundary, &items, now) else {
-            return;
-        };
-        if !plan.changed {
-            return;
-        }
-        if self
-            .sessions_db
-            .replace_ordered_messages(conversation_id, &plan.ordered)
-            .log_err("chat", "store the provider's history")
-            .is_none()
-        {
-            return;
-        }
-        self.reload_live_entries_from_db(conversation_id);
-        self.reload_lists();
-        self.changed(cx);
-        self.transcript_changed(conversation_id, cx);
-    }
-
-    /// The sequence number after which the active provider session's messages
-    /// begin: the last completed handoff into this exact native session, if
-    /// any. Earlier rows belong to earlier providers or earlier sessions and
-    /// stay fixed in history.
-    pub(super) fn provider_segment_boundary(
-        &self,
-        conversation_id: &str,
-        kind: HarnessKind,
-        native_session_id: &str,
-    ) -> i64 {
-        let Ok(Some(handoff)) = self.sessions_db.latest_handoff(conversation_id) else {
-            return 0;
-        };
-        if handoff.state == HandoffState::Completed
-            && handoff.to_provider == kind.id()
-            && handoff.to_native_session_id.as_deref() == Some(native_session_id)
-        {
-            handoff.context_to_seq.max(0)
-        } else {
-            0
-        }
-    }
-
-    /// Replaces the live entries with the newest canonical page (keeping as
-    /// many loaded pages as before). What only the live transcript has, such
-    /// as reasoning or a tool still running, keeps its place.
-    pub(super) fn reload_live_entries_from_db(&mut self, conversation_id: &str) {
-        let loaded = self
-            .chats
-            .live(conversation_id)
-            .map(|live| {
-                live.persisted
-                    .iter()
-                    .filter(|id| id.is_some())
-                    .count()
-                    .max(HISTORY_PAGE)
-            })
-            .unwrap_or(HISTORY_PAGE);
-        let messages = self
-            .sessions_db
-            .messages_tail(conversation_id, loaded)
-            .unwrap_or_default();
-        let Some(live) = self.chats.live_mut(conversation_id) else {
-            return;
-        };
-        let live_only = take_live_only(live);
-        live.oldest_seq = messages.first().map(|message| message.seq);
-        live.has_older =
-            messages.len() == loaded && messages.first().is_some_and(|message| message.seq > 1);
-        for message in &messages {
-            push_stored(live, message);
-        }
-        restore_live_only(live, live_only);
+        // As many loaded pages stay loaded.
+        let page = live
+            .persisted
+            .iter()
+            .filter(|id| id.is_some())
+            .count()
+            .max(HISTORY_PAGE);
+        // What is said from now on is stored after this.
+        let newest_id = self.db.new_id();
+        let id = conversation_id.to_owned();
+        let conversation = id.clone();
+        let native = native_session_id.to_owned();
+        self.with_database(
+            move |db| {
+                merge_provider_history(db, &conversation, kind, &native, &items, page)
+                    .log_err("chat", "store the provider's history")
+                    .flatten()
+            },
+            move |this, messages, cx| {
+                let Some(messages) = messages else {
+                    return;
+                };
+                if let Some(live) = this.chats.live_mut(&id) {
+                    show_history(live, &messages, page, newest_id);
+                }
+                this.reload_lists(cx);
+                this.changed(cx);
+                this.transcript_changed(&id, cx);
+            },
+            cx,
+        );
     }
 }
 
-/// Entries that are not stored, each with the stored row it follows.
-type LiveOnly = Vec<(Option<i64>, TranscriptEntry)>;
+/// Merges a provider's transcript into the stored history. Returns the newest
+/// `page` messages when that changed anything.
+fn merge_provider_history(
+    db: &SessionStore,
+    conversation_id: &str,
+    kind: HarnessKind,
+    native_session_id: &str,
+    items: &[TranscriptItem],
+    page: usize,
+) -> Result<Option<Vec<CanonicalMessage>>, SessionError> {
+    let messages = db.messages(conversation_id, None)?;
+    let boundary = provider_segment_boundary(db, conversation_id, kind, native_session_id)?;
+    let now = when::unix_now();
+    let Some(plan) =
+        plan_provider_sync(&messages, kind.id(), boundary, items, now).filter(|plan| plan.changed)
+    else {
+        return Ok(None);
+    };
+    let mut messages = db.replace_ordered_messages(conversation_id, &plan.ordered)?;
+    messages.drain(..messages.len().saturating_sub(page));
+    Ok(Some(messages))
+}
 
-/// Empties the transcript, handing back what only it had.
-fn take_live_only(live: &mut LiveSession) -> LiveOnly {
+/// The sequence number after which the active provider session's messages
+/// begin: the last completed handoff into this exact native session, if any.
+/// Earlier rows belong to earlier providers or earlier sessions and stay fixed
+/// in history.
+fn provider_segment_boundary(
+    db: &SessionStore,
+    conversation_id: &str,
+    kind: HarnessKind,
+    native_session_id: &str,
+) -> Result<i64, SessionError> {
+    Ok(db
+        .latest_handoff(conversation_id)?
+        .filter(|handoff| {
+            handoff.state == HandoffState::Completed
+                && handoff.to_provider == kind.id()
+                && handoff.to_native_session_id.as_deref() == Some(native_session_id)
+        })
+        .map_or(0, |handoff| handoff.context_to_seq.max(0)))
+}
+
+/// Replaces the live entries with the newest `page` of the stored history.
+/// What that doesn't have keeps its place: what only the live transcript has,
+/// such as reasoning or a tool still running, and messages stored since, whose
+/// ids are above `newest_id`.
+fn show_history(
+    live: &mut LiveSession,
+    messages: &[CanonicalMessage],
+    page: usize,
+    newest_id: i64,
+) {
+    let kept = take_unread(live, newest_id);
+    live.oldest_seq = messages.first().map(|message| message.seq);
+    live.has_older =
+        messages.len() == page && messages.first().is_some_and(|message| message.seq > 1);
+    for message in messages {
+        push_stored(live, message);
+    }
+    put_back(live, kept);
+}
+
+/// An entry that is not in the history that was read.
+struct Unread {
+    /// The stored row it follows.
+    after: Option<i64>,
+    /// Its own row, when it was stored since.
+    row: Option<i64>,
+    entry: TranscriptEntry,
+}
+
+/// Empties the transcript, handing back what the history doesn't have.
+fn take_unread(live: &mut LiveSession, newest_id: i64) -> Vec<Unread> {
     let mut after = None;
     let mut kept = Vec::new();
     let persisted = std::mem::take(&mut live.persisted);
     let entries = std::mem::take(&mut live.entries);
     let ids = persisted.into_iter().chain(std::iter::repeat(None));
-    for (entry, id) in entries.into_iter().zip(ids) {
-        match id {
-            Some(id) => after = Some(id),
-            None => kept.push((after, entry)),
+    for (entry, row) in entries.into_iter().zip(ids) {
+        match row {
+            Some(id) if id <= newest_id => after = Some(id),
+            row => kept.push(Unread { after, row, entry }),
         }
     }
     kept
 }
 
-/// Puts live-only entries back behind the rows they followed, leaving out
-/// those the stored history has meanwhile caught up with.
-fn restore_live_only(live: &mut LiveSession, kept: LiveOnly) {
+/// Puts such entries back behind the rows they followed, leaving out those the
+/// stored history has meanwhile caught up with.
+fn put_back(live: &mut LiveSession, kept: Vec<Unread>) {
     let mut slot = 0;
     let mut last = None;
-    for (after, entry) in kept {
-        let stored = live.entries.iter().any(|known| match (known, &entry) {
-            (TranscriptEntry::Tool { id: known, .. }, TranscriptEntry::Tool { id, .. }) => {
-                known == id
-            }
-            (TranscriptEntry::Reasoning { .. }, _) => false,
-            (known, entry) => known == entry,
-        });
-        if stored {
+    for Unread { after, row, entry } in kept {
+        let caught_up = match row {
+            Some(_) => live.persisted.contains(&row),
+            None => live.entries.iter().any(|known| match (known, &entry) {
+                (TranscriptEntry::Tool { id: known, .. }, TranscriptEntry::Tool { id, .. }) => {
+                    known == id
+                }
+                (TranscriptEntry::Reasoning { .. }, _) => false,
+                (known, entry) => known == entry,
+            }),
+        };
+        if caught_up {
             continue;
         }
-        // Behind its row, or behind the live entry put there just before.
-        if after != last || slot == 0 {
-            let row = after.and_then(|id| live.persisted.iter().position(|row| *row == Some(id)));
-            slot = match (row, after) {
-                (Some(row), _) => row + 1,
+        // Behind its row, or behind the entry put there just before.
+        if row.is_some() || after != last || slot == 0 {
+            let place = after.and_then(|id| live.persisted.iter().position(|row| *row == Some(id)));
+            slot = match (place, after) {
+                // It was stored after everything that was read.
+                _ if row.is_some() => live.entries.len(),
+                (Some(place), _) => place + 1,
                 (None, None) => 0,
                 // Its row is gone or on an older page.
                 (None, Some(_)) => continue,
@@ -232,7 +258,7 @@ fn restore_live_only(live: &mut LiveSession, kept: LiveOnly) {
             last = after;
         }
         live.entries.insert(slot, entry);
-        live.persisted.insert(slot, None);
+        live.persisted.insert(slot, row);
         slot += 1;
     }
 }
@@ -823,5 +849,26 @@ mod tests {
         let message = NewMessage::user("hi", Some("opencode".into()), 1)
             .with_provider_key(Some("m:user".into()));
         assert_eq!(message.provider_key.as_deref(), Some("m:user"));
+    }
+
+    #[test]
+    fn what_was_said_since_the_history_was_read_stays_at_its_end() {
+        let user = |text: &str| TranscriptEntry::User { text: text.into() };
+        let mut live = LiveSession::blank("conv".to_owned(), HarnessKind::OpenCode);
+        live.entries = vec![user("one"), user("two"), user("two")];
+        live.persisted = vec![Some(1), Some(8), Some(3)];
+        // Read when 5 was the newest id. Row 8 was stored by the read itself.
+        let history = [
+            row(1, 1, MessageKind::User, "one", None),
+            row(8, 2, MessageKind::User, "two", None),
+        ];
+        show_history(&mut live, &history, HISTORY_PAGE, 5);
+        assert_eq!(live.persisted, [Some(1), Some(8)]);
+
+        live.entries.push(user("two"));
+        live.persisted.push(Some(9));
+        show_history(&mut live, &history, HISTORY_PAGE, 5);
+        assert_eq!(live.persisted, [Some(1), Some(8), Some(9)]);
+        assert_eq!(live.entries, [user("one"), user("two"), user("two")]);
     }
 }

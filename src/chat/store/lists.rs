@@ -10,7 +10,7 @@ impl ChatStore {
     /// Every openAE conversation of this project, including archived, snoozed
     /// and trashed ones. The UI groups them.
     pub fn conversations(&self) -> &[ConversationRow] {
-        &self.conversations
+        &self.lists.conversations
     }
 
     /// How many conversations have an agent waiting for the user's answer.
@@ -23,7 +23,7 @@ impl ChatStore {
 
     /// Unlinked provider sessions discovered for this project.
     pub fn external_sessions(&self) -> &[DiscoveredSessionRecord] {
-        &self.external_sessions
+        &self.lists.external
     }
 
     /// Which session list filter is active.
@@ -40,10 +40,10 @@ impl ChatStore {
             return;
         }
         self.filter = filter;
-        self.sessions_db
-            .set_session_filter(filter)
-            .log_err("chat", "store the session filter");
-        self.reload_lists();
+        self.db.write("store the session filter", move |db| {
+            db.set_session_filter(filter)
+        });
+        self.reload_lists(cx);
         self.changed(cx);
     }
 
@@ -77,7 +77,7 @@ impl ChatStore {
         }
         let root = self.root.clone();
         let project_root = self.project_root_string();
-        let db = self.sessions_db.clone();
+        let db = self.db.clone();
         self.provider_call(
             harness,
             move |harness| {
@@ -86,8 +86,10 @@ impl ChatStore {
                     .iter()
                     .map(discovered_input_from_summary)
                     .collect();
-                db.replace_discovered_sessions(&project_root, kind.id(), &inputs, when::unix_now())
-                    .log_err("chat", "store discovered sessions");
+                let now = when::unix_now();
+                db.write("store discovered sessions", move |db| {
+                    db.replace_discovered_sessions(&project_root, kind.id(), &inputs, now)
+                });
                 Ok(summaries)
             },
             move |this, read, cx| {
@@ -100,7 +102,7 @@ impl ChatStore {
                         for summary in &summaries {
                             this.absorb(summary, kind, now);
                         }
-                        this.reload_lists();
+                        this.reload_lists(cx);
                     }
                     Err(error) => {
                         this.providers[kind].error = Some(error.to_string().into());
@@ -128,11 +130,7 @@ impl ChatStore {
         else {
             return;
         };
-        let Some(row) = self
-            .conversations
-            .iter()
-            .find(|row| row.record.id == conversation_id)
-        else {
+        let Some(row) = self.row(&conversation_id) else {
             return;
         };
         let record = row.record.clone();
@@ -146,14 +144,12 @@ impl ChatStore {
         let active = record.active_provider == kind.id();
         let title = summary.title.trim();
         let mut effective_title = record.title.clone();
-        if is_meaningful_title(title)
-            && title != record.title
-            && self
-                .sessions_db
-                .auto_title_conversation(&conversation_id, title, now)
-                .unwrap_or(false)
-        {
+        if is_meaningful_title(title) && title != record.title && !record.title_locked {
             effective_title = title.to_owned();
+            let (id, title) = (conversation_id.clone(), effective_title.clone());
+            self.db.write("store the conversation's title", move |db| {
+                db.auto_title_conversation(&id, &title, now)
+            });
         }
         let model = summary.model.as_ref().map(model_spec_from_ref);
         let known = participation.as_ref().is_some_and(|participation| {
@@ -161,30 +157,34 @@ impl ChatStore {
                 && (summary.agent.is_none() || participation.agent == summary.agent)
         });
         if !known {
-            self.sessions_db
-                .update_participation_metadata(
-                    &conversation_id,
+            let (id, native) = (conversation_id.clone(), native.clone());
+            let (agent, model) = (summary.agent.clone(), model.clone());
+            self.db.write("update the provider session", move |db| {
+                db.update_participation_metadata(
+                    &id,
                     kind.id(),
-                    native,
-                    summary.agent.as_deref(),
+                    &native,
+                    agent.as_deref(),
                     model.as_ref(),
                 )
-                .log_err("chat", "update the provider session");
+            });
         }
         if !active {
             return;
         }
         if model.is_some() && record.model != model {
-            self.sessions_db
-                .set_conversation_model(&conversation_id, model.as_ref(), now)
-                .log_err("chat", "store the model");
+            let (id, model) = (conversation_id.clone(), model.clone());
+            self.db.write("store the model", move |db| {
+                db.set_conversation_model(&id, model.as_ref(), now)
+            });
         }
         if let Some(agent) = summary.agent.as_deref()
             && record.agent.as_deref() != Some(agent)
         {
-            self.sessions_db
-                .set_conversation_agent(&conversation_id, Some(agent), now)
-                .log_err("chat", "store the permission mode");
+            let (id, agent) = (conversation_id.clone(), agent.to_owned());
+            self.db.write("store the permission mode", move |db| {
+                db.set_conversation_agent(&id, Some(&agent), now)
+            });
         }
         if let Some(live) = self.chats.live_mut(&conversation_id) {
             live.title = effective_title;
@@ -201,27 +201,82 @@ impl ChatStore {
         }
     }
 
-    /// Re-reads the session list rows and external sessions from SQLite with
-    /// a fixed handful of queries (no per-conversation fan-out).
-    pub(super) fn reload_lists(&mut self) {
-        let root = self.project_root_string();
-        let Ok(records) = self.sessions_db.conversations_for_project(&root) else {
+    /// Reads the session list again, after what was stored so far. Asked for
+    /// while it is being read, it is read once more after that.
+    pub(super) fn reload_lists(&mut self, cx: &mut Context<Self>) {
+        if !self.reading_lists.begin() {
             return;
-        };
-        let participations = self
-            .sessions_db
-            .participations_for_project(&root)
+        }
+        let root = self.project_root_string();
+        self.with_database(
+            move |db| Lists::read(db, &root),
+            |this, lists, cx| {
+                let again = this.reading_lists.end();
+                if let Some(lists) = lists
+                    && lists != this.lists
+                {
+                    this.show_lists(lists);
+                    this.changed(cx);
+                }
+                if again {
+                    this.reload_lists(cx);
+                }
+            },
+            cx,
+        );
+    }
+
+    /// Reads the session list right here, for a store that is only just made
+    /// and those that are only in memory.
+    pub(super) fn read_lists_now(&mut self) {
+        if let Some(lists) = Lists::read(self.db.direct(), &self.project_root_string()) {
+            self.show_lists(lists);
+        }
+    }
+
+    /// Takes over the lists as they were read.
+    pub(super) fn show_lists(&mut self, lists: Lists) {
+        self.native_index = lists.native_index();
+        self.lists = lists;
+        // A session that was only just linked may not be among them yet.
+        for live in self.chats.lives() {
+            if let Some(native) = &live.native_session_id {
+                self.native_index.insert(
+                    native_key(Some(live.harness), native),
+                    live.conversation_id.clone(),
+                );
+            }
+        }
+    }
+
+    /// A conversation's row in the session list.
+    pub(super) fn row(&self, conversation_id: &str) -> Option<&ConversationRow> {
+        self.lists
+            .conversations
+            .iter()
+            .find(|row| row.record.id == conversation_id)
+    }
+}
+
+/// What the session list shows, as it is in the database.
+#[derive(Default, PartialEq)]
+pub(super) struct Lists {
+    /// Every conversation of the project.
+    pub(super) conversations: Vec<ConversationRow>,
+    /// Provider sessions found for the project that belong to none of them.
+    pub(super) external: Vec<DiscoveredSessionRecord>,
+}
+
+impl Lists {
+    /// Reads them with a fixed handful of queries, however many
+    /// conversations there are.
+    pub(super) fn read(db: &SessionStore, root: &str) -> Option<Self> {
+        let records = db
+            .conversations_for_project(root)
+            .log_err("chat", "read the conversations")?;
+        let participations = db
+            .participations_for_project(root)
             .log_err("chat", "read the participations")
-            .unwrap_or_default();
-        let executions = self
-            .sessions_db
-            .latest_executions_for_project(&root)
-            .log_err("chat", "read the executions")
-            .unwrap_or_default();
-        let handoffs = self
-            .sessions_db
-            .latest_handoffs_for_project(&root)
-            .log_err("chat", "read the handoffs")
             .unwrap_or_default();
         let mut participation_map: HashMap<String, Vec<ProviderParticipation>> = HashMap::new();
         for participation in participations {
@@ -230,46 +285,59 @@ impl ChatStore {
                 .or_default()
                 .push(participation);
         }
-        let execution_map: HashMap<String, ExecutionRecord> = executions
+        let mut executions: HashMap<String, ExecutionRecord> = db
+            .latest_executions_for_project(root)
+            .log_err("chat", "read the executions")
+            .unwrap_or_default()
             .into_iter()
             .map(|execution| (execution.conversation_id.clone(), execution))
             .collect();
-        let handoff_map: HashMap<String, HandoffRecord> = handoffs
+        let mut handoffs: HashMap<String, HandoffRecord> = db
+            .latest_handoffs_for_project(root)
+            .log_err("chat", "read the handoffs")
+            .unwrap_or_default()
             .into_iter()
             .map(|handoff| (handoff.conversation_id.clone(), handoff))
             .collect();
-        let mut rows = Vec::with_capacity(records.len());
-        let mut native_index = HashMap::new();
-        for record in records {
-            let parts = participation_map.remove(&record.id).unwrap_or_default();
-            for participation in &parts {
-                native_index.insert(
-                    native_key(
-                        HarnessKind::from_id(&participation.provider_id),
-                        &participation.native_session_id,
-                    ),
-                    record.id.clone(),
-                );
-            }
-            if let Some(native) = &record.active_native_session_id {
-                native_index.insert(
-                    native_key(HarnessKind::from_id(&record.active_provider), native),
-                    record.id.clone(),
-                );
-            }
-            rows.push(ConversationRow {
-                execution: execution_map.get(&record.id).cloned(),
-                handoff: handoff_map.get(&record.id).cloned(),
-                participations: parts,
+        let conversations = records
+            .into_iter()
+            .map(|record| ConversationRow {
+                execution: executions.remove(&record.id),
+                handoff: handoffs.remove(&record.id),
+                participations: participation_map.remove(&record.id).unwrap_or_default(),
                 record,
-            });
-        }
-        self.native_index = native_index;
-        self.conversations = rows;
-        self.external_sessions = self
-            .sessions_db
-            .unlinked_discovered_sessions(&root)
+            })
+            .collect();
+        let external = db
+            .unlinked_discovered_sessions(root)
             .log_err("chat", "read the discovered sessions")
             .unwrap_or_default();
+        Some(Self {
+            conversations,
+            external,
+        })
+    }
+
+    /// Which conversation each provider session belongs to.
+    fn native_index(&self) -> HashMap<String, String> {
+        let mut index = HashMap::new();
+        for row in &self.conversations {
+            let used = row
+                .participations
+                .iter()
+                .map(|part| (part.provider_id.as_str(), part.native_session_id.as_str()));
+            let active = row
+                .record
+                .active_native_session_id
+                .as_deref()
+                .map(|native| (row.record.active_provider.as_str(), native));
+            for (provider, native) in used.chain(active) {
+                index.insert(
+                    native_key(HarnessKind::from_id(provider), native),
+                    row.record.id.clone(),
+                );
+            }
+        }
+        index
     }
 }

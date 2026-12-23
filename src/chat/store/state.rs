@@ -21,6 +21,10 @@ pub(super) struct Chat {
     pub(super) attaching: bool,
     /// Its provider's transcript is being read.
     pub(super) syncing: Reading,
+    /// An older page of its history is being read.
+    pub(super) loading_older: bool,
+    /// What happened in it while it was not loaded, until it is.
+    pub(super) missed: Vec<(HarnessKind, SessionUpdate)>,
     /// It was loaded for a tab nobody has looked at yet: its provider
     /// session is left alone until then.
     pub(super) dormant: bool,

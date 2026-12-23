@@ -296,6 +296,9 @@ pub enum OrderedMessage {
 /// Input for appending a canonical message.
 #[derive(Clone, Debug, PartialEq)]
 pub struct NewMessage {
+    /// The row's id, when it was picked beforehand with
+    /// [`crate::SessionStore::new_id`].
+    pub id: Option<i64>,
     /// Message kind.
     pub kind: MessageKind,
     /// Text or tool summary.
@@ -322,6 +325,7 @@ impl NewMessage {
     /// A user message.
     pub fn user(text: impl Into<String>, provider_id: Option<String>, created_at: i64) -> Self {
         Self {
+            id: None,
             kind: MessageKind::User,
             text: text.into(),
             tool_name: None,
@@ -342,6 +346,7 @@ impl NewMessage {
         created_at: i64,
     ) -> Self {
         Self {
+            id: None,
             kind: MessageKind::Assistant,
             text: text.into(),
             tool_name: None,
@@ -365,6 +370,7 @@ impl NewMessage {
         created_at: i64,
     ) -> Self {
         Self {
+            id: None,
             kind: MessageKind::Tool,
             text: summary.into(),
             tool_name: Some(name.into()),
@@ -410,9 +416,76 @@ pub struct ExecutionRecord {
     pub updated_at: i64,
 }
 
+impl ExecutionRecord {
+    /// A turn that waits for its provider to start.
+    pub fn queued(
+        id: i64,
+        conversation_id: &str,
+        provider_id: &str,
+        native_session_id: Option<&str>,
+        now: i64,
+    ) -> Self {
+        Self {
+            id,
+            conversation_id: conversation_id.to_owned(),
+            provider_id: provider_id.to_owned(),
+            native_session_id: native_session_id.map(str::to_owned),
+            state: ExecutionState::Queued,
+            started_at: None,
+            finished_at: None,
+            error: None,
+            created_at: now,
+            updated_at: now,
+        }
+    }
+
+    /// The provider works on it. Returns whether that is news.
+    pub fn run(&mut self, native_session_id: Option<&str>, now: i64) -> bool {
+        if !self.go(ExecutionState::Running, now) {
+            return false;
+        }
+        if let Some(native) = native_session_id {
+            self.native_session_id = Some(native.to_owned());
+        }
+        true
+    }
+
+    /// It waits for a permission or an answer. Returns whether that is news.
+    pub fn wait(&mut self, now: i64) -> bool {
+        self.go(ExecutionState::WaitingForInput, now)
+    }
+
+    fn go(&mut self, state: ExecutionState, now: i64) -> bool {
+        if !self.state.is_active() || self.state == state {
+            return false;
+        }
+        self.state = state;
+        self.started_at.get_or_insert(now);
+        self.updated_at = now;
+        true
+    }
+
+    /// It ended. One that had ended before stays as it was.
+    pub fn finish(&mut self, state: ExecutionState, error: Option<&str>, now: i64) -> bool {
+        if !self.state.is_active() {
+            return false;
+        }
+        self.state = state;
+        self.finished_at = Some(now);
+        self.updated_at = now;
+        if let Some(error) = error {
+            self.error = Some(error.to_owned());
+        }
+        true
+    }
+}
+
 /// Input for creating one handoff row.
 #[derive(Clone, Debug, PartialEq)]
 pub struct NewHandoff {
+    /// The row's id, when it was picked beforehand with
+    /// [`crate::SessionStore::new_id`].
+    pub id: Option<i64>,
     /// openAE conversation id.
     pub conversation_id: String,
     /// Provider left behind.
@@ -472,6 +545,32 @@ pub struct HandoffRecord {
     pub created_at: i64,
     /// Completion/failure/cancel time.
     pub completed_at: Option<i64>,
+}
+
+impl From<&NewHandoff> for HandoffRecord {
+    /// The handoff as it can be shown before it is stored. Its version isn't
+    /// counted yet, nor is its id when none was picked.
+    fn from(handoff: &NewHandoff) -> Self {
+        let handoff = handoff.clone();
+        Self {
+            id: handoff.id.unwrap_or_default(),
+            conversation_id: handoff.conversation_id,
+            from_provider: handoff.from_provider,
+            to_provider: handoff.to_provider,
+            state: handoff.state,
+            summary: String::new(),
+            summary_version: 0,
+            context_from_seq: handoff.context_from_seq,
+            context_to_seq: handoff.context_to_seq,
+            destination_limit: handoff.destination_limit,
+            from_native_session_id: handoff.from_native_session_id,
+            to_native_session_id: None,
+            error: handoff.error,
+            delivered_at: None,
+            created_at: handoff.created_at,
+            completed_at: handoff.completed_at,
+        }
+    }
 }
 
 /// Input that atomically finalizes a preparing handoff and switches the

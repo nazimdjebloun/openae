@@ -96,7 +96,7 @@ fn settle(root: &Path, cx: &mut App) {
 /// The store parked for the project at `root`, if there is one.
 pub(crate) fn take(root: &Path, cx: &mut App) -> Option<Entity<ChatStore>> {
     let parked = cx.default_global::<Pool>().0.remove(root)?;
-    parked.store.update(cx, |store, _| store.come_back());
+    parked.store.update(cx, |store, cx| store.come_back(cx));
     Some(parked.store)
 }
 

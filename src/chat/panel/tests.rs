@@ -190,14 +190,12 @@ fn staged_switch_banner_undo_reverts_the_pending_model(cx: &mut TestAppContext) 
             store.live_mut_for_test(&session).model = Some(current);
             // A canonical message makes this a started conversation, so
             // staging (not draft selection) is what the banner exercises.
-            let db = store.session_store();
-            let _ = db.append_message(
+            store.push_entry_for_test(
                 &session,
-                sessions::NewMessage::user(
-                    "Earlier message".to_owned(),
-                    Some("opencode".to_owned()),
-                    1,
-                ),
+                TranscriptEntry::User {
+                    text: "Earlier message".to_owned(),
+                },
+                cx,
             );
             store.stage_model(&session, next, cx);
         });

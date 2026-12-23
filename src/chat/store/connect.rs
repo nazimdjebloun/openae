@@ -173,14 +173,10 @@ impl ChatStore {
         self.providers[kind].capabilities = Some(capabilities);
         self.providers[kind].error = None;
         if !capabilities.session_discovery {
-            self.sessions_db
-                .replace_discovered_sessions(
-                    &self.project_root_string(),
-                    kind.id(),
-                    &[],
-                    when::unix_now(),
-                )
-                .log_err("chat", "clear discovered sessions");
+            let (root, now) = (self.project_root_string(), when::unix_now());
+            self.db.write("clear discovered sessions", move |db| {
+                db.replace_discovered_sessions(&root, kind.id(), &[], now)
+            });
         }
         self.load_catalog(kind, cx);
         self.start_pump(kind, cx);
@@ -189,7 +185,7 @@ impl ChatStore {
         }
         self.refresh_sessions(kind, cx);
         self.attach_live_on(kind, cx);
-        self.reload_lists();
+        self.reload_lists(cx);
         self.flush_queued_sends(kind, cx);
         self.changed(cx);
     }

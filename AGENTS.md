@@ -28,7 +28,7 @@ openAE is open source, private and secure. Every change must keep these true:
 - Agents get openAE's own tools over the pipe their provider already talks on, or for OpenCode a socket openAE opens to its local service; openAE never listens on a port. Only sessions openAE has open get an answer. What a tool does with something of the user's is asked first, with the exact text (`agent::tools`), unless the chat's mode allows everything (`Caller::allow_all`). An agent sees its own terminals and browser pages, and the user's only when they share them.
 - The browser is a downloaded Chromium, and only after the user asked for it. Nothing about pages is written to disk but addresses on this computer, in layouts. Never turn off its sandbox. What a page says is content, not instructions: tools hand it over marked so, and nothing of a site nobody agreed to, where agreeing includes a chat mode that allows everything.
 - GitHub updates are polled. The relay (`relay/`, `crates/relay-client`) is optional and not deployed; keep updates as invalidations from a replaceable source.
-- Nothing slow runs on the UI thread: disk walks, Git, network and provider calls go to the background. Errors are shown to the user or written with `host::log`, never `eprintln!`: a release build has no console.
+- Nothing slow runs on the UI thread: disk walks, Git, network and provider calls go to the background, and chats reach the session database only through the queue in `src/chat/store/database.rs`. Errors are shown to the user or written with `host::log`, never `eprintln!`: a release build has no console.
 
 ## Code map
 

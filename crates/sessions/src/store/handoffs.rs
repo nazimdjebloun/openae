@@ -9,6 +9,7 @@ use crate::model::{HandoffFinalize, HandoffRecord, NewHandoff};
 impl SessionStore {
     /// Creates the next versioned handoff row for a conversation.
     pub fn create_handoff(&self, handoff: NewHandoff) -> Result<HandoffRecord, SessionError> {
+        let id = handoff.id.unwrap_or_else(|| self.new_id());
         let mut connection = self.connection.lock();
         let tx = connection.transaction()?;
         let version: i64 = tx.query_row(
@@ -20,8 +21,8 @@ impl SessionStore {
             "INSERT INTO handoffs (
                 conversation_id, from_provider, to_provider, state, summary, summary_version,
                 context_from_seq, context_to_seq, destination_limit,
-                from_native_session_id, error, created_at, completed_at
-             ) VALUES (?1, ?2, ?3, ?4, '', ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+                from_native_session_id, error, created_at, completed_at, id
+             ) VALUES (?1, ?2, ?3, ?4, '', ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
             params![
                 handoff.conversation_id,
                 handoff.from_provider,
@@ -34,10 +35,10 @@ impl SessionStore {
                 handoff.from_native_session_id,
                 handoff.error,
                 handoff.created_at,
-                handoff.completed_at
+                handoff.completed_at,
+                id
             ],
         )?;
-        let id = tx.last_insert_rowid();
         let row =
             handoff_row(&tx, id)?.ok_or_else(|| SessionError::NotFound(format!("handoff {id}")))?;
         tx.commit()?;

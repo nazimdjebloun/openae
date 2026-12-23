@@ -195,6 +195,7 @@ fn handoffs_are_versioned_and_switch_provider_atomically() {
         .expect("create");
     let first = store
         .create_handoff(NewHandoff {
+            id: None,
             conversation_id: "c1".to_owned(),
             from_provider: "claude".to_owned(),
             to_provider: "codex".to_owned(),
@@ -216,6 +217,7 @@ fn handoffs_are_versioned_and_switch_provider_atomically() {
     );
     let second = store
         .create_handoff(NewHandoff {
+            id: None,
             conversation_id: "c1".to_owned(),
             from_provider: "claude".to_owned(),
             to_provider: "codex".to_owned(),
@@ -328,6 +330,7 @@ fn cancelling_prevents_finalize_and_keeps_previous_provider() {
         .expect("create");
     let handoff = store
         .create_handoff(NewHandoff {
+            id: None,
             conversation_id: "c1".to_owned(),
             from_provider: "claude".to_owned(),
             to_provider: "opencode".to_owned(),
@@ -368,38 +371,25 @@ fn executions_track_active_and_terminal_states() {
     store
         .create_conversation(new_conversation("c1", "codex", Some("codex-1"), 10))
         .expect("create");
-    let execution = store
-        .create_execution("c1", "codex", Some("codex-1"), 11)
-        .expect("execution");
-    assert_eq!(execution.state, ExecutionState::Queued);
+    let mut execution = ExecutionRecord::queued(store.new_id(), "c1", "codex", Some("codex-1"), 11);
+    store.save_execution(&execution).expect("save");
     assert!(store.active_execution("c1").expect("active").is_some());
-    assert!(
-        store
-            .mark_execution_running(execution.id, Some("codex-1"), 12)
-            .expect("run")
-    );
-    let running = store
-        .execution(execution.id)
-        .expect("read")
-        .expect("exists");
-    assert_eq!(running.state, ExecutionState::Running);
-    assert_eq!(running.started_at, Some(12));
-    assert!(
-        store
-            .mark_execution_waiting(execution.id, 15)
-            .expect("wait")
-    );
+    assert!(execution.run(Some("codex-1"), 12));
+    assert!(!execution.run(Some("codex-1"), 13), "it runs already");
+    store.save_execution(&execution).expect("save");
+    assert_eq!(execution.started_at, Some(12));
+    assert!(execution.wait(15));
+    store.save_execution(&execution).expect("save");
     let waiting = store
         .execution(execution.id)
         .expect("read")
         .expect("exists");
+    assert_eq!(waiting, execution);
     assert_eq!(waiting.state, ExecutionState::WaitingForInput);
     assert_eq!(waiting.started_at, Some(12));
-    assert!(
-        store
-            .finish_execution(execution.id, ExecutionState::Failed, 20, Some("boom"))
-            .expect("finish")
-    );
+    assert!(execution.finish(ExecutionState::Failed, Some("boom"), 20));
+    store.save_execution(&execution).expect("save");
+    store.save_execution(&waiting).expect("a late save");
     let failed = store.latest_execution("c1").expect("read").expect("exists");
     assert_eq!(failed.state, ExecutionState::Failed);
     assert_eq!(failed.finished_at, Some(20));
@@ -540,14 +530,12 @@ fn opening_a_database_file_reconciles_in_flight_work_from_a_previous_run() {
     store
         .create_conversation(new_conversation("c1", "claude", Some("n1"), 100))
         .expect("create");
-    let execution = store
-        .create_execution("c1", "claude", Some("n1"), 101)
-        .expect("execution");
-    store
-        .mark_execution_running(execution.id, Some("n1"), 102)
-        .expect("running");
+    let mut execution = ExecutionRecord::queued(store.new_id(), "c1", "claude", Some("n1"), 101);
+    execution.run(Some("n1"), 102);
+    store.save_execution(&execution).expect("running");
     let handoff = store
         .create_handoff(NewHandoff {
+            id: None,
             conversation_id: "c1".to_owned(),
             from_provider: "claude".to_owned(),
             to_provider: "codex".to_owned(),
@@ -690,4 +678,26 @@ fn ordered_replacement_keeps_ids_sets_keys_and_renumbers() {
             .with_provider_key(Some("m1:user".to_owned())),
     );
     assert!(duplicate.is_err());
+}
+
+#[test]
+fn new_ids_only_go_up_and_stay_above_the_stored_ones() {
+    let path = std::env::temp_dir().join(format!("app-sessions-test-{}.db", new_conversation_id()));
+    let store = SessionStore::open(&path).expect("open");
+    let ids: Vec<i64> = (0..1000).map(|_| store.new_id()).collect();
+    assert!(ids.is_sorted_by(|a, b| a < b));
+    store
+        .create_conversation(new_conversation("c1", "claude", Some("n1"), 100))
+        .expect("create");
+    // From a computer whose clock was a century ahead.
+    let ahead = ids[0] * 2;
+    let mut message = NewMessage::user("Hello", None, 100);
+    message.id = Some(ahead);
+    let stored = store.append_message("c1", message).expect("append");
+    assert_eq!(stored.id, ahead);
+    drop(store);
+    let reopened = SessionStore::open(&path).expect("reopen");
+    assert!(reopened.new_id() > ahead);
+    drop(reopened);
+    let _ = std::fs::remove_file(&path);
 }

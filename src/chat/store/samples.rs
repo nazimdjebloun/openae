@@ -50,7 +50,7 @@ impl ChatStore {
         for sample in &samples {
             this.add_sample(sample);
         }
-        this.reload_lists();
+        this.read_lists_now();
         for kind in HarnessKind::ALL {
             this.connection_made(kind, Arc::new(Rehearsal::new(kind)), cx);
         }
@@ -65,7 +65,7 @@ impl ChatStore {
         }
         this.move_samples();
         this.shelve_samples();
-        this.reload_lists();
+        this.read_lists_now();
         this.start_ticker(cx);
         this
     }
@@ -74,7 +74,8 @@ impl ChatStore {
     fn add_sample(&mut self, sample: &Sample) {
         let created_at = when::unix_now() - 3 * HOUR;
         let model = models(sample.kind).into_iter().next();
-        self.sessions_db
+        self.db
+            .direct()
             .create_conversation(NewConversation {
                 id: sample.id.to_owned(),
                 project_root: self.project_root_string(),
@@ -91,7 +92,8 @@ impl ChatStore {
                 created_at,
             })
             .log_err("chat", "create a sample conversation");
-        self.sessions_db
+        self.db
+            .direct()
             .append_message(
                 sample.id,
                 NewMessage::user(
@@ -122,14 +124,16 @@ impl ChatStore {
                 execution.finished_at = Some(now - age);
                 live.seen_execution_id = seen.then_some(execution.id);
                 if seen {
-                    self.sessions_db
+                    self.db
+                        .direct()
                         .mark_seen(id, execution.id)
                         .log_err("chat", "mark a sample as seen");
                 }
                 now - age
             }
         };
-        self.sessions_db
+        self.db
+            .direct()
             .touch_conversation(id, touched)
             .log_err("chat", "date a sample conversation");
     }
@@ -148,7 +152,8 @@ impl ChatStore {
                 model_id: model.model_id,
                 name: model.name,
             });
-            self.sessions_db
+            self.db
+                .direct()
                 .ensure_participation(
                     id,
                     before.id(),
@@ -164,7 +169,7 @@ impl ChatStore {
     /// Puts the last few samples where the closed sections show them.
     fn shelve_samples(&mut self) {
         let now = when::unix_now();
-        let db = &self.sessions_db;
+        let db = &self.db.direct();
         db.set_snoozed("sample-snoozed", Some(now + 2 * HOUR), now)
             .log_err("chat", "snooze a sample");
         db.set_done("sample-accepted", true, now)

@@ -1,6 +1,7 @@
 //! Driving the store without a provider, for headless tests.
 
 use super::helpers::*;
+use super::staging::read_live;
 use super::*;
 
 impl ChatStore {
@@ -22,7 +23,7 @@ impl ChatStore {
         cx: &mut Context<Self>,
     ) {
         if let Some(kind) = effect.refresh_sessions {
-            self.reload_lists();
+            self.reload_lists(cx);
             self.refresh_sessions(kind, cx);
         }
         if effect.changed {
@@ -68,7 +69,8 @@ impl ChatStore {
         let provider_id = live.harness.id().to_owned();
         let persisted = match &entry {
             TranscriptEntry::User { text } => self
-                .sessions_db
+                .db
+                .direct()
                 .append_message(
                     conversation_id,
                     NewMessage::user(text.clone(), Some(provider_id), now),
@@ -76,7 +78,8 @@ impl ChatStore {
                 .ok()
                 .map(|message| message.id),
             TranscriptEntry::AssistantText { text } => self
-                .sessions_db
+                .db
+                .direct()
                 .append_message(
                     conversation_id,
                     NewMessage::assistant(text.clone(), Some(provider_id), now),
@@ -89,7 +92,8 @@ impl ChatStore {
                 ok,
                 summary,
             } => self
-                .sessions_db
+                .db
+                .direct()
                 .append_message(
                     conversation_id,
                     NewMessage::tool(
@@ -108,7 +112,7 @@ impl ChatStore {
         live.entries.push(entry);
         live.persisted.push(persisted);
         self.chats.load(live);
-        self.reload_lists();
+        self.read_lists_now();
         cx.notify();
         cx.emit(ChatEvent::Changed);
         cx.emit(ChatEvent::TranscriptUpdated {
@@ -132,13 +136,14 @@ impl ChatStore {
         let now = when::unix_now();
         let kind = HarnessKind::default();
         if self
-            .sessions_db
+            .db
+            .direct()
             .conversation(conversation_id)
             .ok()
             .flatten()
             .is_none()
         {
-            let _ = self.sessions_db.create_conversation(NewConversation {
+            let _ = self.db.direct().create_conversation(NewConversation {
                 id: conversation_id.to_owned(),
                 project_root: self.project_root_string(),
                 title: "New chat".to_owned(),
@@ -151,21 +156,22 @@ impl ChatStore {
             });
         }
         if let Some(record) = self
-            .sessions_db
+            .db
+            .direct()
             .conversation(conversation_id)
             .ok()
             .flatten()
         {
-            let live = self.make_live_from_db(&record);
+            let live = read_live(self.db.direct(), &record);
             self.chats.load(live);
-            self.reload_lists();
+            self.read_lists_now();
         }
     }
 
     /// Re-reads the session list rows from SQLite, for tests that seed the
     /// database directly.
     pub(crate) fn reload_for_test(&mut self) {
-        self.reload_lists();
+        self.read_lists_now();
     }
 
     /// Creates a populated conversation directly in the session database,
@@ -179,7 +185,7 @@ impl ChatStore {
         let now = when::unix_now();
         let id = new_conversation_id();
         let native = format!("native-{id}");
-        let _ = self.sessions_db.create_conversation(NewConversation {
+        let _ = self.db.direct().create_conversation(NewConversation {
             id: id.clone(),
             project_root: self.project_root_string(),
             title: title.to_owned(),
@@ -191,13 +197,13 @@ impl ChatStore {
             created_at: now,
         });
         for message in messages {
-            let _ = self.sessions_db.append_message(&id, message);
+            let _ = self.db.direct().append_message(&id, message);
         }
-        if let Some(record) = self.sessions_db.conversation(&id).ok().flatten() {
-            let live = self.make_live_from_db(&record);
+        if let Some(record) = self.db.direct().conversation(&id).ok().flatten() {
+            let live = read_live(self.db.direct(), &record);
             self.chats.load(live);
         }
-        self.reload_lists();
+        self.read_lists_now();
         id
     }
 }

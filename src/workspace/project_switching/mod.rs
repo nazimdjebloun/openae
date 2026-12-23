@@ -357,7 +357,7 @@ impl Workspace {
             this: this.clone(),
             projects: self.projects.clone(),
             settings: self.settings.clone(),
-            sessions: self.chats.read(cx).session_store(),
+            sessions: self.chats.read(cx).database(),
             project: project.clone(),
         };
         let drag = DragProject {

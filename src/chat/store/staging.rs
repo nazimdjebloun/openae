@@ -19,9 +19,7 @@ impl ChatStore {
         if let Some(live) = self.chats.live(conversation_id) {
             return live.harness;
         }
-        self.conversations
-            .iter()
-            .find(|row| row.record.id == conversation_id)
+        self.row(conversation_id)
             .and_then(|row| HarnessKind::from_id(&row.record.active_provider))
             .unwrap_or(self.harness_kind)
     }
@@ -36,9 +34,7 @@ impl ChatStore {
         {
             return Some(model);
         }
-        self.conversations
-            .iter()
-            .find(|row| row.record.id == conversation_id)
+        self.row(conversation_id)
             .and_then(|row| row.record.model.as_ref())
             .map(model_ref_from_spec)
     }
@@ -66,38 +62,26 @@ impl ChatStore {
             .and_then(|pending| pending.model.as_ref())
     }
 
-    /// Whether a conversation record has not started yet: no canonical
+    /// Whether a loaded conversation has not started yet: no stored
     /// messages, no executions and no handoff. Sessions adopted from a
     /// provider are never drafts — their history may exist only on the
     /// provider until it syncs into canonical messages. A native session
     /// already linked to a draft is an empty eager creation from before
     /// lazy creation; it carries no history and is simply replaced or
     /// reused.
-    pub(super) fn record_is_draft(&self, record: &ConversationRecord) -> bool {
-        record.deleted_at.is_none()
-            && record.external_origin.is_none()
-            && self.sessions_db.max_seq(&record.id).unwrap_or(0) == 0
-            && self
-                .sessions_db
-                .latest_execution(&record.id)
-                .ok()
-                .flatten()
-                .is_none()
-            && self
-                .sessions_db
-                .latest_handoff(&record.id)
-                .ok()
-                .flatten()
-                .is_none()
-    }
-
-    /// Whether a conversation has not started yet (see `record_is_draft`).
     pub(super) fn is_draft_conversation(&self, conversation_id: &str) -> bool {
-        self.sessions_db
-            .conversation(conversation_id)
-            .ok()
-            .flatten()
-            .is_some_and(|record| self.record_is_draft(&record))
+        let unused = self.chats.live(conversation_id).is_some_and(|live| {
+            live.persisted.iter().all(Option::is_none)
+                && live.execution.is_none()
+                && live.handoff.is_none()
+        });
+        // One made just now has no row yet.
+        unused
+            && self.row(conversation_id).is_none_or(|row| {
+                row.record.deleted_at.is_none()
+                    && row.record.external_origin.is_none()
+                    && row.handoff.is_none()
+            })
     }
 
     /// Records a provider/model choice for a conversation that has not
@@ -119,9 +103,10 @@ impl ChatStore {
         let mode = moving
             .then(|| self.mode_after_switch(conversation_id, kind))
             .flatten();
-        self.sessions_db
-            .retarget_conversation(conversation_id, kind.id(), spec.as_ref(), None, now)
-            .log_err("chat", "store the draft's provider");
+        let id = conversation_id.to_owned();
+        self.db.write("store the draft's provider", move |db| {
+            db.retarget_conversation(&id, kind.id(), spec.as_ref(), None, now)
+        });
         if let Some(live) = self.chats.live_mut(conversation_id) {
             if moving {
                 live.native_session_id = None;
@@ -135,7 +120,7 @@ impl ChatStore {
             self.store_mode(conversation_id, mode.as_deref());
         }
         self.chats.unstage(conversation_id);
-        self.reload_lists();
+        self.reload_lists(cx);
         self.ensure_provider_connected(kind, cx);
         cx.notify();
         cx.emit(ChatEvent::Changed);
@@ -240,102 +225,59 @@ impl ChatStore {
     /// Whether a handoff is preparing for this conversation (sends are
     /// blocked meanwhile).
     pub fn handoff_preparing(&self, conversation_id: &str) -> bool {
-        self.chats
-            .live(conversation_id)
-            .and_then(|live| live.handoff.as_ref())
-            .is_some_and(|handoff| handoff.state == HandoffState::Preparing)
-            || self
-                .sessions_db
-                .preparing_handoff(conversation_id)
-                .ok()
-                .flatten()
-                .is_some()
+        let handoff = match self.chats.live(conversation_id) {
+            Some(live) => live.handoff.as_ref(),
+            None => self
+                .row(conversation_id)
+                .and_then(|row| row.handoff.as_ref()),
+        };
+        handoff.is_some_and(|handoff| handoff.state == HandoffState::Preparing)
     }
 
-    /// Seeds a live session from SQLite: the newest canonical history page
-    /// becomes the base transcript, with execution and handoff state
-    /// restored. Older pages load as the transcript is scrolled up.
-    pub(super) fn make_live_from_db(&self, record: &ConversationRecord) -> LiveSession {
-        let harness = HarnessKind::from_id(&record.active_provider).unwrap_or_default();
-        let messages = self
-            .sessions_db
-            .messages_tail(&record.id, HISTORY_PAGE)
-            .unwrap_or_default();
-        let mut live = LiveSession::blank(record.id.clone(), harness);
-        live.native_session_id = record.active_native_session_id.clone();
-        live.title = record.title.clone();
-        live.agent = record.agent.clone();
-        live.model = record.model.as_ref().map(model_ref_from_spec);
-        live.effort = record.effort.clone();
-        live.seen_execution_id = record.seen_execution_id;
-        live.execution = self.sessions_db.latest_execution(&record.id).ok().flatten();
-        live.handoff = self
-            .sessions_db
-            .latest_handoff(&record.id)
-            .ok()
-            .flatten()
-            .filter(visible_handoff);
-        live.activities = Arc::new(load_activities(&self.sessions_db, &record.id));
-        live.oldest_seq = messages.first().map(|message| message.seq);
-        live.has_older = messages.len() == HISTORY_PAGE
-            && messages.first().is_some_and(|message| message.seq > 1);
-        for message in &messages {
-            push_stored(&mut live, message);
-        }
-        live
-    }
-
-    /// Loads the next older page of canonical history into a conversation's
-    /// live transcript. Returns `false` when there is nothing older to load.
+    /// Reads the next older page of canonical history into a conversation's
+    /// live transcript. Returns `false` when there is nothing older, or it is
+    /// being read already.
     pub fn load_older_messages(&mut self, conversation_id: &str, cx: &mut Context<Self>) -> bool {
-        let Some(live) = self.chats.live(conversation_id) else {
+        let Some(live) = self.chats.live_mut(conversation_id) else {
             return false;
         };
         if !live.has_older {
             return false;
         }
         let Some(oldest_seq) = live.oldest_seq else {
-            if let Some(live) = self.chats.live_mut(conversation_id) {
-                live.has_older = false;
-            }
-            return false;
-        };
-        let older = self
-            .sessions_db
-            .messages_before(conversation_id, oldest_seq, HISTORY_PAGE)
-            .unwrap_or_default();
-        let Some(live) = self.chats.live_mut(conversation_id) else {
-            return false;
-        };
-        if older.is_empty() {
             live.has_older = false;
             return false;
-        }
-        let mut entries: Vec<TranscriptEntry> =
-            Vec::with_capacity(older.len() + live.entries.len());
-        let mut persisted: Vec<Option<i64>> =
-            Vec::with_capacity(older.len() + live.persisted.len());
-        for message in &older {
-            if let Some(entry) = entry_from_canonical(message) {
-                remember_when_said(live, message);
-                entries.push(entry);
-                persisted.push(Some(message.id));
-            }
-        }
-        let added = entries.len();
-        live.oldest_seq = older.first().map(|message| message.seq);
-        live.has_older = older.len() == HISTORY_PAGE && live.oldest_seq.is_some_and(|seq| seq > 1);
-        entries.append(&mut live.entries);
-        persisted.append(&mut live.persisted);
-        live.entries = entries;
-        live.persisted = persisted;
-        if added == 0 {
+        };
+        let chat = self.chats.entry(conversation_id);
+        if std::mem::replace(&mut chat.loading_older, true) {
             return false;
         }
-        cx.notify();
-        cx.emit(ChatEvent::TranscriptUpdated {
-            conversation_id: conversation_id.to_owned(),
-        });
+        let id = conversation_id.to_owned();
+        let conversation = id.clone();
+        self.with_database(
+            move |db| {
+                db.messages_before(&conversation, oldest_seq, HISTORY_PAGE)
+                    .log_err("chat", "read older messages")
+                    .unwrap_or_default()
+            },
+            move |this, older, cx| {
+                if let Some(chat) = this.chats.get_mut(&id) {
+                    chat.loading_older = false;
+                }
+                // Read again meanwhile, it may start somewhere else.
+                let Some(live) = this
+                    .chats
+                    .live_mut(&id)
+                    .filter(|live| live.oldest_seq == Some(oldest_seq))
+                else {
+                    return;
+                };
+                add_older(live, &older);
+                this.changed(cx);
+                this.transcript_changed(&id, cx);
+            },
+            cx,
+        );
         true
     }
 
@@ -345,4 +287,62 @@ impl ChatStore {
             .live(conversation_id)
             .is_some_and(|live| live.has_older)
     }
+}
+
+/// Reads a conversation: the newest canonical history page becomes the base
+/// transcript, with execution and handoff state restored. Older pages load as
+/// the transcript is scrolled up.
+pub(super) fn read_live(db: &SessionStore, record: &ConversationRecord) -> LiveSession {
+    let harness = HarnessKind::from_id(&record.active_provider).unwrap_or_default();
+    let messages = db
+        .messages_tail(&record.id, HISTORY_PAGE)
+        .log_err("chat", "read the messages")
+        .unwrap_or_default();
+    let mut live = LiveSession::blank(record.id.clone(), harness);
+    live.native_session_id = record.active_native_session_id.clone();
+    live.title = record.title.clone();
+    live.agent = record.agent.clone();
+    live.model = record.model.as_ref().map(model_ref_from_spec);
+    live.effort = record.effort.clone();
+    live.seen_execution_id = record.seen_execution_id;
+    live.execution = db
+        .latest_execution(&record.id)
+        .log_err("chat", "read the last turn")
+        .flatten();
+    live.handoff = db
+        .latest_handoff(&record.id)
+        .log_err("chat", "read the last provider switch")
+        .flatten()
+        .filter(visible_handoff);
+    live.activities = Arc::new(load_activities(db, &record.id));
+    live.oldest_seq = messages.first().map(|message| message.seq);
+    live.has_older =
+        messages.len() == HISTORY_PAGE && messages.first().is_some_and(|message| message.seq > 1);
+    for message in &messages {
+        push_stored(&mut live, message);
+    }
+    live
+}
+
+/// Puts an older page of history in front of what is loaded.
+fn add_older(live: &mut LiveSession, older: &[CanonicalMessage]) {
+    let Some(first) = older.first() else {
+        live.has_older = false;
+        return;
+    };
+    live.oldest_seq = Some(first.seq);
+    live.has_older = older.len() == HISTORY_PAGE && first.seq > 1;
+    let mut entries = Vec::with_capacity(older.len() + live.entries.len());
+    let mut persisted = Vec::with_capacity(older.len() + live.persisted.len());
+    for message in older {
+        if let Some(entry) = entry_from_canonical(message) {
+            remember_when_said(live, message);
+            entries.push(entry);
+            persisted.push(Some(message.id));
+        }
+    }
+    entries.append(&mut live.entries);
+    persisted.append(&mut live.persisted);
+    live.entries = entries;
+    live.persisted = persisted;
 }

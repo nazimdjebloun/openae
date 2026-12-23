@@ -6,91 +6,39 @@ use super::rows::{
     ACTIVITY_COLUMNS, EXECUTION_COLUMNS, activity_from_row, execution_from_row, execution_row,
 };
 use super::{SessionError, SessionStore};
-use crate::model::{ActivityRecord, ExecutionRecord, ExecutionState};
+use crate::model::{ActivityRecord, ExecutionRecord};
 
 impl SessionStore {
-    /// Creates one queued execution for a conversation.
-    pub fn create_execution(
-        &self,
-        conversation_id: &str,
-        provider_id: &str,
-        native_session_id: Option<&str>,
-        now: i64,
-    ) -> Result<ExecutionRecord, SessionError> {
-        let connection = self.connection.lock();
-        connection.execute(
-            "INSERT INTO executions (
-                conversation_id, provider_id, native_session_id, state, created_at, updated_at
-             ) VALUES (?1, ?2, ?3, 'queued', ?4, ?4)",
-            params![conversation_id, provider_id, native_session_id, now],
-        )?;
-        let id = connection.last_insert_rowid();
-        execution_row(&connection, id)?
-            .ok_or_else(|| SessionError::NotFound(format!("execution {id}")))
-    }
-
-    /// Marks a queued or waiting execution as running, recording the start
-    /// timestamp on first transition.
-    pub fn mark_execution_running(
-        &self,
-        id: i64,
-        native_session_id: Option<&str>,
-        now: i64,
-    ) -> Result<bool, SessionError> {
-        let connection = self.connection.lock();
-        let changed = connection.execute(
-            "UPDATE executions SET
-                state = 'running',
-                started_at = COALESCE(started_at, ?1),
-                native_session_id = COALESCE(?2, native_session_id),
-                updated_at = ?1
-             WHERE id = ?3 AND state IN ('queued', 'waiting_input')",
-            params![now, native_session_id, id],
-        )?;
-        Ok(changed > 0)
-    }
-
-    /// Marks a running execution as waiting for permission or an answer.
-    pub fn mark_execution_waiting(&self, id: i64, now: i64) -> Result<bool, SessionError> {
-        let connection = self.connection.lock();
-        let changed = connection.execute(
-            "UPDATE executions SET
-                state = 'waiting_input',
-                started_at = COALESCE(started_at, ?1),
-                updated_at = ?1
-             WHERE id = ?2 AND state IN ('queued', 'running')",
-            params![now, id],
-        )?;
-        Ok(changed > 0)
-    }
-
-    /// Moves a running execution back to running once input is provided.
-    pub fn mark_execution_resumed(&self, id: i64, now: i64) -> Result<bool, SessionError> {
-        let connection = self.connection.lock();
-        let changed = connection.execute(
-            "UPDATE executions SET state = 'running', updated_at = ?1
-             WHERE id = ?2 AND state = 'waiting_input'",
-            params![now, id],
-        )?;
-        Ok(changed > 0)
-    }
-
-    /// Finishes an active execution with a terminal state.
-    pub fn finish_execution(
-        &self,
-        id: i64,
-        state: ExecutionState,
-        finished_at: i64,
-        error: Option<&str>,
-    ) -> Result<bool, SessionError> {
-        let connection = self.connection.lock();
-        let changed = connection.execute(
-            "UPDATE executions SET state = ?1, finished_at = ?2, updated_at = ?2,
-                error = COALESCE(?3, error)
-             WHERE id = ?4 AND state IN ('queued', 'running', 'waiting_input')",
-            params![state.as_str(), finished_at, error, id],
-        )?;
-        Ok(changed > 0)
+    /// Stores a turn as it is now, whether or not it was stored before. A
+    /// stored turn that has ended stays as it ended.
+    pub fn save_execution(&self, execution: &ExecutionRecord) -> Result<(), SessionError> {
+        self.connection
+            .lock()
+            .prepare_cached(&format!(
+                "INSERT INTO executions ({EXECUTION_COLUMNS})
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+                 ON CONFLICT (id) DO UPDATE SET
+                    native_session_id = excluded.native_session_id,
+                    state = excluded.state,
+                    started_at = excluded.started_at,
+                    finished_at = excluded.finished_at,
+                    error = excluded.error,
+                    updated_at = excluded.updated_at
+                 WHERE state IN ('queued', 'running', 'waiting_input')"
+            ))?
+            .execute(params![
+                execution.id,
+                execution.conversation_id,
+                execution.provider_id,
+                execution.native_session_id,
+                execution.state.as_str(),
+                execution.started_at,
+                execution.finished_at,
+                execution.error,
+                execution.created_at,
+                execution.updated_at,
+            ])?;
+        Ok(())
     }
 
     /// Marks every in-flight execution as interrupted. Used at startup: a

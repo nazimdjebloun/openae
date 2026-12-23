@@ -185,9 +185,10 @@ impl ChatStore {
 
     fn persist_activity_snapshot(&self, conversation_id: &str, activity: &ActivityInfo) {
         let record = activity_record(activity, when::unix_now());
-        self.sessions_db
-            .upsert_activity(conversation_id, &record)
-            .log_err("chat", "store an activity");
+        let id = conversation_id.to_owned();
+        self.db.write("store an activity", move |db| {
+            db.upsert_activity(&id, &record)
+        });
     }
 
     /// Stops one activity through its provider, when the adapter set a

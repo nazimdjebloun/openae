@@ -1,8 +1,9 @@
 //! Starting, opening and adopting conversations.
 
-use super::helpers::{
-    finish_current_execution, hold_request, mark_execution_running, model_spec_from_ref, native_key,
-};
+use sessions::SessionError;
+
+use super::helpers::{hold_request, model_spec_from_ref, native_key, turn_ended, turn_runs};
+use super::staging::read_live;
 use super::*;
 
 impl ChatStore {
@@ -34,7 +35,7 @@ impl ChatStore {
         let now = when::unix_now();
         let id = new_conversation_id();
         let project_root = self.project_root_string();
-        let saved = self.sessions_db.create_conversation(NewConversation {
+        let conversation = NewConversation {
             id: id.clone(),
             project_root,
             title: "New chat".to_owned(),
@@ -46,21 +47,25 @@ impl ChatStore {
             model: model.as_ref().map(model_spec_from_ref),
             external_origin: None,
             created_at: now,
-        });
-        if let Err(error) = saved {
-            self.providers[kind].error =
-                Some(format!("couldn't save conversation: {error}").into());
-            cx.notify();
-            cx.emit(ChatEvent::Changed);
-            return;
-        }
+        };
+        self.with_database(
+            move |db| db.create_conversation(conversation),
+            move |this, saved, cx| {
+                if let Err(error) = saved {
+                    this.providers[kind].error =
+                        Some(format!("couldn't save conversation: {error}").into());
+                    this.changed(cx);
+                }
+            },
+            cx,
+        );
         let mut live = LiveSession::blank(id.clone(), kind);
         live.model = model.or_else(|| self.preferred_model(kind));
         self.chats.load(live);
         if effort.is_some() {
             self.store_effort(&id, effort.as_deref());
         }
-        self.reload_lists();
+        self.reload_lists(cx);
         cx.notify();
         cx.emit(ChatEvent::Changed);
         cx.emit(ChatEvent::Opened {
@@ -74,22 +79,45 @@ impl ChatStore {
         }
     }
 
-    /// Opens an existing conversation: seeds its live state from the
+    /// Opens an existing conversation: reads its live state from the
     /// canonical history (if needed), asks the workspace for its tab and
     /// reattaches the provider session.
     pub fn open_conversation(&mut self, conversation_id: &str, cx: &mut Context<Self>) {
-        let Some(title) = self.load_conversation(conversation_id) else {
-            return;
-        };
-        // Opening a finished conversation acknowledges its done check:
-        // the mark clears here and on the tab until the next completion.
-        self.acknowledge_completion(conversation_id, cx);
-        cx.notify();
-        cx.emit(ChatEvent::Opened {
-            conversation_id: conversation_id.to_owned(),
-            title,
-        });
-        self.wake(conversation_id, cx);
+        self.open_then(conversation_id, |_, _, _| {}, cx);
+    }
+
+    /// [`Self::open_conversation`], then `then`, told whether it opened.
+    fn open_then(
+        &mut self,
+        conversation_id: &str,
+        then: impl FnOnce(&mut Self, bool, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let id = conversation_id.to_owned();
+        self.when_loaded(
+            conversation_id,
+            move |this, loaded, cx| {
+                let title = this
+                    .chats
+                    .live(&id)
+                    .filter(|_| loaded)
+                    .map(|live| live.title.clone());
+                if let Some(title) = title.clone() {
+                    // Opening a finished conversation acknowledges its done
+                    // check: the mark clears here and on the tab until the
+                    // next completion.
+                    this.acknowledge_completion(&id, cx);
+                    cx.notify();
+                    cx.emit(ChatEvent::Opened {
+                        conversation_id: id.clone(),
+                        title,
+                    });
+                    this.wake(&id, cx);
+                }
+                then(this, title.is_some(), cx);
+            },
+            cx,
+        );
     }
 
     /// Opens a conversation with its activity panel at one activity.
@@ -102,14 +130,20 @@ impl ChatStore {
         // A tab that opens for this takes it as it starts; one that is
         // already there hears the event.
         self.asked_activity = Some((conversation_id.to_owned(), activity_id.map(str::to_owned)));
-        self.open_conversation(conversation_id, cx);
-        if self.chats.is_loaded(conversation_id) {
-            cx.emit(ChatEvent::ShowActivity {
-                conversation_id: conversation_id.to_owned(),
-            });
-        } else {
-            self.asked_activity = None;
-        }
+        let id = conversation_id.to_owned();
+        self.open_then(
+            conversation_id,
+            move |this, opened, cx| {
+                if opened {
+                    cx.emit(ChatEvent::ShowActivity {
+                        conversation_id: id,
+                    });
+                } else {
+                    this.asked_activity = None;
+                }
+            },
+            cx,
+        );
     }
 
     /// The activity this conversation's tab was asked to show, once. Inside
@@ -123,18 +157,34 @@ impl ChatStore {
     /// Whether a saved tab for `conversation_id` can come back: this
     /// project still has the conversation, outside the trash.
     pub fn has_conversation(&self, conversation_id: &str) -> bool {
-        self.conversations
-            .iter()
-            .any(|row| row.record.id == conversation_id && row.record.deleted_at.is_none())
+        self.row(conversation_id)
+            .is_some_and(|row| row.record.deleted_at.is_none())
     }
 
-    /// Loads a conversation for a tab coming back with the saved layout and
+    /// Reads a conversation for a tab coming back with the saved layout and
     /// returns its title. Its provider is left alone until the tab shows
     /// (see [`Self::wake_dormant`]), so a layout full of chats doesn't start
     /// them all.
-    pub fn restore_conversation_tab(&mut self, conversation_id: &str) -> Option<String> {
-        let title = self.load_conversation(conversation_id)?;
+    pub fn restore_conversation_tab(
+        &mut self,
+        conversation_id: &str,
+        cx: &mut Context<Self>,
+    ) -> Option<String> {
+        let row = self.row(conversation_id)?;
+        if row.record.deleted_at.is_some() {
+            return None;
+        }
+        let title = row.record.title.clone();
         self.chats.entry(conversation_id).dormant = true;
+        let id = conversation_id.to_owned();
+        self.when_loaded(
+            conversation_id,
+            move |this, _, cx| {
+                this.changed(cx);
+                this.transcript_changed(&id, cx);
+            },
+            cx,
+        );
         Some(title)
     }
 
@@ -149,31 +199,56 @@ impl ChatStore {
         }
     }
 
-    /// Reads a conversation's live state from the canonical history, unless
-    /// it is already here, and returns its title.
-    fn load_conversation(&mut self, conversation_id: &str) -> Option<String> {
-        let record = self
-            .sessions_db
-            .conversation(conversation_id)
-            .log_err("chat", "read the conversation")
-            .flatten()?;
-        if record.deleted_at.is_some() {
-            return None;
+    /// Reads a conversation from the canonical history, unless it is loaded
+    /// already, then goes on with `then`. That is told whether it is there:
+    /// one that is gone or in the trash is not.
+    pub(super) fn when_loaded(
+        &mut self,
+        conversation_id: &str,
+        then: impl FnOnce(&mut Self, bool, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        if self.chats.is_loaded(conversation_id) {
+            let trashed = self
+                .row(conversation_id)
+                .is_some_and(|row| row.record.deleted_at.is_some());
+            return then(self, !trashed, cx);
         }
-        if !self.chats.is_loaded(conversation_id) {
-            let live = self.make_live_from_db(&record);
-            self.chats.load(live);
+        let id = conversation_id.to_owned();
+        self.with_database(
+            move |db| {
+                let record = db
+                    .conversation(&id)
+                    .log_err("chat", "read the conversation")
+                    .flatten()?;
+                (record.deleted_at.is_none()).then(|| read_live(db, &record))
+            },
+            |this, live, cx| {
+                let there = live.is_some();
+                // Someone else may have asked as well, and been first: what
+                // happened in it since is not in what was read here.
+                if let Some(live) = live
+                    && !this.chats.is_loaded(&live.conversation_id)
+                {
+                    let id = live.conversation_id.clone();
+                    this.load(live);
+                    this.apply_missed(&id, cx);
+                }
+                then(this, there, cx);
+            },
+            cx,
+        );
+    }
+
+    /// Keeps a conversation that was just read or made.
+    fn load(&mut self, live: LiveSession) {
+        if let Some(native) = &live.native_session_id {
+            self.native_index.insert(
+                native_key(Some(live.harness), native),
+                live.conversation_id.clone(),
+            );
         }
-        let kind = self.harness_of_conversation(conversation_id);
-        if let Some(native) = self
-            .chats
-            .live(conversation_id)
-            .and_then(|live| live.native_session_id.as_deref())
-        {
-            self.native_index
-                .insert(native_key(Some(kind), native), conversation_id.to_owned());
-        }
-        Some(record.title)
+        self.chats.load(live);
     }
 
     /// Connects the conversation's provider and picks up its session.
@@ -198,79 +273,40 @@ impl ChatStore {
         let Some(kind) = HarnessKind::from_id(&discovered.provider_id) else {
             return;
         };
-        if let Ok(Some(existing)) = self
-            .sessions_db
-            .conversation_for_native_session(kind.id(), &discovered.native_session_id)
-        {
-            let now = when::unix_now();
-            if let Ok(Some(record)) = self.sessions_db.conversation(&existing)
-                && record.deleted_at.is_some()
-            {
-                self.sessions_db
-                    .restore_conversation(&existing, now)
-                    .log_err("chat", "restore the conversation");
-                self.reload_lists();
-            }
-            self.open_conversation(&existing, cx);
-            return;
-        }
-        let now = when::unix_now();
-        let id = new_conversation_id();
-        let title = if discovered.title.trim().is_empty() {
-            "Untitled".to_owned()
-        } else {
-            discovered.title.clone()
-        };
-        let created = self.sessions_db.create_conversation(NewConversation {
-            id: id.clone(),
-            project_root: self.project_root_string(),
-            title: title.clone(),
-            active_provider: kind.id().to_owned(),
-            active_native_session_id: Some(discovered.native_session_id.clone()),
-            agent: discovered.agent.clone(),
-            model: discovered.model.clone(),
-            external_origin: Some(kind.id().to_owned()),
-            created_at: now,
-        });
-        match created {
-            Ok(record) => {
-                let mut live = self.make_live_from_db(&record);
-                self.native_index.insert(
-                    native_key(Some(kind), &discovered.native_session_id),
-                    id.clone(),
-                );
-                live.usage = Usage {
-                    cost_usd: discovered.cost_usd,
-                    tokens: TokenCounts {
-                        input: discovered.tokens_input,
-                        output: discovered.tokens_output,
-                        cache_read: discovered.tokens_cache_read,
-                        cache_write: discovered.tokens_cache_write,
-                        reasoning: discovered.tokens_reasoning,
-                    },
-                };
-                live.title = title.clone();
-                self.chats.load(live);
-                self.reload_lists();
-                cx.notify();
-                cx.emit(ChatEvent::Changed);
-                cx.emit(ChatEvent::Opened {
-                    conversation_id: id.clone(),
-                    title,
-                });
-                if !self.providers[kind].connected() {
-                    self.ensure_provider_connected(kind, cx);
-                } else {
-                    self.attach_replay_if_possible(&id, cx);
+        let project_root = self.project_root_string();
+        let session = discovered.clone();
+        self.with_database(
+            move |db| adopt(db, project_root, session),
+            move |this, adopted, cx| match adopted {
+                Ok(Adopted::Known(id)) => {
+                    this.reload_lists(cx);
+                    this.open_conversation(&id, cx);
                 }
-            }
-            Err(error) => {
-                self.providers[kind].error =
-                    Some(format!("couldn't adopt provider session: {error}").into());
-                cx.notify();
-                cx.emit(ChatEvent::Changed);
-            }
-        }
+                Ok(Adopted::New(mut live)) => {
+                    live.usage = Usage {
+                        cost_usd: discovered.cost_usd,
+                        tokens: TokenCounts {
+                            input: discovered.tokens_input,
+                            output: discovered.tokens_output,
+                            cache_read: discovered.tokens_cache_read,
+                            cache_write: discovered.tokens_cache_write,
+                            reasoning: discovered.tokens_reasoning,
+                        },
+                    };
+                    let id = live.conversation_id.clone();
+                    this.load(*live);
+                    this.reload_lists(cx);
+                    this.changed(cx);
+                    this.open_conversation(&id, cx);
+                }
+                Err(error) => {
+                    this.providers[kind].error =
+                        Some(format!("couldn't adopt provider session: {error}").into());
+                    this.changed(cx);
+                }
+            },
+            cx,
+        );
     }
 
     /// Reattaches any live conversations of a newly connected provider.
@@ -361,7 +397,7 @@ impl ChatStore {
                 if let Some(transcript) = transcript {
                     this.apply_provider_transcript(&id, kind, &native, transcript, cx);
                 }
-                this.reload_lists();
+                this.reload_lists(cx);
                 this.changed(cx);
                 this.transcript_changed(&id, cx);
             },
@@ -377,7 +413,7 @@ impl ChatStore {
         held: Vec<HeldRequest>,
         open_turn: Option<i64>,
     ) {
-        let db = self.sessions_db.clone();
+        let db = self.db.clone();
         let now = when::unix_now();
         let Some(live) = self.chats.live_mut(conversation_id) else {
             return;
@@ -397,15 +433,7 @@ impl ChatStore {
             }
             _ if !live.held.is_empty() => {}
             SessionLiveStatus::Running | SessionLiveStatus::Retrying { .. } => {
-                let native = live.native_session_id.clone();
-                mark_execution_running(
-                    &db,
-                    conversation_id,
-                    live.harness,
-                    native.as_deref(),
-                    &mut live.execution,
-                    now,
-                );
+                turn_runs(&db, live, now);
                 live.status = status;
             }
             SessionLiveStatus::Idle => {
@@ -414,13 +442,9 @@ impl ChatStore {
                     execution.state.is_active() && Some(execution.id) == open_turn
                 });
                 if ended {
-                    let native = live.native_session_id.clone();
-                    finish_current_execution(
+                    turn_ended(
                         &db,
-                        conversation_id,
-                        live.harness,
-                        native.as_deref(),
-                        &mut live.execution,
+                        live,
                         ExecutionState::Interrupted,
                         Some("The agent was no longer working on this when openAE reconnected."),
                         now,
@@ -429,4 +453,43 @@ impl ChatStore {
             }
         }
     }
+}
+
+/// What came of adopting a provider session.
+enum Adopted {
+    /// This conversation has it already.
+    Known(String),
+    /// It has a conversation now.
+    New(Box<LiveSession>),
+}
+
+/// Gives a provider session a conversation, unless it has one. A trashed one
+/// comes back.
+fn adopt(
+    db: &SessionStore,
+    project_root: String,
+    session: DiscoveredSessionRecord,
+) -> Result<Adopted, SessionError> {
+    let now = when::unix_now();
+    if let Some(id) =
+        db.conversation_for_native_session(&session.provider_id, &session.native_session_id)?
+    {
+        db.restore_conversation(&id, now)?;
+        return Ok(Adopted::Known(id));
+    }
+    let record = db.create_conversation(NewConversation {
+        id: new_conversation_id(),
+        project_root,
+        title: match session.title.trim() {
+            "" => "Untitled".to_owned(),
+            _ => session.title,
+        },
+        active_provider: session.provider_id.clone(),
+        active_native_session_id: Some(session.native_session_id),
+        agent: session.agent,
+        model: session.model,
+        external_origin: Some(session.provider_id),
+        created_at: now,
+    })?;
+    Ok(Adopted::New(Box::new(read_live(db, &record))))
 }

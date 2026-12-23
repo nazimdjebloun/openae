@@ -198,7 +198,7 @@ impl Workspace {
             let info = panel_info(context.info());
             let id = saved_conversation(&info).unwrap_or_default().to_owned();
             let title = chats
-                .update(cx, |store, _| store.restore_conversation_tab(&id))
+                .update(cx, |store, cx| store.restore_conversation_tab(&id, cx))
                 .unwrap_or_default();
             let panel: Arc<dyn BasePanelView> =
                 Arc::new(cx.new(|cx| ChatPanel::new(chats.clone(), id, title.into(), window, cx)));

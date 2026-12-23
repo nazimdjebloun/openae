@@ -11,6 +11,7 @@ use projects::migrate_legacy_state;
 use projects::state::{self, WindowBoundsState};
 use settings::SETTINGS_FILE;
 
+use crate::chat::Database;
 use crate::project_store::ProjectStore;
 use crate::settings_store::SettingsStore;
 use crate::ui::size;
@@ -45,7 +46,7 @@ pub fn run() {
             None => sessions::SessionStore::open_in_memory(),
         },
     );
-    let sessions = match sessions {
+    let sessions = Database::new(match sessions {
         Ok(store) => store,
         Err(error) => {
             host::log::error(
@@ -64,7 +65,7 @@ pub fn run() {
                 }
             }
         }
-    };
+    });
     let settings_file = state_dir.as_ref().map(|dir| dir.join(SETTINGS_FILE));
     let settings = crate::perf::span(
         || "load settings".into(),
@@ -122,6 +123,7 @@ pub fn run() {
 
             let settings_exit = settings.clone();
             let projects_exit = projects.clone();
+            let sessions_exit = sessions.clone();
             cx.on_window_closed(move |cx, window_id| {
                 if let Some(root) = crate::windows::closed(window_id, cx) {
                     crate::terminals::list::close_of(&root, cx);
@@ -131,6 +133,7 @@ pub fn run() {
                     crate::chat::pool::clear(cx);
                     crate::terminals::list::clear(cx);
                     crate::browser::list::clear(cx);
+                    sessions_exit.finish();
                     settings_exit.update(cx, |store, _| store.flush_blocking());
                     projects_exit.update(cx, |store, _| store.flush_blocking());
                     cx.quit();
@@ -181,7 +184,7 @@ struct Launch {
     /// App-wide projects and their saved layouts.
     projects: gpui_kit::Entity<ProjectStore>,
     /// App-wide conversation session database.
-    sessions: sessions::SessionStore,
+    sessions: Database,
     /// Whether to reopen the last project when no folder is given.
     reopen_last: bool,
 }
@@ -223,7 +226,7 @@ impl Launch {
 pub(crate) fn open_project_window(
     settings: gpui_kit::Entity<SettingsStore>,
     projects: gpui_kit::Entity<ProjectStore>,
-    sessions: sessions::SessionStore,
+    sessions: Database,
     project_id: Option<projects::ProjectId>,
     cx: &mut App,
 ) {

@@ -323,14 +323,12 @@ impl ChatStore {
             .or_else(|| self.preferred_model(to))
     }
 
-    fn participation_of(
+    pub(super) fn participation_of(
         &self,
         conversation_id: &str,
         kind: HarnessKind,
     ) -> Option<&ProviderParticipation> {
-        self.conversations
-            .iter()
-            .find(|row| row.record.id == conversation_id)?
+        self.row(conversation_id)?
             .participations
             .iter()
             .find(|participation| participation.provider_id == kind.id())
@@ -341,9 +339,11 @@ impl ChatStore {
         if let Some(live) = self.chats.live_mut(conversation_id) {
             live.agent = mode.map(str::to_owned);
         }
-        self.sessions_db
-            .set_conversation_agent(conversation_id, mode, when::unix_now())
-            .log_err("chat", "store the permission mode");
+        let (id, mode) = (conversation_id.to_owned(), mode.map(str::to_owned));
+        let now = when::unix_now();
+        self.db.write("store the permission mode", move |db| {
+            db.set_conversation_agent(&id, mode.as_deref(), now)
+        });
     }
 
     /// Records the active provider's effort, on screen and on disk.
@@ -351,9 +351,11 @@ impl ChatStore {
         if let Some(live) = self.chats.live_mut(conversation_id) {
             live.effort = effort.map(str::to_owned);
         }
-        self.sessions_db
-            .set_conversation_effort(conversation_id, effort, when::unix_now())
-            .log_err("chat", "store the reasoning effort");
+        let (id, effort) = (conversation_id.to_owned(), effort.map(str::to_owned));
+        let now = when::unix_now();
+        self.db.write("store the reasoning effort", move |db| {
+            db.set_conversation_effort(&id, effort.as_deref(), now)
+        });
     }
 }
 

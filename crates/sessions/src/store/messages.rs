@@ -14,6 +14,7 @@ impl SessionStore {
         conversation_id: &str,
         message: NewMessage,
     ) -> Result<CanonicalMessage, SessionError> {
+        let id = message.id.unwrap_or_else(|| self.new_id());
         let mut connection = self.connection.lock();
         let tx = connection.transaction()?;
         let seq: i64 = tx.query_row(
@@ -24,8 +25,8 @@ impl SessionStore {
         tx.execute(
             "INSERT INTO canonical_messages (
                 conversation_id, seq, kind, text, tool_name, tool_ok, tool_ref,
-                provider_id, execution_id, handoff_id, created_at, provider_key
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+                provider_id, execution_id, handoff_id, created_at, provider_key, id
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
             params![
                 conversation_id,
                 seq,
@@ -38,10 +39,10 @@ impl SessionStore {
                 message.execution_id,
                 message.handoff_id,
                 message.created_at,
-                message.provider_key
+                message.provider_key,
+                id
             ],
         )?;
-        let id = tx.last_insert_rowid();
         tx.execute(
             "UPDATE conversations SET updated_at = ?1, last_activity_at = ?1 WHERE id = ?2",
             params![message.created_at, conversation_id],
@@ -245,8 +246,8 @@ impl SessionStore {
                     tx.execute(
                         "INSERT INTO canonical_messages (
                             conversation_id, seq, kind, text, tool_name, tool_ok, tool_ref,
-                            provider_id, execution_id, handoff_id, created_at, provider_key
-                         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+                            provider_id, execution_id, handoff_id, created_at, provider_key, id
+                         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
                         params![
                             conversation_id,
                             seq,
@@ -259,7 +260,8 @@ impl SessionStore {
                             message.execution_id,
                             message.handoff_id,
                             message.created_at,
-                            message.provider_key
+                            message.provider_key,
+                            message.id.unwrap_or_else(|| self.new_id())
                         ],
                     )?;
                 }

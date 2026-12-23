@@ -20,7 +20,7 @@ mod tests;
 
 use std::path::Path;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use host::log::LogErr as _;
@@ -67,6 +67,8 @@ pub fn new_conversation_id() -> String {
 #[derive(Clone)]
 pub struct SessionStore {
     connection: Arc<Mutex<Connection>>,
+    /// The newest row id given out.
+    newest_id: Arc<AtomicI64>,
     /// Shows other running copies of openAE that this database is in use.
     _claim: Option<Arc<Claim>>,
 }
@@ -129,10 +131,34 @@ impl SessionStore {
         connection.pragma_update(None, "foreign_keys", "ON")?;
         let _ = connection.busy_timeout(std::time::Duration::from_secs(5));
         apply_migrations(&mut connection)?;
+        let newest_id = connection.query_row(
+            "SELECT COALESCE(MAX(seq), 0) FROM sqlite_sequence",
+            [],
+            |row| row.get(0),
+        )?;
         Ok(Self {
             connection: Arc::new(Mutex::new(connection)),
+            newest_id: Arc::new(AtomicI64::new(newest_id)),
             _claim: None,
         })
+    }
+
+    /// A new id for a turn, a message or a handoff: larger than every id
+    /// before it. It is known without asking the database, so what it stands
+    /// for can be shown and referred to before it is stored.
+    ///
+    /// Ids follow the clock, in microseconds. That keeps them apart from
+    /// those of another openAE on the same database, and above the small ones
+    /// SQLite counted itself.
+    pub fn new_id(&self) -> i64 {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |duration| duration.as_micros() as i64);
+        let next = |newest: i64| now.max(newest + 1);
+        next(
+            self.newest_id
+                .update(Ordering::Relaxed, Ordering::Relaxed, next),
+        )
     }
 
     /// The highest applied schema migration version.

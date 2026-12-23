@@ -19,7 +19,7 @@ use gpui_kit::{
 };
 
 use crate::chat::at_work::AgentsAtWork;
-use crate::chat::{ChatEvent, ChatStore, SessionList, pool};
+use crate::chat::{ChatEvent, ChatStore, Database, SessionList, pool};
 use crate::editor::status_bar::{self};
 use crate::files::documents::Documents;
 use crate::files::file_tree::{FileTree, FileTreeEvent};
@@ -202,7 +202,7 @@ impl Workspace {
         projects: Entity<ProjectStore>,
         project_id: Option<ProjectId>,
         saved: Option<WorkspaceState>,
-        sessions: sessions::SessionStore,
+        sessions: Database,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -222,7 +222,7 @@ impl Workspace {
         projects: Entity<ProjectStore>,
         project_id: Option<ProjectId>,
         saved: Option<WorkspaceState>,
-        sessions: Option<sessions::SessionStore>,
+        sessions: Option<Database>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -607,7 +607,7 @@ impl Workspace {
         pool::park(self.chats.clone(), cx);
         let settings = self.settings.clone();
         let projects = self.projects.clone();
-        let sessions = self.chats.read(cx).session_store();
+        let sessions = self.chats.read(cx).database();
         let label = match &project_id {
             Some(id) => format!("switch to project {id}"),
             None => "show project list".to_owned(),

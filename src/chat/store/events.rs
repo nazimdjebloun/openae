@@ -1,9 +1,9 @@
 //! Turning provider events into conversation state.
 
 use super::helpers::{
-    EventEffect, coalesce_updates, finish_current_execution, flush_live_entries, hold_request,
-    mark_execution_running, native_key, place_all_steered, place_steered, push_agent_error,
-    push_live_entry, push_notice, resume_execution,
+    EventEffect, coalesce_updates, flush_live_entries, hold_request, native_key, place_all_steered,
+    place_steered, push_agent_error, push_live_entry, push_notice, turn_ended, turn_resumes,
+    turn_runs,
 };
 use super::*;
 
@@ -71,23 +71,16 @@ impl ChatStore {
 
     /// Resolves the openAE conversation a provider-native update belongs to.
     ///
-    /// Hits the in-memory index first; a miss (a session linked before this
-    /// workspace knew it) asks SQLite once and remembers the answer.
+    /// Asks memory only: a provider that others use too speaks of many
+    /// sessions that belong to no conversation here.
     pub(super) fn conversation_for_update(
-        &mut self,
+        &self,
         kind: HarnessKind,
         native: &str,
     ) -> Option<String> {
         let key = native_key(Some(kind), native);
         if let Some(id) = self.native_index.get(&key) {
             return Some(id.clone());
-        }
-        if let Ok(Some(id)) = self
-            .sessions_db
-            .conversation_for_native_session(kind.id(), native)
-        {
-            self.native_index.insert(key, id.clone());
-            return Some(id);
         }
         self.chats
             .lives()
@@ -105,7 +98,7 @@ impl ChatStore {
     /// The chat that session `native` of `kind` works for, to answer a tool
     /// call it made.
     pub(crate) fn caller(
-        &mut self,
+        &self,
         kind: HarnessKind,
         native: &str,
     ) -> Option<crate::agent_tools::Caller> {
@@ -114,11 +107,7 @@ impl ChatStore {
             .chats
             .live(&conversation)
             .map(|live| live.title.clone())
-            .or_else(|| {
-                let mut rows = self.conversations.iter();
-                rows.find(|row| row.record.id == conversation)
-                    .map(|row| row.record.title.clone())
-            })
+            .or_else(|| self.row(&conversation).map(|row| row.record.title.clone()))
             .unwrap_or_default();
         Some(crate::agent_tools::Caller {
             root: self.root.clone(),
@@ -166,16 +155,19 @@ impl ChatStore {
                     continue;
                 };
                 if !self.chats.is_loaded(&conversation_id) {
-                    let Some(record) = self
-                        .sessions_db
-                        .conversation(&conversation_id)
-                        .ok()
-                        .flatten()
-                    else {
-                        continue;
+                    // It is applied once the conversation has been read.
+                    let update = SessionUpdate {
+                        session: SessionRef {
+                            provider_session_id: native,
+                        },
+                        event,
                     };
-                    let live = self.make_live_from_db(&record);
-                    self.chats.load(live);
+                    let missed = &mut self.chats.entry(&conversation_id).missed;
+                    missed.push((kind, update));
+                    if missed.len() == 1 {
+                        self.catch_up(&conversation_id, cx);
+                    }
+                    continue;
                 }
                 vec![conversation_id]
             };
@@ -199,7 +191,7 @@ impl ChatStore {
             }
         }
         if let Some(kind) = refresh {
-            self.reload_lists();
+            self.reload_lists(cx);
             self.refresh_sessions(kind, cx);
         }
         if let Some(error) = lost {
@@ -217,6 +209,30 @@ impl ChatStore {
         }
         for conversation_id in sync_ids {
             self.request_transcript_sync(&conversation_id, cx);
+        }
+    }
+
+    /// Reads a conversation something happened in that is not loaded, which
+    /// applies what happened.
+    fn catch_up(&mut self, conversation_id: &str, cx: &mut Context<Self>) {
+        let id = conversation_id.to_owned();
+        self.when_loaded(
+            conversation_id,
+            move |this, loaded, _| {
+                if !loaded && let Some(chat) = this.chats.get_mut(&id) {
+                    chat.missed.clear();
+                }
+            },
+            cx,
+        );
+    }
+
+    /// Applies what happened in a conversation while it was being read, before
+    /// anything newer.
+    pub(super) fn apply_missed(&mut self, conversation_id: &str, cx: &mut Context<Self>) {
+        let missed = std::mem::take(&mut self.chats.entry(conversation_id).missed);
+        for (kind, update) in missed {
+            self.apply_batch(vec![update], kind, cx);
         }
     }
 
@@ -272,10 +288,9 @@ impl ChatStore {
         let Some(mut live) = self.chats.take_live(conversation_id) else {
             return EventEffect::default();
         };
-        let db = self.sessions_db.clone();
+        let db = self.db.clone();
         let now = when::unix_now();
         let kind = kind_hint.unwrap_or(live.harness);
-        let native = live.native_session_id.clone();
 
         match event {
             AgentEvent::TurnStarted => {
@@ -284,19 +299,11 @@ impl ChatStore {
                 live.status = SessionLiveStatus::Running;
                 live.notices.clear();
                 live.errors.clear();
-                mark_execution_running(
-                    &db,
-                    conversation_id,
-                    kind,
-                    native.as_deref(),
-                    &mut live.execution,
-                    now,
-                );
+                turn_runs(&db, &mut live, now);
                 // One that came too late for the turn before started this
                 // one.
                 place_all_steered(&db, &mut live, now);
-                db.touch_conversation(conversation_id, now)
-                    .log_err("chat", "record the conversation's activity");
+                touch(&db, conversation_id, now);
             }
             AgentEvent::TextStarted => live.streaming_text.clear(),
             AgentEvent::TextDelta { delta } => live.streaming_text.push_str(&delta),
@@ -378,8 +385,10 @@ impl ChatStore {
                     // Stored before it was done, for a message that came
                     // meanwhile.
                     if let Some(Some(row)) = live.persisted.get(index) {
-                        db.finish_tool_message(*row, ok, entry_summary)
-                            .log_err("chat", "store how a step ended");
+                        let (row, summary) = (*row, entry_summary.clone());
+                        db.write("store how a step ended", move |db| {
+                            db.finish_tool_message(row, ok, &summary)
+                        });
                     }
                 }
             }
@@ -391,7 +400,7 @@ impl ChatStore {
             }
             AgentEvent::PermissionSettled { id } | AgentEvent::QuestionSettled { id } => {
                 if live.settle(&id).is_some() && live.held.is_empty() {
-                    resume_execution(&db, &mut live.execution, now);
+                    turn_resumes(&db, &mut live, now);
                 }
             }
             AgentEvent::StatusChanged(status) => match status {
@@ -406,21 +415,16 @@ impl ChatStore {
                 _ if !live.held.is_empty() => {}
                 SessionLiveStatus::Idle => live.status = status,
                 SessionLiveStatus::Running | SessionLiveStatus::Retrying { .. } => {
-                    mark_execution_running(
-                        &db,
-                        conversation_id,
-                        kind,
-                        native.as_deref(),
-                        &mut live.execution,
-                        now,
-                    );
+                    turn_runs(&db, &mut live, now);
                     live.status = status;
                 }
             },
             AgentEvent::ModeChanged { mode } => {
-                db.set_conversation_agent(conversation_id, Some(&mode), now)
-                    .log_err("chat", "store the permission mode");
-                live.agent = Some(mode);
+                live.agent = Some(mode.clone());
+                let id = conversation_id.to_owned();
+                db.write("store the permission mode", move |db| {
+                    db.set_conversation_agent(&id, Some(&mode), now)
+                });
             }
             AgentEvent::UsageUpdated(usage) => live.usage = usage,
             AgentEvent::TurnCompleted(outcome) => {
@@ -494,7 +498,7 @@ impl ChatStore {
 
 /// Closes the running turn: keeps what was shown, stores it and records how
 /// it went.
-fn end_turn(db: &SessionStore, live: &mut LiveSession, outcome: TurnOutcome, now: i64) {
+fn end_turn(db: &Database, live: &mut LiveSession, outcome: TurnOutcome, now: i64) {
     // Some providers end a turn without closing the open text or reasoning
     // block (notably an interrupted stream). Keep what was shown by moving
     // it into the transcript.
@@ -521,17 +525,7 @@ fn end_turn(db: &SessionStore, live: &mut LiveSession, outcome: TurnOutcome, now
         }
     };
     let conversation_id = live.conversation_id.clone();
-    let native = live.native_session_id.clone();
-    finish_current_execution(
-        db,
-        &conversation_id,
-        live.harness,
-        native.as_deref(),
-        &mut live.execution,
-        state,
-        error.as_deref(),
-        now,
-    );
+    turn_ended(db, live, state, error.as_deref(), now);
     let execution_id = live.execution.as_ref().map(|execution| execution.id);
     let provider_id = live.harness.id();
     flush_live_entries(
@@ -544,6 +538,13 @@ fn end_turn(db: &SessionStore, live: &mut LiveSession, outcome: TurnOutcome, now
         now,
     );
     place_steered(db, live, now);
-    db.touch_conversation(&conversation_id, now)
-        .log_err("chat", "record the conversation's activity");
+    touch(db, &conversation_id, now);
+}
+
+/// Notes that something happened in the conversation just now.
+fn touch(db: &Database, conversation_id: &str, now: i64) {
+    let id = conversation_id.to_owned();
+    db.write("record the conversation's activity", move |db| {
+        db.touch_conversation(&id, now)
+    });
 }
