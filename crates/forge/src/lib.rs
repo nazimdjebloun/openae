@@ -10,12 +10,14 @@
 
 mod error;
 mod events;
+mod link;
 mod model;
 mod remote;
 mod time;
 
 pub use error::ForgeError;
 pub use events::{Invalidation, RemoteEventSource, Sink, SourceStatus};
+pub use link::{WebItem, WebLink};
 pub use model::{
     Account, Annotation, AnnotationLevel, Artifact, Capabilities, CheckRun, CheckState,
     CheckSummary, CommentKind, Fetched, ForgeCommit, Issue, IssueEdit, IssueState, Job, JobStep,
