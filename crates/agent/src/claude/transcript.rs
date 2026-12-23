@@ -410,14 +410,7 @@ pub fn transcript_entries(content: &str) -> Vec<TranscriptEntry> {
     let entries: Vec<Value> = content
         .lines()
         .filter_map(parse_line)
-        .filter(|entry| {
-            text_of(entry.get("type")).is_some_and(|entry_type| {
-                matches!(
-                    entry_type,
-                    "user" | "assistant" | "progress" | "system" | "attachment"
-                )
-            }) && entry.get("uuid").and_then(Value::as_str).is_some()
-        })
+        .filter(is_conversation_entry)
         .collect();
     let chain = build_conversation_chain(&entries);
     let mut out = Vec::new();
@@ -428,6 +421,16 @@ pub fn transcript_entries(content: &str) -> Vec<TranscriptEntry> {
         map_transcript_entry(entry, &mut out);
     }
     out
+}
+
+/// Whether a line of a session's file is a link of the conversation.
+pub(super) fn is_conversation_entry(entry: &Value) -> bool {
+    text_of(entry.get("type")).is_some_and(|entry_type| {
+        matches!(
+            entry_type,
+            "user" | "assistant" | "progress" | "system" | "attachment"
+        )
+    }) && entry.get("uuid").and_then(Value::as_str).is_some()
 }
 
 pub(super) fn build_conversation_chain(entries: &[Value]) -> Vec<&Value> {
@@ -528,7 +531,33 @@ pub(super) fn is_visible_transcript_entry(entry: &Value) -> bool {
     {
         return false;
     }
-    text_of(entry.get("teamName")).is_none_or(str::is_empty)
+    text_of(entry.get("teamName")).is_none_or(str::is_empty) && !is_from_claude_itself(entry)
+}
+
+/// Whether a user message is one `claude` wrote: that background work ended,
+/// that the user stopped it, what a command of its own printed or the summary
+/// it goes on with.
+fn is_from_claude_itself(entry: &Value) -> bool {
+    if text_of(entry.get("type")) != Some("user") {
+        return false;
+    }
+    if entry.get("isCompactSummary").and_then(Value::as_bool) == Some(true)
+        || text_of(entry.pointer("/origin/kind")).is_some_and(|kind| kind != "human")
+    {
+        return true;
+    }
+    let content = entry.pointer("/message/content");
+    let text = text_of(content).or_else(|| text_of(content?.pointer("/0/text")));
+    text.is_some_and(|text| {
+        [
+            "<task-notification>",
+            "<local-command-",
+            "<command-name>",
+            "[Request interrupted by user",
+        ]
+        .iter()
+        .any(|start| text.trim_start().starts_with(start))
+    })
 }
 
 pub(super) fn map_transcript_entry(entry: &Value, out: &mut Vec<TranscriptEntry>) {
