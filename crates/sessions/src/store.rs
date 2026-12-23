@@ -8,6 +8,7 @@
 
 mod conversations;
 mod discovery;
+mod drafts;
 mod executions;
 mod handoffs;
 mod messages;

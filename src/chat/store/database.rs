@@ -73,7 +73,7 @@ impl Database {
     }
 
     /// Stores something. A failure is logged as being unable to do `what`.
-    pub(super) fn write<T>(
+    pub(crate) fn write<T>(
         &self,
         what: &'static str,
         job: impl FnOnce(&SessionStore) -> Result<T, SessionError> + Send + 'static,

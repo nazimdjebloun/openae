@@ -11,6 +11,8 @@ pub(super) struct RowMenu {
     archived: bool,
     done: bool,
     deleted: bool,
+    standing: Standing,
+    stops_work: bool,
 }
 
 impl RowMenu {
@@ -23,6 +25,8 @@ impl RowMenu {
             archived: row.archived_at.is_some(),
             done: row.done_at.is_some(),
             deleted: row.deleted_at.is_some(),
+            standing: row.standing,
+            stops_work: row.stops_work,
         }
     }
 
@@ -41,7 +45,7 @@ impl RowMenu {
                 .action(
                     Lucide::RotateCcw,
                     "Restore from Trash",
-                    self.act(|store, id, cx| store.restore_conversation(id, cx)),
+                    self.act(|store, id, cx| store.restore_conversation(id, false, cx)),
                 )
                 .rule()
                 .danger(Lucide::Trash, "Delete permanently…", self.purge());
@@ -99,7 +103,19 @@ impl RowMenu {
             self.act(move |store, id, cx| store.archive_conversation(id, !archived, cx)),
         )
         .rule()
-        .danger(Lucide::Trash, "Move to Trash…", self.trash())
+        .danger(Lucide::Trash, self.removal(), self.remove())
+    }
+
+    /// What putting the thread away is called. One nothing was sent in has
+    /// nothing to keep in the trash.
+    fn removal(&self) -> &'static str {
+        if self.standing != Standing::Started {
+            "Discard"
+        } else if self.stops_work {
+            "Move to Trash…"
+        } else {
+            "Move to Trash"
+        }
     }
 
     fn rename(&self) -> impl Fn(&mut Window, &mut App) + 'static {
@@ -122,16 +138,26 @@ impl RowMenu {
         }
     }
 
-    fn trash(&self) -> impl Fn(&mut Window, &mut App) + 'static {
+    /// Puts the thread away. The window offers to undo that, so it only asks
+    /// first when an agent would be stopped, which can't be undone.
+    fn remove(&self) -> impl Fn(&mut Window, &mut App) + 'static {
         let (store, id) = (self.store.clone(), self.id.clone());
         move |window, cx| {
+            if store.read(cx).standing(&id, cx) != Standing::Started {
+                store.update(cx, |store, cx| store.discard_conversation(&id, cx));
+                return;
+            }
+            if !store.read(cx).stops_work(&id) {
+                store.update(cx, |store, cx| store.soft_delete_conversation(&id, cx));
+                return;
+            }
             let (store, id) = (store.clone(), id.clone());
             ui::confirm(
                 window,
                 cx,
-                "Move conversation to Trash?",
-                "It leaves the list but keeps its messages and provider associations until you delete it permanently.",
-                "Move to Trash",
+                "Stop the agent and move to Trash?",
+                "The agent is still working. The conversation can be restored, but not the work it stops.",
+                "Stop and move to Trash",
                 true,
                 move |_, cx| {
                     store.update(cx, |store, cx| store.soft_delete_conversation(&id, cx));

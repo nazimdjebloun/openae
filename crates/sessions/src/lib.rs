@@ -24,9 +24,9 @@ pub use compact::{
 };
 pub use model::{
     ActivityRecord, CanonicalMessage, ConversationRecord, DiscoveredSessionInput,
-    DiscoveredSessionRecord, ExecutionRecord, ExecutionState, HandoffFinalize, HandoffRecord,
-    HandoffState, MessageKind, ModelSpec, NewConversation, NewHandoff, NewMessage, OrderedMessage,
-    ProviderParticipation, SessionFilter,
+    DiscoveredSessionRecord, DraftRecord, ExecutionRecord, ExecutionState, HandoffFinalize,
+    HandoffRecord, HandoffState, MessageKind, ModelSpec, NewConversation, NewHandoff, NewMessage,
+    OrderedMessage, ProviderParticipation, SessionFilter,
 };
 pub use reading::{Passage, TOOL as READ_TOOL, read_passage};
 pub use store::{SessionError, SessionStore, new_conversation_id};

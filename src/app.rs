@@ -133,6 +133,7 @@ pub fn run() {
                     crate::chat::pool::clear(cx);
                     crate::terminals::list::clear(cx);
                     crate::browser::list::clear(cx);
+                    crate::chat::drafts::save_now(cx);
                     sessions_exit.finish();
                     settings_exit.update(cx, |store, _| store.flush_blocking());
                     projects_exit.update(cx, |store, _| store.flush_blocking());

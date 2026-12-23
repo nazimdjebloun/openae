@@ -109,7 +109,7 @@ impl SessionList {
                 .conversations()
                 .iter()
                 .find(|row| row.record.id == conversation_id)
-                .map(|row| section_of(&RowData::from_row(store, row, when::unix_now())))
+                .map(|row| section_of(&RowData::from_row(store, row, when::unix_now(), cx)))
         };
         if let Some(section) = section
             && !self.open_sections.contains(&section)

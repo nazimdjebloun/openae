@@ -23,7 +23,7 @@ impl ChatStore {
             conversation_id,
             "rename the conversation",
             move |db, id, now| db.rename_conversation(id, &title, now),
-            move |this, id| {
+            move |this, id, _| {
                 if let Some(live) = this.chats.live_mut(id) {
                     live.title = shown;
                 }
@@ -39,7 +39,7 @@ impl ChatStore {
         conversation_id: &str,
         what: &'static str,
         change: impl FnOnce(&SessionStore, &str, i64) -> Result<bool, SessionError> + Send + 'static,
-        then: impl FnOnce(&mut Self, &str) + 'static,
+        then: impl FnOnce(&mut Self, &str, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) {
         let id = conversation_id.to_owned();
@@ -52,7 +52,7 @@ impl ChatStore {
             },
             move |this, changed, cx| {
                 if changed {
-                    then(this, &id);
+                    then(this, &id, cx);
                     this.reload_lists(cx);
                     this.changed(cx);
                 }
@@ -73,7 +73,7 @@ impl ChatStore {
             conversation_id,
             "snooze the conversation",
             move |db, id, now| db.set_snoozed(id, until, now),
-            |_, _| {},
+            |_, _, _| {},
             cx,
         );
     }
@@ -93,7 +93,7 @@ impl ChatStore {
             conversation_id,
             "archive the conversation",
             move |db, id, now| db.set_archived(id, archived, now),
-            |_, _| {},
+            |_, _, _| {},
             cx,
         );
     }
@@ -120,7 +120,10 @@ impl ChatStore {
     /// Stops the agent of a conversation that is being put away: nobody is
     /// left to watch it or answer it.
     fn stop_for_removal(&mut self, conversation_id: &str, cx: &mut Context<Self>) {
-        self.chats.take_queued(conversation_id);
+        // Its message would never go out: it stays in the composer.
+        if let Some(text) = self.chats.take_queued(conversation_id) {
+            self.return_text(conversation_id, text, cx);
+        }
         self.chats.unstage(conversation_id);
         if self.turn_active(conversation_id) {
             self.interrupt(conversation_id, cx);
@@ -131,7 +134,7 @@ impl ChatStore {
 
     /// Whether a conversation's agent works, waits on the user or left
     /// something running.
-    fn at_work(&self, conversation_id: &str) -> bool {
+    pub(super) fn at_work(&self, conversation_id: &str) -> bool {
         self.turn_active(conversation_id)
             || self
                 .chats
@@ -273,7 +276,7 @@ impl ChatStore {
             conversation_id,
             "mark the conversation done",
             move |db, id, now| db.set_done(id, done, now),
-            |_, _| {},
+            |_, _, _| {},
             cx,
         );
     }
@@ -286,22 +289,41 @@ impl ChatStore {
             conversation_id,
             "move the conversation to the trash",
             |db, id, now| db.soft_delete_conversation(id, now),
-            |this, id| {
+            |this, id, cx| {
                 if !this.turn_active(id) {
                     this.chats.take_live(id);
                 }
+                let mut title = String::new();
+                if let Some(row) = this.row_mut(id) {
+                    row.record.deleted_at = Some(when::unix_now());
+                    title.clone_from(&row.record.title);
+                }
+                this.put_away(id, PutAway::Trashed { title }, cx);
             },
             cx,
         );
     }
 
-    /// Restores a conversation from trash.
-    pub fn restore_conversation(&mut self, conversation_id: &str, cx: &mut Context<Self>) {
+    /// Restores a conversation from trash, and its tab when it is to
+    /// `reopen`.
+    pub fn restore_conversation(
+        &mut self,
+        conversation_id: &str,
+        reopen: bool,
+        cx: &mut Context<Self>,
+    ) {
         self.change_conversation(
             conversation_id,
             "restore the conversation",
             |db, id, now| db.restore_conversation(id, now),
-            |_, _| {},
+            move |this, id, cx| {
+                if let Some(row) = this.row_mut(id) {
+                    row.record.deleted_at = None;
+                }
+                if reopen {
+                    this.open_conversation(id, cx);
+                }
+            },
             cx,
         );
     }
@@ -315,7 +337,11 @@ impl ChatStore {
             conversation_id,
             "delete the conversation",
             |db, id, _| db.purge_conversation(id),
-            |this, id| this.chats.forget(id),
+            |this, id, cx| {
+                crate::chat::drafts::take(id, cx);
+                this.drop_row(id);
+                this.put_away(id, PutAway::Gone, cx);
+            },
             cx,
         );
     }

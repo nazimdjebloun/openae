@@ -32,13 +32,13 @@ pub(super) struct Problem {
 
 impl Contents {
     /// Reads the threads and sessions with `query` in their title.
-    pub(super) fn read(store: &ChatStore, query: &str, now: i64) -> Self {
+    pub(super) fn read(store: &ChatStore, query: &str, now: i64, cx: &App) -> Self {
         let query = query.trim().to_lowercase();
         let matches = |title: &str| query.is_empty() || title.to_lowercase().contains(&query);
         let filter = store.filter();
         let mut threads: [Vec<RowData>; Section::COUNT] = Default::default();
         for row in store.conversations() {
-            let row = RowData::from_row(store, row, now);
+            let row = RowData::from_row(store, row, now, cx);
             if matches(&row.title) {
                 threads[section_of(&row).index()].push(row);
             }

@@ -119,7 +119,7 @@ impl ChatStore {
         text: String,
         cx: &mut Context<Self>,
     ) {
-        crate::chat::drafts::give_back(conversation_id, &text, cx);
+        crate::chat::drafts::give_back(conversation_id, &text, &self.db, cx);
         cx.emit(ChatEvent::SendFailed {
             conversation_id: conversation_id.to_owned(),
             text,

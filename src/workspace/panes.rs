@@ -294,7 +294,8 @@ impl Workspace {
     }
 
     /// Takes a tab out of the dock at once, whatever it holds. A file tab
-    /// lets go of its document, and a terminal or a page ends with its tab.
+    /// lets go of its document, a terminal or a page ends with its tab, and so
+    /// does a chat nothing was written in.
     pub(super) fn remove_panel(
         &mut self,
         panel: PanelId,
@@ -311,6 +312,10 @@ impl Workspace {
             if let Some(panel) = view.as_any().downcast_ref::<Entity<BrowserPanel>>() {
                 let id = panel.read(cx).page().read(cx).id().clone();
                 browser::list::close(&id, cx);
+            }
+            if let Some(panel) = view.as_any().downcast_ref::<Entity<ChatPanel>>() {
+                let id = panel.read(cx).conversation_id().to_owned();
+                self.chats.update(cx, |store, cx| store.tab_closed(&id, cx));
             }
         }
     }
@@ -352,7 +357,12 @@ impl Workspace {
         );
     }
 
-    fn close_now(&mut self, panel: PanelId, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn close_now(
+        &mut self,
+        panel: PanelId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let active = self.active_pane(cx);
         self.remove_panel(panel, window, cx);
         // Stay in the same pane while it lasts.

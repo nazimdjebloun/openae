@@ -12,7 +12,7 @@
 //! place: each provider gets its own native session, and the next user
 //! message after a switch carries a compacted handoff summary. Closing a
 //! tab drops nothing: the session list reopens the conversation from local
-//! state, [`drafts`] keeps what was typed, and [`pool`] keeps a project's
+//! state, [`drafts`] keeps what was typed (an empty chat goes with its tab), and [`pool`] keeps a project's
 //! agents working while its window shows another. [`at_work`] says, for every
 //! project, whether its agents work or wait for the user.
 //!
@@ -20,7 +20,7 @@
 //! them and forwards user actions back.
 
 pub(crate) mod at_work;
-mod drafts;
+pub(crate) mod drafts;
 pub mod panel;
 pub(crate) mod pool;
 pub mod sessions;
@@ -29,4 +29,4 @@ pub mod ui;
 
 pub use panel::ChatPanel;
 pub use sessions::SessionList;
-pub use store::{ChatEvent, ChatStore, Database};
+pub use store::{ChatEvent, ChatStore, Database, PutAway};

@@ -201,6 +201,17 @@ pub struct ConversationRecord {
     pub last_activity_at: i64,
 }
 
+/// A message that was typed in a conversation and not sent.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DraftRecord {
+    /// openAE conversation id.
+    pub conversation_id: String,
+    /// What was typed.
+    pub text: String,
+    /// The attached files and folders: a JSON list of paths.
+    pub files_json: String,
+}
+
 /// Input for creating a conversation.
 #[derive(Clone, Debug, PartialEq)]
 pub struct NewConversation {

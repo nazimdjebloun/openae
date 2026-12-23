@@ -180,6 +180,12 @@ pub enum ChatEvent {
         /// The conversation's title.
         title: String,
     },
+    /// A conversation left the list: its tab closes.
+    PutAway {
+        /// The openAE conversation.
+        conversation_id: String,
+        how: PutAway,
+    },
     /// A message that was accepted could not go out after all; the panel
     /// puts the text back in the composer.
     SendFailed {
@@ -349,6 +355,14 @@ impl LiveSession {
         self.handovers.get(self.brought.get(&message)?)
     }
 
+    /// Whether nothing was sent in it: no stored messages, no executions and
+    /// no handoff.
+    fn unused(&self) -> bool {
+        self.persisted.iter().all(Option::is_none)
+            && self.execution.is_none()
+            && self.handoff.is_none()
+    }
+
     /// Whether a turn, background work or a handoff is under way.
     fn working(&self) -> bool {
         self.execution
@@ -434,6 +448,8 @@ pub struct ConversationRow {
     pub participations: Vec<ProviderParticipation>,
     pub execution: Option<ExecutionRecord>,
     pub handoff: Option<HandoffRecord>,
+    /// Nothing was ever sent in it.
+    pub never_sent: bool,
 }
 
 impl ConversationRow {
@@ -540,11 +556,13 @@ mod state;
 mod test_support;
 #[cfg(test)]
 mod tests;
+mod unsent;
 
 pub use database::Database;
 use lists::Lists;
 pub use modes::{EffortChoice, ModeChoice};
 use state::{Chat, Chats, Providers, Reading};
+pub use unsent::{PutAway, Standing};
 
 impl Drop for ChatStore {
     fn drop(&mut self) {

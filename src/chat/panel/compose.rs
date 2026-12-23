@@ -20,7 +20,7 @@ pub(crate) struct Attached {
 
 impl Attached {
     /// The chip for a path just picked, before the disk was asked about it.
-    pub(super) fn named(path: std::path::PathBuf) -> Self {
+    pub(crate) fn named(path: std::path::PathBuf) -> Self {
         use chat_ui::composer::{Attachment, AttachmentKind};
         let name = path
             .file_name()
@@ -36,6 +36,16 @@ impl Attached {
                 path,
             },
         }
+    }
+
+    /// What its chip says.
+    pub(crate) fn name(&self) -> &str {
+        &self.chip.name
+    }
+
+    /// The file or folder it is, unless it is an open tab.
+    pub(crate) fn file(&self) -> Option<&std::path::Path> {
+        self.tab.is_none().then_some(&*self.chip.path)
     }
 
     /// The chip for an open tab of the project at `root`, which `link` names.

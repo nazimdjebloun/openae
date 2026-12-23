@@ -217,6 +217,17 @@ pub(super) const MIGRATIONS: &[Migration] = &[
                 (SELECT MAX(id) FROM executions WHERE conversation_id = conversations.id);
         ",
     },
+    Migration {
+        version: 7,
+        sql: "
+            CREATE TABLE IF NOT EXISTS drafts (
+                conversation_id TEXT PRIMARY KEY REFERENCES conversations(id) ON DELETE CASCADE,
+                text TEXT NOT NULL,
+                files_json TEXT NOT NULL DEFAULT '[]',
+                updated_at INTEGER NOT NULL
+            );
+        ",
+    },
 ];
 
 pub(super) fn apply_migrations(connection: &mut Connection) -> Result<(), SessionError> {

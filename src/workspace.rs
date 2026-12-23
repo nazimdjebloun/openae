@@ -341,6 +341,7 @@ impl Workspace {
             store.set_default_chat(default_chat);
             store.set_steering(steering);
             store.set_summaries(summaries);
+            store.load_drafts(cx);
             store.start_ticker(cx);
         });
         let chats_list = cx.new(|cx| SessionList::new(chats.clone(), window, cx));
@@ -370,6 +371,10 @@ impl Workspace {
                         cx,
                     );
                 }
+                ChatEvent::PutAway {
+                    conversation_id,
+                    how,
+                } => this.chat_put_away(conversation_id, how, window, cx),
                 ChatEvent::TerminalOpened => this.adopt_terminals(window, cx),
                 ChatEvent::PageOpened => this.adopt_pages(window, cx),
                 ChatEvent::TabMoved {
@@ -516,6 +521,7 @@ impl Workspace {
             Some(saved) => this.restore(saved, window, cx),
             None => this.register_panel_builders(cx),
         }
+        this.clear_empty_chats(cx);
         if !all_repos {
             this.sync_repos(window, cx);
         }

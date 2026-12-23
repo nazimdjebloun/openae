@@ -132,6 +132,7 @@ fn thread_row(context: &RowContext, row: &RowData) -> AnyElement {
 
     // The avatar already says which provider it is.
     if state == State::Rest
+        && row.standing != Standing::Draft
         && let Some(model) = &row.model
     {
         face.words.clone_from(model);

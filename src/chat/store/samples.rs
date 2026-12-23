@@ -71,6 +71,7 @@ impl ChatStore {
         }
         this.move_samples();
         this.shelve_samples();
+        this.draft_sample(cx);
         this.read_lists_now();
         this.start_ticker(cx);
         this
@@ -293,6 +294,27 @@ impl ChatStore {
                 )
                 .log_err("chat", "give a sample an earlier provider");
         }
+    }
+
+    /// Adds a thread with something typed in it and nothing sent.
+    fn draft_sample(&self, cx: &mut Context<Self>) {
+        let id = "sample-draft";
+        self.db
+            .direct()
+            .create_conversation(NewConversation {
+                id: id.to_owned(),
+                project_root: self.project_root_string(),
+                title: "New chat".to_owned(),
+                active_provider: HarnessKind::Claude.id().to_owned(),
+                active_native_session_id: None,
+                agent: None,
+                model: None,
+                external_origin: None,
+                created_at: when::unix_now() - 5 * MINUTE,
+            })
+            .log_err("chat", "add a sample draft");
+        let draft = crate::chat::drafts::Draft::of("Why does the first launch take two seconds?");
+        crate::chat::drafts::keep(id, draft, &self.db, cx);
     }
 
     /// Puts the last few samples where the closed sections show them.

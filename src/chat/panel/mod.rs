@@ -126,6 +126,9 @@ pub struct ChatPanel {
     answer_turn: usize,
     /// The tab has been drawn at least once.
     shown: bool,
+    /// The conversation was put away: what is typed here is no draft any
+    /// more.
+    put_away: bool,
     /// Keeps the conversation loaded.
     _watched: Arc<Watched>,
     /// The composer's focus handle: focusing the tab focuses the composer.
@@ -153,7 +156,9 @@ impl ChatPanel {
         cx: &mut Context<Self>,
     ) -> Self {
         let watched = store.update(cx, |store, _| store.watch(&conversation_id));
-        let draft = drafts::get(&conversation_id, cx).unwrap_or_default();
+        let draft = drafts::get(&conversation_id, cx)
+            .cloned()
+            .unwrap_or_default();
         let input = cx.new(|cx| {
             let mut input = TextareaState::new(window, cx)
                 .auto_grow(2, 8)
@@ -240,7 +245,10 @@ impl ChatPanel {
             }
         });
         // The click that opened this tab may have asked for one as well.
-        cx.defer_in(window, |this, _, cx| this.open_asked_activity(cx));
+        cx.defer_in(window, |this, _, cx| {
+            this.open_asked_activity(cx);
+            this.read_kept_attachments(cx);
+        });
         // Focus entering the tab marks it active, like every other panel,
         // and acknowledges a finished turn's done check.
         let ack_store = store.clone();
@@ -270,6 +278,7 @@ impl ChatPanel {
             answered: None,
             answer_turn: 0,
             shown: false,
+            put_away: false,
             _watched: watched,
             focus,
             _input_sub: input_sub,
@@ -436,11 +445,19 @@ impl ChatPanel {
 
     /// Remembers what the composer holds, for when the tab is opened again.
     fn keep_draft(&self, cx: &mut Context<Self>) {
+        if self.put_away {
+            return;
+        }
         let draft = Draft {
             text: self.input.read(cx).value().to_string(),
             attachments: self.attachments.clone(),
         };
-        drafts::keep(&self.conversation_id, draft, cx);
+        let db = self.store.read(cx).database();
+        if drafts::keep(&self.conversation_id, draft, &db, cx) {
+            self.store.update(cx, |store, cx| {
+                store.draft_renamed(&self.conversation_id, cx)
+            });
+        }
     }
 
     /// Queues paths as attachments (picker and drag-and-drop share this).
@@ -462,6 +479,23 @@ impl ChatPanel {
         }
         self.keep_draft(cx);
         cx.notify();
+        self.read_attachments(added, cx);
+    }
+
+    /// Reads the sizes of attachments that came back with a stored draft.
+    fn read_kept_attachments(&mut self, cx: &mut Context<Self>) {
+        let unread: Vec<_> = self
+            .attachments
+            .iter()
+            .filter(|attached| attached.chip.detail.is_empty())
+            .filter_map(|attached| attached.file().map(std::path::Path::to_path_buf))
+            .collect();
+        if !unread.is_empty() {
+            self.read_attachments(unread, cx);
+        }
+    }
+
+    fn read_attachments(&mut self, added: Vec<std::path::PathBuf>, cx: &mut Context<Self>) {
         let read = cx.background_spawn(async move {
             added.into_iter().map(Attached::read).collect::<Vec<_>>()
         });
@@ -523,6 +557,11 @@ impl ChatPanel {
     /// The openAE conversation this tab shows, for tab identity.
     pub fn conversation_id(&self) -> &str {
         &self.conversation_id
+    }
+
+    /// The conversation left the list, and this tab is about to close.
+    pub(crate) fn let_go(&mut self) {
+        self.put_away = true;
     }
 }
 

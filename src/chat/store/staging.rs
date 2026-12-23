@@ -70,11 +70,10 @@ impl ChatStore {
     /// lazy creation; it carries no history and is simply replaced or
     /// reused.
     pub(super) fn is_draft_conversation(&self, conversation_id: &str) -> bool {
-        let unused = self.chats.live(conversation_id).is_some_and(|live| {
-            live.persisted.iter().all(Option::is_none)
-                && live.execution.is_none()
-                && live.handoff.is_none()
-        });
+        let unused = self
+            .chats
+            .live(conversation_id)
+            .is_some_and(LiveSession::unused);
         // One made just now has no row yet.
         unused
             && self.row(conversation_id).is_none_or(|row| {

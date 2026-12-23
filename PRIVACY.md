@@ -1,6 +1,6 @@
 # Privacy policy
 
-*Last updated: 22 December 2026. Applies to the openAE pre-release.*
+*Last updated: 23 December 2026. Applies to the openAE pre-release.*
 
 openAE is a program that runs on your computer. The openAE project does not
 collect, receive or sell any data about you. There is no openAE account, no
@@ -17,6 +17,7 @@ the same change, and its history is public.
 | What | Where |
 | ---- | ----- |
 | Conversations: your messages, the agents' answers, records of the tools they used, titles, models and times | `sessions.db` |
+| Messages you typed and haven't sent, with the paths of the files attached to them, until you send or discard them | `sessions.db` |
 | For each project you open, a list of the sessions its agents already had there: title, model, tokens and cost | `sessions.db` |
 | Your projects' names and folders, open tabs and window layout. For a terminal, only the folder it was opened in. For a browser tab, its address only when it is on your own computer, such as `localhost:3000` | `projects.json`, `projects/` |
 | Your settings and themes | `settings.json` |
@@ -25,7 +26,7 @@ the same change, and its history is public.
 | The browser, Chromium, once you download it: about 300 MB, and nothing about the pages you visit | The cache folder |
 | Your GitHub token and the account name it belongs to | The system keychain, never a file |
 
-On Windows the first five are in `%APPDATA%\openAE` and the pictures
+On Windows the first six are in `%APPDATA%\openAE` and the pictures
 and the browser in `%LOCALAPPDATA%\openAE`.
 
 These files are **not encrypted** by openAE. Anyone who can use your computer
@@ -104,6 +105,7 @@ whoever runs that relay can then see which repositories you follow in openAE.
 
 ## Deleting your data
 
+- **An unsent message:** discard the draft, or clear what you typed.
 - **One conversation:** move it to the trash, then delete it there. Its
   messages are removed from `sessions.db`, though traces can remain in the file
   until the space is used again. The agent keeps its own copy, which you delete

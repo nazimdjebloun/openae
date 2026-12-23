@@ -1,12 +1,14 @@
 use super::{
     ChatStore, ConversationRow, ExecutionRecord, ExecutionState, Glyph, HarnessKind,
-    ProviderParticipation, Rgba, Section, SessionLiveStatus, color, display_model_name,
+    ProviderParticipation, Rgba, Section, SessionLiveStatus, Standing, color, display_model_name,
     model_label, when,
 };
 
 use agent::activity::{ActivityInfo, ActivityKind};
 use agent::events::{ErrorCategory, TranscriptEntry};
+use gpui_kit::App;
 
+use crate::chat::drafts;
 use crate::chat::store::LiveSession;
 use crate::chat::ui::activity::{self, one_line};
 
@@ -16,6 +18,10 @@ use crate::chat::ui::activity::{self, one_line};
 pub(super) struct RowData {
     pub(super) id: String,
     pub(super) title: String,
+    /// How far it got, which decides how it goes away.
+    pub(super) standing: Standing,
+    /// Putting it away would stop its agent.
+    pub(super) stops_work: bool,
     pub(super) provider: HarnessKind,
     pub(super) participations: Vec<ProviderParticipation>,
     pub(super) execution: Option<ExecutionRecord>,
@@ -95,11 +101,17 @@ fn asked(title: &str) -> String {
 }
 
 impl RowData {
-    pub(super) fn from_row(store: &ChatStore, row: &ConversationRow, now: i64) -> Self {
+    pub(super) fn from_row(store: &ChatStore, row: &ConversationRow, now: i64, cx: &App) -> Self {
         let record = &row.record;
+        let standing = store.standing_of(row, cx);
+        // A draft goes by what is in it, unless the user named it.
+        let draft = (standing == Standing::Draft && !record.title_locked)
+            .then(|| drafts::get(&record.id, cx))
+            .flatten()
+            .map(drafts::Draft::label);
         let live = store.live(&record.id);
-        let title = live
-            .map(|live| live.title.clone())
+        let title = draft
+            .or_else(|| live.map(|live| live.title.clone()))
             .filter(|title| !title.trim().is_empty())
             .unwrap_or_else(|| {
                 if record.title.trim().is_empty() {
@@ -152,6 +164,8 @@ impl RowData {
         Self {
             id: record.id.clone(),
             title,
+            standing,
+            stops_work: store.stops_work(&record.id),
             provider: live
                 .map(|live| live.harness)
                 .or_else(|| HarnessKind::from_id(&record.active_provider))
@@ -330,6 +344,11 @@ pub(super) fn face(row: &RowData, now: i64) -> Face {
         let words = match &row.model {
             Some(model) => format!("{} · {model}", row.provider.label()),
             None => row.provider.label().to_owned(),
+        };
+        let words = if row.standing == Standing::Draft {
+            format!("Draft · {}", row.model.as_ref().unwrap_or(&words))
+        } else {
+            words
         };
         plain(
             State::Rest,

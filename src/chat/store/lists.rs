@@ -256,6 +256,14 @@ impl ChatStore {
             .iter()
             .find(|row| row.record.id == conversation_id)
     }
+
+    /// Changes a conversation's row, ahead of reading the list again.
+    pub(super) fn row_mut(&mut self, conversation_id: &str) -> Option<&mut ConversationRow> {
+        self.lists
+            .conversations
+            .iter_mut()
+            .find(|row| row.record.id == conversation_id)
+    }
 }
 
 /// What the session list shows, as it is in the database.
@@ -299,12 +307,17 @@ impl Lists {
             .into_iter()
             .map(|handoff| (handoff.conversation_id.clone(), handoff))
             .collect();
+        let never_sent = db
+            .never_sent_for_project(root)
+            .log_err("chat", "read which chats are unused")
+            .unwrap_or_default();
         let conversations = records
             .into_iter()
             .map(|record| ConversationRow {
                 execution: executions.remove(&record.id),
                 handoff: handoffs.remove(&record.id),
                 participations: participation_map.remove(&record.id).unwrap_or_default(),
+                never_sent: never_sent.contains(&record.id),
                 record,
             })
             .collect();

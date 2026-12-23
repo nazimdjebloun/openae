@@ -7,7 +7,7 @@ use crate::ui::tight;
 impl Render for SessionList {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let now = when::unix_now();
-        let mut contents = Contents::read(self.store.read(cx), &self.query, now);
+        let mut contents = Contents::read(self.store.read(cx), &self.query, now, cx);
         let context = RowContext {
             list: cx.entity().downgrade(),
             store: self.store.clone(),

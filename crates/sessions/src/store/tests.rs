@@ -26,7 +26,7 @@ fn model(provider: &str, id: &str) -> ModelSpec {
 #[test]
 fn migrations_are_versioned_and_open_again_without_losing_data() {
     let store = SessionStore::open_in_memory().expect("open");
-    assert_eq!(store.schema_version().expect("version"), 6);
+    assert_eq!(store.schema_version().expect("version"), 7);
     store
         .create_conversation(new_conversation("c1", "claude", Some("native-1"), 10))
         .expect("create");
@@ -46,7 +46,7 @@ fn migrations_are_versioned_and_open_again_without_losing_data() {
     // Re-applying migrations on the same connection is a no-op.
     apply_migrations(&mut store.connection.lock()).expect("reapply");
     assert!(store.conversation("c1").expect("read").is_some());
-    assert_eq!(store.schema_version().expect("version"), 6);
+    assert_eq!(store.schema_version().expect("version"), 7);
 }
 
 fn activity(id: &str, status: &str, updated_at: i64) -> ActivityRecord {
