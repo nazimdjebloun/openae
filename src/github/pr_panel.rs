@@ -420,7 +420,6 @@ impl PullRequestPanel {
         // Opened from somewhere other than the list: the pull request
         // itself first, since every part lands in it.
         if self.read.is_none() {
-            self.pending = 1;
             self.error = None;
             self.read_part(
                 cx,
@@ -441,7 +440,6 @@ impl PullRequestPanel {
         // Each part is its own request, run on its own: they land one by
         // one, and each section shows what it has as soon as it has it
         // instead of when the slowest call comes back.
-        self.pending = 7;
         self.error = None;
         self.read_part(
             cx,
@@ -604,6 +602,7 @@ impl PullRequestPanel {
         F: FnOnce(&dyn Forge, &RemoteRepo) -> Result<T, forge::ForgeError> + Send + 'static,
         L: Fn(&mut Self, Result<T, SharedString>, &mut Context<Self>) + 'static,
     {
+        self.pending += 1;
         cx.spawn(async move |this, cx| {
             let answer = smol::unblock(move || read(&*forge, &repo))
                 .await
