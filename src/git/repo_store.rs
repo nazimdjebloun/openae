@@ -70,6 +70,10 @@ pub struct RepoChanged {
     pub refs: bool,
 }
 
+/// Changed files may have other line counts than the ones last read. For a
+/// view that shows them, to draw again.
+pub(crate) struct LinesMoved;
+
 pub struct RepoStore {
     root: PathBuf,
     /// The repo, or `None` outside one.
@@ -111,7 +115,7 @@ pub struct RepoStore {
     lfs_read: Option<Task<()>>,
     /// Lines added and removed per changed file, read when they are shown.
     line_counts: Option<Arc<git::LineCounts>>,
-    /// The status changed since they were read.
+    /// The status or a changed file moved on since they were read.
     counts_due: bool,
     /// The running line-count read.
     counts_read: Option<Task<()>>,
@@ -128,6 +132,7 @@ pub struct RepoStore {
 
 impl EventEmitter<RepoChanged> for RepoStore {}
 impl EventEmitter<WriteFinished> for RepoStore {}
+impl EventEmitter<LinesMoved> for RepoStore {}
 
 impl RepoStore {
     /// Starts the first, full read of `root`'s repo.
@@ -295,33 +300,43 @@ impl RepoStore {
         self.line_counts.as_ref()
     }
 
-    /// Counts the changed files' lines again if the status changed since. For
+    /// Counts the changed files' lines again if they may have moved since. For
     /// a view that shows them, each time it draws: git reads every changed
-    /// file for this, which is wasted while nobody looks. A read still running
-    /// is dropped: its counts would be stale.
+    /// file for this, which is wasted while nobody looks. One read runs at a
+    /// time, so files written without a pause don't pile them up.
     pub(crate) fn show_line_counts(&mut self, cx: &mut Context<Self>) {
-        if !std::mem::take(&mut self.counts_due) {
+        if !self.counts_due {
             return;
         }
         let (Some(workdir), Some(status)) = (
             self.info.as_ref().and_then(|info| info.workdir.clone()),
             self.status.clone(),
         ) else {
+            self.counts_due = false;
             self.counts_read = None;
             if self.line_counts.take().is_some() {
                 cx.notify();
             }
             return;
         };
+        if self.counts_read.is_some() {
+            return;
+        }
+        self.counts_due = false;
         let untracked: Vec<String> = status.untracked().map(|entry| entry.path.clone()).collect();
         let read = cx.background_spawn(async move { git::read_line_counts(&workdir, &untracked) });
         self.counts_read = Some(cx.spawn(async move |this, cx| {
-            // A failed count shows no numbers; the status itself still shows.
-            let Ok(counts) = read.await else {
-                return;
-            };
+            let counts = read.await;
             this.update(cx, |this, cx| {
-                if this.line_counts.as_deref() != Some(&counts) {
+                this.counts_read = None;
+                if this.counts_due {
+                    cx.emit(LinesMoved);
+                }
+                // A failed count changes no numbers; the status itself still
+                // shows.
+                if let Ok(counts) = counts
+                    && this.line_counts.as_deref() != Some(&counts)
+                {
                     this.line_counts = Some(Arc::new(counts));
                     cx.notify();
                 }

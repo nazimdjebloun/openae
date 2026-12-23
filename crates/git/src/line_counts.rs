@@ -35,6 +35,10 @@ pub struct LineCounts {
     pub untracked: HashMap<String, LineCount>,
 }
 
+/// Stops `git diff` from locking and rewriting the index on the side. This
+/// runs while files are being edited, often next to an agent's own git.
+const KEEP_INDEX: [&str; 2] = ["-c", "diff.autoRefreshIndex=false"];
+
 /// Untracked files counted at most; the rest show no counts.
 const MAX_UNTRACKED_FILES: usize = 400;
 /// An untracked file larger than this isn't read.
@@ -51,6 +55,8 @@ pub fn read_line_counts(workdir: &Path, untracked: &[String]) -> Result<LineCoun
     let staged = run_git_bytes(
         workdir,
         &[
+            KEEP_INDEX[0],
+            KEEP_INDEX[1],
             "diff",
             "--cached",
             "--numstat",
@@ -63,7 +69,15 @@ pub fn read_line_counts(workdir: &Path, untracked: &[String]) -> Result<LineCoun
     )?;
     let unstaged = run_git_bytes(
         workdir,
-        &["diff", "--numstat", "-z", "--no-ext-diff", "--no-color"],
+        &[
+            KEEP_INDEX[0],
+            KEEP_INDEX[1],
+            "diff",
+            "--numstat",
+            "-z",
+            "--no-ext-diff",
+            "--no-color",
+        ],
         None,
     )?;
     let untracked = untracked

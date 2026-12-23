@@ -35,7 +35,7 @@ use gpui_kit::{App, Entity, EventEmitter, FocusHandle, Focusable, Subscription, 
 use crate::git::branch_picker::{BranchPicker, BranchPickerEvent};
 use crate::git::commit_box::CommitBox;
 use crate::git::diff_panel::DiffTarget;
-use crate::git::repo_store::{RepoChanged, RepoStore, WriteFinished};
+use crate::git::repo_store::{LinesMoved, RepoChanged, RepoStore, WriteFinished};
 use crate::git::sync_buttons::SyncButtons;
 use crate::when::unix_now;
 
@@ -137,6 +137,12 @@ impl SourceControl {
         let subscriptions = vec![
             cx.subscribe_in(&repo, window, |this, _, _: &RepoChanged, window, cx| {
                 this.refresh(window, cx);
+            }),
+            // Drawing reads the line counts again.
+            cx.subscribe(&repo, |this, _, _: &LinesMoved, cx| {
+                if this.view == View::Changes {
+                    cx.notify();
+                }
             }),
             // Line counts arrive after the status, with a notify only.
             cx.observe_in(&repo, window, |this, _, window, cx| {

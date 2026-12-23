@@ -10,7 +10,7 @@ use git::{GitError, Scope, Snapshot, read_snapshot, read_snapshot_paths};
 use gpui_kit::Result;
 use gpui_kit::prelude::*;
 
-use super::{RepoChanged, RepoStore};
+use super::{LinesMoved, RepoChanged, RepoStore};
 use crate::perf;
 
 /// What a read covers: whole parts of the snapshot, and the status of some
@@ -87,6 +87,7 @@ impl RepoStore {
             self.path_reads += usize::from(prev.is_some());
         }
         let root = self.root.clone();
+        let edited = prev.is_some().then(|| paths.clone());
         let read = cx.background_spawn(async move {
             let started = std::time::Instant::now();
             let snapshot = match &prev {
@@ -114,7 +115,10 @@ impl RepoStore {
             let result = read.await;
             this.update(cx, |this, cx| {
                 this.running = false;
-                perf::span(|| "git snapshot applied".into(), || this.finish(result, cx));
+                perf::span(
+                    || "git snapshot applied".into(),
+                    || this.finish(result, edited.as_deref(), cx),
+                );
                 if let Some(queued) = this.queued.take() {
                     this.request(queued, cx);
                 }
@@ -123,7 +127,14 @@ impl RepoStore {
         }));
     }
 
-    fn finish(&mut self, result: Result<Option<Snapshot>, GitError>, cx: &mut Context<Self>) {
+    /// Takes in what a read found. `edited` has the paths it was about,
+    /// `None` when it covered them all.
+    fn finish(
+        &mut self,
+        result: Result<Option<Snapshot>, GitError>,
+        edited: Option<&[PathBuf]>,
+        cx: &mut Context<Self>,
+    ) {
         self.last_read = Some(SystemTime::now());
         // A full read checks the LFS files too, after it.
         let full = matches!(&result, Ok(Some(snapshot)) if snapshot.refs.is_some());
@@ -147,8 +158,18 @@ impl RepoStore {
             cx.emit(changed);
             cx.notify();
         }
-        if changed.status {
+        // Another edit to a changed file leaves the status as it was, but not
+        // the file's lines.
+        let lines_moved = edited.is_none_or(|paths| {
+            self.marks.as_ref().is_some_and(|marks| {
+                let changed =
+                    |path| marks.files.contains_key(path) || marks.folders.contains_key(path);
+                paths.iter().any(changed)
+            })
+        });
+        if changed.status || lines_moved {
             self.counts_due = true;
+            cx.emit(LinesMoved);
         }
         if full {
             self.read_lfs(cx);
