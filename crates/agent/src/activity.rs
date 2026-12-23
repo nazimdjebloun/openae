@@ -271,6 +271,7 @@ pub struct ActivityInfo {
     pub scope: Option<String>,
     /// The provider-native id of the work itself (task id, job id,
     /// child session/thread id, shell id), when the provider gives one.
+    /// The tool call's id for a command that is no more than its call.
     pub native_id: Option<String>,
     /// The id of the work or tool that spawned this activity, when known
     /// (a tool-use id, a parent thread id).

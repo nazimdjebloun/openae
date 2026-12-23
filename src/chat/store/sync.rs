@@ -110,6 +110,9 @@ impl ChatStore {
             .filter(|id| id.is_some())
             .count()
             .max(HISTORY_PAGE);
+        if self.link_activities(conversation_id, &items) {
+            self.transcript_changed(conversation_id, cx);
+        }
         // What is said from now on is stored after this.
         let newest_id = self.db.new_id();
         let id = conversation_id.to_owned();
@@ -436,7 +439,9 @@ fn plan_provider_sync(
                 &item.entry,
                 provider_id,
                 item.key.clone(),
-                now,
+                // What it started is shown with it by this time, so it is
+                // when it was said, not when openAE heard of it.
+                item.said_at_ms.map_or(now, |ms| ms / 1000),
             )));
         }
     }
@@ -602,6 +607,8 @@ mod tests {
             key: Some(key.to_owned()),
             entry,
             complete: true,
+            said_at_ms: None,
+            work: None,
         }
     }
 

@@ -15,6 +15,7 @@ use agent::activity::{
     ActivityConfidence, ActivityInfo, ActivityKind, ActivityStatus, MAX_TERMINAL_ACTIVITIES,
     infer_dev_server,
 };
+use agent::events::{StepWork, TranscriptEntry, TranscriptItem};
 use sessions::ActivityRecord;
 
 impl ChatStore {
@@ -176,6 +177,63 @@ impl ChatStore {
         }
     }
 
+    /// Ties activities to the steps that started them, from the provider's
+    /// history: ones stored before their provider told, or that began while
+    /// nobody listened. Returns whether any was.
+    pub(super) fn link_activities(
+        &mut self,
+        conversation_id: &str,
+        items: &[TranscriptItem],
+    ) -> bool {
+        let Some(live) = self.chats.live_mut(conversation_id) else {
+            return false;
+        };
+        if live.activities.is_empty() {
+            return false;
+        }
+        let provider = live.harness.id();
+        let steps: Vec<(&str, &StepWork)> = items
+            .iter()
+            .filter_map(|item| match (&item.entry, &item.work) {
+                (TranscriptEntry::Tool { id, .. }, Some(work)) => Some((id.as_str(), work)),
+                _ => None,
+            })
+            .collect();
+        let mut known: HashSet<String> = live
+            .activities
+            .iter()
+            .flat_map(|activity| [&activity.native_id, &activity.parent_id])
+            .flatten()
+            .cloned()
+            .collect();
+        let mut linked = Vec::new();
+        for (step, work) in steps {
+            if known.contains(step) {
+                continue;
+            }
+            let Some(at) = live
+                .activities
+                .iter()
+                .position(|activity| activity.provider == provider && is_work(activity, work))
+            else {
+                continue;
+            };
+            let activity = &mut Arc::make_mut(&mut live.activities)[at];
+            if work.goes_on {
+                activity.parent_id = Some(step.to_owned());
+            } else {
+                activity.native_id = Some(step.to_owned());
+                activity.parent_id = None;
+            }
+            known.insert(step.to_owned());
+            linked.push(activity.clone());
+        }
+        for activity in &linked {
+            self.persist_activity_snapshot(conversation_id, activity);
+        }
+        !linked.is_empty()
+    }
+
     /// Persists the current snapshot of one activity by id.
     fn persist_activity_by_id(&self, conversation_id: &str, live: &LiveSession, id: &str) {
         if let Some(activity) = live.activities.iter().find(|activity| activity.id == id) {
@@ -253,6 +311,22 @@ impl ChatStore {
             cx,
         );
     }
+}
+
+/// Whether `activity` is what a step ran. A command that ended with its step
+/// is told by its text and by having begun while the step ran.
+fn is_work(activity: &ActivityInfo, work: &StepWork) -> bool {
+    if let Some(id) = &work.native_id {
+        return activity.native_id.as_ref() == Some(id);
+    }
+    let (Some(command), Some((from, to))) = (&work.command, work.ran_ms) else {
+        return false;
+    };
+    activity.status.is_terminal()
+        && activity.command.as_ref() == Some(command)
+        && activity
+            .started_at_ms
+            .is_some_and(|began| (from..=to).contains(&began))
 }
 
 /// What an activity known only by its id most likely is: `claude:<task>` and

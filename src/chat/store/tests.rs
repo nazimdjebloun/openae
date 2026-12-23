@@ -2152,6 +2152,8 @@ fn opening_reconciles_provider_history_in_order_and_persists_provider_keys(
                     text: "the question".into(),
                 },
                 complete: true,
+                said_at_ms: None,
+                work: None,
             },
             TranscriptItem {
                 key: Some("msg_1:part:0".into()),
@@ -2159,6 +2161,8 @@ fn opening_reconciles_provider_history_in_order_and_persists_provider_keys(
                     text: "the answer".into(),
                 },
                 complete: true,
+                said_at_ms: None,
+                work: None,
             },
             TranscriptItem {
                 key: Some("msg_2:user".into()),
@@ -2166,6 +2170,8 @@ fn opening_reconciles_provider_history_in_order_and_persists_provider_keys(
                     text: "from another client".into(),
                 },
                 complete: true,
+                said_at_ms: None,
+                work: None,
             },
             TranscriptItem {
                 key: Some("msg_2:part:0".into()),
@@ -2173,6 +2179,8 @@ fn opening_reconciles_provider_history_in_order_and_persists_provider_keys(
                     text: "external reply".into(),
                 },
                 complete: true,
+                said_at_ms: None,
+                work: None,
             },
         ];
         store.update(cx, |store, _| {
@@ -2300,6 +2308,8 @@ fn provider_events_reconcile_external_turns_from_another_client(cx: &mut TestApp
                     text: "first".into(),
                 },
                 complete: true,
+                said_at_ms: None,
+                work: None,
             },
             TranscriptItem {
                 key: Some("msg_1:part:0".into()),
@@ -2307,6 +2317,8 @@ fn provider_events_reconcile_external_turns_from_another_client(cx: &mut TestApp
                     text: "answer".into(),
                 },
                 complete: true,
+                said_at_ms: None,
+                work: None,
             },
         ];
         store.update(cx, |store, _| {
@@ -2325,6 +2337,8 @@ fn provider_events_reconcile_external_turns_from_another_client(cx: &mut TestApp
                 text: "first".into(),
             },
             complete: true,
+            said_at_ms: None,
+            work: None,
         },
         TranscriptItem {
             key: Some("msg_1:part:0".into()),
@@ -2332,6 +2346,8 @@ fn provider_events_reconcile_external_turns_from_another_client(cx: &mut TestApp
                 text: "answer".into(),
             },
             complete: true,
+            said_at_ms: None,
+            work: None,
         },
         TranscriptItem {
             key: Some("msg_2:user".into()),
@@ -2339,6 +2355,8 @@ fn provider_events_reconcile_external_turns_from_another_client(cx: &mut TestApp
                 text: "from desktop".into(),
             },
             complete: true,
+            said_at_ms: None,
+            work: None,
         },
         TranscriptItem {
             key: Some("msg_2:part:0".into()),
@@ -2346,6 +2364,8 @@ fn provider_events_reconcile_external_turns_from_another_client(cx: &mut TestApp
                 text: "desktop reply".into(),
             },
             complete: true,
+            said_at_ms: None,
+            work: None,
         },
     ];
     cx.update(|cx| {

@@ -147,6 +147,8 @@ pub trait Harness: Send + Sync {
                 key: None,
                 entry,
                 complete: true,
+                said_at_ms: None,
+                work: None,
             })
             .collect())
     }

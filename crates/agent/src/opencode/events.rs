@@ -9,7 +9,10 @@ use std::time::Duration;
 use parking_lot::Mutex;
 use serde_json::Value;
 
-use super::data::{code_call, content_summary, input_summary, input_words, own_call, usage};
+use super::data::{
+    code_call, content_summary, input_summary, input_words, is_subagent, left_running, own_call,
+    usage, work_of,
+};
 use super::wire::{num_of, text_field, text_of};
 use crate::activity::{
     ActivityInfo, ActivityKind, ActivityProgress, ActivityStatus, ActivityToolCall,
@@ -17,7 +20,8 @@ use crate::activity::{
 };
 use crate::events::{
     AgentError, AgentEvent, ErrorCategory, NoticeLevel, PermissionRequest, Question, QuestionField,
-    SessionLiveStatus, SessionRef, SessionUpdate, TurnOutcome, classify_error,
+    SessionLiveStatus, SessionRef, SessionUpdate, TranscriptEntry, TranscriptItem, TurnOutcome,
+    classify_error,
 };
 
 /// How long to wait before each try to reopen a dropped event stream.
@@ -40,6 +44,16 @@ pub(super) struct Lineage {
     /// Held request id -> the session that asked, which for a subagent is
     /// not the conversation it is shown in.
     pub(super) askers: HashMap<String, String>,
+    /// Job id -> the tool call that started it. Jobs don't say, the calls do.
+    steps: HashMap<String, Step>,
+}
+
+/// A tool call that started a job.
+struct Step {
+    call: String,
+    /// The job is more than the call: a subagent, or a command in the
+    /// background.
+    goes_on: bool,
 }
 
 impl Lineage {
@@ -58,6 +72,7 @@ impl Lineage {
 
     fn learn(&mut self, event: &Value) {
         register_child(event, &mut self.parents);
+        self.learn_step(event);
         let data = event.get("data");
         let asked = match text_of(event.get("type")) {
             Some("permission.asked") => text_field(data, "id"),
@@ -72,6 +87,71 @@ impl Lineage {
         };
         if let (Some(id), Some(session)) = (asked, event_session_id(event)) {
             self.askers.insert(id.to_string(), session.to_string());
+        }
+    }
+}
+
+impl Lineage {
+    /// Learns which tool call started which job. A call names its job before
+    /// the job is first reported.
+    fn learn_step(&mut self, event: &Value) {
+        let data = event.get("data");
+        match text_of(event.get("type")) {
+            Some("session.tool.progress" | "session.tool.success") => {
+                let metadata = data.and_then(|data| data.get("metadata"));
+                if let (Some(call), Some(job)) = (text_field(data, "id"), work_of(metadata)) {
+                    let ended = text_of(event.get("type")) == Some("session.tool.success");
+                    let goes_on = is_subagent(metadata) || (ended && left_running(metadata));
+                    self.add_step(job, call, goes_on);
+                }
+            }
+            // OpenCode speaks of a command only once it is over, unless it
+            // was moved to the background.
+            Some("experimental.job.updated") => {
+                let info = data.and_then(|data| data.get("info"));
+                if text_field(info, "status") == Some("running")
+                    && let Some(step) =
+                        text_field(info, "id").and_then(|job| self.steps.get_mut(job))
+                {
+                    step.goes_on = true;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn add_step(&mut self, job: &str, call: &str, goes_on: bool) {
+        let step = self.steps.entry(job.to_string()).or_insert_with(|| Step {
+            call: call.to_string(),
+            goes_on,
+        });
+        step.goes_on |= goes_on;
+    }
+
+    /// The same from a session's history, for what was started while nobody
+    /// listened.
+    pub(super) fn learn_history(&mut self, items: &[TranscriptItem]) {
+        for item in items {
+            if let TranscriptEntry::Tool { id, .. } = &item.entry
+                && let Some(work) = &item.work
+                && let Some(job) = &work.native_id
+            {
+                self.add_step(job, id, work.goes_on);
+            }
+        }
+    }
+
+    /// Ties a job to the tool call that started it, or makes the two one when
+    /// the job is no more than the call.
+    pub(super) fn place(&self, activity: &mut ActivityInfo) {
+        let step = activity
+            .native_id
+            .as_deref()
+            .and_then(|job| self.steps.get(job));
+        match step {
+            Some(step) if step.goes_on => activity.parent_id = Some(step.call.clone()),
+            Some(step) => activity.native_id = Some(step.call.clone()),
+            None => {}
         }
     }
 }
@@ -167,7 +247,13 @@ impl EventStream {
                 let mut lineage = self.lineage.lock();
                 lineage.learn(&event);
                 let subscribed = self.subscribed.lock();
-                map_stream_event(&event, &subscribed, &lineage.parents)
+                let mut updates = map_stream_event(&event, &subscribed, &lineage.parents);
+                for update in &mut updates {
+                    if let AgentEvent::ActivityUpdated(activity) = &mut update.event {
+                        lineage.place(activity);
+                    }
+                }
+                updates
             };
             for update in updates {
                 let _ = self.tx.send(update);
@@ -432,7 +518,8 @@ fn job_progress(value: Option<&Value>) -> Option<ActivityProgress> {
 
 /// Maps one `Job.Info` onto its universal activity. Subagent jobs key
 /// by child session so streamed child output merges into the same row;
-/// shell jobs key by job id and can really be cancelled.
+/// shell jobs key by job id and can really be cancelled. A job doesn't name
+/// the tool call that started it; [`Lineage::place`] adds that.
 pub fn job_activity(info: &Value) -> Option<ActivityInfo> {
     let kind = text_of(info.get("kind")).unwrap_or_default();
     let title = text_of(info.get("title"))
@@ -463,7 +550,6 @@ pub fn job_activity(info: &Value) -> Option<ActivityInfo> {
                 title,
             );
             activity.native_id = Some(child.to_string());
-            activity.parent_id = text_of(info.get("sessionID")).map(str::to_string);
             activity.description = text_of(info.get("description")).map(str::to_string);
             activity.agent_type = text_of(info.get("agent")).map(str::to_string);
             activity.status = status;
@@ -484,7 +570,6 @@ pub fn job_activity(info: &Value) -> Option<ActivityInfo> {
                 title,
             );
             activity.native_id = Some(job_id.to_string());
-            activity.parent_id = text_of(info.get("sessionID")).map(str::to_string);
             activity.command = text_of(info.get("command")).map(str::to_string);
             if let Some(shell_id) = text_of(info.get("shellID")) {
                 activity.resources = vec![shell_id.to_string()];

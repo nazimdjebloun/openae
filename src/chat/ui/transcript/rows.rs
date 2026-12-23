@@ -341,8 +341,9 @@ fn turn_start(live: &LiveSession) -> usize {
     else {
         return 0;
     };
+    // A message from another client was said before openAE heard of the turn.
     (0..live.entries.len())
-        .find(|index| live.said_at_ms(*index).is_some_and(|said| said >= since))
+        .rfind(|index| live.said_at_ms(*index).is_some_and(|said| said <= since))
         .unwrap_or(0)
 }
 
@@ -366,6 +367,12 @@ fn place_in_turns(
     let mut by_turn: Vec<Vec<&ActivityInfo>> = vec![Vec::new(); turns.len().max(1)];
     let newest = by_turn.len() - 1;
     for info in unplaced {
+        // A command that ended and that no step started is a step itself,
+        // one that isn't loaded.
+        let command = matches!(info.kind, ActivityKind::Process | ActivityKind::DevServer);
+        if command && info.status.is_terminal() && info.parent_id.is_none() {
+            continue;
+        }
         let began = info.started_at_ms.or(info.completed_at_ms);
         let turn = match began {
             None => info.status.is_active().then_some(newest),

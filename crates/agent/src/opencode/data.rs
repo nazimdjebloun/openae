@@ -3,10 +3,10 @@
 
 use serde_json::{Value, json};
 
-use super::wire::{array_of, num_of, text_of, truncate};
+use super::wire::{array_of, num_of, text_field, text_of, truncate};
 use crate::events::{
     AgentKindRef, ModeAccess, ModelEfforts, ModelRef, ModelWindow, SessionRef, SessionSummary,
-    TokenCounts, TranscriptEntry, TranscriptItem, Usage,
+    StepWork, TokenCounts, TranscriptEntry, TranscriptItem, Usage,
 };
 
 /// Reads a session-list response into [`SessionSummary`] rows.
@@ -89,6 +89,8 @@ fn transcript_items_of_message(message: &Value) -> Vec<TranscriptItem> {
                 text: text_of(message.get("text")).unwrap_or_default().to_string(),
             },
             complete: true,
+            said_at_ms: ms_of(message, "/time/created"),
+            work: None,
         }],
         Some("assistant") => assistant_items(message, id),
         _ => Vec::new(),
@@ -123,11 +125,50 @@ fn assistant_items(message: &Value, id: Option<&str>) -> Vec<TranscriptItem> {
                         key: message_key(id, &format!("part:{index}")),
                         entry,
                         complete,
+                        said_at_ms: ms_of(message, "/time/created"),
+                        work: step_work(part),
                     });
                 }
             }
             out
         })
+}
+
+fn ms_of(value: &Value, pointer: &str) -> Option<i64> {
+    value.pointer(pointer)?.as_f64().map(|ms| ms as i64)
+}
+
+/// What a tool part ran: a command or a subagent. A command that ended with
+/// its call is only told by its text and the time it took.
+fn step_work(part: &Value) -> Option<StepWork> {
+    let metadata = part.pointer("/state/metadata");
+    let started = work_of(metadata);
+    let command = text_of(part.pointer("/state/input/command"));
+    if started.is_none() && command.is_none() {
+        return None;
+    }
+    let ended = text_of(part.pointer("/state/status")) == Some("completed");
+    Some(StepWork {
+        native_id: started.map(str::to_string),
+        command: command.map(str::to_string),
+        ran_ms: ms_of(part, "/time/ran").zip(ms_of(part, "/time/completed")),
+        goes_on: is_subagent(metadata) || (ended && left_running(metadata)),
+    })
+}
+
+/// The id of the job a tool call says it started: a shell's, or the session
+/// of a subagent.
+pub(super) fn work_of(metadata: Option<&Value>) -> Option<&str> {
+    text_field(metadata, "shellID").or_else(|| text_field(metadata, "sessionID"))
+}
+
+pub(super) fn is_subagent(metadata: Option<&Value>) -> bool {
+    text_field(metadata, "sessionID").is_some()
+}
+
+/// Whether a tool call that ended says that what it started still runs.
+pub(super) fn left_running(metadata: Option<&Value>) -> bool {
+    text_field(metadata, "status") == Some("running")
 }
 
 /// The tool a piece of code called, and what with. OpenCode's agents call the

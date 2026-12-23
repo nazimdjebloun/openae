@@ -421,9 +421,16 @@ impl Harness for OpenCodeHarness {
         );
         if let Ok(response) = self.get_json(&path)
             && let Some(items) = array_of(&response, "data")
+            && !items.is_empty()
         {
+            // The jobs don't say which step started them, the history does.
+            // Without it they are only shown by the time they began.
+            if let Ok(history) = self.fetch_transcript_items(&session.provider_session_id) {
+                self.lineage.lock().learn_history(&history);
+            }
             for item in items {
-                if let Some(activity) = job_activity(item) {
+                if let Some(mut activity) = job_activity(item) {
+                    self.lineage.lock().place(&mut activity);
                     let _ = self.tx.send(SessionUpdate {
                         session: SessionRef {
                             provider_session_id: session.provider_session_id.clone(),

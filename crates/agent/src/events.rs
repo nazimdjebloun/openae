@@ -675,6 +675,26 @@ pub struct TranscriptItem {
     /// Whether the provider marked this entry finished (a streaming reply is
     /// not yet safe to import as history).
     pub complete: bool,
+    /// When it was said, Unix milliseconds, when the provider keeps that.
+    pub said_at_ms: Option<i64>,
+    /// What a tool call ran, when the provider tells.
+    pub work: Option<StepWork>,
+}
+
+/// The work behind a tool call. Providers report a command or a subagent
+/// apart from the call that started it, under an id of its own; this is what
+/// ties the two together.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct StepWork {
+    /// The provider's id of the work, when the call names it.
+    pub native_id: Option<String>,
+    /// The command, for a shell.
+    pub command: Option<String>,
+    /// When the call began and ended to run, Unix milliseconds.
+    pub ran_ms: Option<(i64, i64)>,
+    /// The work is more than the call: it goes on in the background, or is a
+    /// subagent. Otherwise it is the call itself.
+    pub goes_on: bool,
 }
 
 /// A model the provider can run, offered by [`crate::Harness::catalog`]
