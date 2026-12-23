@@ -24,6 +24,27 @@ pub(super) fn state_words(row: &RowData, face: &Face, key: &str) -> AnyElement {
             bright,
             phase as f32 / 100.,
         )
+    } else if face.state == State::Draft
+        && let Some((draft, model)) = face.words.split_once(' ')
+    {
+        // Only the state is colored, not the model after it.
+        h_flex()
+            .min_w_0()
+            .gap(space::s1())
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .text_color(face.tint)
+                    .child(draft.to_owned()),
+            )
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_color(color::text_tertiary())
+                    .child(model.to_owned()),
+            )
+            .into_any_element()
     } else {
         div()
             .min_w_0()
@@ -54,7 +75,8 @@ pub(super) fn state_words(row: &RowData, face: &Face, key: &str) -> AnyElement {
 }
 
 /// The color behind a row: breathing while it waits for an answer, a flash
-/// that settles when it fails, one that leaves when it finishes.
+/// that settles when it fails, one that leaves when it finishes, and a still
+/// one while it is a draft.
 pub(super) fn wash(face: &Face, key: &str) -> Option<AnyElement> {
     let layer = div().absolute().inset_0().rounded(radius::LG);
     let id = SharedString::from(format!("thread-wash-{key}"));
@@ -74,6 +96,7 @@ pub(super) fn wash(face: &Face, key: &str) -> Option<AnyElement> {
                     .into_any_element(),
             )
         }
+        State::Draft => Some(layer.bg(face.tint.opacity(0.1)).into_any_element()),
         State::Failed => {
             let tint = color::danger();
             Some(

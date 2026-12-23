@@ -30,7 +30,7 @@ use sessions::{ExecutionRecord, ExecutionState, HandoffRecord, HandoffState};
 
 use crate::agent_tools::TabLink;
 use crate::chat::drafts::{self, Draft};
-use crate::chat::store::{ChatEvent, ChatStore, HarnessKind, LiveSession, Watched};
+use crate::chat::store::{ChatEvent, ChatStore, HarnessKind, LiveSession, Standing, Watched};
 use crate::chat::ui::brand::{Harness, display_model_name};
 use crate::chat::ui::{
     self as chat_ui, COLUMN_WIDTH, HarnessPicker, ModePicker, TranscriptEvent, TranscriptView,
@@ -602,9 +602,12 @@ impl TabPanel for ChatPanel {
         // The session's status mark leads the tab, immediately before
         // the provider's mark and then the label.
         let logo = Harness::from(harness).logo(size::icon_sm());
-        let status = live
-            .map_or(TabMark::Idle, TabMark::of)
-            .draw(&self.conversation_id);
+        let status = if store.standing(&self.conversation_id, cx) == Standing::Draft {
+            TabMark::Draft
+        } else {
+            live.map_or(TabMark::Idle, TabMark::of)
+        };
+        let status = status.draw(&self.conversation_id);
         (
             title.into(),
             h_flex()

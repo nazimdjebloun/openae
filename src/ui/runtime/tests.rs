@@ -93,6 +93,7 @@ fn text_is_readable_in_every_theme() {
             ("danger", palette.danger),
             ("info", palette.info),
             ("permission", palette.permission),
+            ("draft", palette.draft),
             ("git modified", palette.git_modified),
             ("git added", palette.git_added),
             ("git deleted", palette.git_deleted),

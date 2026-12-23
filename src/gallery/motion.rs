@@ -61,6 +61,7 @@ impl Motion {
             (Glyph::Queued, color::text_tertiary(), "Queued"),
             (Glyph::Paused, color::text_tertiary(), "Paused"),
             (Glyph::Stopped, color::text_tertiary(), "Interrupted"),
+            (Glyph::Draft, color::draft(), "Draft"),
             (Glyph::Done, color::success(), "Done"),
         ]
         .into_iter()

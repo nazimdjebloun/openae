@@ -240,6 +240,8 @@ pub(super) enum State {
     Done,
     Interrupted,
     Snoozed,
+    /// Something is typed in it, and nothing was ever sent.
+    Draft,
     /// Nothing to say.
     Rest,
 }
@@ -340,16 +342,21 @@ pub(super) fn face(row: &RowData, now: i64) -> Face {
         since: None,
         tooltip: tooltip.to_owned(),
     };
+    let filed = row.deleted_at.is_some() || row.done_at.is_some() || row.archived_at.is_some();
     let rest = || {
         let words = match &row.model {
             Some(model) => format!("{} · {model}", row.provider.label()),
             None => row.provider.label().to_owned(),
         };
-        let words = if row.standing == Standing::Draft {
-            format!("Draft · {}", row.model.as_ref().unwrap_or(&words))
-        } else {
-            words
-        };
+        if row.standing == Standing::Draft && !filed {
+            return plain(
+                State::Draft,
+                Glyph::Draft,
+                color::draft(),
+                &format!("Draft · {}", row.model.as_ref().unwrap_or(&words)),
+                "Not sent yet",
+            );
+        }
         plain(
             State::Rest,
             Glyph::Paused,
@@ -358,7 +365,7 @@ pub(super) fn face(row: &RowData, now: i64) -> Face {
             &when::ago((now - row.last_activity).max(0)),
         )
     };
-    if row.deleted_at.is_some() || row.done_at.is_some() || row.archived_at.is_some() {
+    if filed {
         return rest();
     }
     if let Some(until) = row.snoozed_until {

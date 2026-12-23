@@ -277,6 +277,11 @@ pub mod color {
         runtime::palette().permission
     }
 
+    /// A chat with something typed in it that was never sent.
+    pub fn draft() -> Rgba {
+        runtime::palette().draft
+    }
+
     /// Scrollbar thumb at rest and under the pointer.
     pub fn scrollbar() -> Rgba {
         runtime::palette().scrollbar

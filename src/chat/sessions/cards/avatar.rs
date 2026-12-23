@@ -4,6 +4,7 @@
 use gpui_kit::Div;
 
 use super::super::*;
+use crate::ui::glyph::resting;
 
 /// The avatar's room, and its tiles: one alone, or the one at work in front
 /// of the one before.
@@ -13,6 +14,8 @@ const FRONT: f32 = 21.;
 const BEHIND: f32 = 20.;
 /// The gap cut around the tile in front.
 const CUT: f32 = 1.5;
+/// The disc a draft's pencil lies on.
+const BADGE: f32 = 15.;
 
 /// Who works on the thread: the provider it is on, over the one before it.
 /// Pointed at, it names all of them with their models.
@@ -34,6 +37,7 @@ pub(super) fn avatar(row: &RowData, opacity: f32) -> AnyElement {
             .items_center()
             .justify_center()
             .child(tile(mark(front, ALONE), ALONE))
+            .children((row.standing == Standing::Draft).then(pencil))
             .into_any_element();
     };
     slot.child(
@@ -55,6 +59,21 @@ pub(super) fn avatar(row: &RowData, opacity: f32) -> AnyElement {
             .child(tile(mark(front, FRONT), FRONT)),
     )
     .into_any_element()
+}
+
+/// The pencil on the corner of a draft's tile.
+fn pencil() -> Div {
+    div()
+        .absolute()
+        .bottom(px(-1.))
+        .right(px(-1.))
+        .size(px(BADGE))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .bg(color::card_opaque())
+        .child(resting(Glyph::Draft, 9., color::draft()))
 }
 
 /// The avatar of a session found in `provider`, with no story to tell.

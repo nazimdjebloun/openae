@@ -14,6 +14,7 @@ use crate::ui::{Button, TabEnd, color, radius, size, space, tab, text};
 fn name(state: TabMark) -> &'static str {
     match state {
         TabMark::Idle => "Idle",
+        TabMark::Draft => "Draft",
         TabMark::Working => "Working",
         TabMark::Permission => "Needs permission",
         TabMark::Question => "Has a question",

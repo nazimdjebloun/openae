@@ -7,7 +7,7 @@
 
 use gpui_kit::{MouseButton, MouseDownEvent};
 
-use crate::ui::glyph::{Board, board, snap};
+use crate::ui::glyph::{Board, board, resting, snap};
 
 use super::*;
 
@@ -132,14 +132,13 @@ fn thread_row(context: &RowContext, row: &RowData) -> AnyElement {
 
     // The avatar already says which provider it is.
     if state == State::Rest
-        && row.standing != Standing::Draft
         && let Some(model) = &row.model
     {
         face.words.clone_from(model);
     }
 
-    // At work the mark says at what, and a permission has its key; every other
-    // state is on the board.
+    // At work the mark says at what, a permission has its key and a draft its
+    // pencil; every other state is on the board.
     let mark = if state == State::Working || face.glyph == Glyph::Permission {
         glyph(
             SharedString::from(format!("thread-glyph-{key}-{}", face.glyph.key())),
@@ -147,6 +146,8 @@ fn thread_row(context: &RowContext, row: &RowData) -> AnyElement {
             12.,
             face.tint,
         )
+    } else if state == State::Draft {
+        resting(face.glyph, 12., face.tint).into_any_element()
     } else {
         let id = SharedString::from(format!("thread-board-{}", row.id));
         board(id, as_board(state), 12.).into_any_element()
@@ -237,7 +238,7 @@ fn as_board(state: State) -> Board {
         State::Queued => Board::Queued,
         State::Done => Board::Done,
         State::Interrupted => Board::Stopped,
-        State::Snoozed | State::Rest => Board::Idle,
+        State::Snoozed | State::Draft | State::Rest => Board::Idle,
     }
 }
 

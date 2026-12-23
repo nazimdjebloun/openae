@@ -10,12 +10,15 @@ use crate::chat::store::LiveSession;
 use crate::ui::glyph::{Board, Glyph, board, glyph, resting};
 use crate::ui::tokens::color;
 
-/// The mark's size in a tab.
-const SIZE: f32 = 13.;
+/// The mark's size in a tab: even, like the tab's height, or it would sit half
+/// a pixel off its middle.
+const SIZE: f32 = 12.;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum TabMark {
     Idle,
+    /// Something is typed in it, and nothing was ever sent.
+    Draft,
     Working,
     Permission,
     Question,
@@ -41,8 +44,9 @@ pub(super) fn limited(status: &SessionLiveStatus) -> bool {
 }
 
 impl TabMark {
-    pub(crate) const ALL: [Self; 10] = [
+    pub(crate) const ALL: [Self; 11] = [
         Self::Idle,
+        Self::Draft,
         Self::Working,
         Self::Permission,
         Self::Question,
@@ -114,6 +118,7 @@ impl TabMark {
             Self::Question => moving(Glyph::Ask, color::info()),
             Self::Waiting => moving(Glyph::Waiting, color::text_secondary()),
             Self::Queued => moving(Glyph::Queued, color::text_tertiary()),
+            Self::Draft => resting(Glyph::Draft, SIZE, color::draft()).into_any_element(),
             Self::Failed => resting(Glyph::Error, SIZE, color::danger()).into_any_element(),
             Self::Interrupted => {
                 resting(Glyph::Stopped, SIZE, color::text_tertiary()).into_any_element()

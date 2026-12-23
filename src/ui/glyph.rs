@@ -78,6 +78,8 @@ pub enum Glyph {
     Paused,
     /// A ring around a stop square.
     Stopped,
+    /// A pencil: written, not sent.
+    Draft,
     /// A ring that closes, then a check. Plays once.
     Done,
 
@@ -110,7 +112,7 @@ impl Glyph {
             Self::Error => 3000,
             Self::Queued => 2000,
             Self::Paused => 3200,
-            Self::Stopped => 3600,
+            Self::Stopped | Self::Draft => 3600,
             Self::Done => 620,
             Self::Halo => 1400,
             Self::Ping => 420,
@@ -149,6 +151,7 @@ impl Glyph {
             Self::Terminal => 21,
             Self::Browser => 22,
             Self::Permission => 23,
+            Self::Draft => 24,
         }
     }
 

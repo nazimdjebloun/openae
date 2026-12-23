@@ -124,6 +124,9 @@ pub struct Palette {
     pub info: Rgba,
     /// An agent asking for permission, told apart from one with a question.
     pub permission: Rgba,
+    /// A chat nothing was sent in yet: between the amber of a limit and the
+    /// red of a failure.
+    pub draft: Rgba,
     pub scrollbar: Rgba,
     pub scrollbar_hover: Rgba,
     // Git status.
@@ -645,6 +648,7 @@ impl Palette {
             danger: cover(1.),
             info: cover(1.),
             permission: hex(if dark { 0xc4a2f2ff } else { 0x7440b8ff }),
+            draft: hex(if dark { 0xff8f33ff } else { 0xba4a00ff }),
             scrollbar: unset,
             scrollbar_hover: unset,
             git_modified: unset,

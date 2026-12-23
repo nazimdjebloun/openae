@@ -1,6 +1,6 @@
 //! How each glyph looks at a moment of its loop.
 
-use std::f32::consts::{FRAC_PI_2, PI, TAU};
+use std::f32::consts::{FRAC_PI_2, PI, SQRT_2, TAU};
 
 use super::Glyph;
 use super::motion::{bump, ease_in_out, ease_out, shake};
@@ -211,6 +211,31 @@ pub(super) fn paint(kind: Glyph, t: f32, pen: &mut Pen) {
             let breath = 0.6 + 0.3 * bump(around(t, 0.5), 0.5);
             pen.arc(5.8, 0., 1., STROKE, breath);
             pen.square(1.9, 0.95);
+        }
+        Glyph::Draft => {
+            // Lies on the box's diagonal. The tip is further from the middle
+            // than the blunt end, whose corners reach out: that way it takes
+            // the same room on every side.
+            let at = |along: f32, aside: f32| {
+                let (along, aside) = (along / SQRT_2, aside / SQRT_2);
+                (8. + along + aside, 8. - along + aside)
+            };
+            const TIP: f32 = -7.4;
+            const END: f32 = 6.;
+            const WIDE: f32 = 2.1;
+            const SOFT: f32 = 0.7;
+            let body = [
+                at(TIP, 0.),
+                at(TIP + 3.4, -WIDE),
+                at(END - SOFT, -WIDE),
+                at(END, SOFT - WIDE),
+                at(END, WIDE - SOFT),
+                at(END - SOFT, WIDE),
+                at(TIP + 3.4, WIDE),
+                at(TIP, 0.),
+            ];
+            pen.trace(&body, 1., STROKE, 0.95);
+            pen.line(at(END - 3., -WIDE), at(END - 3., WIDE), STROKE, 0.95);
         }
         Glyph::Done => {
             pen.arc(5.8, 0., ease_out(t / 0.65).max(0.01), STROKE, 0.95);
