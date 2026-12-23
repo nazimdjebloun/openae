@@ -48,6 +48,11 @@ pub mod color {
         runtime::palette().sunken
     }
 
+    /// The fill of the shell's two cards, the sidebar and the content.
+    pub fn card() -> Rgba {
+        runtime::palette().card
+    }
+
     /// Panels at rest.
     pub fn panel() -> Rgba {
         runtime::palette().panel

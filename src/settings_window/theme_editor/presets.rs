@@ -39,8 +39,9 @@ pub(super) const PRESETS: &[ThemePreset] = &[
             c.panel = Some("#1f2632".into());
             c.raised = Some("#283142".into());
             c.overlay = Some("#2d3749".into());
-            c.border = Some("#171e28".into());
-            c.border_subtle = Some("#171e28".into());
+            // Faint light lines: darker than the window they read as black.
+            c.border = Some("#9fb0c833".into());
+            c.border_subtle = Some("#9fb0c81f".into());
             c.hover = Some("#43526c4d".into());
             c.selected = Some("#43526c73".into());
             c.text = Some("#dae0ea".into());
@@ -73,8 +74,14 @@ pub(super) const PRESETS: &[ThemePreset] = &[
                 parameter: Some("#ee8ee8".into()),
                 attribute: Some("#e8cb66".into()),
                 punctuation: Some("#dae0ea66".into()),
-                comment: Some("#5a6b89".into()),
+                // Light enough to read on a changed word in a diff.
+                comment: Some("#8391ae".into()),
             };
+            // Its slate is close to what the OS glass looks like, so the cards
+            // are thinner for the backdrop to show.
+            c.card_glass = Some(40);
+            // Its green and red are vivid: full washes drown the code.
+            c.diff_wash = Some(50);
         },
     },
     ThemePreset {

@@ -101,7 +101,7 @@ fn paint_card(bounds: Bounds<Pixels>, radius: Pixels, window: &mut Window) {
     let radius = radius
         .min(bounds.size.width / 2.)
         .min(bounds.size.height / 2.);
-    window.paint_path(squircle(bounds, radius), color::sunken());
+    window.paint_path(squircle(bounds, radius), color::card());
     if radius >= EDGE {
         let inner = Bounds {
             origin: bounds.origin + point(EDGE, EDGE),

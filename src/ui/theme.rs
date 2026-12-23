@@ -301,10 +301,12 @@ pub fn apply(cx: &mut App) {
             a: 1.,
         });
 
-        // Status.
-        k.danger = c(color::danger());
+        // Status. A diff draws its washes from success and danger, so a
+        // theme with bright ones can tone them down.
+        let wash = runtime.palette.diff_wash;
+        k.danger = c(color::danger()).opacity(wash);
         k.warning = c(color::warning());
-        k.success = c(color::success());
+        k.success = c(color::success()).opacity(wash);
         k.info = c(color::info());
 
         // Sidebar and tabs (used by gpui-kit's own widgets of those kinds).

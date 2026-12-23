@@ -173,6 +173,13 @@ pub struct CustomThemeColors {
     pub git: GitThemeColors,
     /// Code.
     pub syntax: SyntaxThemeColors,
+    // Not colors, but how strongly two of them are drawn, in percent of the
+    // app's own; 100 when unset.
+    /// The fill of the shell's cards over glass. Lower lets more of the
+    /// backdrop through.
+    pub card_glass: Option<u8>,
+    /// The washes behind changed lines and words in a diff.
+    pub diff_wash: Option<u8>,
 }
 
 impl CustomThemeColors {

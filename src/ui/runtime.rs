@@ -88,6 +88,11 @@ pub struct Palette {
     pub panel: Rgba,
     pub raised: Rgba,
     pub overlay: Rgba,
+    /// The fill of the shell's cards: [`Palette::sunken`], thinner over glass
+    /// when the theme asks for it.
+    pub card: Rgba,
+    /// How strong a diff's washes are, from 0 to 1.
+    pub diff_wash: f32,
     /// Code blocks and tables: follows the window transparency setting and
     /// sits a little darker than the glass behind it.
     pub block_surface: Rgba,
@@ -368,9 +373,17 @@ pub fn apply_custom_colors(palette: &mut Palette, custom: &CustomThemeColors) {
     apply_code_colors(palette, custom);
 }
 
-/// The colors a theme has no editor row for: the cursor, selected text, git
-/// and code. What it doesn't set follows the palette as it is by now.
+/// What a theme has no editor row for: the cursor, selected text, git, code
+/// and how strong the cards and diff washes are. What it doesn't set follows
+/// the palette as it is by now.
 fn apply_code_colors(palette: &mut Palette, custom: &CustomThemeColors) {
+    let strength = |percent: Option<u8>| f32::from(percent.unwrap_or(100).min(100)) / 100.;
+    palette.card = palette.sunken;
+    // A solid card stays solid: thinner is only for what lies on glass.
+    if palette.card.a < 1. {
+        palette.card.a *= strength(custom.card_glass);
+    }
+    palette.diff_wash = strength(custom.diff_wash);
     let color = |hex: &Option<String>| hex.as_deref().and_then(|hex| parse_hex_rgba(hex, 1.0));
     let cursor = color(&custom.cursor);
     palette.cursor = cursor.unwrap_or(palette.accent);
@@ -522,6 +535,8 @@ impl Palette {
             // Popovers must fully cover text behind them, including in a
             // translucent window backdrop.
             overlay: hex(0x1e1e1eff),
+            card: hex(0x00000000),
+            diff_wash: 1.,
             block_surface: hex(0x00000000),
             block_surface_header: hex(0x00000000),
             text: hex(0xdededeff),
