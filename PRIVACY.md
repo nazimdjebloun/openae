@@ -81,9 +81,11 @@ reads goes to its AI provider.
 requests, issues and CI runs of the project you have open, through openAE and
 with your sign-in; it never gets your token, and other repositories are out of
 its reach this way. openAE asks you before an agent writes or runs anything on
-GitHub, unless you let the chat do everything. A pull request it prepares is a
-filled-in form: nothing is sent until you press Create. What an agent reads
-goes to its AI provider.
+GitHub this way, unless you let the chat do everything. A pull request form it
+fills in sends nothing until you press Create. What an agent does on GitHub
+from its own shell, such as opening a pull request with `gh`, uses the sign-in
+of that program, and the chat's mode decides whether you are asked. What an
+agent reads goes to its AI provider.
 
 **Tabs.** An agent can ask which tabs are open in the project and how they are
 arranged: names of files, pages and terminals, and which lines are selected.

@@ -4,9 +4,10 @@
 //! They use the user's sign-in, so they stay with the repo the project has
 //! on GitHub, and an agent without one of its own (`gh`) can read it too.
 //! Reading asks nobody. What others would see under the user's name, a
-//! comment or a new CI run, is asked every time with the exact words. A pull
-//! request is only filled in: the user opens it. There is no tool to merge,
-//! close or delete anything.
+//! comment or a new CI run, is asked with the exact words, unless the chat's
+//! mode allows everything. An agent opens a pull request from its own shell;
+//! the form here is for a user who wants to look it over first. There is no
+//! tool to merge, close or delete anything.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -223,8 +224,10 @@ pub(super) fn specs() -> Vec<ToolSpec> {
             name: "pr_draft",
             title: "Fill in a pull request",
             description: "Opens the form for a new pull request, filled in, for the user to look \
-                over and open. Push the branch first. Use it when they \
-                ask for a pull request, unless they told you to open it yourself.",
+                over and open. Push the branch first. Only when they ask to look it over before \
+                it opens, or when you can't open one yourself. Otherwise a request for a pull \
+                request is for you to carry out: push the branch, open it from your own shell, \
+                as with `gh pr create`, and link it.",
             input: placed_input(
                 json!({
                     "title": { "type": "string" },
