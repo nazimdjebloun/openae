@@ -9,12 +9,11 @@ use gpui_kit::component::scroll::{ScrollableMask, Scrollbar, ScrollbarMode};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnimationExt as _, AnyElement, App, Div, ElementId, FontWeight, Rgba, ScrollHandle,
-    SharedString, Stateful, Window, canvas, div, linear_color_stop, linear_gradient, px,
+    AnimationExt as _, AnyElement, App, Div, ElementId, FontWeight, ScrollHandle, SharedString,
+    Stateful, Window, canvas, div, linear_color_stop, linear_gradient, px,
 };
 
 use crate::ui::glyph::{on, snap};
-use crate::ui::runtime::mix;
 use crate::ui::tokens::{color, radius, size, space, text};
 
 /// The one slot at a tab's end: a mark such as unsaved edits or a chat's
@@ -297,13 +296,8 @@ fn slim_scrollbar(scroll: &ScrollHandle) -> Scrollbar {
 
 /// The surface behind the strip fading in over the tabs cut off at one end.
 fn end_fade(id: &'static str, shown: bool, after: bool) -> impl IntoElement {
-    // The strip sits on the card's glass; this is that glass over the
-    // window's own tint, solid.
-    let glass = color::sunken();
-    let behind: Rgba = Rgba {
-        a: 1.,
-        ..mix(color::window_opaque(), Rgba { a: 1., ..glass }, glass.a)
-    };
+    // The strip sits on the card.
+    let behind = color::card_opaque();
     div()
         .absolute()
         .top_0()

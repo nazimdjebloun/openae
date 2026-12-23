@@ -310,8 +310,7 @@ fn keybindings_search_matches_by_keys_and_themes_apply_a_preset(cx: &mut TestApp
         );
     });
 
-    // Clear the search and open Themes: applying a preset row writes
-    // its colors into the settings.
+    // Clear the search and open Themes: applying a preset row wears it.
     cx.update(|window, cx| {
         let search = view.read(cx).search.clone();
         search.update(cx, |search, cx| search.set_value("", window, cx));
@@ -332,7 +331,8 @@ fn keybindings_search_matches_by_keys_and_themes_apply_a_preset(cx: &mut TestApp
     });
     cx.run_until_parked();
     let applied = view.read_with(cx, |view, cx| view.current(cx));
-    assert_eq!(applied.custom_colors.accent.as_deref(), Some("#38bdf8"));
+    assert_eq!(applied.preset().name, "Midnight");
+    assert!(applied.custom_colors.is_empty());
     assert_eq!(applied.theme, settings::ThemePref::Dark);
     assert!(applied.active_theme.is_none());
 }

@@ -12,13 +12,12 @@ use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Entity, FontWeight, Window, div};
-use settings::{ColorRole, CustomThemeColors, Settings, ThemePref};
+use settings::{ColorRole, CustomThemeColors, PRESETS, Settings, ThemePref};
 
-use super::presets::PRESETS;
 use super::swatch_dot;
 use crate::settings_store::SettingsStore;
 use crate::ui::runtime::{
-    Appearance, Palette, apply_custom_colors, format_hex, palette, palette_role_color,
+    self, Appearance, Palette, apply_custom_colors, format_hex, palette, palette_role_color,
     parse_hex_rgba,
 };
 use crate::ui::tokens;
@@ -85,40 +84,25 @@ fn snapshot(
 /// The colors on screen right now, materialized: what "Save as theme"
 /// stores.
 fn current_snapshot(current: &Settings) -> ThemeBase {
-    let live = palette();
-    let mut base = snapshot(live.appearance, &current.custom_colors, current);
-    // `snapshot` rebuilt the palette from the working colors, which is the
-    // live palette already; keep its appearance.
-    base.appearance = match live.appearance {
-        Appearance::Dark => ThemePref::Dark,
-        Appearance::Light => ThemePref::Light,
-    };
-    base
+    snapshot(
+        palette().appearance,
+        &current.colors(runtime::mode()),
+        current,
+    )
 }
 
-/// Everything a new theme can start from, in picker order: the built-in
-/// palettes, the presets, then the user's own themes.
+/// Everything a new theme can start from, in picker order: both halves of
+/// each built-in theme, dark first, then the user's own themes.
 fn bases(current: &Settings) -> Vec<ThemeBase> {
-    let mut bases = vec![
-        ThemeBase {
-            label: "Built-in Dark".into(),
-            subtitle: "The default dark glass palette".into(),
-            ..snapshot(Appearance::Dark, &CustomThemeColors::default(), current)
-        },
-        ThemeBase {
-            label: "Built-in Light".into(),
-            subtitle: "The light glass palette".into(),
-            ..snapshot(Appearance::Light, &CustomThemeColors::default(), current)
-        },
-    ];
-    for preset in PRESETS.iter().filter(|preset| preset.name != "Default") {
-        let mut colors = CustomThemeColors::default();
-        (preset.apply)(&mut colors);
-        bases.push(ThemeBase {
-            label: preset.name.into(),
-            subtitle: preset.subtitle.into(),
-            ..snapshot(Appearance::Dark, &colors, current)
-        });
+    let mut bases = Vec::new();
+    for preset in PRESETS {
+        for (appearance, word) in [(Appearance::Dark, "Dark"), (Appearance::Light, "Light")] {
+            bases.push(ThemeBase {
+                label: format!("{} {word}", preset.name),
+                subtitle: preset.subtitle.into(),
+                ..snapshot(appearance, &preset.colors(appearance), current)
+            });
+        }
     }
     for theme in &current.themes {
         let appearance = if theme.appearance == ThemePref::Light {
@@ -256,9 +240,13 @@ pub(super) fn open_new_theme(window: &mut Window, cx: &mut App, settings: Entity
     let settings_for_create = settings.clone();
     let bases_for_create = bases.clone();
     let name_for_create = name_input.clone();
-    // Start from the built-in palette matching what is on screen, so the
-    // row already checked reads as "continue from here".
-    let selected = usize::from(palette().appearance == Appearance::Light);
+    // Start from the built-in half that is worn, so the row already checked
+    // reads as "continue from here".
+    let worn = PRESETS
+        .iter()
+        .position(|preset| preset.id == current.preset().id)
+        .unwrap_or(0);
+    let selected = worn * 2 + usize::from(runtime::mode() == Appearance::Light);
     let picker = cx.new(move |_| NewThemeDialog {
         name: name_input,
         bases,

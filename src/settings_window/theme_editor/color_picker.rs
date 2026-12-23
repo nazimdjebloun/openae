@@ -10,12 +10,16 @@ use gpui_kit::prelude::*;
 use gpui_kit::{App, Div, Entity, FontWeight, Rgba, Subscription, Window, div, relative};
 
 use crate::settings_store::SettingsStore;
-use crate::ui::runtime::{format_hex, parse_hex_rgba};
+use crate::ui::runtime::{self, format_hex, parse_hex_rgba};
 use crate::ui::tokens::radius;
 use crate::ui::{self, color, size, space, text, tight};
 
-use super::presets::QUICK_SWATCHES;
 use crate::ui::tokens;
+
+const QUICK_SWATCHES: &[&str] = &[
+    "#d4d4d8", "#f8fafc", "#4c8dff", "#38bdf8", "#818cf8", "#a78bfa", "#e879f9", "#fb7185",
+    "#ff6b6b", "#f97316", "#f5b544", "#a3e635", "#4cc38a", "#2dd4bf", "#1e1e1e", "#000000",
+];
 
 /// Interactive color picker dialog built with openAE's normal `dialog_frame`.
 struct ColorPickerDialog {
@@ -46,7 +50,8 @@ impl ColorPickerDialog {
         // An alpha that comes from the opacity setting is not the theme's:
         // picked here it would be stored, and the setting would stop reaching
         // the color. So it shows as full, which stores none.
-        let declared = settings.read(cx).settings().custom_colors.get(role);
+        let colors = settings.read(cx).settings().colors(runtime::mode());
+        let declared = colors.get(role);
         let initial = if role.alpha_follows_settings() && declared.is_none_or(|hex| hex.len() < 9) {
             Rgba { a: 1., ..initial }
         } else {
@@ -185,14 +190,14 @@ impl ColorPickerDialog {
         self.settings.update(cx, |store, cx| {
             // `edit_color` writes into the active user theme when there is
             // one, so the color is saved under that theme's name.
-            store.update_settings(cx, |s| s.edit_color(role, Some(&hex)));
+            store.update_settings(cx, |s| s.edit_color(role, Some(&hex), runtime::mode()));
         });
     }
 
     fn reset_role(&self, cx: &mut Context<Self>) {
         let role = self.role;
         self.settings.update(cx, |store, cx| {
-            store.update_settings(cx, |s| s.edit_color(role, None));
+            store.update_settings(cx, |s| s.edit_color(role, None, runtime::mode()));
         });
     }
 }

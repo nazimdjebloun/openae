@@ -20,7 +20,7 @@ use super::SettingsWindow;
 use super::controls::{Choices, Setting, group, position_of, row, stacked_row};
 use crate::ui::InteractionExt as _;
 use crate::ui::tokens::radius;
-use crate::ui::{color, fonts, size, space, text};
+use crate::ui::{color, fonts, runtime, size, space, text};
 
 const BACKDROPS: Choices<BackdropPref> = &[
     ("Acrylic", BackdropPref::Acrylic),
@@ -80,6 +80,7 @@ impl SettingsWindow {
     fn appearance_group(&self, cx: &mut Context<Self>) -> Div {
         let current = self.current(cx);
         let defaults = Settings::default();
+        let edited = current.edited_colors(runtime::mode());
         let theme = stacked_row(
             "Theme",
             "Dark, light, or match the system appearance.",
@@ -102,11 +103,11 @@ impl SettingsWindow {
             "Selections, focus rings and the active rail mark.",
             self.with_reset(
                 "accent",
-                current.accent != defaults.accent || current.custom_colors.accent.is_some(),
+                current.accent != defaults.accent || edited.accent.is_some(),
                 self.swatches(cx),
                 |settings| {
                     settings.accent = Settings::default().accent;
-                    settings.edit_color(ColorRole::Accent, None);
+                    settings.edit_color(ColorRole::Accent, None, runtime::mode());
                 },
                 cx,
             ),
@@ -116,9 +117,9 @@ impl SettingsWindow {
             "Fine-tune surfaces, text, borders and status colors.",
             self.with_reset(
                 "custom-colors",
-                !current.custom_colors.is_empty(),
+                !edited.is_empty(),
                 self.customize_button(cx),
-                Settings::clear_custom_colors,
+                |settings| settings.clear_custom_colors(runtime::mode()),
                 cx,
             ),
         );

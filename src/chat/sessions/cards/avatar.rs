@@ -51,7 +51,7 @@ pub(super) fn avatar(row: &RowData, opacity: f32) -> AnyElement {
             .right(px(-CUT))
             .p(px(CUT))
             .rounded(radius::MD + px(CUT))
-            .bg(color::window_opaque())
+            .bg(color::card_opaque())
             .child(tile(mark(front, FRONT), FRONT)),
     )
     .into_any_element()

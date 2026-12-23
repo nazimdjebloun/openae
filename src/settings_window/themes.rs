@@ -185,8 +185,8 @@ impl SettingsWindow {
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.settings.update(cx, |store, cx| {
                     store.update_settings(cx, |settings| {
-                        // A built-in palette is not a user theme: picking one
-                        // detaches any active theme (its colors stay saved).
+                        // A saved theme is one appearance only: picking one
+                        // here goes back to the built-in theme, which has both.
                         settings.detach_theme();
                         settings.theme = theme;
                     });

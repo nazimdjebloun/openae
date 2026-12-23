@@ -1,19 +1,19 @@
 //! The Themes page, kept deliberately plain: a toolbar line (what's active,
 //! plus New / Save as), the appearance picker, then three flat lists —
-//! your saved themes, the presets, and every color role. One row each,
+//! your saved themes, the built-in ones, and every color role. One row each,
 //! name and swatches on the left, the action on the right. There is no
 //! live-preview card: picking anything repaints the app behind this
 //! window at once, which is the preview.
 //!
 //! Editing a color writes into the active saved theme when there is one,
-//! otherwise into the unsaved custom colors (see `settings::Settings`).
+//! otherwise into the unsaved colors of the half on show, dark or light (see
+//! `settings::Settings`).
 
 mod color_picker;
 mod dialogs;
-mod presets;
 
 use gpui_kit::assets::IconName;
-use settings::{ColorRole, ThemePref};
+use settings::{Appearance, ColorRole, PRESETS, ThemePref};
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -25,7 +25,7 @@ use super::controls::{Choices, Setting, group, group_any, row};
 use crate::ui::icon_button;
 
 use crate::ui::InteractionExt as _;
-use crate::ui::runtime::{format_hex, palette, palette_role_color, parse_hex_rgba};
+use crate::ui::runtime::{self, format_hex, palette, palette_role_color, parse_hex_rgba};
 use crate::ui::tokens::radius;
 use crate::ui::{color, size, space, text, tight};
 
@@ -34,7 +34,6 @@ use color_picker::open_color_picker;
 use dialogs::{
     open_delete_theme, open_duplicate_theme, open_new_theme, open_rename_theme, open_save_as_theme,
 };
-use presets::PRESETS;
 
 /// One small color dot, as used in a theme or preset row's swatch strip.
 pub(super) fn swatch_dot(rgba: Rgba) -> Div {
@@ -48,7 +47,7 @@ pub(super) fn swatch_dot(rgba: Rgba) -> Div {
         .bg(rgba)
 }
 
-/// The four dots that summarize a theme: window, panel, overlay, accent.
+/// The four dots that summarize a theme: its surfaces, then its accent.
 fn swatch_strip(colors: &[(Option<String>, Rgba)]) -> Div {
     h_flex()
         .gap(tight::SM)
@@ -95,14 +94,6 @@ fn theme_action_button(
         .test_support()
 }
 
-fn appearance_label(theme: ThemePref) -> &'static str {
-    match theme {
-        ThemePref::Dark => "Dark",
-        ThemePref::Light => "Light",
-        ThemePref::System => "System",
-    }
-}
-
 /// The appearance picker's options.
 const APPEARANCES: Choices<ThemePref> = &[
     ("Dark", ThemePref::Dark),
@@ -115,7 +106,9 @@ impl SettingsWindow {
     pub(super) fn theme_editor(&self, _: &mut Window, cx: &mut Context<Self>) -> Vec<Div> {
         let current = self.current(cx);
         let live_palette = palette();
-        let override_count = current.custom_colors.count();
+        let mode = runtime::mode();
+        let edited = current.edited_colors(mode);
+        let override_count = edited.count();
         let active_theme = current.active_user_theme().cloned();
         let query = self.search_query(cx);
         let matches = |haystacks: &[String]| -> bool {
@@ -134,18 +127,20 @@ impl SettingsWindow {
             )
         } else if override_count > 0 {
             format!(
-                "{override_count} custom {} not saved as a theme yet.",
+                "{override_count} custom {} over {}, not saved as a theme yet.",
                 if override_count == 1 {
                     "color"
                 } else {
                     "colors"
-                }
+                },
+                current.preset().name
             )
         } else {
-            format!(
-                "Using the built-in {} palette.",
-                appearance_label(current.theme).to_lowercase()
-            )
+            let half = match mode {
+                Appearance::Dark => "dark",
+                Appearance::Light => "light",
+            };
+            format!("Using {}, {half}.", current.preset().name)
         };
         let mut toolbar_actions = h_flex().gap(space::s2()).flex_shrink_0();
         if active_theme.is_none() && override_count > 0 {
@@ -165,7 +160,7 @@ impl SettingsWindow {
                 cx.listener(|this, _, _, cx| {
                     this.settings.update(cx, |store, cx| {
                         store.update_settings(cx, |settings| {
-                            settings.clear_custom_colors();
+                            settings.clear_custom_colors(runtime::mode());
                         });
                     });
                     cx.notify();
@@ -196,7 +191,7 @@ impl SettingsWindow {
         let theme = Setting {
             id: "theme-appearance",
             title: "Theme",
-            about: "Dark, light, or match your system. Picking a built-in palette leaves any saved theme untouched.",
+            about: "Dark, light, or match your system. Every built-in theme has both.",
             get: |settings| settings.theme,
             set: |settings, picked| {
                 // Re-picking the active theme's own appearance is a no-op,
@@ -362,21 +357,15 @@ impl SettingsWindow {
         }
         let your_themes = group("My themes", theme_rows);
 
-        // Presets: one clickable row per preset; applying detaches any
-        // active saved theme without deleting it.
+        // Built-in themes: one clickable row each, in the half on show;
+        // applying detaches any active saved theme without deleting it.
         let preset_rows: Vec<_> = PRESETS
             .iter()
             .enumerate()
             .filter(|(_, preset)| matches(&[preset.name.to_owned(), preset.subtitle.to_owned()]))
             .map(|(ix, preset)| {
-                let is_default = preset.name == "Default";
-                let active = current.active_theme.is_none()
-                    && (is_default && override_count == 0
-                        || (!is_default
-                            && current.custom_colors.accent.as_deref() == Some(preset.accent)
-                            && current.custom_colors.window.as_deref() == Some(preset.window)));
-                let apply_fn = preset.apply;
-                let dot = |hex: &str, fallback: Rgba| parse_hex_rgba(hex, 1.0).unwrap_or(fallback);
+                let active = current.active_theme.is_none() && current.preset().id == preset.id;
+                let colors = preset.colors(mode);
                 h_flex()
                     .id(format!("theme-preset-{ix}"))
                     .role(gpui_kit::Role::Button)
@@ -392,31 +381,19 @@ impl SettingsWindow {
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.settings.update(cx, |store, cx| {
                             store.update_settings(cx, |settings| {
-                                settings.detach_theme();
-                                if !is_default {
-                                    settings.theme = ThemePref::Dark;
-                                }
-                                apply_fn(&mut settings.custom_colors);
+                                settings.apply_preset(preset);
                             });
                         });
                         cx.notify();
                     }))
                     .child(swatch_strip(&[
+                        (colors.window, color::window_opaque()),
+                        (colors.sunken, color::card_opaque()),
+                        (colors.overlay, color::overlay()),
+                        // The default's is the accent setting.
                         (
-                            Some(preset.window.to_owned()),
-                            dot(preset.window, color::window_opaque()),
-                        ),
-                        (
-                            Some(preset.panel.to_owned()),
-                            dot(preset.panel, color::panel()),
-                        ),
-                        (
-                            Some(preset.overlay.to_owned()),
-                            dot(preset.overlay, color::overlay()),
-                        ),
-                        (
-                            Some(preset.accent.to_owned()),
-                            dot(preset.accent, color::accent()),
+                            colors.accent,
+                            color::accent_choices()[usize::from(current.accent) % 6],
                         ),
                     ]))
                     .child(
@@ -463,7 +440,7 @@ impl SettingsWindow {
                     .into_any_element()
             })
             .collect();
-        let presets = group_any("Presets", preset_rows);
+        let presets = group_any("Built-in themes", preset_rows);
 
         // Every color role in one flat list: name, swatch and hex. The
         // per-role description is dropped (it is still searchable) so a
@@ -472,18 +449,14 @@ impl SettingsWindow {
             .iter()
             .copied()
             .filter(|role| {
-                let hex = current
-                    .custom_colors
-                    .get(*role)
-                    .map(str::to_owned)
-                    .unwrap_or_default();
+                let hex = edited.get(*role).map(str::to_owned).unwrap_or_default();
                 matches(&[role.label().to_owned(), role.description().to_owned(), hex])
             })
             .map(|role| {
                 self.color_role_row(
                     role,
                     &live_palette,
-                    &current.custom_colors,
+                    edited,
                     current.active_theme.is_some(),
                     cx,
                 )
@@ -550,7 +523,7 @@ impl SettingsWindow {
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.settings.update(cx, |store, cx| {
                                 store.update_settings(cx, |s| {
-                                    s.edit_color(role, None);
+                                    s.edit_color(role, None, runtime::mode());
                                 });
                             });
                             cx.notify();

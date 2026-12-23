@@ -95,6 +95,7 @@ pub fn open_at(parent: &Window, settings: Entity<SettingsStore>, category: Categ
         // OS frame either: its shadow smudges the app on a light theme.
         crate::ui::window_effects::set_system_transitions(window, false);
         crate::ui::window_effects::remove_frame_shadow(window);
+        crate::ui::theme::shade_glass(window);
         window.set_window_title("Settings");
         cx.new(|cx| SettingsWindow::new(window, settings, account, provider_store, category, cx))
     })
@@ -395,7 +396,6 @@ impl SettingsWindow {
             .w(size::settings_nav())
             .h_full()
             .flex_shrink_0()
-            .bg(color::sunken())
             .border_r_1()
             .border_color(color::separator())
             .child(
@@ -495,7 +495,10 @@ impl SettingsWindow {
         let category = self.category;
         let query = self.search_query(cx);
         controls::set_search_query(&query);
+        // What is read lies on the card's color, as in the app; the list of
+        // pages beside it on the window's.
         v_flex()
+            .bg(color::card())
             .flex_1()
             .min_w_0()
             .h_full()

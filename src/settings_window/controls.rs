@@ -10,14 +10,14 @@ use gpui_kit::{
     AnyElement, App, ClickEvent, Div, ElementId, FontWeight, Rgba, SharedString, Stateful, Window,
     div,
 };
-use settings::Settings;
+use settings::{ColorRole, Settings};
 
 use std::cell::RefCell;
 use std::sync::LazyLock;
 
 use super::SettingsWindow;
 
-use crate::ui::icon_button;
+use crate::ui::{icon_button, runtime};
 
 thread_local! {
     /// Lower-cased "Search settings" query for the page being built.
@@ -358,19 +358,8 @@ impl SettingsWindow {
     }
 
     /// The accent the page's controls wear.
-    pub(super) fn accent_color(&self, cx: &App) -> Rgba {
-        if self
-            .settings
-            .read(cx)
-            .settings()
-            .custom_colors
-            .accent
-            .is_some()
-        {
-            return color::accent();
-        }
-        let accent = usize::from(self.settings.read(cx).settings().accent);
-        color::accent_choices()[accent.min(color::accent_choices().len() - 1)]
+    pub(super) fn accent_color(&self, _: &App) -> Rgba {
+        color::accent()
     }
 
     /// An on/off switch bound to a setting; `change` applies the new value.
@@ -390,29 +379,29 @@ impl SettingsWindow {
 
     pub(super) fn swatches(&self, cx: &mut Context<Self>) -> Div {
         let current = self.settings.read(cx).settings().clone();
-        let has_custom_accent = current.custom_colors.accent.is_some();
-        let selected = usize::from(current.accent);
         let settings = self.settings.clone();
         let colors = color::accent_choices();
-        ui::swatches(
-            &colors,
-            (!has_custom_accent).then_some(selected),
-            move |ix, _, cx| {
-                let picked = colors[ix];
-                settings.update(cx, |store, cx| {
-                    store.update_settings(cx, |settings| {
+        let hex = |color| runtime::format_hex(color, false);
+        // The theme's own accent, or one picked here to go over it, wins over
+        // the setting, which only the default theme follows.
+        let selected = match current.colors(runtime::mode()).accent {
+            Some(accent) => colors.iter().position(|choice| hex(*choice) == accent),
+            None => Some(usize::from(current.accent)),
+        };
+        ui::swatches(&colors, selected, move |ix, _, cx| {
+            let picked = colors[ix];
+            settings.update(cx, |store, cx| {
+                store.update_settings(cx, |settings| {
+                    // Only the default theme takes the setting. Any other
+                    // has an accent of its own, so this is an edit to it.
+                    let own = settings.active_theme.is_some() || !settings.preset().is_default();
+                    let hex = own.then(|| hex(picked));
+                    if !own {
                         settings.accent = ix as u8;
-                        if settings.active_user_theme().is_some() {
-                            // The accent belongs to the active theme now:
-                            // editing it edits (and saves) that theme.
-                            let hex = crate::ui::runtime::format_hex(picked, false);
-                            settings.edit_color(settings::ColorRole::Accent, Some(&hex));
-                        } else {
-                            settings.custom_colors.accent = None;
-                        }
-                    });
+                    }
+                    settings.edit_color(ColorRole::Accent, hex.as_deref(), runtime::mode());
                 });
-            },
-        )
+            });
+        })
     }
 }

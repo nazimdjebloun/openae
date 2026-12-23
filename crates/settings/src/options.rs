@@ -15,6 +15,28 @@ pub enum ThemePref {
     System,
 }
 
+impl ThemePref {
+    /// The appearance this comes to, given the operating system's.
+    pub fn appearance(self, system_light: bool) -> Appearance {
+        match self {
+            Self::Dark => Appearance::Dark,
+            Self::Light => Appearance::Light,
+            Self::System if system_light => Appearance::Light,
+            Self::System => Appearance::Dark,
+        }
+    }
+}
+
+/// One half of a theme.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Appearance {
+    /// Light text on dark surfaces.
+    #[default]
+    Dark,
+    /// Dark text on light surfaces.
+    Light,
+}
+
 /// What material sits behind the window's glass.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

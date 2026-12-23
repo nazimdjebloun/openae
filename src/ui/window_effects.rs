@@ -18,6 +18,18 @@ pub fn set_backdrop(window: &Window, appearance: WindowBackgroundAppearance) {
     let _ = (window, appearance);
 }
 
+/// Tells the OS whether `window` is dark, which decides the shade of its
+/// acrylic or mica. GPUI passes on the OS appearance, so without this a light
+/// theme on a dark Windows lies on dark glass and turns grey, and the other
+/// way round. GPUI sets its own again when the OS appearance changes, so call
+/// this after that too.
+pub fn set_dark(window: &Window, dark: bool) {
+    #[cfg(target_os = "windows")]
+    imp::set_dark(window, dark);
+    #[cfg(not(target_os = "windows"))]
+    let _ = (window, dark);
+}
+
 /// Turns the OS open and close animation for `window` off (`false`) or back
 /// on (`true`).
 ///
@@ -67,8 +79,8 @@ mod imp {
     use windows::Win32::Graphics::Dwm::{
         DWM_SYSTEMBACKDROP_TYPE, DWM_WINDOW_CORNER_PREFERENCE, DWMSBT_AUTO, DWMSBT_MAINWINDOW,
         DWMSBT_TABBEDWINDOW, DWMSBT_TRANSIENTWINDOW, DWMWA_SYSTEMBACKDROP_TYPE,
-        DWMWA_TRANSITIONS_FORCEDISABLED, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
-        DWMWINDOWATTRIBUTE, DwmSetWindowAttribute,
+        DWMWA_TRANSITIONS_FORCEDISABLED, DWMWA_USE_IMMERSIVE_DARK_MODE,
+        DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DWMWINDOWATTRIBUTE, DwmSetWindowAttribute,
     };
     use windows::Win32::Graphics::Gdi::{RDW_ALLCHILDREN, RDW_FRAME, RDW_INVALIDATE, RedrawWindow};
     use windows::Win32::UI::WindowsAndMessaging::{
@@ -200,6 +212,14 @@ mod imp {
                 RDW_INVALIDATE | RDW_FRAME | RDW_ALLCHILDREN,
             )
         };
+    }
+
+    pub(super) fn set_dark(window: &Window, dark: bool) {
+        let Some(hwnd) = hwnd(window) else {
+            return;
+        };
+        let dark: BOOL = if dark { TRUE } else { FALSE };
+        set_attribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark, "glass shade");
     }
 
     pub(super) fn set_transitions(window: &Window, enabled: bool) {

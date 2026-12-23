@@ -25,7 +25,7 @@ pub(crate) fn preview(window: &Window) -> Div {
         .rounded(radius::LG)
         .border_1()
         .border_color(color::separator())
-        .bg(color::window_opaque())
+        .bg(color::card_opaque())
         .child(
             canvas(
                 |_, _, _| (),

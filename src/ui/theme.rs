@@ -44,13 +44,20 @@ pub fn system_is_light(window: &Window) -> bool {
 /// OS appearance flips while following the system.
 pub fn apply_live(settings: &settings::Settings, window: &mut Window, cx: &mut App) {
     crate::ui::components::set_icon_scale(window.scale_factor());
-    runtime::apply(settings, system_is_light(window));
+    let look = runtime::apply(settings, system_is_light(window));
     apply(cx);
     let appearance = backdrop();
     window.set_background_appearance(appearance);
     // Switching materials leaves DWM state behind that can stop the new one
     // from showing; this puts it right again.
     window_effects::set_backdrop(window, appearance);
+    window_effects::set_dark(window, look == Appearance::Dark);
+}
+
+/// Gives a window that is about to open the glass of the theme on show.
+pub fn shade_glass(window: &Window) {
+    let look = runtime::palette().appearance;
+    window_effects::set_dark(window, look == Appearance::Dark);
 }
 
 /// Tells gpui-kit which code font to use before it starts and looks for one
@@ -291,15 +298,9 @@ pub fn apply(cx: &mut App) {
         k.button_secondary_active = c(color::pressed());
         k.button_secondary_foreground = c(color::text());
         k.button_danger = c(color::danger());
-        // White on the soft danger red, whatever the accent is: the accent's
-        // own on-color is dark on the default light-grey accent and made
-        // danger labels unreadable against the red.
-        k.button_danger_foreground = c(Rgba {
-            r: 1.,
-            g: 1.,
-            b: 1.,
-            a: 1.,
-        });
+        // By the red itself, not the accent's own on-color: themes have
+        // both deep reds and pale ones.
+        k.button_danger_foreground = c(color::on_fill(color::danger()));
 
         // Status. A diff draws its washes from success and danger, so a
         // theme with bright ones can tone them down.

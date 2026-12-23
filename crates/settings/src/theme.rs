@@ -3,8 +3,8 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::ThemePref;
 use crate::code_theme::{GitThemeColors, SyntaxThemeColors, normalize_slots};
+use crate::{Appearance, ThemePref};
 
 /// Semantic UI color roles users can override in the advanced theme editor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -267,6 +267,38 @@ impl CustomThemeColors {
         roles + extra
     }
 
+    /// These colors, and `base`'s wherever none is set here.
+    pub fn over(mut self, mut base: Self) -> Self {
+        for role in ColorRole::ALL {
+            if self.get(role).is_none() {
+                self.set(role, base.get(role));
+            }
+        }
+        for (own, below) in self.extra_slots().zip(base.extra_slots()) {
+            if own.is_none() {
+                *own = below.take();
+            }
+        }
+        self.card_glass = self.card_glass.or(base.card_glass);
+        self.diff_wash = self.diff_wash.or(base.diff_wash);
+        self
+    }
+
+    /// Which appearance the window color belongs to, when one is set.
+    pub fn appearance(&self) -> Option<Appearance> {
+        let hex = self.window.as_deref()?.strip_prefix('#')?;
+        let channel = |at: usize| {
+            let digits = hex.get(at..at + 2)?;
+            u8::from_str_radix(digits, 16).ok().map(f32::from)
+        };
+        let light = 0.2126 * channel(0)? + 0.7152 * channel(2)? + 0.0722 * channel(4)?;
+        Some(if light > 127.5 {
+            Appearance::Light
+        } else {
+            Appearance::Dark
+        })
+    }
+
     /// Clears all color overrides.
     pub fn clear(&mut self) {
         *self = Self::default();
@@ -302,8 +334,7 @@ pub fn normalize_hex(input: &str) -> Option<String> {
 /// `settings.json` next to the built-in palettes, so a theme the user makes
 /// by starting from Dark, a preset or another of their themes survives
 /// restarts. While a user theme is the active one, editing a color edits
-/// the theme itself (see [`Settings::edit_color`]); there is no separate
-/// unnamed working copy to lose track of.
+/// the theme itself (see [`Settings::edit_color`](crate::Settings::edit_color)).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UserTheme {
     /// Stable id, generated when the theme is created. Never reused.

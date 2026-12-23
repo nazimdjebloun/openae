@@ -8,6 +8,7 @@
 
 mod code_theme;
 mod options;
+mod presets;
 mod provider;
 #[cfg(test)]
 mod tests;
@@ -25,6 +26,7 @@ use persist::{LoadProblem, store};
 pub use self::code_theme::*;
 use self::options::sidebar_gap;
 pub use self::options::*;
+pub use self::presets::*;
 pub use self::provider::*;
 pub use self::theme::*;
 use self::theme::{next_theme_id, unique_theme_name};
@@ -102,15 +104,25 @@ pub struct Settings {
     pub invert_usage: bool,
     /// Per-provider switches, usage permission and default model.
     pub providers: ProviderPreferences,
-    /// Optional user-defined UI color overrides.
+    /// The built-in theme worn, by [`Preset::id`]; `None` for the default.
+    #[serde(default)]
+    pub preset: Option<String>,
+    /// The user's unsaved changes to the built-in theme's dark half.
     pub custom_colors: CustomThemeColors,
+    /// The same for its light half. Colors picked for one don't read on the
+    /// other, so the two are never mixed.
+    #[serde(default)]
+    pub custom_colors_light: CustomThemeColors,
+    /// Whether the file already keeps the two apart. An older one has a
+    /// single set of custom colors, with a built-in theme's copied into it.
+    #[serde(default)]
+    pub paired_themes: bool,
     /// Themes the user created and named, in creation order.
     #[serde(default)]
     pub themes: Vec<UserTheme>,
-    /// The active user theme's id, or `None` when a built-in palette (or an
-    /// unsaved set of custom colors) is on show. While set,
-    /// [`Settings::normalize`] keeps `theme` and `custom_colors` in step
-    /// with that theme, so the theme is what is actually saved.
+    /// The active user theme's id, or `None` when a built-in theme is on
+    /// show. While set, [`Settings::normalize`] keeps `theme` in step with
+    /// that theme's appearance.
     #[serde(default)]
     pub active_theme: Option<String>,
     /// How often git remotes are fetched on a timer.
@@ -216,7 +228,10 @@ impl Default for Settings {
             restore_tabs: true,
             invert_usage: false,
             providers: ProviderPreferences::default(),
+            preset: None,
             custom_colors: CustomThemeColors::default(),
+            custom_colors_light: CustomThemeColors::default(),
+            paired_themes: true,
             themes: Vec::new(),
             active_theme: None,
             auto_fetch: AutoFetchPref::default(),
@@ -305,6 +320,7 @@ impl Settings {
             self.default_chat = None;
         }
         self.custom_colors.normalize();
+        self.custom_colors_light.normalize();
         // Keep only usable user themes: a nameless or id-less entry is
         // dropped, a repeated id keeps its first entry, and `System` is
         // not a concrete appearance a snapshot can wear.
@@ -325,7 +341,40 @@ impl Settings {
         {
             self.active_theme = None;
         }
+        if !self.paired_themes {
+            self.pair_themes();
+        }
+        self.preset = self
+            .preset
+            .take()
+            .filter(|id| Preset::by_id(id).is_some_and(|preset| !preset.is_default()));
         self.sync_active_theme();
+    }
+
+    /// Reads what a file from before themes had two halves meant: which
+    /// built-in theme its colors were, and which half the rest belong to.
+    fn pair_themes(&mut self) {
+        self.paired_themes = true;
+        let colors = std::mem::take(&mut self.custom_colors);
+        if self.active_theme.is_some() {
+            // A copy of the active theme's.
+            return;
+        }
+        if let Some((preset, edits)) = Preset::from_loose_colors(&colors) {
+            self.preset = Some(preset.id.to_owned());
+            self.custom_colors = edits;
+            return;
+        }
+        match (colors.appearance(), self.theme) {
+            (Some(Appearance::Light), _) | (None, ThemePref::Light) => {
+                self.custom_colors_light = colors;
+            }
+            (Some(Appearance::Dark), _) | (None, ThemePref::Dark) => self.custom_colors = colors,
+            (None, ThemePref::System) => {
+                self.custom_colors_light = colors.clone();
+                self.custom_colors = colors;
+            }
+        }
     }
 
     /// The user theme named `id`, if there is one.
@@ -340,12 +389,72 @@ impl Settings {
             .and_then(|id| self.theme_by_id(id))
     }
 
-    /// Copies the active theme's appearance and colors onto the working
-    /// fields the runtime reads. No-op without an active theme.
+    /// Takes on the active theme's appearance. No-op without an active theme.
     fn sync_active_theme(&mut self) {
-        if let Some(theme) = self.active_user_theme().cloned() {
-            self.theme = theme.appearance;
-            self.custom_colors = theme.colors;
+        if let Some(appearance) = self.active_user_theme().map(|theme| theme.appearance) {
+            self.theme = appearance;
+        }
+    }
+
+    /// The built-in theme worn while no user theme is.
+    pub fn preset(&self) -> &'static Preset {
+        self.preset
+            .as_deref()
+            .and_then(Preset::by_id)
+            .unwrap_or_else(Preset::default_theme)
+    }
+
+    /// Wears a built-in theme, without what the user had changed on the last.
+    /// Dark, light or system stays as it is.
+    pub fn apply_preset(&mut self, preset: &Preset) {
+        self.detach_theme();
+        self.preset = (!preset.is_default()).then(|| preset.id.to_owned());
+        self.custom_colors.clear();
+        self.custom_colors_light.clear();
+    }
+
+    /// The built-in theme's colors for `appearance`, with the user's changes.
+    pub fn preset_colors(&self, appearance: Appearance) -> CustomThemeColors {
+        self.unsaved_colors(appearance)
+            .clone()
+            .over(self.preset().colors(appearance))
+    }
+
+    /// Every color on show in `appearance`.
+    pub fn colors(&self, appearance: Appearance) -> CustomThemeColors {
+        match self.active_user_theme() {
+            Some(theme) => theme.colors.clone(),
+            None => self.preset_colors(appearance),
+        }
+    }
+
+    /// The colors the user set themselves: the active user theme's, or the
+    /// changes made to the built-in one's half for `appearance`.
+    pub fn edited_colors(&self, appearance: Appearance) -> &CustomThemeColors {
+        match self.active_user_theme() {
+            Some(theme) => &theme.colors,
+            None => self.unsaved_colors(appearance),
+        }
+    }
+
+    fn unsaved_colors(&self, appearance: Appearance) -> &CustomThemeColors {
+        match appearance {
+            Appearance::Dark => &self.custom_colors,
+            Appearance::Light => &self.custom_colors_light,
+        }
+    }
+
+    /// Where an edit made in `appearance` goes: see
+    /// [`Settings::edited_colors`].
+    fn editable_colors(&mut self, appearance: Appearance) -> &mut CustomThemeColors {
+        if let Some(id) = &self.active_theme
+            && let Some(at) = self.themes.iter().position(|theme| &theme.id == id)
+        {
+            return &mut self.themes[at].colors;
+        }
+        match appearance {
+            Appearance::Dark => &mut self.custom_colors,
+            Appearance::Light => &mut self.custom_colors_light,
         }
     }
 
@@ -371,8 +480,7 @@ impl Settings {
         id
     }
 
-    /// Makes the theme `id` the active one, copying its colors onto the
-    /// working fields. Returns whether there was such a theme.
+    /// Makes the theme `id` the active one. Returns whether there was such a theme.
     pub fn activate_theme(&mut self, id: &str) -> bool {
         if self.theme_by_id(id).is_none() {
             return false;
@@ -382,8 +490,8 @@ impl Settings {
         true
     }
 
-    /// Stops wearing a user theme without discarding the colors on show:
-    /// they become unsaved custom colors.
+    /// Stops wearing a user theme: the built-in one shows again. The theme
+    /// stays saved.
     pub fn detach_theme(&mut self) {
         self.active_theme = None;
     }
@@ -412,38 +520,30 @@ impl Settings {
     /// on show as unsaved custom colors. Returns whether there was such a
     /// theme.
     pub fn delete_theme(&mut self, id: &str) -> bool {
-        let before = self.themes.len();
-        self.themes.retain(|theme| theme.id != id);
+        let Some(at) = self.themes.iter().position(|theme| theme.id == id) else {
+            return false;
+        };
+        let theme = self.themes.remove(at);
         if self.active_theme.as_deref() == Some(id) {
-            self.active_theme = None;
+            self.apply_preset(Preset::default_theme());
+            match theme.appearance {
+                ThemePref::Light => self.custom_colors_light = theme.colors,
+                ThemePref::Dark | ThemePref::System => self.custom_colors = theme.colors,
+            }
         }
-        self.themes.len() != before
+        true
     }
 
-    /// Sets or clears one color role: on the active user theme when there
-    /// is one (so the theme itself changes), otherwise on the unsaved
-    /// custom colors.
-    pub fn edit_color(&mut self, role: ColorRole, value: Option<&str>) {
-        if let Some(id) = self.active_theme.clone()
-            && let Some(theme) = self.themes.iter_mut().find(|theme| theme.id == id)
-        {
-            theme.colors.set(role, value);
-        } else {
-            self.custom_colors.set(role, value);
-        }
-        self.sync_active_theme();
+    /// Sets or clears one color role: on the active user theme when there is
+    /// one (so the theme itself changes), otherwise on the unsaved colors of
+    /// `appearance`.
+    pub fn edit_color(&mut self, role: ColorRole, value: Option<&str>, appearance: Appearance) {
+        self.editable_colors(appearance).set(role, value);
     }
 
-    /// Clears every custom color: the active theme's, or the unsaved ones.
-    pub fn clear_custom_colors(&mut self) {
-        if let Some(id) = self.active_theme.clone()
-            && let Some(theme) = self.themes.iter_mut().find(|theme| theme.id == id)
-        {
-            theme.colors.clear();
-        } else {
-            self.custom_colors.clear();
-        }
-        self.sync_active_theme();
+    /// Clears the colors [`Settings::edited_colors`] gives.
+    pub fn clear_custom_colors(&mut self, appearance: Appearance) {
+        self.editable_colors(appearance).clear();
     }
 
     /// Changes one provider's preference, creating its entry when needed.

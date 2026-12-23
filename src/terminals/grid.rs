@@ -263,7 +263,7 @@ pub(super) fn paint(
             ..style
         };
         let origin = cell.cursor(area, cursor).origin;
-        let ink = color::window_opaque().into();
+        let ink = color::card_opaque().into();
         if text.contains(icons::is_icon) {
             let start = (cursor.row, cursor.column);
             let cells = if cursor.wide { 2 } else { 1 };
@@ -361,7 +361,7 @@ fn under(frame: &Frame, cursor: Cursor) -> Option<(String, Style)> {
 fn resolve(ink: Ink) -> Rgba {
     match ink {
         Ink::Foreground => color::text(),
-        Ink::Background => color::window_opaque(),
+        Ink::Background => color::card_opaque(),
         Ink::Theme(index) => look::ansi(index),
         Ink::Exact([r, g, b]) => Rgba {
             r: f32::from(r) / 255.,
@@ -388,5 +388,5 @@ fn paper(style: Style) -> Option<Rgba> {
 /// The text and background colors, for programs that ask.
 pub(super) fn own_colors() -> [[u8; 3]; 2] {
     let bytes = |color: Rgba| [color.r, color.g, color.b].map(|part| (part * 255.).round() as u8);
-    [bytes(color::text()), bytes(color::window_opaque())]
+    [bytes(color::text()), bytes(color::card_opaque())]
 }

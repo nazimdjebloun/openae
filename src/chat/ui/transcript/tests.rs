@@ -277,12 +277,12 @@ fn markdown_blocks_use_the_translucent_block_surface() {
     assert!(style.code_block.background.is_some());
     assert!(style.table.background.is_some());
     assert!(style.table_head.background.is_some());
-    // Body and header surfaces are distinct tokens while both stay on
-    // the window's transparency.
+    // Body and header surfaces are distinct tokens, both see-through while
+    // the window is.
     let block = color::block_surface();
     let header = color::block_surface_header();
     assert_ne!(block, header);
-    assert_eq!(block.a, header.a);
+    assert_eq!(block.a < 1., header.a < 1.);
 }
 
 #[test]

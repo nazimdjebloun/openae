@@ -225,6 +225,10 @@ fn user_bubble(id: &SharedString, text: &str) -> AnyElement {
                 .max_w(relative(0.78))
                 .min_w_0()
                 .bg(color::chat_card())
+                // On glass its fill is close to the card's: the line is what
+                // sets it off.
+                .border_1()
+                .border_color(color::border_subtle())
                 .rounded(radius::LG)
                 .px(space::s3())
                 .py(space::s2() + px(2.))

@@ -10,28 +10,20 @@ use std::sync::OnceLock;
 
 use gpui_kit::Rgba;
 use parking_lot::RwLock;
+pub use settings::Appearance;
 use settings::{
-    AutoFetchPref, BackdropPref, ColorRole, CustomThemeColors, LineHeight, Settings, SidebarSide,
-    SyntaxRole, TabClose, ThemePref,
+    AutoFetchPref, BackdropPref, ColorRole, CustomThemeColors, LineHeight, Preset, Settings,
+    SidebarSide, SyntaxRole, TabClose,
 };
 
-/// Which palette is resolved right now.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum Appearance {
-    /// Dark glass.
-    #[default]
-    Dark,
-    /// Light glass.
-    Light,
-}
+/// The thinnest the light window tint gets, whatever the opacity setting. On
+/// Windows the glass itself is told to be light (`window_effects`), so any
+/// tint will do. Elsewhere a dark desktop would turn a thin one mid-grey.
+const LIGHT_GLASS_MIN: f32 = if cfg!(target_os = "windows") { 0. } else { 0.7 };
 
-/// The thinnest the light window tint gets, whatever the opacity setting.
-const LIGHT_GLASS_MIN: f32 = 0.7;
-
-/// How much of the window's opacity a chat's code blocks, tables and charts
-/// take. They lie on the content card, itself on the window's glass, so a
-/// share this small keeps them nearly as see-through as the app.
-const BLOCK_GLASS: f32 = 0.35;
+/// How much a code block, a table or a chart is lifted off the card it lies
+/// on, toward the text's color.
+const BLOCK_LIFT: f32 = 0.05;
 
 /// The same share for the chat's raised cards.
 pub const CHAT_CARD_GLASS: f32 = 0.75;
@@ -45,8 +37,9 @@ impl SyntaxPalette {
         self.0[role as usize]
     }
 
-    /// Code colors for a palette that names none, made from its own: they
-    /// stay in keeping with every built-in palette, preset and saved theme.
+    /// Code colors for a palette that names none, made from its own, so they
+    /// stay in keeping with any saved theme, and moved as far as reading
+    /// them on a diff takes.
     fn derived(palette: &Palette) -> Self {
         let Palette {
             text,
@@ -59,19 +52,24 @@ impl SyntaxPalette {
             danger,
             ..
         } = *palette;
-        Self(SyntaxRole::ALL.map(|role| match role {
-            SyntaxRole::Keyword => info,
-            SyntaxRole::Declaration => mix(info, success, 0.5),
-            SyntaxRole::Type => mix(info, accent, 0.45),
-            SyntaxRole::Function => mix(text, info, 0.55),
-            SyntaxRole::String => success,
-            SyntaxRole::Number => warning,
-            SyntaxRole::Constant => danger,
-            SyntaxRole::Variable => text,
-            SyntaxRole::Parameter => mix(text, danger, 0.4),
-            SyntaxRole::Attribute => mix(warning, text_secondary, 0.35),
-            SyntaxRole::Punctuation | SyntaxRole::Comment => text_tertiary,
-        }))
+        let grounds = palette.code_grounds();
+        Self(
+            SyntaxRole::ALL
+                .map(|role| match role {
+                    SyntaxRole::Keyword => info,
+                    SyntaxRole::Declaration => mix(info, success, 0.5),
+                    SyntaxRole::Type => mix(info, accent, 0.45),
+                    SyntaxRole::Function => mix(text, info, 0.55),
+                    SyntaxRole::String => success,
+                    SyntaxRole::Number => warning,
+                    SyntaxRole::Constant => danger,
+                    SyntaxRole::Variable => text,
+                    SyntaxRole::Parameter => mix(text, danger, 0.4),
+                    SyntaxRole::Attribute => mix(warning, text_secondary, 0.35),
+                    SyntaxRole::Punctuation | SyntaxRole::Comment => text_tertiary,
+                })
+                .map(|color| readable(color, &grounds, palette.appearance)),
+        )
     }
 }
 
@@ -93,11 +91,9 @@ pub struct Palette {
     pub card: Rgba,
     /// How strong a diff's washes are, from 0 to 1.
     pub diff_wash: f32,
-    /// Code blocks and tables: follows the window transparency setting and
-    /// sits a little darker than the glass behind it.
+    /// Code blocks and tables: a little of the text's color over the card.
     pub block_surface: Rgba,
-    /// Table header row on [`Palette::block_surface`], lifted just enough to
-    /// separate it while keeping the same window transparency.
+    /// Table header row on [`Palette::block_surface`], lifted once more.
     pub block_surface_header: Rgba,
     // Text.
     pub text: Rgba,
@@ -241,24 +237,15 @@ pub fn apply_custom_colors(palette: &mut Palette, custom: &CustomThemeColors) {
         palette.switch_knob_on = on;
         palette.drop = with_alpha(c, 0.12);
         palette.drop_edge = with_alpha(c, 0.6);
+        palette.selection = selection(palette.appearance, c);
     }
     if let Some(c) = custom
         .window
         .as_deref()
         .and_then(|s| parse_hex_rgba(s, palette.window.a))
     {
-        let dark = palette.appearance == Appearance::Dark;
         palette.window = c;
         palette.window_opaque = with_alpha(c, 1.0);
-        let darker = if dark {
-            mix(c, hex(0x000000ff), 0.35)
-        } else {
-            mix(c, hex(0x000000ff), 0.12)
-        };
-        let block_alpha = if c.a < 1. { c.a * BLOCK_GLASS } else { 1. };
-        palette.block_surface = with_alpha(darker, block_alpha);
-        let header = mix(darker, hex(0xffffffff), if dark { 0.07 } else { 0.35 });
-        palette.block_surface_header = with_alpha(header, block_alpha);
     }
     if let Some(c) = custom
         .sunken
@@ -370,7 +357,32 @@ pub fn apply_custom_colors(palette: &mut Palette, custom: &CustomThemeColors) {
     {
         palette.info = c;
     }
+    apply_ink(palette);
     apply_code_colors(palette, custom);
+}
+
+/// What is drawn as a trace of the text's color, so it suits any theme:
+/// pressed fills, scrollbars, groups and code blocks.
+fn apply_ink(palette: &mut Palette) {
+    let dark = palette.appearance == Appearance::Dark;
+    let ink = |alpha: f32| with_alpha(palette.text, alpha);
+    palette.pressed = ink(if dark { 0.17 } else { 0.13 });
+    palette.scrollbar = ink(if dark { 0.16 } else { 0.18 });
+    palette.scrollbar_hover = ink(if dark { 0.28 } else { 0.30 });
+    palette.group = ink(0.03);
+    // A solid window gets solid blocks: the card they lie on, lifted.
+    (palette.block_surface, palette.block_surface_header) = if palette.sunken.a < 1. {
+        (ink(BLOCK_LIFT), ink(BLOCK_LIFT * 0.8))
+    } else {
+        let lifted = |by: f32| with_alpha(mix(palette.sunken, palette.text, by), 1.);
+        (lifted(BLOCK_LIFT), lifted(BLOCK_LIFT * 1.8))
+    };
+}
+
+/// The fill of selected text.
+fn selection(appearance: Appearance, accent: Rgba) -> Rgba {
+    let dark = appearance == Appearance::Dark;
+    with_alpha(accent, if dark { 0.28 } else { 0.24 })
 }
 
 /// What a theme has no editor row for: the cursor, selected text, git, code
@@ -447,6 +459,54 @@ fn luminance(color: Rgba) -> f32 {
     0.2126 * color.r + 0.7152 * color.g + 0.0722 * color.b
 }
 
+/// `top` as it comes out over the opaque `below`.
+fn over(top: Rgba, below: Rgba) -> Rgba {
+    with_alpha(mix(below, with_alpha(top, below.a), top.a), below.a)
+}
+
+/// The WCAG contrast ratio between two opaque colors, from 1 to 21.
+fn contrast(a: Rgba, b: Rgba) -> f32 {
+    let light = |color: Rgba| {
+        let linear = |v: f32| {
+            if v <= 0.04045 {
+                v / 12.92
+            } else {
+                ((v + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        luminance(Rgba {
+            r: linear(color.r),
+            g: linear(color.g),
+            b: linear(color.b),
+            a: 1.,
+        })
+    };
+    let (a, b) = (light(a), light(b));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
+/// How strong gpui-component draws a diff's washes, before
+/// [`Palette::diff_wash`].
+const LINE_WASH: f32 = 0.12;
+const WORD_WASH: f32 = 0.3;
+
+/// `color`, moved toward white in dark or black in light until it has the
+/// contrast each ground asks for.
+fn readable(color: Rgba, grounds: &[(Rgba, f32)], appearance: Appearance) -> Rgba {
+    let end = match appearance {
+        Appearance::Dark => hex(0xffffffff),
+        Appearance::Light => hex(0x000000ff),
+    };
+    (0..=20)
+        .map(|step| mix(color, end, step as f32 * 0.05))
+        .find(|color| {
+            grounds
+                .iter()
+                .all(|(ground, least)| contrast(*color, *ground) >= *least)
+        })
+        .unwrap_or(end)
+}
+
 /// Text or icon color that reads on `background`.
 pub fn on_color(background: Rgba) -> Rgba {
     if luminance(background) > 0.55 {
@@ -469,7 +529,7 @@ fn accent_choices(appearance: Appearance) -> [Rgba; 6] {
             hex(0xff7a90ff),
         ],
         Appearance::Light => [
-            hex(0x52525bff),
+            hex(0x3f3f46ff),
             hex(0x3b76e8ff),
             hex(0x7c5cf0ff),
             hex(0x1f9d6bff),
@@ -480,8 +540,22 @@ fn accent_choices(appearance: Appearance) -> [Rgba; 6] {
 }
 
 impl Palette {
-    /// Resolves the palette for `appearance`, the accent index, opacity
-    /// (percent) and whether the backdrop is solid.
+    /// What code is read on, and the contrast it needs there: the card, a
+    /// diff's changed lines, and the changed words in them.
+    fn code_grounds(&self) -> Vec<(Rgba, f32)> {
+        let card = with_alpha(self.sunken, 1.);
+        let mut grounds = vec![(card, 4.5)];
+        for status in [self.success, self.danger] {
+            let line = over(with_alpha(status, LINE_WASH * self.diff_wash), card);
+            let word = over(with_alpha(status, WORD_WASH * self.diff_wash), line);
+            grounds.extend([(line, 4.5), (word, 3.)]);
+        }
+        grounds
+    }
+
+    /// The default theme's palette for `appearance`, the accent index, opacity
+    /// (percent) and backdrop. Another theme's colors go over it with
+    /// [`apply_custom_colors`].
     pub fn resolve(
         appearance: Appearance,
         accent: u8,
@@ -521,162 +595,100 @@ impl Palette {
             },
         ];
 
-        // The default dark palette: pure black glass, soft off-white text,
-        // restrained greys. Each surface is one quiet step above the last
-        // (window, panel, raised, overlay) and the text tiers step down
-        // clearly (primary, secondary, muted, disabled).
+        // Glass. The window shows as much of the desktop as the opacity
+        // setting says. What holds text covers more of it, so neither the
+        // desktop nor a thin tint takes the contrast away.
+        let solid = backdrop == BackdropPref::Solid;
+        let window = if dark {
+            alpha
+        } else {
+            alpha.max(LIGHT_GLASS_MIN)
+        };
+        let cover = |least: f32| {
+            let glass = if solid { 1. } else { window.max(least) };
+            with_alpha(hex(0x000000ff), glass)
+        };
+        let unset = hex(0x00000000);
+
         let mut palette = Self {
             appearance,
-            window: hex(0x00000000),
-            window_opaque: hex(0x000000ff),
-            sunken: hex(0x08080880),
-            panel: hex(0x111111a6),
-            raised: hex(0x191919d9),
+            window: cover(0.),
+            window_opaque: cover(1.),
+            sunken: cover(if dark { 0.72 } else { 0.78 }),
+            panel: cover(0.85),
+            raised: cover(if dark { 0.9 } else { 0.92 }),
             // Popovers must fully cover text behind them, including in a
             // translucent window backdrop.
-            overlay: hex(0x1e1e1eff),
-            card: hex(0x00000000),
+            overlay: cover(1.),
+            card: unset,
             diff_wash: 1.,
-            block_surface: hex(0x00000000),
-            block_surface_header: hex(0x00000000),
-            text: hex(0xdededeff),
-            text_secondary: hex(0xa6a6a6ff),
-            text_tertiary: hex(0x949494ff),
-            text_disabled: hex(0x7a7a7aff),
-            border: hex(0x292929ff),
-            border_subtle: hex(0x1f1f1fff),
-            // Interaction fills stay translucent white: over the black
-            // glass they land near #242424, and over a lighter preset
-            // surface (Nord, Gruvbox) they still lift instead of darkening.
-            hover: hex(0xffffff14),
-            pressed: hex(0xffffff24),
-            selected: hex(0xffffff1c),
-            selection: hex(0xffffff2e),
+            block_surface: unset,
+            block_surface_header: unset,
+            text: cover(1.),
+            text_secondary: cover(1.),
+            text_tertiary: cover(1.),
+            text_disabled: cover(1.),
+            border: cover(1.),
+            border_subtle: cover(1.),
+            hover: cover(1.),
+            pressed: unset,
+            selected: cover(1.),
+            selection: selection(appearance, base_accent),
             cursor: base_accent,
-            terminal_cursor: hex(0x00000000),
+            terminal_cursor: unset,
             accent: base_accent,
             accent_hover,
             accent_pressed,
             on_accent,
-            success: hex(0x53bd8aff),
-            warning: hex(0xe9b44cff),
-            danger: hex(0xe5736bff),
-            info: hex(0x6db3e8ff),
-            permission: hex(0xc4a2f2ff),
-            scrollbar: hex(0xffffff1f),
-            scrollbar_hover: hex(0xffffff38),
-            git_modified: hex(0xe2c08dff),
-            git_added: hex(0x8fc99aff),
-            git_deleted: hex(0xe58a8aff),
-            git_renamed: hex(0x8cbfe6ff),
-            git_untracked: hex(0x7fcbb4ff),
-            git_conflicted: hex(0xf08c6eff),
-            line_number: hex(0x00000000),
-            syntax: SyntaxPalette([hex(0x00000000); SyntaxRole::ALL.len()]),
-            transparent: hex(0x00000000),
-            group: hex(0xffffff08),
+            success: cover(1.),
+            warning: cover(1.),
+            danger: cover(1.),
+            info: cover(1.),
+            permission: hex(if dark { 0xc4a2f2ff } else { 0x7440b8ff }),
+            scrollbar: unset,
+            scrollbar_hover: unset,
+            git_modified: unset,
+            git_added: unset,
+            git_deleted: unset,
+            git_renamed: unset,
+            git_untracked: unset,
+            git_conflicted: unset,
+            line_number: unset,
+            syntax: SyntaxPalette([unset; SyntaxRole::ALL.len()]),
+            transparent: unset,
+            group: unset,
             accent_choices: choices,
-            preview_dark: [
-                hex(0x000000ff),
-                hex(0x2b2b2bff),
-                hex(0x292929ff),
-                hex(0x1a1a1aff),
-            ],
-            preview_light: [
-                hex(0xf7f7f8ff),
-                hex(0xe3e3e8ff),
-                hex(0xdbdbe0ff),
-                hex(0xfcfcfcff),
-            ],
+            preview_dark: [unset; 4],
+            preview_light: [unset; 4],
             preview_dots,
             switch_knob_on: on_accent,
             drop: with_alpha(base_accent, 0.12),
             drop_edge: with_alpha(base_accent, 0.6),
         };
-
-        if !dark {
-            // The light palette mirrors the dark one's hierarchy: wells
-            // inset below the window, panels a step down, raised controls
-            // lifted back toward white, and text tiers that step down
-            // clearly instead of clustering near-black.
-            palette.window_opaque = hex(0xf5f5f6ff);
-            palette.window = hex(0xf5f5f600);
-            // Over glass the wells and panels are as see-through as the dark
-            // ones. On a solid window they keep more of their own tone.
-            let solid = backdrop == BackdropPref::Solid;
-            palette.sunken = hex(if solid { 0xececf0cc } else { 0xececf080 });
-            palette.panel = hex(if solid { 0xefeff2cc } else { 0xefeff2a6 });
-            palette.raised = hex(0xfcfcfcd9);
-            palette.overlay = hex(0xffffffff);
-            palette.text = hex(0x1b1b1eff);
-            palette.text_secondary = hex(0x45464dff);
-            palette.text_tertiary = hex(0x5a5b63ff);
-            palette.text_disabled = hex(0x73747cff);
-            palette.border = hex(0x0000001f);
-            palette.border_subtle = hex(0x0000000d);
-            palette.hover = hex(0x0000000d);
-            palette.pressed = hex(0x00000017);
-            palette.selected = hex(0x00000018);
-            palette.selection = hex(0x3b76e840);
-            palette.success = hex(0x177a4cff);
-            palette.warning = hex(0x9c6508ff);
-            palette.danger = hex(0xcf3238ff);
-            palette.info = hex(0x1f6fb4ff);
-            palette.permission = hex(0x7a48bdff);
-            palette.scrollbar = hex(0x00000026);
-            palette.scrollbar_hover = hex(0x00000040);
-            palette.git_modified = hex(0x9a6b1fff);
-            palette.git_added = hex(0x2f8a52ff);
-            palette.git_deleted = hex(0xc53b3bff);
-            palette.git_renamed = hex(0x2c6fb3ff);
-            palette.git_untracked = hex(0x1f8a7aff);
-            palette.git_conflicted = hex(0xc2542bff);
-            palette.group = hex(0x00000007);
-        }
-
-        // Solid dark (no transparency): resolve the surfaces fully opaque
-        // and take one step off the borders. Over a blurred backdrop the
-        // translucent surfaces and firmer borders blend softly; over a
-        // solid black window the same values composite into hard, stacked
-        // near-black layers with bright outlines — the shell reads rough.
-        // Opaque steps and softer lines keep the same hierarchy calm.
-        if dark && backdrop == BackdropPref::Solid {
-            palette.sunken = hex(0x080808ff);
-            palette.panel = hex(0x111111ff);
-            palette.raised = hex(0x191919ff);
-            palette.border = hex(0x242424ff);
-            palette.border_subtle = hex(0x1c1c1cff);
-        }
-
-        let base_tint = if dark {
-            hex(0x000000ff)
-        } else {
-            hex(0xf5f5f6ff)
-        };
-        // Light glass takes its text on a light tint: thinner than this, a
-        // dark desktop behind turns it mid-grey and the text fades out.
-        let alpha = if dark {
-            alpha
-        } else {
-            alpha.max(LIGHT_GLASS_MIN)
-        };
-        palette.window = with_alpha(base_tint, alpha);
-        // Code blocks, tables and charts follow the window's transparency (so
-        // they turn solid only when the backdrop is solid), kept distinct
-        // from what is under them: darker on light glass, lifted off the
-        // black dark glass.
-        let solid = backdrop == BackdropPref::Solid;
-        let (block_alpha, block_tint, header_tint) = match (solid, dark) {
-            (true, true) => (1.0, hex(0x050505ff), hex(0x131313ff)),
-            (true, false) => (1.0, hex(0xe4e4e9ff), hex(0xeaeaefff)),
-            (false, true) => (alpha * BLOCK_GLASS, hex(0x2a2a2aff), hex(0x3a3a3aff)),
-            (false, false) => (alpha * BLOCK_GLASS, hex(0xd4d4dcff), hex(0xe0e0e8ff)),
-        };
-        palette.block_surface = with_alpha(block_tint, block_alpha);
-        palette.block_surface_header = with_alpha(header_tint, block_alpha);
-        apply_code_colors(&mut palette, &CustomThemeColors::default());
+        let theme = Preset::default_theme();
+        apply_custom_colors(&mut palette, &theme.colors(appearance));
+        palette.preview_dark = preview(&theme.colors(Appearance::Dark));
+        palette.preview_light = preview(&theme.colors(Appearance::Light));
         palette
     }
+}
+
+/// A theme's half as the miniature windows on the theme picker draw it:
+/// `[backdrop, fill, hairline, popover]`.
+fn preview(colors: &CustomThemeColors) -> [Rgba; 4] {
+    let color = |role| {
+        colors
+            .get(role)
+            .and_then(|hex| parse_hex_rgba(hex, 1.))
+            .unwrap_or(hex(0x000000ff))
+    };
+    let (card, text) = (color(ColorRole::Sunken), color(ColorRole::Text));
+    [
+        card,
+        mix(card, text, 0.14),
+        mix(card, text, 0.16),
+        color(ColorRole::Overlay),
+    ]
 }
 
 /// Everything the design tokens vary at runtime.
@@ -684,6 +696,9 @@ impl Palette {
 pub struct Runtime {
     /// Resolved palette.
     pub palette: Palette,
+    /// Which half of a theme the settings ask for. The palette's own
+    /// appearance can differ, for a saved theme whose colors do.
+    pub mode: Appearance,
     /// What material sits behind the windows.
     pub backdrop: BackdropPref,
     /// Row and spacing scale.
@@ -725,6 +740,7 @@ impl Default for Runtime {
         let settings = Settings::default();
         let mut runtime = Self {
             palette: Palette::dark(),
+            mode: Appearance::Dark,
             backdrop: settings.backdrop,
             density: 1.0,
             card_gap: f32::from(settings.card_gap.pixels()),
@@ -752,19 +768,19 @@ impl Runtime {
     /// Updates the runtime from settings; `system_light` is the OS appearance
     /// used when the theme is set to follow the system.
     pub fn apply(&mut self, settings: &Settings, system_light: bool) {
-        let appearance = match settings.theme {
-            ThemePref::Dark => Appearance::Dark,
-            ThemePref::Light => Appearance::Light,
-            ThemePref::System if system_light => Appearance::Light,
-            ThemePref::System => Appearance::Dark,
-        };
+        self.mode = settings.theme.appearance(system_light);
+        let colors = settings.colors(self.mode);
+        // What the colors are goes over what the theme calls itself: dark
+        // surfaces need light icons, glass and controls whatever its name.
         self.palette = Palette::resolve(
-            appearance,
+            colors.appearance().unwrap_or(self.mode),
             settings.accent,
             settings.opacity,
             settings.backdrop,
         );
-        apply_custom_colors(&mut self.palette, &settings.custom_colors);
+        apply_custom_colors(&mut self.palette, &colors);
+        self.palette.preview_dark = preview(&settings.preset_colors(Appearance::Dark));
+        self.palette.preview_light = preview(&settings.preset_colors(Appearance::Light));
         self.backdrop = settings.backdrop;
         self.density = settings.density.scale();
         self.card_gap = f32::from(settings.card_gap.pixels());
@@ -812,6 +828,11 @@ pub fn palette() -> Palette {
     lock().read().palette
 }
 
+/// Which half of a theme the settings ask for: the one an edit goes to.
+pub fn mode() -> Appearance {
+    lock().read().mode
+}
+
 /// Applies settings to the runtime; returns the resolved appearance.
 pub fn apply(settings: &Settings, system_light: bool) -> Appearance {
     let mut runtime = lock().write();
@@ -820,123 +841,4 @@ pub fn apply(settings: &Settings, system_light: bool) -> Appearance {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn block_surface_follows_window_opacity_and_stays_off_the_glass() {
-        let dark = Palette::resolve(Appearance::Dark, 0, 45, BackdropPref::Acrylic);
-        assert!((dark.window.a - 0.45).abs() < 1e-6);
-        assert!((dark.block_surface.a - dark.window.a * BLOCK_GLASS).abs() < 1e-6);
-        // The dark glass is pure black, so code blocks lift a shade off it
-        // instead of sinking below it (there is nowhere darker to go).
-        assert!(luminance(dark.block_surface) > luminance(dark.window));
-
-        // Light glass never thins past its floor, or it greys over a dark
-        // desktop.
-        let light = Palette::resolve(Appearance::Light, 0, 60, BackdropPref::Acrylic);
-        assert!((light.window.a - LIGHT_GLASS_MIN).abs() < 1e-6);
-        assert!((light.block_surface.a - light.window.a * BLOCK_GLASS).abs() < 1e-6);
-        assert!(luminance(light.block_surface) < luminance(light.window));
-        // Table headers stay on the same transparent glass, lifted from the
-        // body so header labels read as a separate row.
-        assert!((dark.block_surface_header.a - dark.block_surface.a).abs() < 1e-6);
-        assert!((light.block_surface_header.a - light.block_surface.a).abs() < 1e-6);
-        assert!(luminance(dark.block_surface_header) > luminance(dark.block_surface));
-        assert!(luminance(light.block_surface_header) > luminance(light.block_surface));
-        assert!(luminance(light.block_surface_header) < luminance(light.window));
-
-        // A solid backdrop makes the window opaque, so code and tables turn
-        // solid too.
-        let solid = Palette::resolve(Appearance::Dark, 0, 45, BackdropPref::Solid);
-        assert_eq!(solid.window.a, 1.0);
-        assert_eq!(solid.block_surface.a, 1.0);
-    }
-
-    #[test]
-    fn solid_dark_resolves_opaque_surfaces_with_softer_borders() {
-        let solid = Palette::resolve(Appearance::Dark, 0, 70, BackdropPref::Solid);
-        assert_eq!(solid.sunken.a, 1.0);
-        assert_eq!(solid.panel.a, 1.0);
-        assert_eq!(solid.raised.a, 1.0);
-        assert_eq!(solid.window.a, 1.0);
-
-        let glass = Palette::resolve(Appearance::Dark, 0, 70, BackdropPref::Acrylic);
-        assert!(glass.panel.a < 1.0, "glass keeps translucent surfaces");
-        assert!(
-            luminance(solid.border) < luminance(glass.border),
-            "solid borders sit softer than glass borders"
-        );
-        assert!(
-            luminance(solid.border_subtle) < luminance(glass.border_subtle),
-            "solid hairlines sit softer than glass hairlines"
-        );
-    }
-
-    /// WCAG contrast ratio between two opaque colors.
-    fn contrast(a: Rgba, b: Rgba) -> f32 {
-        let lum = |c: Rgba| {
-            let linear = |v: f32| {
-                if v <= 0.04045 {
-                    v / 12.92
-                } else {
-                    ((v + 0.055) / 1.055).powf(2.4)
-                }
-            };
-            0.2126 * linear(c.r) + 0.7152 * linear(c.g) + 0.0722 * linear(c.b)
-        };
-        let (hi, lo) = {
-            let (la, lb) = (lum(a), lum(b));
-            (la.max(lb), la.min(lb))
-        };
-        (hi + 0.05) / (lo + 0.05)
-    }
-
-    #[test]
-    fn built_in_palettes_keep_readable_tiers_on_the_window() {
-        for appearance in [Appearance::Dark, Appearance::Light] {
-            let palette = Palette::resolve(appearance, 0, 100, BackdropPref::Solid);
-            let bg = palette.window_opaque;
-            assert!(
-                contrast(palette.text, bg) >= 9.0,
-                "{appearance:?} primary text"
-            );
-            assert!(
-                contrast(palette.text_secondary, bg) >= 5.0,
-                "{appearance:?} secondary text"
-            );
-            assert!(
-                contrast(palette.text_tertiary, bg) >= 4.0,
-                "{appearance:?} muted text"
-            );
-            // The tiers step down strictly (toward the background), and
-            // disabled sits below muted — never brighter than body text.
-            let step = |a: Rgba, b: Rgba| {
-                let from_bg = |c: Rgba| (luminance(c) - luminance(bg)).abs();
-                from_bg(a) > from_bg(b)
-            };
-            assert!(step(palette.text, palette.text_secondary), "{appearance:?}");
-            assert!(
-                step(palette.text_secondary, palette.text_tertiary),
-                "{appearance:?}"
-            );
-            assert!(
-                step(palette.text_tertiary, palette.text_disabled),
-                "{appearance:?} disabled below muted"
-            );
-        }
-    }
-
-    #[test]
-    fn custom_window_color_recomputes_the_block_surface() {
-        let mut palette = Palette::resolve(Appearance::Dark, 0, 50, BackdropPref::Acrylic);
-        let custom = CustomThemeColors {
-            window: Some("#336699".to_owned()),
-            ..Default::default()
-        };
-        apply_custom_colors(&mut palette, &custom);
-        assert!((palette.window.a - 0.5).abs() < 1e-6);
-        assert!((palette.block_surface.a - palette.window.a * BLOCK_GLASS).abs() < 1e-6);
-        assert!(luminance(palette.block_surface) < luminance(palette.window));
-    }
-}
+mod tests;

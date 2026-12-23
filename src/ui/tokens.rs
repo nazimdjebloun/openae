@@ -53,19 +53,24 @@ pub mod color {
         runtime::palette().card
     }
 
+    /// The same, solid, for what must hide what is behind it on a card.
+    pub fn card_opaque() -> Rgba {
+        let card = card();
+        runtime::mix(window_opaque(), Rgba { a: 1., ..card }, card.a)
+    }
+
     /// Panels at rest.
     pub fn panel() -> Rgba {
         runtime::palette().panel
     }
 
-    /// Code blocks and tables in chat: transparent whenever the main glass
-    /// is, with the same opacity, and a little darker than the glass.
+    /// Code blocks and tables in chat: the card they lie on, lifted a little
+    /// toward the text's color.
     pub fn block_surface() -> Rgba {
         runtime::palette().block_surface
     }
 
-    /// Table header rows: the same fragment of glass, lifted slightly from
-    /// the code/table body so headers stay legible.
+    /// Table header rows, lifted once more from the table's body.
     pub fn block_surface_header() -> Rgba {
         runtime::palette().block_surface_header
     }
@@ -161,8 +166,8 @@ pub mod color {
         }
     }
 
-    /// Laid over the glass of the settings and usage windows, so they show
-    /// less through than the app behind them and stay easy to read.
+    /// Laid over the glass of the settings window, so it shows less through
+    /// than the app behind it and stays easy to read.
     pub fn settings_veil() -> Rgba {
         Rgba {
             a: 0.45,

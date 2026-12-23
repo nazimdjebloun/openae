@@ -73,6 +73,7 @@ pub fn open(parent: &Window, settings: Entity<SettingsStore>, cx: &mut App) {
     };
     gpui_kit::open_window(options, cx, move |window, cx| {
         window.set_window_title("Usage");
+        crate::ui::theme::shade_glass(window);
         cx.set_global(OpenUsageWindow(window.window_handle()));
         cx.new(|cx| UsageWindow::new(window, settings, cx))
     })
@@ -448,8 +449,8 @@ impl Render for UsageWindow {
             }))
             .text_color(color::text())
             .text_size(text::base())
-            // The settings window's glass: the two read as one family.
-            .bg(color::settings_veil())
+            // As a page of the settings window: the two read as one family.
+            .bg(color::card())
             .child(top)
             .child(body)
             .with_animation(

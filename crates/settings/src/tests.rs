@@ -198,11 +198,11 @@ fn user_themes_create_activate_edit_and_survive() {
     assert_eq!(settings.themes.len(), 1);
     assert_eq!(settings.themes[0].name, "Midnight mine");
     assert_eq!(settings.active_theme.as_deref(), Some(id.as_str()));
-    assert_eq!(settings.custom_colors.accent.as_deref(), Some("#38bdf8"));
+    let shown = |settings: &Settings| settings.colors(Appearance::Dark);
+    assert_eq!(shown(&settings).accent.as_deref(), Some("#38bdf8"));
 
-    // Editing a role while the theme is active edits the theme, and
-    // the working copy follows it through normalization.
-    settings.edit_color(ColorRole::Panel, Some("#111827"));
+    // Editing a role while the theme is active edits the theme.
+    settings.edit_color(ColorRole::Panel, Some("#111827"), Appearance::Dark);
     settings.normalize();
     assert_eq!(
         settings
@@ -213,7 +213,8 @@ fn user_themes_create_activate_edit_and_survive() {
             .as_deref(),
         Some("#111827")
     );
-    assert_eq!(settings.custom_colors.panel.as_deref(), Some("#111827"));
+    assert_eq!(shown(&settings).panel.as_deref(), Some("#111827"));
+    assert!(settings.custom_colors.is_empty());
 
     // A second theme with the same name gets a unique name, and
     // activating the first puts its colors back on show.
@@ -229,7 +230,7 @@ fn user_themes_create_activate_edit_and_survive() {
     assert_eq!(settings.theme, ThemePref::Light);
     assert!(settings.activate_theme(&id));
     assert_eq!(settings.theme, ThemePref::Dark);
-    assert_eq!(settings.custom_colors.window.as_deref(), Some("#0b1120"));
+    assert_eq!(shown(&settings).window.as_deref(), Some("#0b1120"));
 
     // Duplicating copies and activates; renaming keeps names unique;
     // deleting the active theme detaches but keeps its colors shown.
@@ -288,4 +289,119 @@ fn normalize_drops_unusable_themes_and_stale_active_id() {
     assert_eq!(settings.themes[0].name, "One");
     assert_eq!(settings.themes[0].appearance, ThemePref::Dark);
     assert_eq!(settings.active_theme, None);
+}
+
+/// What an openAE from before themes had two halves left in the settings.
+fn from_older_file(raw: serde_json::Value) -> Settings {
+    let dir = TempDir::new().expect("temp dir");
+    let path = dir.child(SETTINGS_FILE);
+    path.write_str(&raw.to_string()).expect("write");
+    let (settings, problem) = load(path.path());
+    assert_eq!(problem, None);
+    settings
+}
+
+#[test]
+fn an_older_file_s_copied_preset_becomes_that_theme() {
+    // Midnight as it was copied in, with the danger color changed since.
+    let settings = from_older_file(json!({
+        "theme": "light",
+        "custom_colors": {
+            "accent": "#38bdf8", "window": "#0b1120", "sunken": "#070c16",
+            "panel": "#111827", "raised": "#1e293b", "overlay": "#162033",
+            "border": "#334155cc", "border_subtle": "#94a3b81a",
+            "text": "#e6edf5", "text_secondary": "#94a3b8",
+            "text_tertiary": "#7d8da6", "success": "#5bb98a",
+            "warning": "#e5b54a", "danger": "#ff0000", "info": "#38bdf8"
+        }
+    }));
+    assert_eq!(settings.preset().name, "Midnight");
+    assert_eq!(settings.custom_colors.count(), 1);
+    assert_eq!(settings.custom_colors.danger.as_deref(), Some("#ff0000"));
+    // Light is the theme's own light half, with none of the dark one's.
+    assert!(settings.custom_colors_light.is_empty());
+    let light = settings.colors(Appearance::Light);
+    assert_eq!(light.appearance(), Some(Appearance::Light));
+    let dark = settings.colors(Appearance::Dark);
+    assert_eq!(dark.appearance(), Some(Appearance::Dark));
+
+    // Reading it again changes nothing.
+    let mut again = settings.clone();
+    again.normalize();
+    assert_eq!(again, settings);
+}
+
+#[test]
+fn an_older_file_s_own_colors_go_to_the_half_they_suit() {
+    let dark = json!({ "window": "#101010" });
+    let settings = from_older_file(json!({ "theme": "light", "custom_colors": dark }));
+    assert_eq!(settings.custom_colors.window.as_deref(), Some("#101010"));
+    assert!(settings.custom_colors_light.is_empty());
+
+    let accent = json!({ "accent": "#336699" });
+    let settings = from_older_file(json!({ "theme": "light", "custom_colors": accent }));
+    assert!(settings.custom_colors.is_empty());
+    assert_eq!(
+        settings.custom_colors_light.accent.as_deref(),
+        Some("#336699")
+    );
+
+    // What an active theme had copied out of it isn't an edit.
+    let settings = from_older_file(json!({
+        "custom_colors": { "window": "#0b1120" },
+        "themes": [{
+            "id": "a", "name": "Mine", "appearance": "dark",
+            "colors": { "window": "#0b1120" }
+        }],
+        "active_theme": "a"
+    }));
+    assert!(settings.custom_colors.is_empty());
+    assert_eq!(
+        settings.colors(Appearance::Dark).window.as_deref(),
+        Some("#0b1120")
+    );
+}
+
+#[test]
+fn an_edit_belongs_to_the_half_it_was_made_in() {
+    let mut settings = Settings::default();
+    settings.apply_preset(Preset::by_id("nord").expect("Nord"));
+    settings.edit_color(ColorRole::Window, Some("#123456"), Appearance::Dark);
+    settings.normalize();
+    assert_eq!(
+        settings.colors(Appearance::Dark).window.as_deref(),
+        Some("#123456")
+    );
+    assert_eq!(
+        settings.colors(Appearance::Light),
+        settings.preset().colors(Appearance::Light)
+    );
+    settings.clear_custom_colors(Appearance::Dark);
+    assert!(settings.custom_colors.is_empty());
+
+    // A name this openAE doesn't know shows the default theme.
+    settings.preset = Some("from-a-newer-version".into());
+    settings.normalize();
+    assert!(settings.preset().is_default());
+}
+
+#[test]
+fn every_built_in_theme_names_every_color() {
+    let mut seen = BTreeSet::new();
+    for preset in PRESETS {
+        assert!(seen.insert(preset.id), "{} twice", preset.id);
+        for appearance in [Appearance::Dark, Appearance::Light] {
+            let colors = preset.colors(appearance);
+            let mut valid = colors.clone();
+            valid.normalize();
+            assert_eq!(valid, colors, "{} {appearance:?}", preset.name);
+            for role in ColorRole::ALL {
+                let left_out = role == ColorRole::Accent && preset.is_default();
+                assert_eq!(colors.get(role).is_none(), left_out, "{role:?}");
+            }
+            for role in SyntaxRole::ALL {
+                assert!(colors.syntax.get(role).is_some(), "{role:?}");
+            }
+        }
+    }
 }
