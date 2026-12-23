@@ -26,7 +26,7 @@ pub enum Appearance {
 }
 
 /// The thinnest the light window tint gets, whatever the opacity setting.
-const LIGHT_GLASS_MIN: f32 = 0.9;
+const LIGHT_GLASS_MIN: f32 = 0.7;
 
 /// How much of the window's opacity a chat's code blocks, tables and charts
 /// take. They lie on the content card, itself on the window's glass, so a
@@ -601,8 +601,11 @@ impl Palette {
             // clearly instead of clustering near-black.
             palette.window_opaque = hex(0xf5f5f6ff);
             palette.window = hex(0xf5f5f600);
-            palette.sunken = hex(0xececf0cc);
-            palette.panel = hex(0xefeff2cc);
+            // Over glass the wells and panels are as see-through as the dark
+            // ones. On a solid window they keep more of their own tone.
+            let solid = backdrop == BackdropPref::Solid;
+            palette.sunken = hex(if solid { 0xececf0cc } else { 0xececf080 });
+            palette.panel = hex(if solid { 0xefeff2cc } else { 0xefeff2a6 });
             palette.raised = hex(0xfcfcfcd9);
             palette.overlay = hex(0xffffffff);
             palette.text = hex(0x1b1b1eff);
