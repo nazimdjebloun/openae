@@ -153,6 +153,17 @@ pub trait Harness: Send + Sync {
             .collect())
     }
 
+    /// What the session did since `since_ms` (Unix milliseconds) without
+    /// openAE hearing of it, because it went on after openAE closed. `None`
+    /// when there is nothing, or the provider ends with openAE.
+    fn missed(
+        &self,
+        _session: &SessionRef,
+        _since_ms: i64,
+    ) -> Result<Option<crate::events::Missed>, HarnessError> {
+        Ok(None)
+    }
+
     /// Queue one user prompt. The turn runs on the provider side and
     /// reports itself through events; the call returns once queued, not
     /// once answered.

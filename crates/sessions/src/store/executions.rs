@@ -159,6 +159,22 @@ impl SessionStore {
         Ok(out)
     }
 
+    /// Stores that a turn openAE closed on was finished by its provider all
+    /// the same, at `finished_at`.
+    pub fn finish_cut_off_execution(
+        &self,
+        id: i64,
+        finished_at: i64,
+    ) -> Result<bool, SessionError> {
+        let changed = self.connection.lock().execute(
+            "UPDATE executions
+             SET state = 'completed', error = NULL, finished_at = ?1, updated_at = ?1
+             WHERE id = ?2 AND state = 'interrupted' AND error = ?3",
+            params![finished_at, id, super::CLOSED_DURING_TURN],
+        )?;
+        Ok(changed > 0)
+    }
+
     /// Marks every still-active activity as interrupted. Used when a
     /// database file is opened by a new process lifetime and when the
     /// app layer reloads snapshots: a reloaded entry must never read as

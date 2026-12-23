@@ -681,6 +681,17 @@ pub struct TranscriptItem {
     pub work: Option<StepWork>,
 }
 
+/// What a session did while openAE wasn't there.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Missed {
+    /// The end of its history, oldest first. It reaches back to before openAE
+    /// left, so it repeats what is known.
+    pub items: Vec<TranscriptItem>,
+    /// It is still at work out of openAE's reach, by a process that began at
+    /// this time, Unix milliseconds.
+    pub working_since_ms: Option<i64>,
+}
+
 /// The work behind a tool call. Providers report a command or a subagent
 /// apart from the call that started it, under an id of its own; this is what
 /// ties the two together.

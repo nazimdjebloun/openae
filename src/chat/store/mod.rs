@@ -538,6 +538,7 @@ type ConnectWaiter = smol::channel::Sender<Result<Arc<dyn Harness>, String>>;
 impl EventEmitter<ChatEvent> for ChatStore {}
 
 mod activity;
+mod away;
 mod calls;
 mod connect;
 mod database;

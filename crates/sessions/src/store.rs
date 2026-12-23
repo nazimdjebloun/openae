@@ -53,6 +53,9 @@ pub enum SessionError {
     },
 }
 
+/// The error of a turn that was running when openAE closed.
+pub const CLOSED_DURING_TURN: &str = "openAE closed before this turn finished.";
+
 /// Generates a new openAE conversation id. The identity is openAE's own and never
 /// changes when the conversation moves between providers.
 pub fn new_conversation_id() -> String {
@@ -105,7 +108,7 @@ impl SessionStore {
         // turns or leaving a permanently preparing handoff.
         let now = now_seconds();
         store
-            .interrupt_stale_executions("openAE closed before this turn finished.", now)
+            .interrupt_stale_executions(CLOSED_DURING_TURN, now)
             .log_err("sessions", "close turns left running");
         store
             .fail_stale_handoffs("openAE closed before the provider switch finished.", now)

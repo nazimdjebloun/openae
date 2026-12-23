@@ -127,6 +127,26 @@ pub fn hide_window(command: &mut Command) {
     }
 }
 
+/// Whether the process with this id runs.
+pub fn is_running(pid: u64) -> bool {
+    #[cfg(windows)]
+    {
+        command("tasklist")
+            .args(["/FI", &format!("PID eq {pid}"), "/FO", "CSV", "/NH"])
+            .output()
+            .is_ok_and(|found| {
+                String::from_utf8_lossy(&found.stdout).contains(&format!("\"{pid}\""))
+            })
+    }
+    #[cfg(not(windows))]
+    {
+        command("kill")
+            .args(["-0", &pid.to_string()])
+            .output()
+            .is_ok_and(|found| found.status.success())
+    }
+}
+
 /// Ends `child` and the programs it started, and waits for it to be gone.
 pub fn kill_tree(child: &mut Child) {
     #[cfg(windows)]

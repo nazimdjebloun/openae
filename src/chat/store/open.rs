@@ -394,8 +394,11 @@ impl ChatStore {
                 } else if let Ok(status) = status {
                     this.apply_session_state(&id, status, held.unwrap_or_default(), open_turn);
                 }
-                if let Some(transcript) = transcript {
-                    this.apply_provider_transcript(&id, kind, &native, transcript, cx);
+                match transcript {
+                    Some(transcript) => {
+                        this.apply_provider_transcript(&id, kind, &native, transcript, cx);
+                    }
+                    None => this.read_time_away(&id, cx),
                 }
                 this.reload_lists(cx);
                 this.changed(cx);

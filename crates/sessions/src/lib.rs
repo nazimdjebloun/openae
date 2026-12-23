@@ -29,4 +29,4 @@ pub use model::{
     OrderedMessage, ProviderParticipation, SessionFilter,
 };
 pub use reading::{Passage, TOOL as READ_TOOL, read_passage};
-pub use store::{SessionError, SessionStore, new_conversation_id};
+pub use store::{CLOSED_DURING_TURN, SessionError, SessionStore, new_conversation_id};

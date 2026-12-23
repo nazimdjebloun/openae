@@ -14,6 +14,7 @@ use self::limits::{map_rate_limit, outcome_from_result, usage_from_result};
 pub use self::requests::map_control_request;
 pub(super) use self::requests::{permission_from_can_use_tool, question_from_ask_user_question};
 use self::tasks::Task;
+pub(super) use self::tasks::exit_code_in;
 use super::transcript::{call_summary, tool_result_summary};
 use super::wire::text_of;
 use crate::activity::{ActivityInfo, ActivityKind, ActivityStatus, ActivityToolCall};

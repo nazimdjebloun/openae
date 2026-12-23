@@ -44,6 +44,11 @@ the sign-ins they already have.
 - **Usage limits** need the agent's own sign-in token. This is off until you
   allow it for each provider. The token is then used only to ask that provider
   for your limits.
+- **Opening a chat** can read that chat's own history from the agent. Claude
+  Code keeps it in a file under `~/.claude`, and openAE reads the end of it for
+  what Claude finished after openAE was closed, together with the notes Claude
+  keeps there on which of its sessions are running. It is added to openAE's own
+  copy of the chat and goes nowhere else.
 
 ## What leaves your computer
 

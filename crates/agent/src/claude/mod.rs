@@ -33,8 +33,8 @@ use serde_json::json;
 
 use crate::aside::GiveUp;
 use crate::events::{
-    AgentKindRef, Catalog, FormValue, HeldRequest, ModelRef, PermissionDecision, SessionLiveStatus,
-    SessionRef, SessionSummary, SessionUpdate, TranscriptEntry,
+    AgentKindRef, Catalog, FormValue, HeldRequest, Missed, ModelRef, PermissionDecision,
+    SessionLiveStatus, SessionRef, SessionSummary, SessionUpdate, TranscriptEntry,
 };
 use crate::harness::{Capabilities, Harness, HarnessError, SessionSetup};
 use crate::tools::Toolbox;
@@ -42,6 +42,7 @@ use crate::tools::Toolbox;
 mod answers;
 mod aside;
 mod catalog;
+mod missed;
 mod session;
 mod stream;
 mod transcript;
@@ -588,6 +589,17 @@ impl Harness for ClaudeHarness {
             HarnessError::BadResponse(format!("cannot read Claude transcript: {error}"))
         })?;
         Ok(transcript_entries(&content))
+    }
+
+    fn missed(&self, session: &SessionRef, since_ms: i64) -> Result<Option<Missed>, HarnessError> {
+        // One that runs here told everything itself.
+        if self.live_session(session).is_some() {
+            return Ok(None);
+        }
+        let id = &session.provider_session_id;
+        Ok(self
+            .session_file(id)
+            .and_then(|file| missed::missed(&file, id, since_ms)))
     }
 
     fn send(&self, session: &SessionRef, text: &str) -> Result<(), HarnessError> {

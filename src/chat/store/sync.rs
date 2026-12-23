@@ -188,7 +188,7 @@ fn provider_segment_boundary(
 /// What that doesn't have keeps its place: what only the live transcript has,
 /// such as reasoning or a tool still running, and messages stored since, whose
 /// ids are above `newest_id`.
-fn show_history(
+pub(super) fn show_history(
     live: &mut LiveSession,
     messages: &[CanonicalMessage],
     page: usize,
@@ -480,7 +480,7 @@ fn plan_provider_sync(
     Some(ProviderSyncPlan { ordered, changed })
 }
 
-fn new_message_for_entry(
+pub(super) fn new_message_for_entry(
     entry: &TranscriptEntry,
     provider_id: &str,
     key: Option<String>,
@@ -514,7 +514,7 @@ fn new_message_for_entry(
 }
 
 /// Whether a canonical row and a provider entry describe the same item.
-fn row_matches_entry(row: &CanonicalMessage, entry: &TranscriptEntry) -> bool {
+pub(super) fn row_matches_entry(row: &CanonicalMessage, entry: &TranscriptEntry) -> bool {
     match (row.kind, entry) {
         (MessageKind::User, TranscriptEntry::User { text }) => user_text_matches(&row.text, text),
         (MessageKind::Assistant, TranscriptEntry::AssistantText { text }) => {
