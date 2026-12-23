@@ -205,6 +205,9 @@ fn handle_notification(method: &str, params: &Value, shared: &Arc<Shared>) {
     }
     let thread_id = text_of(params.get("threadId")).map(str::to_string);
     if let Some(thread_id) = &thread_id {
+        if super::aside::heard(shared, thread_id, method, params) {
+            return;
+        }
         let mut state = shared.state.lock();
         match method {
             "turn/started" => {

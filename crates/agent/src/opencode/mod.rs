@@ -29,6 +29,7 @@ use serde_json::Map;
 use serde_json::Value;
 use serde_json::json;
 
+use crate::aside::GiveUp;
 use crate::events::{
     AgentEvent, AgentKindRef, Catalog, FormValue, HeldRequest, ModelRef, NoticeLevel,
     PermissionDecision, SessionLiveStatus, SessionRef, SessionSummary, SessionUpdate,
@@ -37,6 +38,7 @@ use crate::events::{
 use crate::harness::{Capabilities, Harness, HarnessError, SessionSetup};
 use crate::tools::Toolbox;
 
+mod aside;
 mod data;
 mod events;
 mod own_tools;
@@ -340,9 +342,9 @@ impl Harness for OpenCodeHarness {
             agents: agent_catalog(&agents),
             models: model_catalog(&models),
             efforts: effort_catalog(&models),
+            windows: data::window_catalog(&models),
             // It takes an effort only together with a picked model.
             default_model: None,
-            windows: data::window_catalog(&models),
         })
     }
 
@@ -515,6 +517,16 @@ impl Harness for OpenCodeHarness {
         let path = format!("/api/session/{}/prompt", session.provider_session_id);
         self.post_json(&path, Some(json!({ "text": text, "delivery": "steer" })))?;
         Ok(())
+    }
+
+    fn ask_aside(
+        &self,
+        session: &SessionRef,
+        _setup: &SessionSetup,
+        prompt: &str,
+        give_up: &GiveUp,
+    ) -> Result<String, HarnessError> {
+        aside::ask(self, session, prompt, give_up)
     }
 
     fn interrupt(&self, session: &SessionRef) -> Result<(), HarnessError> {

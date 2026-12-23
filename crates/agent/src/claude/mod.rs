@@ -31,6 +31,7 @@ use host::process::ProgramStamp;
 use parking_lot::Mutex;
 use serde_json::json;
 
+use crate::aside::GiveUp;
 use crate::events::{
     AgentKindRef, Catalog, FormValue, HeldRequest, ModelRef, PermissionDecision, SessionLiveStatus,
     SessionRef, SessionSummary, SessionUpdate, TranscriptEntry,
@@ -39,6 +40,7 @@ use crate::harness::{Capabilities, Harness, HarnessError, SessionSetup};
 use crate::tools::Toolbox;
 
 mod answers;
+mod aside;
 mod catalog;
 mod session;
 mod stream;
@@ -611,6 +613,17 @@ impl Harness for ClaudeHarness {
             Some(shared) => write_session_json(&shared, &user_message(text)),
             None => self.send(session, text),
         }
+    }
+
+    fn ask_aside(
+        &self,
+        session: &SessionRef,
+        setup: &SessionSetup,
+        prompt: &str,
+        give_up: &GiveUp,
+    ) -> Result<String, HarnessError> {
+        let id = &session.provider_session_id;
+        aside::ask(&self.directory_for_session(id), id, setup, prompt, give_up)
     }
 
     fn interrupt(&self, session: &SessionRef) -> Result<(), HarnessError> {

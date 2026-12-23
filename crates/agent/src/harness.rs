@@ -12,6 +12,7 @@ use std::path::Path;
 
 use crossbeam_channel::Receiver;
 
+use crate::aside::GiveUp;
 use crate::events::{
     AgentKindRef, Catalog, FormValue, HeldRequest, ModelRef, PermissionDecision, SessionRef,
     SessionSummary, SessionUpdate, TranscriptEntry,
@@ -162,6 +163,22 @@ pub trait Harness: Send + Sync {
         self.send(session, text)
     }
 
+    /// Asks the session's agent `prompt` on the side and waits for the
+    /// answer. The agent knows what it knows in the session, but the question
+    /// and the answer don't become part of it, and it can't use tools or
+    /// change anything. For a session that is idle.
+    fn ask_aside(
+        &self,
+        _session: &SessionRef,
+        _setup: &SessionSetup,
+        _prompt: &str,
+        _give_up: &GiveUp,
+    ) -> Result<String, HarnessError> {
+        Err(HarnessError::Failed(
+            "this provider cannot be asked on the side".to_string(),
+        ))
+    }
+
     /// Stop the running turn, if any.
     fn interrupt(&self, session: &SessionRef) -> Result<(), HarnessError>;
 
@@ -239,4 +256,7 @@ pub enum HarnessError {
     /// The backend answered with something openAE cannot parse.
     #[error("the agent backend sent a response we could not read: {0}")]
     BadResponse(String),
+    /// What was asked for did not work out, for this reason.
+    #[error("{0}")]
+    Failed(String),
 }

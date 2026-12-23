@@ -13,6 +13,7 @@
 
 pub mod account;
 pub mod activity;
+pub mod aside;
 pub mod asked;
 pub mod claude;
 pub mod codex;
@@ -27,6 +28,7 @@ pub use activity::{
     ActivityConfidence, ActivityInfo, ActivityKind, ActivityProgress, ActivityStatus,
     ActivityToolCall,
 };
+pub use aside::GiveUp;
 pub use claude::ClaudeHarness;
 pub use codex::CodexHarness;
 pub use events::{

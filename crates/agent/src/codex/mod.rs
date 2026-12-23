@@ -33,6 +33,7 @@ use std::time::Duration;
 use parking_lot::Mutex;
 use serde_json::{Map, Value, json};
 
+use crate::aside::GiveUp;
 use crate::events::{
     AgentEvent, AgentKindRef, Catalog, FormValue, HeldRequest, ModelEfforts, ModelRef,
     PermissionDecision, SessionLiveStatus, SessionRef, SessionSummary, SessionUpdate,
@@ -41,6 +42,7 @@ use crate::events::{
 use crate::harness::{Capabilities, Harness, HarnessError, SessionSetup};
 use crate::tools::Toolbox;
 
+mod aside;
 mod data;
 mod events;
 mod own_tools;
@@ -92,6 +94,19 @@ struct ModelCatalogCache {
 }
 
 impl ModelCatalogCache {
+    /// The level to use for a quick answer, when the model has it.
+    fn quick_effort(&self, model_id: &str) -> Option<&'static str> {
+        let efforts = self
+            .efforts
+            .iter()
+            .find(|efforts| efforts.model_id == model_id)?;
+        efforts
+            .levels
+            .iter()
+            .any(|level| level == "low")
+            .then_some("low")
+    }
+
     fn has(&self, model_id: &str) -> bool {
         self.models.iter().any(|model| model.model_id == model_id)
     }
@@ -163,6 +178,9 @@ struct CodexState {
     /// child thread's items become that subagent's activity under the
     /// parent conversation instead of leaking into the main transcript.
     child_threads: HashMap<String, String>,
+    /// Copies of threads that were asked something on the side, and where
+    /// what happens in them goes.
+    asides: HashMap<String, crossbeam_channel::Sender<aside::Heard>>,
     /// Retry attempts per turn, for the `Retrying` status.
     retry_attempts: HashMap<String, u64>,
     /// The last stderr lines, for diagnostics when the process stops.
@@ -433,6 +451,18 @@ impl CodexHarness {
         Ok(cache)
     }
 
+    /// The model to name when a thread would run on `model`, if that one
+    /// won't do. A config.toml model may not be offered on this account's
+    /// plan (for example a paid model on the free plan): when the catalog is
+    /// available, a model it doesn't have gives way to its default.
+    fn instead_of(&self, model: Option<&str>) -> Option<String> {
+        let cache = self.ensure_models().ok()?;
+        if model.is_some_and(|model| cache.has(model)) {
+            return None;
+        }
+        cache.default
+    }
+
     /// The cached catalog, fetching `model/list` once when it is still empty.
     fn ensure_models(&self) -> Result<ModelCatalogCache, HarnessError> {
         let cached = self.shared.models.lock().clone();
@@ -546,6 +576,7 @@ impl Harness for CodexHarness {
             default_model,
             models: cache.models,
             efforts: cache.efforts,
+            windows: Vec::new(),
         })
     }
 
@@ -576,7 +607,6 @@ impl Harness for CodexHarness {
                 _ => break,
             }
         }
-            windows: Vec::new(),
         Ok(summaries)
     }
 
@@ -699,6 +729,16 @@ impl Harness for CodexHarness {
         Ok(transcript_entries(&response))
     }
 
+    fn ask_aside(
+        &self,
+        session: &SessionRef,
+        setup: &SessionSetup,
+        prompt: &str,
+        give_up: &GiveUp,
+    ) -> Result<String, HarnessError> {
+        aside::ask(self, session, setup, prompt, give_up)
+    }
+
     fn send(&self, session: &SessionRef, text: &str) -> Result<(), HarnessError> {
         let thread_id = session.provider_session_id.clone();
         let (override_model, thread_model, preset, effort) = {
@@ -711,21 +751,7 @@ impl Harness for CodexHarness {
                 (thread.applied_effort != thread.effort).then(|| thread.effort.clone()),
             )
         };
-        let mut model = override_model;
-        if model.is_none() {
-            // A config.toml model may not be offered on this account's plan
-            // (for example a paid model on the free plan). When the catalog
-            // is available, keep the thread's model only if it is offered;
-            // otherwise fall back to the catalog's default model.
-            if let Ok(cache) = self.ensure_models() {
-                let usable = thread_model
-                    .as_deref()
-                    .is_some_and(|model| cache.has(model));
-                if !usable {
-                    model = cache.default.clone();
-                }
-            }
-        }
+        let model = override_model.or_else(|| self.instead_of(thread_model.as_deref()));
         let mut params = Map::new();
         params.insert("threadId".to_string(), json!(thread_id));
         params.insert(
