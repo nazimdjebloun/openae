@@ -659,6 +659,24 @@ impl Harness for ClaudeHarness {
         Ok(())
     }
 
+    /// Ends a task that runs in the background: a command or a subagent.
+    fn stop_activity(
+        &self,
+        session: &SessionRef,
+        _activity_id: &str,
+        stop_handle: Option<&str>,
+    ) -> Result<(), HarnessError> {
+        let task = stop_handle.ok_or_else(|| {
+            HarnessError::BadResponse("activity carries no stop handle".to_string())
+        })?;
+        let shared = self.live_session(session).ok_or_else(|| {
+            HarnessError::BadResponse("this session isn't running anymore".to_string())
+        })?;
+        let stop = json!({ "subtype": "stop_task", "task_id": task });
+        control_request(&shared, stop, CONTROL_TIMEOUT)?;
+        Ok(())
+    }
+
     fn decide(
         &self,
         session: &SessionRef,

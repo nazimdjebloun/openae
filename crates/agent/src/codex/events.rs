@@ -298,6 +298,13 @@ pub fn command_activity(item: &Value) -> Option<ActivityInfo> {
     {
         activity.error = Some(format!("exit code {code}"));
     }
+    // The id Codex knows its process by, while there is one.
+    if activity.status.is_active()
+        && let Some(process) = text_of(item.get("processId"))
+    {
+        activity.can_stop = true;
+        activity.stop_handle = Some(process.to_string());
+    }
     infer_dev_server(&mut activity);
     Some(activity)
 }

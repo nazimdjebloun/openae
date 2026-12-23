@@ -853,6 +853,31 @@ impl Harness for CodexHarness {
         Ok(())
     }
 
+    /// Ends a command that runs on in the background.
+    fn stop_activity(
+        &self,
+        session: &SessionRef,
+        _activity_id: &str,
+        stop_handle: Option<&str>,
+    ) -> Result<(), HarnessError> {
+        let process = stop_handle.ok_or_else(|| {
+            HarnessError::BadResponse("activity carries no stop handle".to_string())
+        })?;
+        let ended = self.rpc(
+            "thread/backgroundTerminals/terminate",
+            Some(json!({
+                "threadId": session.provider_session_id,
+                "processId": process,
+            })),
+        )?;
+        if ended.get("terminated").and_then(Value::as_bool) == Some(false) {
+            return Err(HarnessError::BadResponse(
+                "Codex has no such command running".to_string(),
+            ));
+        }
+        Ok(())
+    }
+
     fn decide(
         &self,
         session: &SessionRef,

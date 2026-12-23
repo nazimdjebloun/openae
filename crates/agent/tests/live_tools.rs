@@ -213,3 +213,116 @@ fn opencode_answers_aside() {
     let harness = OpenCodeHarness::discover().expect("opencode");
     answers_aside(&harness, "opencode", None);
 }
+
+/// Has the agent leave a command running in the background, then stops it the
+/// way the Stop button does, and checks that it really ended.
+fn stops_a_job(harness: &dyn Harness, name: &str, how: &str, model: Option<ModelRef>) {
+    let folder = std::env::temp_dir().join(format!("openae-live-stop-{name}"));
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).expect("temp dir");
+    let (file, script, command) = if cfg!(windows) {
+        (
+            "tick.ps1",
+            "while ($true) { Add-Content ticks.txt .; Start-Sleep -Milliseconds 200 }",
+            "powershell -NoProfile -ExecutionPolicy Bypass -File tick.ps1",
+        )
+    } else {
+        (
+            "tick.sh",
+            "while true; do echo . >> ticks.txt; sleep 0.2; done",
+            "sh tick.sh",
+        )
+    };
+    std::fs::write(folder.join(file), script).expect("a script");
+    let setup = SessionSetup {
+        model,
+        ..SessionSetup::default()
+    };
+    let session = harness.create_session(&folder, &setup).expect("a session");
+    let events = harness.events();
+    harness
+        .send(
+            &session,
+            &format!("Run `{command}` {how}, then reply with only: started"),
+        )
+        .expect("sent");
+    let (mut job, mut done) = (None, false);
+    while !(done && job.is_some()) {
+        let update = events
+            .recv_timeout(Duration::from_secs(120))
+            .expect("the agent went quiet, or its job can't be stopped");
+        let seen = match update.event {
+            AgentEvent::PermissionAsked(request) => {
+                harness
+                    .decide(&session, &request.id, PermissionDecision::AllowOnce)
+                    .expect("decided");
+                continue;
+            }
+            AgentEvent::TurnCompleted(_) => {
+                done = true;
+                continue;
+            }
+            AgentEvent::ActivityUpdated(activity) => vec![activity],
+            AgentEvent::ActivitiesReconciled { activities, .. } => activities,
+            _ => continue,
+        };
+        for activity in seen {
+            println!(
+                "{name}: {} {:?} {:?} {:?} {}",
+                activity.id,
+                activity.status,
+                activity.stop_handle,
+                activity.command,
+                activity.output
+            );
+            if !activity.status.is_active() {
+                job = job.filter(|job: &agent::ActivityInfo| job.id != activity.id);
+            } else if activity.can_stop {
+                job = Some(activity);
+            }
+        }
+    }
+    let job = job.expect("a job");
+    let ticks = || std::fs::metadata(folder.join("ticks.txt")).map_or(0, |file| file.len());
+    let until = std::time::Instant::now() + Duration::from_secs(20);
+    while ticks() == 0 {
+        assert!(std::time::Instant::now() < until, "it never ran");
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    harness
+        .stop_activity(&session, &job.id, job.stop_handle.as_deref())
+        .expect("stopped");
+    std::thread::sleep(Duration::from_secs(2));
+    let left = ticks();
+    std::thread::sleep(Duration::from_secs(2));
+    assert_eq!(ticks(), left, "it still runs");
+}
+
+#[test]
+#[ignore = "talks to Claude on the user's account"]
+fn claude_stops_a_job() {
+    let model = ModelRef {
+        provider_id: "anthropic".to_owned(),
+        model_id: "haiku".to_owned(),
+        name: String::new(),
+    };
+    stops_a_job(
+        &ClaudeHarness::start().expect("claude"),
+        "claude",
+        "as a background command and leave it running",
+        Some(model),
+    );
+}
+
+/// Codex has no word for the background: a command that goes on is one.
+#[test]
+#[ignore = "talks to Codex on the user's account"]
+fn codex_stops_a_job() {
+    stops_a_job(
+        &CodexHarness::start().expect("codex"),
+        "codex",
+        "exactly as it is, in one exec_command call with a short yield. It never ends: once the \
+         call comes back with a session id, leave the session open",
+        None,
+    );
+}
