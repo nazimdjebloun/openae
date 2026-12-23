@@ -16,7 +16,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, Rgba, SharedString,
-    Subscription, Task, Window, div, px,
+    Subscription, Task, Window, div,
 };
 
 use super::forge_store::ForgeStore;
@@ -24,6 +24,7 @@ use super::panel::{Need, explain};
 use super::widgets::framed;
 use super::write::{self, Writes};
 use crate::tab::TabActivated;
+use crate::ui::tokens;
 use crate::ui::{self, color, radius, size, space, text};
 
 /// One input's value as filled in.
@@ -340,7 +341,7 @@ impl DispatchPanel {
                     )
                     .child(
                         div()
-                            .h(px(26.))
+                            .h(tokens::github::INPUT)
                             .w_full()
                             .rounded(radius::MD)
                             .bg(color::raised()),
@@ -479,7 +480,7 @@ impl Render for DispatchPanel {
                     .label(chosen_name)
                     .disabled(list.is_empty())
                     .dropdown_menu(move |mut menu, _, _| {
-                        menu = menu.max_h(px(360.)).scrollable(true);
+                        menu = menu.max_h(size::menu_height()).scrollable(true);
                         for (ix, flow) in list.iter().enumerate() {
                             let weak = weak.clone();
                             menu = menu.item(
@@ -547,7 +548,7 @@ impl Render for DispatchPanel {
                 v_flex().w_full().items_center().child(
                     v_flex()
                         .w_full()
-                        .max_w(px(720.))
+                        .max_w(size::reading_column())
                         .p(space::s4())
                         .gap(space::s4())
                         .child(

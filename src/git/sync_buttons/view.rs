@@ -10,11 +10,12 @@ use gpui_kit::component::{Icon, h_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Render,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, px,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
 };
 
 use super::{OnBranch, SyncButtons};
-use crate::ui::{self, color, radius, text};
+use crate::ui::tokens;
+use crate::ui::{self, color, radius, size, text, tight};
 use crate::when;
 
 impl Render for SyncButtons {
@@ -30,7 +31,7 @@ impl Render for SyncButtons {
             .on_click(cx.listener(|this, _, _, cx| this.fetch(cx)));
         let mut row = h_flex()
             .flex_shrink_0()
-            .gap(px(2.))
+            .gap(tight::XXS)
             .items_center()
             .child(fetch);
         let Some(OnBranch { name, upstream }) = branch else {
@@ -57,7 +58,7 @@ impl Render for SyncButtons {
                 row = row
                     .child(
                         h_flex()
-                            .h(px(22.))
+                            .h(tokens::git::SYNC_BUTTON)
                             .flex_shrink_0()
                             .items_center()
                             .rounded(radius::MD)
@@ -73,7 +74,12 @@ impl Render for SyncButtons {
                                         }),
                                     ),
                             )
-                            .child(div().w(px(1.)).h(px(12.)).bg(color::border_subtle()))
+                            .child(
+                                div()
+                                    .w(size::hairline())
+                                    .h(tokens::git::SYNC_DIVIDER)
+                                    .bg(color::border_subtle()),
+                            )
                             .child(
                                 count_segment("sync-push", Lucide::ArrowUp, ahead, push_tip)
                                     .on_click(cx.listener(|this, _, _, cx| this.push(cx))),
@@ -148,8 +154,8 @@ fn count_segment(
         .role(gpui_kit::Role::Button)
         .aria_label(tooltip.clone())
         .h_full()
-        .px(px(6.))
-        .gap(px(3.))
+        .px(tight::LG)
+        .gap(tight::XS)
         .items_center()
         .flex_shrink_0()
         .cursor_pointer()
@@ -162,7 +168,7 @@ fn count_segment(
         })
         .hover(|segment| segment.bg(color::hover()).text_color(color::text()))
         .active(|segment| segment.bg(color::pressed()))
-        .child(Icon::new(icon).size(px(12.)))
+        .child(Icon::new(icon).size(size::icon_xs()))
         .when(lit, |segment| {
             segment.child(if count > 999 {
                 "999+".to_owned()

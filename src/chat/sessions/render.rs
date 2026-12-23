@@ -2,9 +2,7 @@
 
 use super::contents::Contents;
 use super::*;
-
-/// The size of the small icons in the header.
-const HEADER_ICON: Pixels = px(12.);
+use crate::ui::tight;
 
 impl Render for SessionList {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -72,7 +70,7 @@ impl SessionList {
             .child(ui::field_with(&self.search, cx, |input| {
                 input.small().cleanable(true).prefix(
                     Icon::new(Lucide::Search)
-                        .size(HEADER_ICON)
+                        .size(size::icon_xs())
                         .text_color(color::text_tertiary()),
                 )
             }))
@@ -95,7 +93,7 @@ impl SessionList {
             .overflow_hidden()
             .child(
                 Icon::new(Lucide::Folder)
-                    .size(HEADER_ICON)
+                    .size(size::icon_xs())
                     .text_color(color::text_tertiary()),
             )
             .child(
@@ -178,7 +176,7 @@ impl SessionList {
             .test_support()
             .w_full()
             .min_w_0()
-            .h(size::segment() + px(4.))
+            .h(size::segment() + tight::SM)
             .px(space::s2())
             .gap(space::s2())
             .items_center()
@@ -191,7 +189,7 @@ impl SessionList {
             .on_click(cx.listener(|this, _, _, cx| this.toggle_filter(cx)))
             .child(
                 Icon::new(icon)
-                    .size(HEADER_ICON)
+                    .size(size::icon_xs())
                     .flex_shrink_0()
                     .text_color(color::text_secondary()),
             )
@@ -207,7 +205,7 @@ impl SessionList {
             )
             .child(
                 Icon::new(Lucide::ArrowLeftRight)
-                    .size(HEADER_ICON)
+                    .size(size::icon_xs())
                     .flex_shrink_0()
                     .text_color(color::text_tertiary()),
             )

@@ -20,6 +20,7 @@ use crate::chat::ui::activity_monitor::{progress_bar, step_mark, summarize};
 use crate::chat::ui::steps::MARK;
 use crate::chat::ui::transcript::AgentStep;
 use crate::ui::glyph::swap;
+use crate::ui::tight;
 
 /// How long the card still says that everything is over.
 const FAREWELL: Duration = Duration::from_secs(6);
@@ -266,7 +267,7 @@ impl Page {
             .tab_index(0)
             .w_full()
             .min_w_0()
-            .h(px(36.))
+            .h(size::control_xl())
             .flex_shrink_0()
             .pl(space::s3())
             .pr(space::s2())
@@ -324,7 +325,7 @@ impl Page {
                 "activity-tray-lines",
                 &keys,
                 LINE,
-                px(2.),
+                tight::XXS,
                 window,
                 cx,
                 |at, fresh, window, cx| self.tray_line(at, batch[at], tray, fresh, window, cx),
@@ -422,7 +423,7 @@ impl Page {
                 .w_full()
                 .pl(px(MARK) + space::s2())
                 .pr(space::s2())
-                .pb(px(6.))
+                .pb(tight::LG)
                 .child(bar)
         });
         let line = h_flex()
@@ -483,7 +484,7 @@ impl Page {
                     .w_full()
                     .min_w_0()
                     .pl(space::s2())
-                    .pr(px(3.))
+                    .pr(tight::XS)
                     .rounded(radius::LG)
                     .cursor_pointer()
                     .hover(|line| line.bg(color::hover()))
@@ -528,7 +529,7 @@ impl Page {
             .min_w_0()
             .pl(px(MARK) + space::s2())
             .pr(space::s2())
-            .pt(px(2.))
+            .pt(tight::XXS)
             .pb(space::s2());
         let active = info.status.is_active();
         let is_agent = info.kind == ActivityKind::Subagent;

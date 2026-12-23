@@ -15,6 +15,7 @@ use gpui_kit::{Div, Img, Pixels, div, px};
 use crate::chat::store::HarnessKind;
 use crate::ui::components::svg_image;
 use crate::ui::runtime::{self, Appearance};
+use crate::ui::tokens;
 
 /// The smallest OpenCode's mark is drawn.
 const OPENCODE_MIN: f32 = 14.;
@@ -100,12 +101,12 @@ impl Harness {
     /// names line up beside it.
     pub fn mark(self) -> Div {
         div()
-            .size(px(24.))
+            .size(tokens::chat::PROVIDER_MARK)
             .flex_shrink_0()
             .flex()
             .items_center()
             .justify_center()
-            .child(self.logo(px(20.)))
+            .child(self.logo(tokens::chat::PROVIDER_LOGO))
     }
 }
 

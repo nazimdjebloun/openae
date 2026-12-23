@@ -18,7 +18,7 @@ use settings::{ColorRole, ThemePref};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::prelude::*;
-use gpui_kit::{Div, FontWeight, Rgba, TestSupportExt as _, Window, div, px};
+use gpui_kit::{Div, FontWeight, Rgba, TestSupportExt as _, Window, div};
 
 use super::SettingsWindow;
 use super::controls::{Choices, Setting, group, group_any, row};
@@ -27,8 +27,9 @@ use crate::ui::icon_button;
 use crate::ui::InteractionExt as _;
 use crate::ui::runtime::{format_hex, palette, palette_role_color, parse_hex_rgba};
 use crate::ui::tokens::radius;
-use crate::ui::{color, space, text};
+use crate::ui::{color, size, space, text, tight};
 
+use crate::ui::tokens;
 use color_picker::open_color_picker;
 use dialogs::{
     open_delete_theme, open_duplicate_theme, open_new_theme, open_rename_theme, open_save_as_theme,
@@ -38,7 +39,7 @@ use presets::PRESETS;
 /// One small color dot, as used in a theme or preset row's swatch strip.
 pub(super) fn swatch_dot(rgba: Rgba) -> Div {
     div()
-        .size(px(14.))
+        .size(size::icon_md())
         .rounded_full()
         .border_1()
         // A theme's surfaces are near its own background: only the outline
@@ -50,7 +51,7 @@ pub(super) fn swatch_dot(rgba: Rgba) -> Div {
 /// The four dots that summarize a theme: window, panel, overlay, accent.
 fn swatch_strip(colors: &[(Option<String>, Rgba)]) -> Div {
     h_flex()
-        .gap(px(4.))
+        .gap(tight::SM)
         .flex_shrink_0()
         .items_center()
         .children(colors.iter().map(|(hex, fallback)| {
@@ -72,7 +73,7 @@ fn theme_action_button(
 ) -> impl IntoElement {
     div()
         .id(id)
-        .h(px(28.))
+        .h(size::control())
         .px(space::s3())
         .flex()
         .flex_shrink_0()
@@ -238,7 +239,9 @@ impl SettingsWindow {
                         .text_size(text::xs())
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(color::accent())
-                        .child(gpui_kit::component::Icon::new(IconName::Check).size(px(14.)))
+                        .child(
+                            gpui_kit::component::Icon::new(IconName::Check).size(size::icon_md()),
+                        )
                         .child("Active"),
                 );
             } else {
@@ -442,7 +445,10 @@ impl SettingsWindow {
                             .text_size(text::xs())
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(color::accent())
-                            .child(gpui_kit::component::Icon::new(IconName::Check).size(px(14.)))
+                            .child(
+                                gpui_kit::component::Icon::new(IconName::Check)
+                                    .size(size::icon_md()),
+                            )
                             .child("Active")
                             .into_any_element()
                     } else {
@@ -527,11 +533,11 @@ impl SettingsWindow {
                     .when(show_badge, |this| {
                         this.child(
                             div()
-                                .px(px(5.))
-                                .py(px(1.))
+                                .px(tight::MD)
+                                .py(tight::HAIR)
                                 .rounded(radius::SM)
                                 .bg(color::selected())
-                                .text_size(px(10.))
+                                .text_size(tokens::settings::BADGE_TEXT)
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(color::accent())
                                 .child("Custom"),
@@ -554,8 +560,8 @@ impl SettingsWindow {
             .child(
                 div()
                     .id(("role-pick", role_id))
-                    .h(px(28.))
-                    .pl(px(6.))
+                    .h(size::control())
+                    .pl(tight::LG)
                     .pr(space::s2())
                     .flex()
                     .flex_shrink_0()
@@ -571,7 +577,7 @@ impl SettingsWindow {
                     })
                     .child(
                         div()
-                            .size(px(16.))
+                            .size(size::icon())
                             .flex_shrink_0()
                             .rounded(radius::SM)
                             .border_1()

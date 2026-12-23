@@ -3,11 +3,13 @@
 use gpui_kit::component::scroll::ScrollableElement as _;
 
 use super::*;
+use crate::ui::tight;
+use crate::ui::tokens;
 
 /// How tall the fields of a long question grow before they scroll. Less in a
 /// low window, so the conversation is never pushed out of it.
 fn fields_height(room: Pixels) -> Pixels {
-    (room * 0.3).clamp(px(112.), px(260.))
+    (room * 0.3).clamp(tokens::chat::FIELDS_LEAST, tokens::chat::FIELDS_MOST)
 }
 
 impl ChatPanel {
@@ -106,7 +108,7 @@ pub(super) fn question_card(
                     .find(|(field_key, _)| field_key == key)
                     .map(|(_, input)| input.clone());
                 v_flex()
-                    .gap(px(4.))
+                    .gap(tight::SM)
                     .children(label(title, description.as_ref()))
                     .children(input.map(|input| ui::field(&input, cx)))
                     .into_any_element()
@@ -145,7 +147,7 @@ pub(super) fn question_card(
                 ..
             } => {
                 v_flex()
-                    .gap(px(4.))
+                    .gap(tight::SM)
                     .children(label(title, description.as_ref()))
                     .child(h_flex().w_full().flex_wrap().gap(space::s1()).children(
                         options.iter().map(|option| {
@@ -200,11 +202,12 @@ pub(super) fn question_card(
                 .justify_end()
                 .items_end()
                 .gap(space::s2())
-                .children(
-                    fields
-                        .into_iter()
-                        .map(|field| div().flex_1().min_w(px(220.)).child(field)),
-                )
+                .children(fields.into_iter().map(|field| {
+                    div()
+                        .flex_1()
+                        .min_w(tokens::chat::ANSWER_FIELD)
+                        .child(field)
+                }))
                 .child(submit),
         );
     }
@@ -260,9 +263,9 @@ fn choice(
         .aria_label(option.to_owned())
         .min_w_0()
         .max_w_full()
-        .min_h(px(28.))
+        .min_h(size::control())
         .px(space::s2())
-        .py(px(4.))
+        .py(tight::SM)
         .gap(space::s2())
         .items_center()
         .rounded(radius::MD)

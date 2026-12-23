@@ -5,6 +5,9 @@ use super::super::data::AgentLine;
 use super::super::*;
 use super::RowContext;
 use crate::ui::glyph::{once, swap};
+use crate::ui::motion;
+use crate::ui::tight;
+use crate::ui::tokens;
 
 /// One sub-agent's line under an opened row, and the gap under the last.
 pub(super) const AGENT_LINE: f32 = 24.;
@@ -41,10 +44,10 @@ pub(super) fn agents_pill(context: &RowContext, id: &str, count: usize) -> AnyEl
         .aria_label(tip.clone())
         .test_support()
         .flex_shrink_0()
-        .h(px(17.))
-        .pl(px(4.))
-        .pr(px(6.))
-        .gap(px(4.))
+        .h(tokens::chat::AGENTS_PILL)
+        .pl(tight::SM)
+        .pr(tight::LG)
+        .gap(tight::SM)
         .items_center()
         .rounded_full()
         .bg(if open {
@@ -69,7 +72,9 @@ pub(super) fn agents_pill(context: &RowContext, id: &str, count: usize) -> AnyEl
         ))
         .child(swap(
             format!("thread-count-{id}-{count}"),
-            div().line_height(px(17.)).child(count.to_string()),
+            div()
+                .line_height(tokens::chat::AGENTS_PILL)
+                .child(count.to_string()),
         ))
         .into_any_element()
 }
@@ -102,8 +107,8 @@ pub(super) fn more_line(context: &RowContext, id: &str, left: usize, spine: Pixe
         .child(
             div()
                 .flex_shrink_0()
-                .w(px(8.))
-                .h(px(1.))
+                .w(tokens::chat::AGENT_BRANCH)
+                .h(size::hairline())
                 .bg(color::border()),
         )
         .child(swap(
@@ -156,8 +161,8 @@ pub(super) fn agent_line(
         .child(
             div()
                 .flex_shrink_0()
-                .w(px(8.))
-                .h(px(1.))
+                .w(tokens::chat::AGENT_BRANCH)
+                .h(size::hairline())
                 .bg(color::border()),
         )
         .child(glyph(
@@ -184,7 +189,7 @@ pub(super) fn agent_line(
             once(320),
             move |line, t| {
                 let shown = 1. - (1. - ((t - delay) / 0.5).clamp(0., 1.)).powi(3);
-                line.left(px(-6. * (1. - shown))).opacity(shown)
+                line.left(-motion::SLIDE * (1. - shown)).opacity(shown)
             },
         )
         .into_any_element()

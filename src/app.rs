@@ -13,6 +13,7 @@ use settings::SETTINGS_FILE;
 
 use crate::project_store::ProjectStore;
 use crate::settings_store::SettingsStore;
+use crate::ui::size;
 
 /// The app's SQLite file for openAE-owned conversations, executions, handoffs
 /// and session discovery, beside `state.json`.
@@ -233,12 +234,10 @@ pub(crate) fn open_project_window(
         .as_ref()
         .and_then(|saved| saved.window_bounds)
         .and_then(|bounds| on_screen(bounds, cx))
-        .unwrap_or_else(|| {
-            WindowBounds::Windowed(Bounds::centered(None, size(px(1280.), px(820.)), cx))
-        });
+        .unwrap_or_else(|| WindowBounds::Windowed(Bounds::centered(None, size::app_window(), cx)));
     let options = WindowOptions {
         window_bounds: Some(bounds),
-        window_min_size: Some(size(px(640.), px(400.))),
+        window_min_size: Some(size::app_window_least()),
         window_background: crate::ui::theme::backdrop(),
         ..TitleBar::window_options()
     };
@@ -265,7 +264,7 @@ fn on_screen(saved: WindowBoundsState, cx: &App) -> Option<WindowBounds> {
         point(px(saved.x), px(saved.y)),
         size(px(saved.width), px(saved.height)),
     );
-    let title_bar = Bounds::new(rect.origin, size(rect.size.width, px(32.)));
+    let title_bar = Bounds::new(rect.origin, size(rect.size.width, size::toolbar()));
     cx.displays()
         .iter()
         .any(|display| display.bounds().intersects(&title_bar))

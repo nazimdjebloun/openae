@@ -36,6 +36,8 @@ use crate::chat::ui::brand::{Harness, display_model_name};
 use crate::chat::ui::composer;
 use crate::ui::components::InteractionExt as _;
 use crate::ui::glyph::quick;
+use crate::ui::tight;
+use crate::ui::tokens;
 use crate::ui::tokens::{color, motion, radius, size, space, text};
 
 /// The harness/model picker, bound to the chat store and one session.
@@ -408,7 +410,7 @@ pub(crate) fn content(body: PickerBody) -> AnyElement {
     } = body;
     h_flex()
         .w(PICKER_WIDTH)
-        .h(px(300.))
+        .h(tokens::chat::PICKER_HEIGHT)
         .items_stretch()
         .overflow_hidden()
         .child(provider_rail(&picks, &available, harness))
@@ -428,17 +430,11 @@ pub(crate) fn content(body: PickerBody) -> AnyElement {
                         .flex_1()
                         .min_h_0()
                         .w_full()
-                        .child(model_list(
-                            &picks,
-                            &models,
-                            selected,
-                            staged,
-                            empty,
-                        ))
+                        .child(model_list(&picks, &models, selected, staged, empty))
                         .with_animation(
                             SharedString::from(format!("harness-models-{}", harness.name())),
                             Animation::new(motion::menu()).with_easing(ease_out_quint()),
-                            |list, delta| list.opacity(delta).top(px(4.) * (1. - delta)),
+                            |list, delta| list.opacity(delta).top(motion::SETTLE * (1. - delta)),
                         ),
                 ),
         )
@@ -449,7 +445,7 @@ pub(crate) fn content(body: PickerBody) -> AnyElement {
         .with_animation(
             "harness-picker-enter",
             Animation::new(motion::menu()).with_easing(ease_out_quint()),
-            |content, delta| content.opacity(delta).top(px(8.) * (1. - delta)),
+            |content, delta| content.opacity(delta).top(motion::RISE * (1. - delta)),
         )
         .into_any_element()
 }
@@ -458,7 +454,7 @@ pub(crate) fn content(body: PickerBody) -> AnyElement {
 fn column_line() -> Div {
     div()
         .flex_shrink_0()
-        .w(px(1.))
+        .w(size::hairline())
         .self_stretch()
         .bg(color::separator())
 }
@@ -483,7 +479,7 @@ fn search_header(search: Entity<InputState>) -> Div {
                 .cleanable(true)
                 .prefix(
                     Icon::new(IconName::Search)
-                        .size(px(14.))
+                        .size(size::icon_md())
                         .text_color(color::text_tertiary()),
                 ),
         )
@@ -508,7 +504,7 @@ fn provider_rail(
         .w(px(TILE + 12.))
         .flex_shrink_0()
         .h_full()
-        .p(px(6.))
+        .p(tight::LG)
         .child(
             v_flex()
                 .relative()
@@ -526,21 +522,14 @@ fn provider_rail(
                             |fill, top| fill.top(px(top)),
                         ),
                 )
-                .children(
-                    available
-                        .iter()
-                        .copied()
-                        .map(|harness| harness_tile(picks.harness.clone(), harness, harness == current)),
-                ),
+                .children(available.iter().copied().map(|harness| {
+                    harness_tile(picks.harness.clone(), harness, harness == current)
+                })),
         )
 }
 
 /// One provider mark in the rail. Its name is the tooltip.
-fn harness_tile(
-    pick: OnPick<Harness>,
-    harness: Harness,
-    selected: bool,
-) -> Stateful<Div> {
+fn harness_tile(pick: OnPick<Harness>, harness: Harness, selected: bool) -> Stateful<Div> {
     div()
         .id(("harness-tile", harness as usize))
         .role(Role::Button)
@@ -557,7 +546,7 @@ fn harness_tile(
             Tooltip::new(format!("{} · {}", harness.name(), harness.maker())).build(window, cx)
         })
         .on_click(move |_, window, cx| pick(harness, window, cx))
-        .child(harness.logo(px(18.)))
+        .child(harness.logo(tokens::chat::PICKER_LOGO))
 }
 
 /// The right column: the levels this model offers, under its own default,
@@ -579,12 +568,12 @@ fn effort_rail(picks: &Picks, efforts: Option<&EffortChoice>, picked: bool) -> S
     });
     v_flex()
         .id("harness-efforts")
-        .w(px(92.))
+        .w(tokens::chat::EFFORTS_WIDTH)
         .flex_shrink_0()
         .h_full()
         .overflow_y_scroll()
-        .p(px(6.))
-        .gap(px(1.))
+        .p(tight::LG)
+        .gap(tight::HAIR)
         .child(
             div()
                 .px(space::s2())
@@ -607,7 +596,7 @@ fn effort_rail(picks: &Picks, efforts: Option<&EffortChoice>, picked: bool) -> S
                 .aria_label(format!("Reasoning effort {label}"))
                 .aria_selected(selected)
                 .flex_shrink_0()
-                .h(px(26.))
+                .h(tokens::chat::EFFORT_ROW)
                 .px(space::s2())
                 .items_center()
                 .rounded(radius::MD)
@@ -639,14 +628,14 @@ fn model_list(
         .w_full()
         .min_w_0()
         .overflow_y_scrollbar()
-        .pl(px(6.))
+        .pl(tight::LG)
         // The scrollbar's lane stays clear of the rows: the thumb
         // paints inside this right inset, never over a row's card.
         .pr(size::scrollbar_lane())
         // Top padding keeps the first row's hover fill clear of the
         // search header's separator.
-        .py(px(6.))
-        .gap(px(1.));
+        .py(tight::LG)
+        .gap(tight::HAIR);
     if models.is_empty() {
         return list
             .child(
@@ -697,7 +686,7 @@ fn model_row(
         .flex_shrink_0()
         .w_full()
         .min_w_0()
-        .h(px(28.))
+        .h(size::control())
         .px(space::s2())
         .gap(space::s2())
         .items_center()
@@ -722,7 +711,7 @@ fn model_row(
         .when(!subtitle.is_empty(), |row| {
             row.child(
                 div()
-                    .max_w(px(104.))
+                    .max_w(tokens::chat::MODEL_NOTE)
                     .flex_shrink_0()
                     .truncate()
                     .text_size(text::xs())
@@ -733,21 +722,19 @@ fn model_row(
         // The check's slot is always there, so names and subtitles align.
         .child(
             div()
-                .w(px(16.))
+                .w(size::icon())
                 .flex_shrink_0()
                 .flex()
                 .items_center()
                 .justify_center()
                 .when(selected, |slot| {
-                    slot.child(
-                        Icon::new(IconName::Check)
-                            .size(px(14.))
-                            .text_color(if staged {
-                                color::accent()
-                            } else {
-                                color::text_secondary()
-                            }),
-                    )
+                    slot.child(Icon::new(IconName::Check).size(size::icon_md()).text_color(
+                        if staged {
+                            color::accent()
+                        } else {
+                            color::text_secondary()
+                        },
+                    ))
                 }),
         )
 }
@@ -793,7 +780,7 @@ impl RenderOnce for HarnessPill {
                 if field {
                     pill.w_full().border_1().border_color(color::border())
                 } else {
-                    pill.max_w(px(268.))
+                    pill.max_w(tokens::chat::MODEL_PILL)
                 }
             })
             .justify_between()

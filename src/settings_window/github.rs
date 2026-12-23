@@ -4,12 +4,13 @@ use crate::ui::Button;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, Div, div, px};
+use gpui_kit::{AnyElement, Div, div};
 
 use super::SettingsWindow;
 use super::controls::{group, row, stacked_row};
 use crate::github::account::Connection;
 use crate::github::panel::ask_for_token;
+use crate::ui::tokens;
 use crate::ui::{color, fonts, space, text};
 
 /// What each permission `github::auth::SCOPES` asks for is used for.
@@ -34,7 +35,7 @@ fn permissions() -> Div {
                 .child(
                     div()
                         .flex_shrink_0()
-                        .w(px(110.))
+                        .w(tokens::settings::PERMISSION)
                         .font_family(fonts::code())
                         .text_color(color::text())
                         .child(name),

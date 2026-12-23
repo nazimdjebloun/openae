@@ -15,13 +15,14 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Entity, EventEmitter, FocusHandle, Focusable, Hsla, SharedString,
-    Subscription, Task, Window, div, px,
+    Subscription, Task, Window, div,
 };
 
 use super::forge_store::{ForgeChanged, ForgeStore};
 use super::panel::{Need, explain, since};
 use super::pr_panel::{markdown, section_title};
 use crate::tab::TabActivated;
+use crate::ui::tokens;
 use crate::ui::{self, chip, color, size, space, text};
 
 #[derive(Clone)]
@@ -377,7 +378,7 @@ impl Render for RepoPanel {
                 v_flex()
                     .p(space::s4())
                     .gap(space::s4())
-                    .max_w(px(980.))
+                    .max_w(tokens::github::REPO_PAGE)
                     .children(self.error.clone().map(ui::note_line))
                     .child(self.header(&read.repository, cx))
                     .child(self.facts(&read.repository, cx))
@@ -426,7 +427,7 @@ fn languages(languages: &[(String, u64)]) -> AnyElement {
         .child(section_title("Languages".to_owned()))
         .child(
             h_flex()
-                .h(px(8.))
+                .h(tokens::github::LANGUAGE)
                 .w_full()
                 .rounded(crate::ui::tokens::radius::MD)
                 .overflow_hidden()
@@ -444,7 +445,12 @@ fn languages(languages: &[(String, u64)]) -> AnyElement {
                     h_flex()
                         .gap(space::s1())
                         .items_center()
-                        .child(div().size(px(8.)).rounded_full().bg(*tint))
+                        .child(
+                            div()
+                                .size(tokens::github::LANGUAGE)
+                                .rounded_full()
+                                .bg(*tint),
+                        )
                         .child(format!("{name} {:.1}%", share * 100.))
                 })),
         )

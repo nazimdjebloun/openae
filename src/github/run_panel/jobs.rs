@@ -9,7 +9,7 @@ use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, FontWeight, SharedString, Window, canvas, div, px};
+use gpui_kit::{AnyElement, FontWeight, SharedString, Window, canvas, div};
 
 use super::log::log_view;
 use super::rows::{file_link, took};
@@ -17,6 +17,7 @@ use super::{LogState, RunPanel};
 use crate::github::panel::checks_words;
 use crate::github::widgets::{check_meter, fact, fold, framed, group_label, step_pips, verdict};
 use crate::ui::glyph::{Glyph, glyph, shimmer};
+use crate::ui::tokens;
 use crate::ui::{self, Button, InteractionExt as _, card_note, color, radius, space, text};
 
 /// The jobs counted the way checks are.
@@ -191,7 +192,7 @@ impl RunPanel {
             .id(("run-job", ix))
             .w_full()
             .min_w_0()
-            .h(px(38.))
+            .h(tokens::github::JOB_HEAD)
             .pl(space::s3())
             .pr(space::s2())
             .gap(space::s2())
@@ -230,7 +231,7 @@ impl RunPanel {
                     .filter(|_| !face.quiet)
                     .map(|took| {
                         h_flex()
-                            .min_w(px(48.))
+                            .min_w(tokens::github::JOB_TIME)
                             .flex_shrink_0()
                             .justify_end()
                             .text_size(text::xs())
@@ -353,7 +354,7 @@ impl RunPanel {
             .id(SharedString::from(id.clone()))
             .w_full()
             .min_w_0()
-            .h(px(30.))
+            .h(tokens::github::STEP_ROW)
             .pl(space::s6())
             .pr(space::s3())
             .gap(space::s2())

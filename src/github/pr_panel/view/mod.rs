@@ -16,7 +16,7 @@ use git::git_status::FileStatus;
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::{Icon, h_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, div, px};
+use gpui_kit::{AnyElement, div};
 
 use super::{Part, PrTab, PullRequestPanel, Read};
 use crate::github::panel::{pr_icon, since};
@@ -26,7 +26,8 @@ use crate::github::widgets::{
     skeleton_cards, skeleton_comments, skeleton_details, skeleton_page, tab_bar, tab_header,
 };
 use crate::ui::glyph::{Glyph, resting};
-use crate::ui::{self, card_note, color, mark_chip, space};
+use crate::ui::tokens;
+use crate::ui::{self, card_note, color, mark_chip, size, space, tight};
 
 /// How wide a tab's cards grow before they stop, centered.
 const CONTENT_WIDTH: f32 = tools::CONVERSATION_WIDTH;
@@ -54,7 +55,7 @@ impl PullRequestPanel {
         let (icon, tint) = pr_icon(pull);
         let state = mark_chip(
             state_words(pull.state, pull.draft),
-            Icon::new(icon).size(px(12.)).text_color(tint),
+            Icon::new(icon).size(size::icon_xs()).text_color(tint),
             tint.into(),
         );
         let may_edit = {
@@ -86,18 +87,18 @@ impl PullRequestPanel {
                 .into_any_element(),
         );
         let who = h_flex()
-            .gap(px(6.))
+            .gap(tight::LG)
             .items_center()
             .child(avatar(&pull.author, 18.))
             .child(div().text_color(color::text()).child(pull.author.clone()));
         let branches = h_flex()
             .min_w_0()
-            .gap(px(6.))
+            .gap(tight::LG)
             .items_center()
             .child(plain_pill(pull.base.clone()))
             .child(
                 Icon::new(Lucide::ArrowLeft)
-                    .size(px(12.))
+                    .size(size::icon_xs())
                     .flex_shrink_0()
                     .text_color(color::text_tertiary()),
             )
@@ -224,10 +225,10 @@ fn conversation_count(read: &Read) -> Option<usize> {
 fn count_slot(count: Option<usize>) -> AnyElement {
     match count {
         Some(count) => ui::count_pill(count, color::text_tertiary()).into_any_element(),
-        None => bar(1., px(16.))
-            .w(px(18.))
+        None => bar(1., tokens::github::COUNT_HEIGHT)
+            .w(tokens::github::COUNT_WIDTH)
             .flex_shrink_0()
-            .rounded(px(5.))
+            .rounded(tokens::github::COUNT_RADIUS)
             .bg(color::hover())
             .into_any_element(),
     }

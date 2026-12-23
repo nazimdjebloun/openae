@@ -12,6 +12,7 @@ use gpui_kit::{
 };
 
 use crate::ui::glyph::{Glyph, glyph, once, shimmer};
+use crate::ui::tokens;
 use crate::ui::{color, count_pill, radius, size, space, text};
 
 /// A hairline card, the same as a changed file's.
@@ -51,7 +52,7 @@ where
 pub(crate) fn group_label(label: impl Into<SharedString>, count: usize, tint: Rgba) -> Div {
     h_flex()
         .flex_shrink_0()
-        .h(px(24.))
+        .h(size::control_sm())
         .gap(space::s2())
         .items_center()
         .text_size(text::xs())
@@ -143,7 +144,7 @@ pub(crate) fn placeholder(
         .child(
             div()
                 .flex_shrink_0()
-                .size(px(36.))
+                .size(tokens::github::BLANK_MARK)
                 .flex()
                 .items_center()
                 .justify_center()
@@ -164,7 +165,7 @@ pub(crate) fn placeholder(
                 .child(div().font_weight(FontWeight::MEDIUM).child(words))
                 .children(detail.map(|detail| {
                     div()
-                        .max_w(px(320.))
+                        .max_w(tokens::github::BLANK_WIDTH)
                         .text_center()
                         .text_size(text::xs())
                         .text_color(color::text_tertiary())

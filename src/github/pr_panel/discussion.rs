@@ -4,9 +4,10 @@ use gpui_kit::component::text::TextView;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, Rgba, div, px};
+use gpui_kit::{AnyElement, Rgba, div};
 
 use crate::ui::glyph::Glyph;
+use crate::ui::tokens;
 use crate::ui::{color, space, text};
 
 // Shared pieces -------------------------------------------------------------
@@ -123,7 +124,7 @@ pub(super) fn hunk_tail(hunk: &str) -> Option<AnyElement> {
                     .when_some(wash, |row, wash| row.bg(wash.opacity(0.1)))
                     .child(
                         div()
-                            .w(px(8.))
+                            .w(tokens::github::HUNK_SIGN)
                             .flex_shrink_0()
                             .text_color(wash.unwrap_or_else(color::text_tertiary))
                             .child(sign),

@@ -8,6 +8,8 @@ use super::super::*;
 use super::RowContext;
 use super::frame::row_button;
 use crate::ui::glyph::once;
+use crate::ui::motion;
+use crate::ui::tight;
 
 /// Opens the row's menu; it takes the time's place under the pointer.
 pub(super) fn more_button(context: &RowContext, row: &RowData) -> AnyElement {
@@ -93,12 +95,12 @@ pub(super) fn quick_actions(
         h_flex()
             .relative()
             .flex_shrink_0()
-            .gap(px(2.))
+            .gap(tight::XXS)
             .children(actions)
             .with_animation(
                 SharedString::from(format!("thread-actions-{id}-{state:?}")),
                 once(140).with_easing(ease_out_quint()),
-                |actions, t| actions.left(px(6. * (1. - t))).opacity(t),
+                |actions, t| actions.left(motion::SLIDE * (1. - t)).opacity(t),
             )
             .into_any_element(),
     )

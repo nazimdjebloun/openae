@@ -99,7 +99,7 @@ pub fn status_bar(window: &mut Window, _cx: &mut App, status: TabStatus) -> Stat
     let has_file = !file_name.is_empty();
     // At narrow widths the right-hand facts would clip silently; drop the
     // least important ones (encoding, line endings) first.
-    if window.viewport_size().width < px(900.) {
+    if window.viewport_size().width < size::status_bar_full() {
         rest.retain(|(_, tip)| *tip != "Encoding" && *tip != "Line endings");
     }
 

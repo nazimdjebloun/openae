@@ -7,7 +7,7 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, FontWeight, Rgba, SharedString, div, px};
+use gpui_kit::{AnyElement, FontWeight, Rgba, SharedString, div};
 
 use super::jobs::failed_step;
 use super::rows::{bytes, file_link, took};
@@ -17,7 +17,8 @@ use crate::github::widgets::{
     Head, banner, copy_pill, fact, group_label, link, person, ruled, short_sha, tab_header, verdict,
 };
 use crate::ui::glyph::{Glyph, resting};
-use crate::ui::{self, Button, InteractionExt as _, color, fonts, space, text};
+use crate::ui::tokens;
+use crate::ui::{self, Button, InteractionExt as _, color, fonts, size, space, text, tight};
 
 /// Annotations shown before the rest are asked for.
 const ANNOTATIONS_SHOWN: usize = 5;
@@ -254,7 +255,7 @@ impl RunPanel {
             .gap(space::s3())
             .child(
                 div()
-                    .pt(px(2.))
+                    .pt(tight::XXS)
                     .flex_shrink_0()
                     .child(resting(kind, 15., tint)),
             )
@@ -267,7 +268,7 @@ impl RunPanel {
                         h_flex()
                             .w_full()
                             .min_w_0()
-                            .min_h(px(20.))
+                            .min_h(size::control_xs())
                             .gap(space::s2())
                             .items_center()
                             .text_size(text::sm())
@@ -363,7 +364,7 @@ impl RunPanel {
             .id(("run-artifact", ix))
             .w_full()
             .min_w_0()
-            .h(px(36.))
+            .h(size::control_xl())
             .px(space::s3())
             .gap(space::s3())
             .items_center()
@@ -377,7 +378,7 @@ impl RunPanel {
             })
             .child(
                 Icon::new(Lucide::Package)
-                    .size(px(14.))
+                    .size(size::icon_md())
                     .flex_shrink_0()
                     .text_color(color::text_tertiary()),
             )
@@ -398,7 +399,11 @@ impl RunPanel {
             } else {
                 since(artifact.created_at)
             }))
-            .child(quiet(bytes(artifact.size)).w(px(64.)).text_right())
+            .child(
+                quiet(bytes(artifact.size))
+                    .w(tokens::github::ARTIFACT_SIZE)
+                    .text_right(),
+            )
             .child(
                 ui::icon_button(
                     ("run-artifact-page", ix),

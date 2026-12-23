@@ -6,7 +6,7 @@ use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, Focusable as _, FontWeight, SharedString, Window, div, px};
+use gpui_kit::{AnyElement, Focusable as _, FontWeight, SharedString, Window, div};
 
 use super::super::discussion::{Said, hunk_tail, review_face};
 use super::super::{Part, PullRequestPanel, Read};
@@ -18,7 +18,10 @@ use crate::github::widgets::{
     timeline_item,
 };
 use crate::github::write;
-use crate::ui::{self, Button, InteractionExt as _, chip, color, fonts, radius, space, text};
+use crate::ui::tokens;
+use crate::ui::{
+    self, Button, InteractionExt as _, chip, color, fonts, radius, size, space, text, tight,
+};
 
 impl PullRequestPanel {
     // Threads -------------------------------------------------------------------
@@ -209,8 +212,8 @@ impl PullRequestPanel {
                     .gap(space::s1())
                     .child(
                         h_flex()
-                            .h(px(20.))
-                            .gap(px(6.))
+                            .h(size::control_xs())
+                            .gap(tight::LG)
                             .items_center()
                             .text_size(text::xs())
                             .text_color(color::text_tertiary())
@@ -329,7 +332,7 @@ impl PullRequestPanel {
             .id(("pr-thread", id as usize))
             .w_full()
             .min_w_0()
-            .h(px(34.))
+            .h(tokens::github::THREAD_HEAD)
             .px(space::s3())
             .gap(space::s2())
             .items_center()
@@ -536,10 +539,10 @@ impl PullRequestPanel {
 fn event_line(authors: Vec<String>, did: String, ago: String) -> AnyElement {
     let who: SharedString = authors.join(", ").into();
     h_flex()
-        .min_h(px(24.))
+        .min_h(size::control_sm())
         .min_w_0()
         .flex_wrap()
-        .gap(px(6.))
+        .gap(tight::LG)
         .items_center()
         .text_size(text::sm())
         .text_color(color::text_secondary())

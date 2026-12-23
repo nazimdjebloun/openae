@@ -6,7 +6,7 @@ use gpui_kit::component::dock::DockPlacement;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{TitleBar, h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, ClickEvent, Div, FontWeight, div, hsla, px};
+use gpui_kit::{AnyElement, ClickEvent, Div, FontWeight, div, hsla};
 
 use crate::commands::{self};
 use crate::ui::{self, color, size, space, text};
@@ -120,7 +120,7 @@ impl Workspace {
             .items_center()
             .justify_center()
             .gap(space::s3())
-            .child(ui::wordmark(px(72.)))
+            .child(ui::wordmark(size::start_wordmark()))
             .child(
                 div()
                     .text_size(text::lg())
@@ -129,7 +129,7 @@ impl Workspace {
             )
             .child(
                 div()
-                    .max_w(px(340.))
+                    .max_w(size::start_words())
                     .text_center()
                     .text_size(text::sm())
                     .text_color(color::text_secondary())
@@ -187,7 +187,7 @@ impl Workspace {
             )
             .child(
                 div()
-                    .max_w(px(420.))
+                    .max_w(size::prompt())
                     .text_center()
                     .text_size(text::sm())
                     .text_color(color::text_secondary())
@@ -195,7 +195,7 @@ impl Workspace {
             )
             .child(
                 div()
-                    .max_w(px(420.))
+                    .max_w(size::prompt())
                     .text_center()
                     .text_size(text::sm())
                     .text_color(color::text_secondary())

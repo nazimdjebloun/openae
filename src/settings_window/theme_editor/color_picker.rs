@@ -7,14 +7,15 @@ use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
 use gpui_kit::component::{WindowExt as _, h_flex, v_flex};
 
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Div, Entity, FontWeight, Rgba, Subscription, Window, div, px, relative};
+use gpui_kit::{App, Div, Entity, FontWeight, Rgba, Subscription, Window, div, relative};
 
 use crate::settings_store::SettingsStore;
 use crate::ui::runtime::{format_hex, parse_hex_rgba};
 use crate::ui::tokens::radius;
-use crate::ui::{self, color, space, text};
+use crate::ui::{self, color, size, space, text, tight};
 
 use super::presets::QUICK_SWATCHES;
+use crate::ui::tokens;
 
 /// Interactive color picker dialog built with openAE's normal `dialog_frame`.
 struct ColorPickerDialog {
@@ -194,7 +195,7 @@ fn slider_row(label: &'static str, slider: &Entity<SliderState>, value: String, 
         .items_center()
         .child(
             div()
-                .w(px(42.))
+                .w(tokens::settings::CHANNEL)
                 .text_size(text::xs())
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(color::text_secondary())
@@ -203,7 +204,7 @@ fn slider_row(label: &'static str, slider: &Entity<SliderState>, value: String, 
         .child(div().flex_1().child(Slider::new(slider).bg(tint)))
         .child(
             div()
-                .w(px(36.))
+                .w(tokens::settings::CHANNEL_VALUE)
                 .text_right()
                 .text_size(text::xs())
                 .text_color(color::text())
@@ -240,7 +241,7 @@ impl Render for ColorPickerDialog {
                 // Before / After preview bar
                 h_flex()
                     .w_full()
-                    .h(px(44.))
+                    .h(tokens::settings::PICKED_COLOR)
                     .rounded(radius::MD)
                     .overflow_hidden()
                     .border_1()
@@ -289,7 +290,7 @@ impl Render for ColorPickerDialog {
                     )
                     .child(div().flex_1().child(crate::ui::field(&self.hex_input, cx))),
             )
-            .child(h_flex().w_full().flex_wrap().gap(px(6.)).children(
+            .child(h_flex().w_full().flex_wrap().gap(tight::LG).children(
                 QUICK_SWATCHES.iter().enumerate().map(|(ix, hex)| {
                     let rgba = parse_hex_rgba(hex, 1.0).unwrap_or(current);
                     div()
@@ -298,7 +299,7 @@ impl Render for ColorPickerDialog {
                         .aria_label(*hex)
                         .aria_selected(false)
                         .tab_index(0)
-                        .size(px(20.))
+                        .size(size::control_xs())
                         .rounded(radius::SM)
                         .border_1()
                         .border_color(color::text_tertiary())

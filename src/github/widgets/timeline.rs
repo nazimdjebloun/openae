@@ -10,7 +10,7 @@ use gpui_kit::{AnyElement, ElementId, FontWeight, Rgba, SharedString, div, px};
 
 use super::framed;
 use crate::ui::glyph::{Glyph, resting};
-use crate::ui::{color, space, text};
+use crate::ui::{color, size, space, text, tight};
 
 /// How wide the rail is: a node, or the avatar in its place.
 const RAIL: f32 = 24.;
@@ -29,7 +29,13 @@ pub(crate) fn timeline_item(node: AnyElement, content: AnyElement, last: bool) -
                 .items_center()
                 .child(node)
                 .when(!last, |rail| {
-                    rail.child(div().flex_1().w(px(1.)).my(space::s1()).bg(color::border()))
+                    rail.child(
+                        div()
+                            .flex_1()
+                            .w(size::hairline())
+                            .my(space::s1())
+                            .bg(color::border()),
+                    )
                 }),
         )
         .child(
@@ -62,7 +68,7 @@ pub(crate) fn glyph_node(kind: Glyph, tint: Rgba) -> AnyElement {
 
 /// A node with an icon.
 pub(crate) fn icon_node(icon: Lucide, tint: Rgba) -> AnyElement {
-    node(tint, Icon::new(icon).size(px(13.)).text_color(tint))
+    node(tint, Icon::new(icon).size(size::icon_sm()).text_color(tint))
 }
 
 /// Something someone said: who and when on the head with its `tools`, the
@@ -78,10 +84,10 @@ pub(crate) fn comment_card(
     framed()
         .child(
             h_flex()
-                .h(px(32.))
+                .h(size::control_lg())
                 .pl(space::s3())
                 .pr(space::s1())
-                .gap(px(6.))
+                .gap(tight::LG)
                 .items_center()
                 .border_b_1()
                 .border_color(color::border_subtle())

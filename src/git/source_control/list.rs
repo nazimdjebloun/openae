@@ -19,12 +19,13 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Div, FontWeight, Role, SharedString, TestSupportExt as _, WeakEntity, Window,
-    div, px,
+    div,
 };
 
 use super::actions::{FileAction, action_id};
 use super::{FileRow, Group, Row, SourceControl, Target, View};
-use crate::ui::{self, color, radius, size, space, text};
+use crate::ui::tokens;
+use crate::ui::{self, color, radius, size, space, text, tight};
 
 /// The list's rows, for gpui-component's `List`.
 pub struct Rows {
@@ -113,7 +114,7 @@ impl ListDelegate for Rows {
             .gap(space::s1())
             .child(
                 Icon::new(icon)
-                    .size(px(22.))
+                    .size(tokens::git::EMPTY_ICON)
                     .text_color(color::text_tertiary()),
             )
             .child(
@@ -140,7 +141,7 @@ fn card_item(ix: usize) -> ListItem {
     ListItem::new(("scm-row", ix))
         .group("scm-row")
         .h(size::card_row())
-        .my(px(2.))
+        .my(tight::XXS)
         .mx(size::panel_inset())
         .py_0()
         .pl(space::s2())
@@ -157,10 +158,10 @@ fn header_item(ix: usize) -> ListItem {
     ListItem::new(("scm-row", ix))
         .group("scm-row")
         .h(size::card_row())
-        .my(px(2.))
+        .my(tight::XXS)
         .mx(size::panel_inset())
         .py_0()
-        .pl(px(4.))
+        .pl(tight::SM)
         .pr(space::s1())
         .rounded(radius::CARD_ROW)
         .text_size(text::sm())
@@ -173,7 +174,7 @@ fn header_item(ix: usize) -> ListItem {
 fn hover_buttons(shown: bool) -> Div {
     h_flex()
         .flex_shrink_0()
-        .gap(px(1.))
+        .gap(tight::HAIR)
         .items_center()
         .when(!shown, |buttons| {
             buttons
@@ -197,12 +198,12 @@ fn swap_slot(rest: Option<Div>, buttons: Div, count: usize, selected: bool) -> D
     h_flex()
         .relative()
         .flex_shrink_0()
-        .h(px(20.))
-        .min_w(px(21.) * count as f32)
+        .h(size::control_xs())
+        .min_w(tokens::git::ROW_ACTION * count as f32)
         .items_center()
         .justify_end()
         .child(rest)
-        .child(buttons.absolute().right_0().top_0().h(px(20.)))
+        .child(buttons.absolute().right_0().top_0().h(size::control_xs()))
 }
 
 /// A file's `+12 −8`, or `binary`; `None` while uncounted.
@@ -265,9 +266,9 @@ fn stage_box(
             .role(Role::CheckBox)
             .aria_label(label.clone())
             .flex_shrink_0()
-            .p(px(4.))
-            .ml(px(-4.))
-            .mr(px(-2.))
+            .p(tight::SM)
+            .ml(-tight::SM)
+            .mr(-tight::XXS)
             .cursor_pointer()
             .on_click(move |_, window, cx| {
                 cx.stop_propagation();
@@ -372,7 +373,7 @@ pub(super) fn render_row(
             collapsed,
         } => header_item(ix).child(
             h_flex()
-                .gap(px(6.))
+                .gap(tight::LG)
                 .items_center()
                 .child(ui::chevron(
                     SharedString::from(format!("scm-group-{group:?}")),
@@ -414,7 +415,7 @@ pub(super) fn render_row(
                 })
                 .child(
                     h_flex()
-                        .gap(px(6.))
+                        .gap(tight::LG)
                         .items_center()
                         .children(stage_box(
                             owner,
@@ -467,7 +468,7 @@ pub(super) fn render_row(
         }
         Row::Stash(stash) => card_item(ix).child(
             h_flex()
-                .gap(px(6.))
+                .gap(tight::LG)
                 .items_center()
                 .child(row_icon(Lucide::Archive, false))
                 .child(
@@ -517,7 +518,7 @@ pub(super) fn render_row(
         ),
         Row::Tag(tag) => card_item(ix).child(
             h_flex()
-                .gap(px(6.))
+                .gap(tight::LG)
                 .items_center()
                 .child(row_icon(Lucide::Tag, false))
                 .child(row_name(tag.name.clone()))
@@ -625,7 +626,7 @@ pub(super) fn render_row(
             });
             card_item(ix).child(
                 h_flex()
-                    .gap(px(6.))
+                    .gap(tight::LG)
                     .items_center()
                     .child(row_icon(Lucide::FolderGit2, worktree.is_current))
                     .child(
@@ -652,7 +653,7 @@ fn outside_row(
 ) -> ListItem {
     item.child(
         h_flex()
-            .gap(px(6.))
+            .gap(tight::LG)
             .items_center()
             .child(row_icon(icon, false))
             .child(row_name(name))

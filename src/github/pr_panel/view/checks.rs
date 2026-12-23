@@ -6,7 +6,7 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, Div, FontWeight, SharedString, Stateful, div, px};
+use gpui_kit::{AnyElement, Div, FontWeight, SharedString, Stateful, div};
 
 use super::{CONTENT_WIDTH, PullRequestPanel, Read, standing_in};
 use crate::github::panel::checks_words;
@@ -15,7 +15,8 @@ use crate::github::run_panel::took;
 use crate::github::widgets::{
     check_meter, check_verdict, framed, group_label, page, ruled, skeleton_cards, verdict,
 };
-use crate::ui::{InteractionExt as _, color, space, text};
+use crate::ui::tokens;
+use crate::ui::{InteractionExt as _, color, size, space, text};
 
 /// The groups checks are listed in, in the order they want looking at.
 const GROUPS: [&str; 4] = ["Failed", "Running", "Passed", "Skipped"];
@@ -86,7 +87,7 @@ impl PullRequestPanel {
             .id(("pr-check", ix))
             .w_full()
             .min_w_0()
-            .h(px(36.))
+            .h(size::control_xl())
             .px(space::s3())
             .gap(space::s3())
             .items_center()
@@ -128,7 +129,7 @@ impl PullRequestPanel {
             )
             .child(
                 h_flex()
-                    .w(px(56.))
+                    .w(tokens::github::CHECK_TIME)
                     .flex_shrink_0()
                     .justify_end()
                     .text_size(text::xs())
@@ -141,7 +142,7 @@ impl PullRequestPanel {
                 } else {
                     Lucide::ArrowUpRight
                 })
-                .size(px(13.))
+                .size(size::icon_sm())
                 .flex_shrink_0()
                 .text_color(color::text_tertiary()),
             )

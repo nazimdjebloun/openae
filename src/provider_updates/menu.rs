@@ -15,6 +15,7 @@ use settings::SidebarSide;
 use super::{Note, ProviderUpdates, Step};
 use crate::chat::store::HarnessKind;
 use crate::chat::ui::brand::Harness;
+use crate::ui::tokens;
 use crate::ui::tokens::{color, radius, size, space, text};
 use crate::ui::{self, Button};
 
@@ -115,7 +116,7 @@ fn list(updates: &Entity<ProviderUpdates>, cx: &App) -> Div {
         .w(WIDTH)
         .child(
             h_flex()
-                .h(px(44.))
+                .h(tokens::settings::UPDATE_ROW)
                 .pl(space::s4())
                 .pr(space::s2())
                 .items_center()
@@ -211,7 +212,7 @@ pub(crate) fn action(
     let id = |what: &str| SharedString::from(format!("update-{what}-{}", kind.id()));
     let busy = |label: &'static str| {
         h_flex()
-            .h(px(28.))
+            .h(size::control())
             .gap(space::s2())
             .items_center()
             .text_size(text::sm())

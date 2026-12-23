@@ -8,7 +8,7 @@ use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, FontWeight, WeakEntity, Window, div, px};
+use gpui_kit::{AnyElement, FontWeight, WeakEntity, Window, div};
 
 use super::{DIFF_WIDTH, PullRequestPanel, Read, file_mark, standing_in};
 use crate::github::panel::{since, since_short};
@@ -17,12 +17,13 @@ use crate::github::widgets::{
     Row, copy_pill, fact, page, person, placeholder, short_sha, skeleton_detail, skeleton_list,
 };
 use crate::ui::glyph::Glyph;
-use crate::ui::{self, Button, DiffCard, card_note, color, fonts, space, text};
+use crate::ui::tokens;
+use crate::ui::{self, Button, DiffCard, card_note, color, fonts, size, space, text, tight};
 
 /// The dot a commit is on the line. The selected one is filled.
 fn dot(selected: bool) -> AnyElement {
     div()
-        .size(px(9.))
+        .size(tokens::github::COMMIT_DOT)
         .rounded_full()
         .border_2()
         .border_color(if selected {
@@ -75,20 +76,24 @@ impl PullRequestPanel {
         h_resizable("pr-commits-split")
             .child(
                 resizable_panel()
-                    .size(px(320.))
-                    .size_range(px(220.)..px(640.))
+                    .size(tokens::github::COMMITS_PANE)
+                    .size_range(
+                        tokens::github::COMMITS_PANE_LEAST..tokens::github::COMMITS_PANE_MOST,
+                    )
                     .fixed()
                     .child(list),
             )
             .child(
-                resizable_panel().size_range(px(260.)..px(4000.)).child(
-                    v_flex()
-                        .size_full()
-                        .min_w_0()
-                        .border_l_1()
-                        .border_color(color::border_subtle())
-                        .child(detail),
-                ),
+                resizable_panel()
+                    .size_range(tokens::github::COMMIT_LEAST..size::unlimited())
+                    .child(
+                        v_flex()
+                            .size_full()
+                            .min_w_0()
+                            .border_l_1()
+                            .border_color(color::border_subtle())
+                            .child(detail),
+                    ),
             )
             .into_any_element()
     }
@@ -120,11 +125,11 @@ impl PullRequestPanel {
         // The line the dots sit on, behind the rows.
         let line = div()
             .absolute()
-            .top(space::s3() + px(6.))
+            .top(space::s3() + tight::LG)
             // The last row's own dot: under it there is nothing to lead to.
-            .bottom(px(44.))
-            .left(space::s2() + space::s2() + space::s1() + px(7.))
-            .w(px(1.))
+            .bottom(tokens::github::COMMIT_LINE_END)
+            .left(space::s2() + space::s2() + space::s1() + tokens::github::COMMIT_LINE_LEFT)
+            .w(size::hairline())
             .bg(color::border());
         div()
             .id("pr-commit-list")
@@ -189,7 +194,7 @@ impl PullRequestPanel {
                 head.child(
                     div()
                         .id("pr-commit-body")
-                        .max_h(px(140.))
+                        .max_h(size::commit_message())
                         .overflow_y_scroll()
                         .text_size(text::sm())
                         .text_color(color::text_secondary())
@@ -228,7 +233,7 @@ impl PullRequestPanel {
             |ix| self.commit_file_card(ix, &detail.files[ix], &panel),
         );
         let total = h_flex()
-            .h(px(24.))
+            .h(size::control_sm())
             .gap(space::s2())
             .items_center()
             .child(ui::change_totals(

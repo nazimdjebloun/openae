@@ -10,7 +10,7 @@ use terminal::{Cursor, CursorShape, Frame, GridSize, Ink, Segment, Style};
 
 use super::icons;
 use crate::ui::tokens::terminal as look;
-use crate::ui::{color, fonts};
+use crate::ui::{color, fonts, size};
 
 /// The size of a cell and the font that fills it.
 #[derive(Clone)]
@@ -140,12 +140,12 @@ impl Cell {
             color: ink,
             background_color: None,
             underline: style.underline.then(|| UnderlineStyle {
-                thickness: px(1.),
+                thickness: size::hairline(),
                 color: Some(ink),
                 wavy: false,
             }),
             strikethrough: style.strike.then(|| StrikethroughStyle {
-                thickness: px(1.),
+                thickness: size::hairline(),
                 color: Some(ink),
             }),
         };
@@ -311,7 +311,7 @@ fn paint_cursor(
             color::text_tertiary(),
             gpui_kit::BorderStyle::default(),
         )
-        .border_widths(px(1.)),
+        .border_widths(size::hairline()),
         CursorShape::Block => fill(bounds, shade),
         CursorShape::Beam => fill(
             Bounds::new(bounds.origin, size(look::stroke(), bounds.size.height)),

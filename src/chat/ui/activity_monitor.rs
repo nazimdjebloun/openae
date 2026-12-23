@@ -14,12 +14,14 @@ use agent::activity::{ActivityInfo, ActivityKind, ActivityStatus};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{Icon, h_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, Div, Pixels, SharedString, div, px, relative};
+use gpui_kit::{AnyElement, Div, Pixels, SharedString, div, relative};
 
 use crate::chat::ui::brand::Harness;
 use crate::chat::ui::steps::MARK;
 use crate::chat::ui::transcript::AgentStep;
 use crate::ui::glyph::{Glyph, glyph, resting};
+use crate::ui::radius;
+use crate::ui::tokens;
 use crate::ui::tokens::{color, size, space, text};
 use crate::when;
 
@@ -255,13 +257,13 @@ pub fn progress_bar(activity: &ActivityInfo) -> Option<AnyElement> {
         div()
             .w_full()
             .h(size::progress_height())
-            .rounded(px(2.))
+            .rounded(radius::XS)
             .bg(color::sunken())
             .child(
                 div()
                     .w(relative(fraction as f32))
                     .h_full()
-                    .rounded(px(2.))
+                    .rounded(radius::XS)
                     .bg(status_tint(activity.status)),
             )
             .into_any_element(),
@@ -404,7 +406,7 @@ pub fn meta_row(label: &str, value: &str) -> Div {
         .items_start()
         .child(
             div()
-                .w(px(88.))
+                .w(tokens::chat::META_LABEL)
                 .flex_shrink_0()
                 .text_size(text::xs())
                 .text_color(color::text_tertiary())

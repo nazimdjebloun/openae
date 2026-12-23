@@ -11,10 +11,13 @@ use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Icon, h_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, Div, Hsla, SharedString, div, px};
+use gpui_kit::{AnyElement, Div, Hsla, SharedString, div};
 
 use crate::github::widgets::{Row, check_verdict, fact, label_tint, merged_tint, verdict};
 use crate::ui::color;
+use crate::ui::size;
+use crate::ui::tight;
+use crate::ui::tokens;
 
 // Words -------------------------------------------------------------------
 
@@ -114,11 +117,11 @@ fn label_dots(id: &str, labels: &[Label]) -> Option<AnyElement> {
         h_flex()
             .id(SharedString::from(format!("{id}-labels")))
             .flex_shrink_0()
-            .gap(px(3.))
+            .gap(tight::XS)
             .items_center()
             .children(labels.iter().take(3).map(|label| {
                 div()
-                    .size(px(7.))
+                    .size(tokens::github::LABEL_DOT)
                     .rounded_full()
                     .bg(label_tint(&label.color))
             }))
@@ -131,7 +134,7 @@ fn comment_count(count: u64) -> Option<AnyElement> {
     (count > 0).then(|| {
         fact(Lucide::MessageSquare, count.to_string())
             .flex_shrink_0()
-            .gap(px(3.))
+            .gap(tight::XS)
             .text_color(color::text_tertiary())
             .into_any_element()
     })
@@ -159,7 +162,7 @@ pub(super) fn pull_row(id: &str, pull: &PullRequest, checks: Option<CheckSummary
     let mut row = Row::new(
         id.to_owned(),
         Icon::new(icon)
-            .size(px(14.))
+            .size(size::icon_md())
             .text_color(tint)
             .into_any_element(),
         pull.title.clone(),
@@ -181,7 +184,7 @@ pub(super) fn issue_row(id: &str, issue: &Issue) -> Row {
     Row::new(
         id.to_owned(),
         Icon::new(icon)
-            .size(px(14.))
+            .size(size::icon_md())
             .text_color(tint)
             .into_any_element(),
         issue.title.clone(),
@@ -237,7 +240,7 @@ pub(super) fn notification_row(id: &str, notification: &Notification) -> Row {
     Row::new(
         id.to_owned(),
         Icon::new(icon)
-            .size(px(14.))
+            .size(size::icon_md())
             .text_color(tint)
             .into_any_element(),
         notification.title.clone(),

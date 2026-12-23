@@ -19,7 +19,7 @@ use gpui_kit::component::{Icon, WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AbsoluteLength, AnyElement, App, ClickEvent, Entity, Focusable, FontWeight, PathPromptOptions,
-    Rgba, SharedString, Subscription, TestSupportExt as _, WeakEntity, Window, div, px,
+    Rgba, SharedString, Subscription, TestSupportExt as _, WeakEntity, Window, div,
 };
 use projects::{
     COLOR_COUNT, PROJECT_COLORS, Project, ProjectIcon, ProjectId, is_icon_file, normalize_path,

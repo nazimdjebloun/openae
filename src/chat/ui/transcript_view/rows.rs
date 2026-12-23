@@ -11,7 +11,7 @@ use std::rc::Rc;
 use gpui_kit::component::h_flex;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnimationExt as _, AnyElement, App, SharedString, WeakEntity, Window, div, ease_out_quint, px,
+    AnimationExt as _, AnyElement, App, SharedString, WeakEntity, Window, div, ease_out_quint,
 };
 
 use super::links::{Links, follow, open_picture, text_key};
@@ -20,7 +20,7 @@ use crate::chat::ui::COLUMN_WIDTH;
 use crate::chat::ui::steps::{MARK, quiet_time, step, step_line};
 use crate::chat::ui::transcript::{self, ChatRow, WorkingKind};
 use crate::ui::glyph::{Glyph, glyph, once, shimmer, swap};
-use crate::ui::{self, Button, color, size, space, text};
+use crate::ui::{self, Button, color, motion, size, space, text, tight};
 use crate::when;
 
 mod agents;
@@ -152,7 +152,7 @@ impl RowView {
                 once(260).with_easing(ease_out_quint()),
                 move |column, t| {
                     if fresh {
-                        column.top(px(8. * (1. - t))).opacity(t)
+                        column.top(motion::RISE * (1. - t)).opacity(t)
                     } else {
                         column
                     }
@@ -231,9 +231,9 @@ fn reply_actions(index: usize, text: &str) -> AnyElement {
     let text = text.to_owned();
     h_flex()
         .w_full()
-        .h(px(24.))
+        .h(size::control_sm())
         // The button's own padding hangs outside the text's edge.
-        .ml(px(-6.))
+        .ml(-tight::LG)
         .opacity(0.)
         .group_hover(REPLY, |actions| actions.opacity(1.))
         .child(ui::copy_button(

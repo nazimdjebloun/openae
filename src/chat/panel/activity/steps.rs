@@ -9,6 +9,7 @@ use super::page::Page;
 use crate::chat::ui::activity::{ActivityTool, ToolCategory, ToolState, glyph_of};
 use crate::chat::ui::steps::{MARK, step, step_line};
 use crate::ui::glyph::{once, swap};
+use crate::ui::motion;
 
 /// How many of the newest steps show before "earlier" unfolds the rest.
 const NEWEST: usize = 12;
@@ -168,7 +169,7 @@ impl Page {
             .with_animation(
                 SharedString::from(format!("activity-step-in-{}", tool.key)),
                 once(260).with_easing(ease_out_quint()),
-                |row, t| row.top(px(6. * (1. - t))).opacity(t),
+                |row, t| row.top(motion::SLIDE * (1. - t)).opacity(t),
             )
             .into_any_element()
     }

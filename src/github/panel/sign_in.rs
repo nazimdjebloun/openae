@@ -6,13 +6,14 @@ use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, ClipboardItem, Div, Entity, FontWeight, SharedString, Window, div, px,
+    AnyElement, App, ClipboardItem, Div, Entity, FontWeight, SharedString, Window, div,
 };
 
 use super::GitHubPanel;
 use crate::github::account::GitHubAccount;
 use crate::github::widgets::{banner, framed, placeholder};
 use crate::ui::glyph::{Glyph, resting, shimmer};
+use crate::ui::tokens;
 use crate::ui::{self, Button, PromptField, color, fonts, radius, size, space, text};
 
 /// A page of its own in the panel's middle, no wider than reads well.
@@ -31,7 +32,7 @@ fn page() -> Div {
 fn mark() -> Div {
     div()
         .flex_shrink_0()
-        .size(px(44.))
+        .size(tokens::github::SIGN_IN_MARK)
         .flex()
         .items_center()
         .justify_center()
@@ -39,7 +40,7 @@ fn mark() -> Div {
         .bg(color::hover())
         .child(
             Icon::new(Lucide::Github)
-                .size(px(22.))
+                .size(tokens::github::SIGN_IN_ICON)
                 .text_color(color::text()),
         )
 }
@@ -142,7 +143,7 @@ impl GitHubPanel {
             .on_click(cx.listener(|this, _, window, cx| ask_for_token(&this.account, window, cx)));
         let column = v_flex()
             .w_full()
-            .max_w(px(280.))
+            .max_w(tokens::github::SIGN_IN_WIDTH)
             .gap(space::s4())
             .items_center()
             .child(mark())
@@ -219,7 +220,7 @@ impl GitHubPanel {
         let (copy_code, open_uri) = (code.clone(), uri.clone());
         let column = v_flex()
             .w_full()
-            .max_w(px(280.))
+            .max_w(tokens::github::SIGN_IN_WIDTH)
             .gap(space::s4())
             .items_center()
             .child(mark())

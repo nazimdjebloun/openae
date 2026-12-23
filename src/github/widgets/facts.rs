@@ -12,7 +12,7 @@ use gpui_kit::{
 };
 
 use crate::ui::runtime::mix;
-use crate::ui::{color, dot_chip, fonts, icon_swap, radius, size, text};
+use crate::ui::{color, dot_chip, fonts, icon_swap, radius, size, text, tight};
 
 /// The color of something merged, the way code hosts show it.
 pub(crate) fn merged_tint() -> Rgba {
@@ -69,7 +69,7 @@ pub(crate) fn avatar(login: &str, size: f32) -> AnyElement {
 pub(crate) fn person(login: &str) -> Div {
     h_flex()
         .min_w_0()
-        .gap(px(6.))
+        .gap(tight::LG)
         .items_center()
         .child(avatar(login, 18.))
         .child(
@@ -104,12 +104,12 @@ pub(crate) fn label_chip(name: &str, hex: &str) -> AnyElement {
 pub(crate) fn fact(icon: Lucide, words: impl Into<SharedString>) -> Div {
     h_flex()
         .min_w_0()
-        .gap(px(5.))
+        .gap(tight::MD)
         .items_center()
         .text_color(color::text_secondary())
         .child(
             Icon::new(icon)
-                .size(px(12.))
+                .size(size::icon_xs())
                 .flex_shrink_0()
                 .text_color(color::text_tertiary()),
         )
@@ -126,8 +126,8 @@ fn pill() -> Div {
     h_flex()
         .h(size::label_pill())
         .min_w_0()
-        .px(px(6.))
-        .gap(px(5.))
+        .px(tight::LG)
+        .gap(tight::MD)
         .items_center()
         .rounded(radius::MD)
         .bg(color::hover())
@@ -237,14 +237,14 @@ pub(crate) fn link(
         .role(Role::Link)
         .min_w_0()
         .h(size::label_pill())
-        .px(px(4.))
-        .gap(px(5.))
+        .px(tight::SM)
+        .gap(tight::MD)
         .items_center()
         .rounded(radius::SM)
         .cursor_pointer()
         .text_color(color::text_secondary())
         .hover(|link| link.bg(color::hover()).text_color(color::text()))
         .on_click(on_click)
-        .child(Icon::new(icon).size(px(12.)).flex_shrink_0())
+        .child(Icon::new(icon).size(size::icon_xs()).flex_shrink_0())
         .child(div().min_w_0().truncate().child(label.into()))
 }

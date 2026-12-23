@@ -27,7 +27,8 @@ use super::widgets::{
 };
 use super::write::{self, Writes};
 use crate::ui::glyph::{Glyph, resting};
-use crate::ui::{self, Button, InteractionExt as _, color, radius, size, space, text};
+use crate::ui::tokens;
+use crate::ui::{self, Button, InteractionExt as _, color, radius, size, space, text, tight};
 
 /// A tab with comments and an item to edit.
 pub(crate) trait Host: Sized + 'static {
@@ -226,8 +227,8 @@ pub(crate) fn comment_parts<V: Host>(
             h_flex()
                 .id((tag, key * 16 + reaction as usize))
                 .h(size::label_pill())
-                .px(px(6.))
-                .gap(px(5.))
+                .px(tight::LG)
+                .gap(tight::MD)
                 .items_center()
                 .rounded_full()
                 .border_1()
@@ -678,7 +679,7 @@ fn loading(menu: PopupMenu) -> PopupMenu {
 }
 
 fn long(menu: PopupMenu) -> PopupMenu {
-    menu.max_h(px(360.)).scrollable(true)
+    menu.max_h(size::menu_height()).scrollable(true)
 }
 
 fn labels_menu<V: Host>(this: &V, labels: &[Label], cx: &Context<V>) -> AnyElement {
@@ -856,10 +857,12 @@ pub(crate) fn details<V: Host>(
             .min_w_0()
             .p(space::s3())
             .gap(space::s2())
-            .when(!wide, |section| section.flex_1().min_w(px(150.)))
+            .when(!wide, |section| {
+                section.flex_1().min_w(tokens::github::DETAIL)
+            })
             .child(
                 h_flex()
-                    .h(px(18.))
+                    .h(tokens::github::DETAIL_HEAD)
                     .items_center()
                     .text_size(text::xs())
                     .font_weight(FontWeight::MEDIUM)

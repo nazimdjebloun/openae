@@ -22,6 +22,7 @@ use crate::chat::store::{ChatStore, HarnessKind, ModeChoice};
 use crate::chat::ui::composer;
 use crate::ui::components::InteractionExt as _;
 use crate::ui::glyph::quick;
+use crate::ui::tokens;
 use crate::ui::tokens::{color, motion, radius, size, space, text};
 
 const WIDTH: Pixels = px(196.);
@@ -283,7 +284,7 @@ fn popup(
         .with_animation(
             "mode-picker-enter",
             Animation::new(motion::menu()).with_easing(ease_out_quint()),
-            |popup, delta| popup.opacity(delta).top(px(6.) * (1. - delta)),
+            |popup, delta| popup.opacity(delta).top(motion::SLIDE * (1. - delta)),
         )
         .into_any_element()
 }
@@ -331,7 +332,7 @@ fn mode_row(
         })
         .child(
             Icon::new(icon)
-                .size(px(14.))
+                .size(size::icon_md())
                 .flex_shrink_0()
                 .text_color(tint),
         )
@@ -352,7 +353,7 @@ fn mode_row(
         .when(selected, |row| {
             row.child(
                 Icon::new(IconName::Check)
-                    .size(px(13.))
+                    .size(size::icon_sm())
                     .flex_shrink_0()
                     .text_color(color::accent()),
             )
@@ -399,7 +400,7 @@ impl RenderOnce for ModePill {
             .role(Role::Button)
             .aria_label(format!("Permissions: {name}"))
             .flex_shrink_0()
-            .max_w(px(180.))
+            .max_w(tokens::chat::MODE_PILL)
             .h(size::chat_action())
             .px(space::s2())
             .gap(space::s1())

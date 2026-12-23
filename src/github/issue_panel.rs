@@ -24,7 +24,7 @@ use super::widgets::{
 use super::write::{self, Writes};
 use crate::tab::{TabActivated, TabPanel};
 use crate::ui::glyph::Glyph;
-use crate::ui::{self, Button, color, mark_chip, space, text};
+use crate::ui::{self, Button, color, mark_chip, size, space, text, tight};
 
 #[derive(Clone)]
 struct Read {
@@ -441,7 +441,7 @@ impl IssuePanel {
                 IssueState::Closed => "Closed",
                 IssueState::NotPlanned => "Not planned",
             },
-            Icon::new(icon).size(px(12.)).text_color(tint),
+            Icon::new(icon).size(size::icon_xs()).text_color(tint),
             tint.into(),
         );
         let may_edit = {
@@ -472,7 +472,7 @@ impl IssuePanel {
                 .into_any_element(),
         );
         let who = h_flex()
-            .gap(px(6.))
+            .gap(tight::LG)
             .items_center()
             .child(avatar(&issue.author, 18.))
             .child(div().text_color(color::text()).child(issue.author.clone()));
@@ -620,7 +620,7 @@ impl Render for IssuePanel {
             .child(
                 div()
                     .w_full()
-                    .h(px(1.))
+                    .h(size::hairline())
                     .flex_shrink_0()
                     .bg(color::border_subtle()),
             )

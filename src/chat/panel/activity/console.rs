@@ -5,6 +5,7 @@ use gpui_kit::component::scroll::{Scrollbar, ScrollbarMode};
 
 use super::super::*;
 use super::page::Page;
+use crate::ui::tight;
 
 /// The newest lines a console draws. Its copy button takes all of them.
 const LINES: usize = 300;
@@ -37,10 +38,10 @@ fn well(bar: Div) -> Div {
         .child(
             bar.w_full()
                 .min_w_0()
-                .h(px(32.))
+                .h(size::control_lg())
                 .flex_shrink_0()
                 .pl(space::s3())
-                .pr(px(4.))
+                .pr(tight::SM)
                 .gap(space::s2())
                 .items_center()
                 .text_size(text::xs())
@@ -65,7 +66,7 @@ pub(super) fn command(line: &str) -> AnyElement {
         h_flex()
             .child(
                 Icon::new(Lucide::Terminal)
-                    .size(px(13.))
+                    .size(size::icon_sm())
                     .flex_shrink_0()
                     .text_color(color::text_tertiary()),
             )

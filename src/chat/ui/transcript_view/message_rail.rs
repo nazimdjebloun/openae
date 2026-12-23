@@ -16,7 +16,8 @@ use crate::chat::ui::COLUMN_WIDTH;
 use crate::chat::ui::transcript::ChatRow;
 use crate::ui::glyph::{on, once, snap};
 use crate::ui::runtime::mix;
-use crate::ui::{color, radius, space, text};
+use crate::ui::tokens;
+use crate::ui::{color, motion, radius, size, space, text};
 
 /// More messages than this share ticks.
 const TICKS: usize = 24;
@@ -150,7 +151,7 @@ impl TranscriptView {
         let mut marks: Vec<AnyElement> = Vec::with_capacity(ticks.len());
         for (tick, at) in ticks.into_iter().enumerate() {
             let row = messages[at];
-            let mark = div().h(px(2.)).rounded_full().with_spring(
+            let mark = div().h(tokens::chat::RAIL_MARK).rounded_full().with_spring(
                 ("message-tick-mark", tick),
                 snap(on(tick == lit)),
                 move |mark, v| {
@@ -165,7 +166,7 @@ impl TranscriptView {
                     .role(Role::Button)
                     .aria_label(format!("Go to message {}", at + 1))
                     .w_full()
-                    .h(px(10.))
+                    .h(tokens::chat::RAIL_STEP)
                     .pl(px(inset))
                     .flex()
                     .items_center()
@@ -258,7 +259,7 @@ impl TranscriptView {
                     .w_full()
                     .min_w_0()
                     .flex_shrink_0()
-                    .h(px(28.))
+                    .h(size::control())
                     .px(space::s2())
                     .flex()
                     .items_center()
@@ -283,8 +284,8 @@ impl TranscriptView {
         v_flex()
             .id("message-list")
             .relative()
-            .w(px(280.))
-            .max_h(px(320.))
+            .w(tokens::chat::RAIL_LIST_WIDTH)
+            .max_h(tokens::chat::RAIL_LIST_HEIGHT)
             .overflow_y_scroll()
             .track_scroll(&self.rail.scroll)
             .p(space::s1())
@@ -299,7 +300,7 @@ impl TranscriptView {
                 once(ms).with_easing(gpui_kit::ease_out_quint()),
                 move |list, t| {
                     let shown = if open { t } else { 1. - t };
-                    list.left(px(-10. * (1. - shown))).opacity(shown)
+                    list.left(-motion::SWEEP * (1. - shown)).opacity(shown)
                 },
             )
             .into_any_element()

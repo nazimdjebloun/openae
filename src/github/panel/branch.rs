@@ -7,12 +7,12 @@ use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Div, FontWeight, SharedString, Window, div, px};
+use gpui_kit::{AnyElement, App, Div, FontWeight, SharedString, Window, div};
 
 use super::rows::{checks_short, pr_icon, since_short};
 use crate::github::run_panel::took;
 use crate::github::widgets::{check_meter, check_verdict, framed, verdict};
-use crate::ui::{Button, InteractionExt as _, color, fonts, radius, space, text};
+use crate::ui::{Button, InteractionExt as _, color, fonts, radius, size, space, text, tight};
 
 /// The card's frame: the branch on a quiet line, then `content`.
 pub(crate) fn branch_card(branch: &str, content: Div) -> Div {
@@ -20,16 +20,20 @@ pub(crate) fn branch_card(branch: &str, content: Div) -> Div {
         .mx(space::s2())
         .child(
             h_flex()
-                .h(px(24.))
+                .h(size::control_sm())
                 .px(space::s3())
-                .gap(px(6.))
+                .gap(tight::LG)
                 .items_center()
                 // The card's own corners: it doesn't round what it holds.
                 .rounded_t(radius::LG)
                 .bg(color::hover())
                 .text_size(text::xs())
                 .text_color(color::text_tertiary())
-                .child(Icon::new(Lucide::GitBranch).size(px(12.)).flex_shrink_0())
+                .child(
+                    Icon::new(Lucide::GitBranch)
+                        .size(size::icon_xs())
+                        .flex_shrink_0(),
+                )
                 .child(
                     div()
                         .flex_1()
@@ -112,7 +116,7 @@ pub(crate) fn pull_card(
         .gap(space::s1())
         .child(headline(
             Icon::new(icon)
-                .size(px(14.))
+                .size(size::icon_md())
                 .text_color(tint)
                 .into_any_element(),
             pull.title.clone(),

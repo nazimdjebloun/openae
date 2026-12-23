@@ -26,7 +26,8 @@ use gpui_kit::{
 use crate::chat::ui::brand::Harness;
 use crate::settings_store::SettingsStore;
 use crate::ui::glyph::{Glyph, glyph};
-use crate::ui::{self, color, motion, radius, size, space, text};
+use crate::ui::tokens;
+use crate::ui::{self, color, motion, radius, size, skeleton, space, text, tight};
 
 /// How often the reset countdowns and the "Updated" note are redrawn.
 const CLOCK_TICK: Duration = Duration::from_secs(30);
@@ -66,10 +67,7 @@ pub fn open(parent: &Window, settings: Entity<SettingsStore>, cx: &mut App) {
         kind: WindowKind::Normal,
         is_resizable: true,
         is_minimizable: true,
-        window_min_size: Some(gpui_kit::Size {
-            width: px(400.),
-            height: px(320.),
-        }),
+        window_min_size: Some(tokens::usage::WINDOW_LEAST),
         window_background: crate::ui::theme::backdrop(),
         ..TitleBar::window_options()
     };
@@ -85,9 +83,11 @@ pub fn open(parent: &Window, settings: Entity<SettingsStore>, cx: &mut App) {
 /// snug around them.
 fn opening_height(providers: impl Iterator<Item = Provider>) -> Pixels {
     let groups = providers.fold(px(0.), |height, provider| {
-        height + px(56.) + px(62.) * expected_rows(provider) as f32
+        height
+            + tokens::usage::GROUP_GUESS
+            + tokens::usage::ROW_GUESS * expected_rows(provider) as f32
     });
-    (size::settings_header() + groups + space::s4()).max(px(360.))
+    (size::settings_header() + groups + space::s4()).max(tokens::usage::OPENING_LEAST)
 }
 
 /// What one provider's group shows.
@@ -385,12 +385,9 @@ impl UsageWindow {
             .pb(size::settings_header())
             .items_center()
             .justify_center()
-            .child(
-                h_flex()
-                    .gap(space::s4())
-                    .items_center()
-                    .children(Provider::ALL.map(|provider| provider_mark(provider, px(22.)))),
-            )
+            .child(h_flex().gap(space::s4()).items_center().children(
+                Provider::ALL.map(|provider| provider_mark(provider, tokens::usage::EMPTY_LOGO)),
+            ))
             .child(
                 div()
                     .pt(space::s4())
@@ -401,7 +398,7 @@ impl UsageWindow {
             .child(
                 div()
                     .pt(space::s1())
-                    .max_w(px(300.))
+                    .max_w(tokens::usage::EMPTY_WIDTH)
                     .text_center()
                     .text_size(text::sm())
                     .text_color(color::text_secondary())
@@ -519,7 +516,7 @@ fn provider_group(entry: &ProviderStatus, invert: bool) -> Div {
                 .px(space::s1())
                 .gap(space::s2())
                 .items_center()
-                .child(provider_mark(provider, px(15.)))
+                .child(provider_mark(provider, tokens::usage::LOGO))
                 .child(
                     div()
                         .text_size(text::sm())
@@ -553,9 +550,9 @@ fn row_columns(label: Div, meter: Div, value: Div) -> Div {
         .py(space::s2())
         .gap(space::s4())
         .items_center()
-        .child(label.w(px(150.)).flex_shrink_0())
+        .child(label.w(tokens::usage::LABEL).flex_shrink_0())
         .child(meter.flex_1().min_w_0())
-        .child(value.w(px(68.)).flex_shrink_0())
+        .child(value.w(tokens::usage::VALUE).flex_shrink_0())
 }
 
 fn limit_row(provider: Provider, ix: usize, window: &LimitWindow, invert: bool) -> AnyElement {
@@ -687,10 +684,12 @@ fn skeleton_row() -> AnyElement {
         v_flex()
             .py(space::s1())
             .gap(space::s2())
-            .child(bar(px(64.), px(10.)))
-            .child(bar(px(96.), px(8.))),
+            .child(bar(tokens::usage::BAR_LABEL, skeleton::LABEL))
+            .child(bar(tokens::usage::BAR_RESET, skeleton::LINE)),
         track(),
-        h_flex().justify_end().child(bar(px(40.), px(10.))),
+        h_flex()
+            .justify_end()
+            .child(bar(tokens::usage::BAR_VALUE, skeleton::LABEL)),
     )
     .into_any_element()
 }
@@ -722,8 +721,8 @@ fn failure_row(message: &str) -> AnyElement {
         .items_start()
         .child(
             Icon::new(Lucide::CircleAlert)
-                .size(px(14.))
-                .mt(px(3.))
+                .size(size::icon_md())
+                .mt(tight::XS)
                 .flex_shrink_0()
                 .text_color(color::warning()),
         )

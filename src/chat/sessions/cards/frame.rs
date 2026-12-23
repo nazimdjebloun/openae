@@ -9,6 +9,7 @@ use gpui_kit::{Div, Stateful};
 
 use super::super::*;
 use crate::ui::glyph::{on, snap};
+use crate::ui::tokens;
 
 /// A row: `avatar`, then two lines.
 pub(super) fn frame(
@@ -31,7 +32,7 @@ pub(super) fn frame(
         .min_w_0()
         .h(size::chat_thread_row())
         .px(space::s2())
-        .gap(px(10.))
+        .gap(tokens::chat::THREAD_GAP)
         .items_center()
         .rounded(radius::LG)
         .cursor_pointer()
@@ -123,7 +124,7 @@ pub(super) fn row_button(
         .aria_label(name)
         .test_support()
         .flex_shrink_0()
-        .size(px(18.))
+        .size(size::row_button())
         .flex()
         .items_center()
         .justify_center()
@@ -132,5 +133,5 @@ pub(super) fn row_button(
         .hover(|button| button.bg(color::selected()).text_color(color::text()))
         .active(|button| button.bg(color::pressed()))
         .tooltip(move |window, cx| Tooltip::new(name).build(window, cx))
-        .child(Icon::new(icon).size(px(12.)))
+        .child(Icon::new(icon).size(size::icon_xs()))
 }

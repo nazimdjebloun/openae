@@ -17,6 +17,7 @@ mod avatar;
 mod frame;
 mod status;
 
+use crate::ui::tight;
 use actions::{more_button, quick_actions};
 use agents::{AGENT_LINE, AGENTS_FOOT, agent_line, agents_pill, listed, more_line};
 use avatar::{AVATAR, avatar, found};
@@ -87,7 +88,7 @@ pub(super) fn thread(context: &RowContext, row: &RowData) -> AnyElement {
                     .h(px(
                         (AGENT_LINE * lines_high as f32 - AGENT_LINE / 2.).max(0.)
                     ))
-                    .w(px(1.))
+                    .w(size::hairline())
                     .bg(color::border()),
             )
             .children(
@@ -178,7 +179,7 @@ fn thread_row(context: &RowContext, row: &RowData) -> AnyElement {
             h_flex()
                 .flex_1()
                 .min_w_0()
-                .gap(px(6.))
+                .gap(tight::LG)
                 .items_center()
                 .child(mark)
                 .child(state_words(row, &face, &key)),

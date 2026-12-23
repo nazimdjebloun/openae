@@ -25,4 +25,4 @@ pub mod tokens;
 pub mod window_effects;
 
 pub use components::*;
-pub use tokens::{color, motion, radius, size, space, text};
+pub use tokens::{color, motion, radius, size, skeleton, space, text, tight};

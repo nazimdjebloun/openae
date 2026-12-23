@@ -8,7 +8,7 @@ use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, FontWeight, Rgba, SharedString, Window, div, px};
+use gpui_kit::{AnyElement, FontWeight, Rgba, SharedString, Window, div};
 
 use super::{PullRequestPanel, Read};
 use crate::github::panel::{checks_words, since};
@@ -20,7 +20,7 @@ use crate::github::widgets::{
 };
 use crate::github::write;
 use crate::ui::glyph::{Glyph, glyph, resting};
-use crate::ui::{self, Button, InteractionExt as _, color, radius, space, text};
+use crate::ui::{self, Button, InteractionExt as _, color, radius, size, space, text};
 
 /// Whether it can merge, as GitHub works it out.
 struct MergeState {
@@ -333,7 +333,7 @@ impl PullRequestPanel {
             Some(checks_words(summary).into()),
             Some(
                 Icon::new(Lucide::ChevronRight)
-                    .size(px(14.))
+                    .size(size::icon_md())
                     .text_color(color::text_tertiary())
                     .into_any_element(),
             ),

@@ -15,7 +15,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     App, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, SharedString, Subscription,
-    Window, div, px,
+    Window, div,
 };
 
 use super::forge_store::ForgeStore;
@@ -276,7 +276,7 @@ impl Render for ComposePanel {
                                     .min_w_0(),
                             )
                             .child(
-                                div().h(px(28.)).flex().items_center().child(
+                                div().h(size::control()).flex().items_center().child(
                                     Icon::new(Lucide::ArrowLeft)
                                         .size(size::icon_sm())
                                         .text_color(color::text_tertiary()),
@@ -286,7 +286,7 @@ impl Render for ComposePanel {
                                 field(
                                     "From",
                                     h_flex()
-                                        .h(px(28.))
+                                        .h(size::control())
                                         .items_center()
                                         .child(plain_pill(head.clone()))
                                         .into_any_element(),
@@ -329,7 +329,7 @@ impl Render for ComposePanel {
                 v_flex().w_full().items_center().child(
                     v_flex()
                         .w_full()
-                        .max_w(px(720.))
+                        .max_w(size::reading_column())
                         .p(space::s4())
                         .gap(space::s4())
                         .child(

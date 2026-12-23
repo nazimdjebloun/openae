@@ -3,10 +3,11 @@
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{Context, Div, div, px};
+use gpui_kit::{Context, Div, div};
 
 use super::SettingsWindow;
 use super::controls::{Setting, group, row_label};
+use crate::ui::tokens;
 use crate::ui::{color, size, space, svg_image, text, wordmark};
 
 /// A row of words only. It is a column so that long text wraps inside the
@@ -31,13 +32,16 @@ impl SettingsWindow {
             .py(space::s3())
             .gap(space::s4())
             .items_center()
-            .child(svg_image("brands/openae-icon.svg", px(56.)))
+            .child(svg_image(
+                "brands/openae-icon.svg",
+                tokens::settings::ABOUT_ICON,
+            ))
             .child(
                 v_flex()
                     .flex_1()
                     .min_w_0()
                     .gap(space::s1())
-                    .child(wordmark(px(34.)))
+                    .child(wordmark(tokens::settings::ABOUT_WORDMARK))
                     .child(
                         div()
                             .text_size(text::sm())

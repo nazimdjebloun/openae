@@ -31,6 +31,7 @@ use crate::chat::ui::activity::listed_file;
 use crate::chat::ui::activity_monitor::now_ms;
 use crate::ui::SidePanelState;
 use crate::ui::glyph::once;
+use crate::ui::tokens;
 use overview::Filter;
 use page::Page;
 use tray::Tray;
@@ -78,7 +79,7 @@ impl ActivityPanel {
             filter: Filter::All,
             flipped: HashSet::new(),
             over: ScrollHandle::new(),
-            tall: px(600.),
+            tall: tokens::chat::PANEL_GUESS,
             turn: 0,
             forward: true,
             console: ScrollHandle::new(),
@@ -103,7 +104,7 @@ impl ActivityPanel {
         }
         let other = self.printed.as_ref().is_none_or(|(id, _)| *id != now.0);
         let left = self.console.max_offset().y + self.console.offset().y;
-        if other || left < px(24.) {
+        if other || left < tokens::chat::CONSOLE_FOLLOWS {
             self.console.scroll_to_bottom();
         }
         self.printed = Some(now);

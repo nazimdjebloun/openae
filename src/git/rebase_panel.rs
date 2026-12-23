@@ -23,11 +23,12 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     App, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, SharedString, Subscription,
-    Task, Window, div, px,
+    Task, Window, div,
 };
 
 use crate::git::repo_store::{GitWrite, RepoStore, WriteFinished};
 use crate::tab::TabActivated;
+use crate::ui::tokens;
 use crate::ui::{self, color, size, space, text};
 
 /// What the tab shows.
@@ -324,7 +325,12 @@ impl RebasePanel {
                         "Move down (later)",
                         false,
                     ))
-                    .child(div().w(px(96.)).flex_shrink_0().child(actions))
+                    .child(
+                        div()
+                            .w(tokens::git::REBASE_ACTION)
+                            .flex_shrink_0()
+                            .child(actions),
+                    )
                     .child(
                         div()
                             .flex_shrink_0()
@@ -351,7 +357,7 @@ impl RebasePanel {
                     .flatten()
                     .map(|input| {
                         div()
-                            .pl(px(96. + 64.))
+                            .pl(tokens::git::REBASE_ACTION + tokens::git::REBASE_MOVERS)
                             .child(crate::ui::text_area(input, cx))
                     }),
             )

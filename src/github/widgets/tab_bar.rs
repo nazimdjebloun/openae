@@ -16,7 +16,8 @@ use gpui_kit::{
 
 use crate::ui::glyph::snap;
 use crate::ui::runtime::{self, mix};
-use crate::ui::{color, radius, size, space, text};
+use crate::ui::tokens;
+use crate::ui::{color, radius, size, space, text, tight};
 
 /// How large a tab's icon is.
 pub(crate) const ICON: f32 = 13.;
@@ -198,10 +199,10 @@ impl RenderOnce for TabBar {
                 .child(
                     h_flex()
                         .relative()
-                        .h(px(24.))
+                        .h(size::control_sm())
                         .min_w_0()
                         .px(inset)
-                        .gap(px(5.))
+                        .gap(tight::MD)
                         .items_center()
                         .rounded(radius::MD)
                         .whitespace_nowrap()
@@ -216,7 +217,7 @@ impl RenderOnce for TabBar {
         let row = h_flex()
             .relative()
             .w_full()
-            .h(size::toolbar() + px(4.))
+            .h(size::toolbar() + tight::SM)
             .px(space::s2())
             // Measured before the labels, which count from it.
             .child(edge)
@@ -224,8 +225,8 @@ impl RenderOnce for TabBar {
             .children(placed.then(|| {
                 div()
                     .absolute()
-                    .bottom(px(-1.))
-                    .h(px(2.))
+                    .bottom(-size::hairline())
+                    .h(tokens::github::TAB_MARK)
                     .rounded_full()
                     .with_spring(
                         SharedString::from(format!("{key}-line")),

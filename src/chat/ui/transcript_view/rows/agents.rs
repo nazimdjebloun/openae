@@ -12,7 +12,7 @@ use super::{MARK, RowView, TranscriptEvent, TranscriptView, quiet_time, step, st
 use crate::chat::ui::activity_monitor::{agents_label, now_ms, step_mark};
 use crate::chat::ui::transcript::{AgentStep, AgentsBlock};
 use crate::ui::glyph::{Glyph, glyph, resting, shimmer, swap};
-use crate::ui::{self, color, radius, space, text};
+use crate::ui::{self, color, radius, space, text, tight};
 use crate::when;
 
 /// How many sub-agents a block lists; the panel has the rest.
@@ -94,7 +94,7 @@ impl RowView {
                     .tab_index(0)
                     .flex_shrink_0()
                     .px(space::s2())
-                    .py(px(2.))
+                    .py(tight::XXS)
                     .rounded(radius::MD)
                     .cursor_pointer()
                     .text_size(text::xs())

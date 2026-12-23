@@ -18,6 +18,9 @@ use self::parse::{Bar, Chart, Figure, Spark, is_drawing};
 use super::pinned::Pinned;
 use super::{CODE_LINE, DRAWING_LINE, markdown_view};
 use crate::ui::copy_button;
+use crate::ui::size;
+use crate::ui::tight;
+use crate::ui::tokens;
 use crate::ui::tokens::{color, radius, space, text};
 
 const CHART: &str = "chart";
@@ -97,7 +100,7 @@ fn card(node: &MarkdownNode, figure: &Figure) -> AnyElement {
         .min_w_0()
         .gap(space::s3())
         .px(space::s4())
-        .py(px(14.))
+        .py(tokens::chat::CHART_PADDING)
         .bg(color::block_surface())
         .border_1()
         .border_color(color::border_subtle())
@@ -106,7 +109,7 @@ fn card(node: &MarkdownNode, figure: &Figure) -> AnyElement {
         .line_height(relative(1.5))
         .children(figure.title.clone().map(|title| {
             div()
-                .pr(px(32.))
+                .pr(tokens::chat::CHART_CORNER)
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(color::text())
                 .child(title)
@@ -189,16 +192,18 @@ fn bar(share: f32, track: bool) -> Div {
         .w_full()
         .h(BAR)
         .when(track, |lane| {
-            lane.bg(color::hover()).rounded(px(4.)).overflow_hidden()
+            lane.bg(color::hover())
+                .rounded(radius::SM)
+                .overflow_hidden()
         })
         .when(share > 0., |lane| {
             lane.child(
                 div()
                     .h_full()
                     .w(relative(share))
-                    .min_w(px(2.))
-                    .rounded_r(px(4.))
-                    .when(track, |fill| fill.rounded_l(px(4.)))
+                    .min_w(tokens::chat::CHART_LEAST)
+                    .rounded_r(radius::SM)
+                    .when(track, |fill| fill.rounded_l(radius::SM))
                     .bg(color::accent()),
             )
         })
@@ -214,7 +219,7 @@ fn bar_rows(bars: &[Bar], track: bool) -> AnyElement {
         .child(
             v_flex()
                 .flex_1()
-                .min_w(px(40.))
+                .min_w(tokens::chat::CHART_VALUE)
                 .max_w(BAR_WIDTH)
                 .children(bars.iter().map(|row| {
                     h_flex()
@@ -267,16 +272,16 @@ fn spark_rows(rows: &[Spark]) -> AnyElement {
         .gap(space::s4())
         .child(label_column(rows.iter().map(|row| &row.label)))
         .child(column(rows.iter().map(|row| {
-            let height = row_height() - px(6.);
+            let height = row_height() - tight::LG;
             h_flex()
                 .h(height)
                 .items_end()
-                .gap(px(2.))
+                .gap(tight::XXS)
                 .children(row.levels.iter().map(|level| {
                     div()
-                        .w(px(6.))
-                        .h((height * *level).max(px(2.)))
-                        .rounded_t(px(2.))
+                        .w(tokens::chat::SPARK_BAR)
+                        .h((height * *level).max(tokens::chat::CHART_LEAST))
+                        .rounded_t(radius::XS)
                         .bg(color::accent())
                 }))
                 .into_any_element()
@@ -303,9 +308,14 @@ fn heat(columns: &[String], rows: &[(String, Vec<f32>)], legend: &[(f32, String)
             .find(|(at, name)| *at == level && !name.is_empty())
             .map(|(_, name)| name.clone())
     };
-    let cell = || div().flex_1().min_w(px(8.)).max_w(px(56.));
+    let cell = || {
+        div()
+            .flex_1()
+            .min_w(tokens::chat::HEAT_CELL_LEAST)
+            .max_w(tokens::chat::HEAT_CELL_MOST)
+    };
     let heads = (!columns.is_empty()).then(|| {
-        h_flex().w_full().gap(px(2.)).children(
+        h_flex().w_full().gap(tight::XXS).children(
             columns
                 .iter()
                 .map(|name| cell().flex().justify_center().child(quiet(name.clone()))),
@@ -315,8 +325,8 @@ fn heat(columns: &[String], rows: &[(String, Vec<f32>)], legend: &[(f32, String)
         h_flex()
             .w_full()
             .h(row_height())
-            .py(px(1.))
-            .gap(px(2.))
+            .py(tight::HAIR)
+            .gap(tight::XXS)
             .children(levels.iter().enumerate().map(|(column, level)| {
                 let place = [Some(label.clone()), columns.get(column).cloned()]
                     .into_iter()
@@ -353,8 +363,13 @@ fn heat(columns: &[String], rows: &[(String, Vec<f32>)], legend: &[(f32, String)
                     .children(legend.iter().map(|(level, name)| {
                         h_flex()
                             .items_center()
-                            .gap(px(6.))
-                            .child(div().size(px(10.)).rounded(px(3.)).bg(heat_color(*level)))
+                            .gap(tight::LG)
+                            .child(
+                                div()
+                                    .size(size::color_dot())
+                                    .rounded(radius::DOT)
+                                    .bg(heat_color(*level)),
+                            )
                             .when(!name.is_empty(), |item| item.child(quiet(name.clone())))
                     })),
             )
@@ -413,7 +428,7 @@ fn framed(axis: &[(f32, String)], plot: impl IntoElement, labels: Option<Div>) -
                                 .left_0()
                                 .right_0()
                                 .top(at(*height))
-                                .h(px(1.))
+                                .h(size::hairline())
                                 .bg(color::border_subtle())
                         }))
                         .child(div().absolute().inset_0().child(plot)),
@@ -465,7 +480,7 @@ fn paint_line(points: &[(f32, f32)], bounds: Bounds<Pixels>, window: &mut Window
         return;
     };
     let mut area = PathBuilder::fill();
-    let mut stroke = PathBuilder::stroke(px(2.));
+    let mut stroke = PathBuilder::stroke(tokens::chat::CHART_LINE);
     area.move_to(at((first.0, 0.)));
     area.line_to(at(*first));
     stroke.move_to(at(*first));
@@ -500,9 +515,9 @@ fn column_plot(axis: &[(f32, String)], columns: &[(String, f32)]) -> AnyElement 
             slot().h_full().items_end().child(
                 div()
                     .w(relative(0.6))
-                    .max_w(px(32.))
+                    .max_w(tokens::chat::COLUMN_MOST)
                     .h(relative(*height))
-                    .rounded_t(px(4.))
+                    .rounded_t(radius::SM)
                     .bg(color::accent()),
             )
         }));

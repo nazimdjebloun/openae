@@ -9,11 +9,12 @@ use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnimationExt as _, AnyElement, Div, FontWeight, Role, SharedString, Stateful,
-    TestSupportExt as _, div, ease_out_quint, px,
+    TestSupportExt as _, div, ease_out_quint,
 };
 
 use crate::ui::glyph::{on, once, snap};
-use crate::ui::{color, radius, space, text};
+use crate::ui::tokens;
+use crate::ui::{color, motion, radius, size, space, text, tight};
 
 pub(crate) struct Row {
     id: SharedString,
@@ -115,12 +116,12 @@ impl Row {
             h_flex()
                 .relative()
                 .flex_shrink_0()
-                .gap(px(2.))
+                .gap(tight::XXS)
                 .children(actions)
                 .with_animation(
                     part("actions"),
                     once(140).with_easing(ease_out_quint()),
-                    |actions, t| actions.left(px(6. * (1. - t))).opacity(t),
+                    |actions, t| actions.left(motion::SLIDE * (1. - t)).opacity(t),
                 )
                 .into_any_element()
         };
@@ -175,7 +176,7 @@ impl Row {
             .min_w_0()
             .items_start()
             .px(space::s2() + space::s1())
-            .py(px(6.) * (space::s1() / px(4.)))
+            .py(space::s1() * 1.5)
             .gap(space::s2())
             .rounded(radius::LG)
             .cursor_pointer()
@@ -195,8 +196,8 @@ impl Row {
                 div()
                     .relative()
                     .flex_shrink_0()
-                    .mt(px(1.5))
-                    .size(px(15.))
+                    .mt(tokens::github::ROW_ICON_DROP)
+                    .size(tokens::github::ROW_ICON)
                     .flex()
                     .items_center()
                     .justify_center()
@@ -225,7 +226,7 @@ pub(crate) fn row_button(
         .aria_label(name)
         .test_support()
         .flex_shrink_0()
-        .size(px(18.))
+        .size(size::row_button())
         .flex()
         .items_center()
         .justify_center()
@@ -234,5 +235,5 @@ pub(crate) fn row_button(
         .hover(|button| button.bg(color::selected()).text_color(color::text()))
         .active(|button| button.bg(color::pressed()))
         .tooltip(move |window, cx| Tooltip::new(name).build(window, cx))
-        .child(Icon::new(icon).size(px(12.)))
+        .child(Icon::new(icon).size(size::icon_xs()))
 }

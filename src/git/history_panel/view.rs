@@ -12,12 +12,13 @@ use gpui_kit::component::scroll::{Scrollbar, ScrollbarMode};
 use gpui_kit::component::{Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, ClipboardItem, Div, FontWeight, TestSupportExt, Window, div, px};
+use gpui_kit::{AnyElement, ClipboardItem, Div, FontWeight, TestSupportExt, Window, div};
 use projects::state::relative_path;
 
 use super::commit_list::chip;
 use super::{Detail, HistoryPanel, HistoryScope};
-use crate::ui::{self, color, radius, size, space, text};
+use crate::ui::tokens;
+use crate::ui::{self, color, radius, size, space, text, tight};
 use crate::when::{ago, date, unix_now};
 
 pub(super) fn compare_head(from: CommitId, to: CommitId) -> Div {
@@ -79,11 +80,15 @@ impl Render for HistoryPanel {
                     .test_support(),
             );
             h_resizable("history-split")
-                .child(resizable_panel().size_range(px(260.)..px(4000.)).child(log))
                 .child(
                     resizable_panel()
-                        .size(px(460.))
-                        .size_range(px(300.)..px(1600.))
+                        .size_range(tokens::git::LOG_LEAST..size::unlimited())
+                        .child(log),
+                )
+                .child(
+                    resizable_panel()
+                        .size(tokens::git::COMMIT_PANE)
+                        .size_range(tokens::git::COMMIT_PANE_LEAST..tokens::git::COMMIT_PANE_MOST)
                         .fixed()
                         .child(
                             v_flex()
@@ -125,7 +130,7 @@ impl HistoryPanel {
         }
         head.child(
             h_flex()
-                .h(size::toolbar() + px(8.))
+                .h(size::toolbar() + tokens::git::LOG_HEAD_ROOM)
                 .px(space::s2())
                 .gap(space::s1())
                 .items_center()
@@ -222,7 +227,7 @@ impl HistoryPanel {
             .child(
                 h_flex()
                     .flex_shrink_0()
-                    .h(px(32.))
+                    .h(size::control_lg())
                     .px(space::s3())
                     .gap(space::s2())
                     .items_center()
@@ -310,9 +315,9 @@ impl HistoryPanel {
         let id_chip = h_flex()
             .id("history-copy-id")
             .flex_shrink_0()
-            .h(px(20.))
-            .px(px(6.))
-            .gap(px(4.))
+            .h(size::control_xs())
+            .px(tight::LG)
+            .gap(tight::SM)
             .items_center()
             .rounded(radius::MD)
             .border_1()
@@ -324,7 +329,7 @@ impl HistoryPanel {
             .text_color(color::text_secondary())
             .hover(|chip| chip.bg(color::hover()).text_color(color::text()))
             .child(summary.id.short())
-            .child(Icon::new(IconName::Copy).size(px(11.)))
+            .child(Icon::new(IconName::Copy).size(size::chat_icon_xs()))
             .tooltip(|window, cx| {
                 gpui_kit::component::tooltip::Tooltip::new("Copy the full commit id")
                     .build(window, cx)
@@ -366,7 +371,7 @@ impl HistoryPanel {
             .children(body.map(|body| {
                 div()
                     .id("history-message")
-                    .max_h(px(140.))
+                    .max_h(size::commit_message())
                     .overflow_y_scroll()
                     .text_size(text::sm())
                     .text_color(color::text_secondary())

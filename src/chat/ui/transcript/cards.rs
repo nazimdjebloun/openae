@@ -7,14 +7,14 @@ use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnimationExt as _, AnyElement, App, ClickEvent, Div, FontWeight, Rgba, Role, SharedString,
-    Window, div, ease_out_quint, px, relative,
+    Window, div, ease_out_quint, relative,
 };
 
 use super::{error_key, message_id};
 use crate::chat::store::ErrorLine;
 use crate::ui::glyph::{Glyph, glyph, once};
 use crate::ui::tokens::{color, radius, size, space, text};
-use crate::ui::{chevron, unfold};
+use crate::ui::{chevron, motion, unfold};
 use crate::when;
 
 /// The friendly headline and explanation for one error category.
@@ -95,7 +95,7 @@ pub fn animated_error_detail(key: impl Into<SharedString>, detail: &str) -> AnyE
         .with_animation(
             key.into(),
             once(220).with_easing(ease_out_quint()),
-            |detail, delta| detail.opacity(delta).top(px(4.) * (1. - delta)),
+            |detail, delta| detail.opacity(delta).top(motion::SETTLE * (1. - delta)),
         )
         .into_any_element()
 }

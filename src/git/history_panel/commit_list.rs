@@ -8,12 +8,13 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Icon, IndexPath, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::prelude::*;
-use gpui_kit::{App, FontWeight, SharedString, WeakEntity, Window, div, px};
+use gpui_kit::{App, FontWeight, SharedString, WeakEntity, Window, div};
 
 use super::HistoryPanel;
 use super::file_list::change_mark;
 use super::pages::FileStep;
-use crate::ui::{self, color, size, space, text};
+use crate::ui::tokens;
+use crate::ui::{self, color, size, space, text, tight};
 use crate::when::ago;
 
 /// The log's rows, for gpui-component's `List`.
@@ -186,7 +187,7 @@ pub(super) fn commit_row(
     let decorations = commit.decorations.iter().take(SHOWN_LABELS).map(chip);
     ui::list_item(("history-commit", ix), false)
         .h(size::commit_row())
-        .my(px(2.))
+        .my(tight::XXS)
         .ml(space::s2())
         .px(space::s3())
         .py(space::s2())
@@ -202,7 +203,7 @@ pub(super) fn commit_row(
                     v_flex()
                         .flex_1()
                         .min_w_0()
-                        .gap(px(4.))
+                        .gap(tight::SM)
                         .child(
                             h_flex()
                                 .h(size::commit_line())
@@ -223,7 +224,7 @@ pub(super) fn commit_row(
                                         // Branch chips shrink first; the
                                         // subject keeps a readable floor
                                         // instead of collapsing to one letter.
-                                        .min_w(px(120.))
+                                        .min_w(tokens::git::COMMIT_SUBJECT)
                                         .truncate()
                                         .font_weight(FontWeight::MEDIUM)
                                         .tooltip({
@@ -250,7 +251,7 @@ pub(super) fn commit_row(
                             h_flex()
                                 .h(size::commit_meta_line())
                                 .min_w_0()
-                                .gap(px(6.))
+                                .gap(tight::LG)
                                 .items_center()
                                 .text_size(text::xs())
                                 .text_color(color::text_tertiary())

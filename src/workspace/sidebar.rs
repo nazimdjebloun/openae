@@ -209,7 +209,7 @@ impl Workspace {
                 // Inset hairline between the panels and the projects.
                 div()
                     .w(size::project_avatar())
-                    .h(px(1.))
+                    .h(size::hairline())
                     .flex_shrink_0()
                     .my(space::s1())
                     .bg(color::separator()),
@@ -392,7 +392,7 @@ impl Workspace {
                         .absolute()
                         .top_0()
                         .bottom_0()
-                        .w(px(10.))
+                        .w(size::resize_handle())
                         .map(|handle| {
                             if on_right {
                                 handle.left_0()

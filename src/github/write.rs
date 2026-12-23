@@ -11,7 +11,7 @@ use gpui_kit::component::{Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnimationExt as _, AnyElement, App, Entity, Focusable as _, IntoElement, Rgba, SharedString,
-    Task, Window, div, px, relative,
+    Task, Window, div, relative,
 };
 
 use super::forge_store::ForgeStore;
@@ -19,7 +19,7 @@ use super::panel::{Need, explain_write};
 use super::widgets::{fold, row_button};
 use crate::ui::glyph::{Glyph, glyph, on, shimmer, snap, swap};
 use crate::ui::runtime::mix;
-use crate::ui::{color, radius, space, text};
+use crate::ui::{color, radius, space, text, tight};
 
 /// How far a write is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -120,7 +120,7 @@ impl Writes {
             .gap(space::s2())
             .items_start()
             .text_size(text::sm())
-            .child(div().flex_shrink_0().pt(px(2.)).child(glyph(
+            .child(div().flex_shrink_0().pt(tight::XXS).child(glyph(
                 ("write-status", kind.key()),
                 kind,
                 15.,

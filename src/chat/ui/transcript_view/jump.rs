@@ -6,12 +6,13 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Icon, h_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnimationExt as _, AnyElement, Context, FontWeight, Role, TestSupportExt as _, div, px,
+    AnimationExt as _, AnyElement, Context, FontWeight, Role, TestSupportExt as _, div,
 };
 
 use super::TranscriptView;
 use crate::ui::glyph::{on, pop, swap};
-use crate::ui::{color, space, text};
+use crate::ui::tokens;
+use crate::ui::{color, size, space, text, tight};
 
 const GROUP: &str = "jump-latest";
 
@@ -36,7 +37,7 @@ impl TranscriptView {
                 }
                 let view = view.clone();
                 let arrow = Icon::new(IconName::ArrowDown)
-                    .size(px(15.))
+                    .size(tokens::chat::JUMP_ICON)
                     .text_color(if unseen {
                         color::accent()
                     } else {
@@ -50,14 +51,16 @@ impl TranscriptView {
                     .aria_label("Jump to latest")
                     .tab_index(0)
                     .relative()
-                    .top(px(14. * (1. - v)))
+                    .top(tokens::chat::JUMP_RISE * (1. - v))
                     .opacity(v.min(1.))
-                    .h(px(32.))
-                    .min_w(px(32.))
+                    .h(size::control_lg())
+                    .min_w(size::control_lg())
                     .justify_center()
                     .items_center()
-                    .when(unseen, |button| button.pl(px(9.)).pr(space::s3()))
-                    .gap(px(6.))
+                    .when(unseen, |button| {
+                        button.pl(tokens::chat::JUMP_LEFT).pr(space::s3())
+                    })
+                    .gap(tight::LG)
                     .rounded_full()
                     .occlude()
                     .bg(color::overlay())
@@ -75,7 +78,7 @@ impl TranscriptView {
                         div()
                             .relative()
                             .flex_shrink_0()
-                            .group_hover(GROUP, |arrow| arrow.top(px(2.)))
+                            .group_hover(GROUP, |arrow| arrow.top(tight::XXS))
                             .child(arrow),
                     )
                     .children(unseen.then(|| {

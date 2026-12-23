@@ -10,7 +10,8 @@ use super::page::{Page, Section};
 use crate::chat::ui::activity_monitor::{progress_bar, step_mark};
 use crate::chat::ui::transcript::AgentStep;
 use crate::ui::glyph::{once, swap};
-use crate::ui::{SegmentItem, segmented_control};
+use crate::ui::tokens;
+use crate::ui::{SegmentItem, motion, segmented_control, tight};
 
 /// How much of the tab's height the list of what is over takes at most.
 const OVER_SHARE: f32 = 0.42;
@@ -227,7 +228,7 @@ impl Page {
         let rows = ui::lazy_rows(
             format!("activity-{key}"),
             &keys,
-            px(56.),
+            tokens::chat::ACTIVITY_ROW_GUESS,
             space::s1(),
             window,
             cx,
@@ -317,7 +318,7 @@ impl Page {
             }));
         let bar = progress_bar(info)
             .filter(|_| active)
-            .map(|bar| div().w_full().pt(px(5.)).pb(px(2.)).child(bar));
+            .map(|bar| div().w_full().pt(tight::MD).pb(tight::XXS).child(bar));
         h_flex()
             .id(SharedString::from(format!("activity-row-{id}")))
             .test_support()
@@ -347,14 +348,14 @@ impl Page {
             .child(
                 div()
                     .flex_shrink_0()
-                    .mt(px(2.))
+                    .mt(tight::XXS)
                     .child(step_mark("activity", &step)),
             )
             .child(
                 v_flex()
                     .flex_1()
                     .min_w_0()
-                    .gap(px(2.))
+                    .gap(tight::XXS)
                     .child(title)
                     .children(detail)
                     .children(bar),
@@ -370,7 +371,7 @@ impl Page {
                     // One after the other, the first few at least.
                     let t = ((t - at.min(6) as f32 * 0.07) / 0.55).clamp(0., 1.);
                     let shown = 1. - (1. - t).powi(3);
-                    row.top(px(8. * (1. - shown))).opacity(shown)
+                    row.top(motion::RISE * (1. - shown)).opacity(shown)
                 },
             )
             .into_any_element()
@@ -399,7 +400,7 @@ fn blank(mark: Glyph, title: &'static str, about: &'static str) -> AnyElement {
         .child(
             div()
                 .mb(space::s2())
-                .size(px(44.))
+                .size(tokens::chat::BLANK_MARK)
                 .flex()
                 .items_center()
                 .justify_center()
@@ -416,7 +417,7 @@ fn blank(mark: Glyph, title: &'static str, about: &'static str) -> AnyElement {
         )
         .child(
             div()
-                .max_w(px(260.))
+                .max_w(tokens::chat::BLANK_WIDTH)
                 .text_size(text::xs())
                 .line_height(relative(1.5))
                 .text_color(color::text_tertiary())

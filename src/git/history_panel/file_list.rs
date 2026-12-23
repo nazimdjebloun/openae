@@ -10,12 +10,12 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{IndexPath, h_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::prelude::*;
-use gpui_kit::{App, FontWeight, SharedString, Window, div, px};
+use gpui_kit::{App, FontWeight, SharedString, Window, div};
 
 use super::{Detail, HistoryEvent, HistoryPanel};
 use crate::git::diff_panel::{DiffSource, DiffTarget};
 use crate::git::source_control::renamed_from;
-use crate::ui::{self, color, size, space, text};
+use crate::ui::{self, color, size, space, text, tight};
 
 /// A commit's or a compare's changed files, for gpui-component's `List`.
 pub struct Files {
@@ -117,7 +117,7 @@ pub(super) fn file_row(file: &ChangedFile, ix: usize) -> ListItem {
         .mr(size::scrollbar_lane())
         .child(
             h_flex()
-                .gap(px(6.))
+                .gap(tight::LG)
                 .items_center()
                 .child(ui::file_icon(&name))
                 .child(

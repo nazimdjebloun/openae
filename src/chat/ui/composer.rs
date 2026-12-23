@@ -22,8 +22,11 @@ use gpui_kit::{
 use crate::chat::ui::COLUMN_WIDTH;
 use crate::chat::ui::harness_picker::HarnessPicker;
 use crate::ui::glyph::{Glyph, drawing, glyph, on, once, pop, snap, swap};
+use crate::ui::motion;
 use crate::ui::pictures::{self, Picture, thumbnail};
 use crate::ui::runtime::mix;
+use crate::ui::tight;
+use crate::ui::tokens;
 use crate::ui::tokens::{color, radius, size, space, text};
 
 /// A file or an open tab riding along with the message, as the composer's
@@ -134,7 +137,7 @@ pub fn popup_offset(input: Option<&Entity<TextareaState>>, cx: &App) -> Pixels {
         let wrapped = value.chars().count().div_ceil(90).max(1);
         value.lines().count().max(wrapped).clamp(2, 8)
     });
-    px(8.) + px(20.) + text::base() * 1.65 * lines as f32
+    tokens::chat::POPUP_ABOVE + text::base() * 1.65 * lines as f32
 }
 
 /// The composer card: the auto-growing input and a toolbar (attach,
@@ -292,7 +295,7 @@ pub fn composer(
                                 .shadow(vec![BoxShadow {
                                     color: color::accent().opacity(0.015 * lit).into(),
                                     offset: point(px(0.), px(0.)),
-                                    blur_radius: px(8.),
+                                    blur_radius: tokens::chat::COMPOSER_SHADOW,
                                     spread_radius: px(0.),
                                     inset: false,
                                 }])
@@ -378,7 +381,7 @@ fn attachment_tray(attachments: &[Attachment], on_remove: &OnRemove) -> impl Int
                     attachment_card(attachment, Some((ix, on_remove)), on_open).with_animation(
                         SharedString::from(format!("attached-{}", attachment.path.display())),
                         once(220).with_easing(ease_out_quint()),
-                        |card, t| card.top(px(8. * (1. - t))).opacity(t),
+                        |card, t| card.top(motion::RISE * (1. - t)).opacity(t),
                     )
                 })),
         )
@@ -408,14 +411,14 @@ pub fn attachment_card(
             .border_color(color::border_subtle())
             .child(thumbnail(
                 &attachment.path,
-                CHIP_THUMB - px(2.),
-                round - px(1.),
+                CHIP_THUMB - tight::XXS,
+                round - size::hairline(),
             ))
             .into_any_element()
     } else {
         h_flex()
             .flex_shrink_0()
-            .w(px(32.))
+            .w(size::control_lg())
             .h(CHIP_THUMB)
             .items_center()
             .justify_center()
@@ -431,8 +434,8 @@ pub fn attachment_card(
         .flex_1()
         .min_w_0()
         .items_center()
-        .gap(space::s2() + px(2.))
-        .pl(px(5.))
+        .gap(space::s2() + tight::XXS)
+        .pl(tight::MD)
         .pr(space::s3())
         .child(thumb)
         .child(
@@ -468,9 +471,9 @@ pub fn attachment_card(
             .cursor_pointer()
             // The card clips to a rectangle, so what fills its corner has to
             // be round itself.
-            .rounded_l(radius::XL - px(1.))
+            .rounded_l(radius::XL - size::hairline())
             .when(on_remove.is_none(), |body| {
-                body.rounded_r(radius::XL - px(1.))
+                body.rounded_r(radius::XL - size::hairline())
             })
             .hover(|body| body.bg(color::hover()))
             .on_click(move |_, window, cx| on_open(window, cx))
@@ -481,8 +484,8 @@ pub fn attachment_card(
         .relative()
         .flex_shrink_0()
         .h(CHIP)
-        .min_w(px(150.))
-        .max_w(px(232.))
+        .min_w(tokens::chat::ATTACHMENT_LEAST)
+        .max_w(tokens::chat::ATTACHMENT_MOST)
         .items_center()
         .rounded(radius::XL)
         .bg(color::chat_card())
@@ -500,13 +503,13 @@ pub fn attachment_card(
                 .focus_visible(|button| button.border_color(color::accent()))
                 .flex_shrink_0()
                 .h_full()
-                .w(px(30.))
+                .w(tokens::chat::ATTACHMENT_REMOVE)
                 .flex()
                 .items_center()
                 .justify_center()
                 .border_l_1()
                 .border_color(color::border_subtle())
-                .rounded_r(radius::XL - px(1.))
+                .rounded_r(radius::XL - size::hairline())
                 .bg(color::sunken())
                 .cursor_pointer()
                 .hover(|button| button.bg(color::pressed()))
@@ -514,7 +517,7 @@ pub fn attachment_card(
                 .tooltip(move |window, cx| Tooltip::new("Remove attachment").build(window, cx))
                 .child(
                     Icon::new(IconName::Close)
-                        .size(px(13.))
+                        .size(size::icon_sm())
                         .text_color(color::text_secondary()),
                 )
         }))

@@ -62,7 +62,7 @@ pub(super) fn found(provider: Option<HarnessKind>) -> AnyElement {
     let face: AnyElement = match provider {
         Some(kind) => mark(Harness::from(kind), ALONE).into_any_element(),
         None => Icon::new(Lucide::MessageSquare)
-            .size(px(14.))
+            .size(size::icon_md())
             .text_color(color::text_tertiary())
             .into_any_element(),
     };

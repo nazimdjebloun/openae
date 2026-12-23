@@ -8,7 +8,8 @@ use gpui_kit::{AnyElement, Div, Pixels, div, px, relative};
 
 use super::framed;
 use crate::github::tools;
-use crate::ui::{color, radius, size, skeleton, space, text};
+use crate::ui::tokens;
+use crate::ui::{color, radius, size, skeleton, space, text, tight};
 
 /// One line of text to come, `share` of the width there is.
 pub(crate) fn bar(share: f32, height: Pixels) -> Div {
@@ -50,7 +51,7 @@ pub(crate) fn skeleton_list(rows: usize) -> AnyElement {
                 .w_full()
                 .items_start()
                 .px(space::s2() + space::s1())
-                .py(px(6.) * (space::s1() / px(4.)))
+                .py(space::s1() * 1.5)
                 .gap(space::s2())
                 .child(round(15.))
                 .child(
@@ -72,13 +73,17 @@ pub(crate) fn skeleton_cards(cards: usize) -> AnyElement {
         .gap(space::s2())
         .children((0..cards).map(|ix| {
             let head = h_flex()
-                .h(px(38.))
+                .h(tokens::github::JOB_HEAD)
                 .px(space::s3())
                 .gap(space::s3())
                 .items_center()
                 .child(round(14.))
-                .child(div().flex_1().child(bar(width(ix) * 0.5, px(9.))))
-                .child(div().w(px(48.)).child(bar(1., px(7.))));
+                .child(div().flex_1().child(bar(width(ix) * 0.5, skeleton::TITLE)))
+                .child(
+                    div()
+                        .w(tokens::github::JOB_TIME)
+                        .child(bar(1., skeleton::META)),
+                );
             skeleton(("skeleton-card", ix), ix, framed().child(head))
         }))
         .into_any_element()
@@ -100,9 +105,9 @@ pub(crate) fn skeleton_comments(comments: usize) -> AnyElement {
                         .flex_1()
                         .p(space::s3())
                         .gap(space::s3())
-                        .child(bar(0.28, px(8.)))
-                        .child(bar(width(ix), px(8.)))
-                        .child(bar(width(ix + 1), px(8.))),
+                        .child(bar(0.28, skeleton::LINE))
+                        .child(bar(width(ix), skeleton::LINE))
+                        .child(bar(width(ix + 1), skeleton::LINE)),
                 );
             skeleton(("skeleton-comment", ix), ix * 2, comment)
         }))
@@ -114,8 +119,8 @@ pub(crate) fn skeleton_detail() -> AnyElement {
     let title = v_flex()
         .w_full()
         .gap(space::s3())
-        .child(bar(0.46, px(14.)))
-        .child(bar(0.3, px(8.)));
+        .child(bar(0.46, skeleton::HEADING))
+        .child(bar(0.3, skeleton::LINE));
     v_flex()
         .w_full()
         .p(space::s4())
@@ -132,8 +137,8 @@ pub(crate) fn skeleton_details(wide: bool) -> AnyElement {
             .p(space::s3())
             .gap(space::s3())
             .when(!wide, |part| part.flex_1())
-            .child(bar(0.4, px(7.)))
-            .child(bar(width(ix) * 0.8, px(9.)))
+            .child(bar(0.4, skeleton::META))
+            .child(bar(width(ix) * 0.8, skeleton::TITLE))
     };
     let parts = (0..3).map(part);
     let card = framed().child(if wide {
@@ -167,21 +172,28 @@ pub(crate) fn skeleton_page(tabs: usize, width: f32, body: AnyElement) -> AnyEle
                 .w_full()
                 .gap(space::s3())
                 .child(
-                    bar(1., px(20.))
-                        .w(px(58.))
+                    bar(1., size::control_xs())
+                        .w(tokens::github::STATE_PILL)
                         .flex_shrink_0()
                         .rounded(radius::MD),
                 )
-                .child(div().flex_1().child(bar(0.44, px(13.)))),
+                .child(div().flex_1().child(bar(0.44, skeleton::PAGE_TITLE))),
         ))
-        .child(line(px(22.), h_flex().w_full().child(bar(0.3, px(8.)))));
+        .child(line(
+            tokens::github::FACTS_LINE,
+            h_flex().w_full().child(bar(0.3, skeleton::LINE)),
+        ));
     let tabs = (tabs > 0).then(|| {
         h_flex()
             .w_full()
-            .h(size::toolbar() + px(4.))
+            .h(size::toolbar() + tight::SM)
             .px(space::s4())
             .gap(space::s4())
-            .children((0..tabs).map(|_| bar(1., px(9.)).w(px(84.)).flex_shrink_1()))
+            .children((0..tabs).map(|_| {
+                bar(1., skeleton::TITLE)
+                    .w(tokens::github::TAB)
+                    .flex_shrink_1()
+            }))
     });
     v_flex()
         .size_full()

@@ -5,10 +5,11 @@
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, FontWeight, HighlightStyle, SharedString, StyledText, div, px};
+use gpui_kit::{AnyElement, FontWeight, HighlightStyle, SharedString, StyledText, div};
 
 use crate::ui::glyph::{Glyph, glyph};
-use crate::ui::{color, space, text};
+use crate::ui::tokens;
+use crate::ui::{color, size, space, text};
 
 /// What a [`tab_header`] shows.
 pub(crate) struct Head {
@@ -65,7 +66,7 @@ pub(crate) fn tab_header(head: Head) -> AnyElement {
                 .flex_1()
                 // In a narrow pane the buttons go under the title rather
                 // than squeeze it to a word a line.
-                .min_w(px(220.))
+                .min_w(tokens::github::TAB_TITLE)
                 .line_clamp(3)
                 .text_size(text::lg())
                 .line_height(line)
@@ -82,7 +83,7 @@ pub(crate) fn tab_header(head: Head) -> AnyElement {
                 // as reads come and go.
                 .child(
                     div()
-                        .size(px(14.))
+                        .size(size::icon_md())
                         .flex_shrink_0()
                         .children(updating.then(|| {
                             glyph(

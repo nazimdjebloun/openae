@@ -105,8 +105,8 @@ impl TileMenu {
                     .items_center()
                     .child(
                         div()
-                            .size(px(10.))
-                            .rounded(px(3.))
+                            .size(size::color_dot())
+                            .rounded(radius::DOT)
                             .bg(project_color(color_next)),
                     )
                     .child("Change color")

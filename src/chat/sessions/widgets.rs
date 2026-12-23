@@ -1,6 +1,7 @@
 use crate::ui::glyph::{snap, still};
 
 use super::*;
+use crate::ui::motion;
 
 /// A row's entrance when its section opens: which opening, where it sits
 /// in the section, and whether the section staggers bottom-up.
@@ -90,7 +91,11 @@ pub(super) fn reveal_wrap(
             } else {
                 progress
             };
-            let slide = if reveal.reverse { px(10.) } else { px(-6.) } * (1. - shown);
+            let slide = if reveal.reverse {
+                motion::SWEEP
+            } else {
+                -motion::SLIDE
+            } * (1. - shown);
             let row = row.relative().top(slide).opacity(shown);
             match height {
                 // Grown, the row is as tall as what it holds.
@@ -137,7 +142,7 @@ pub(super) fn pinned_section_shell(
 ) -> AnyElement {
     let section = fold.section;
     let most = f32::from(size::chat_thread_row() + row_gap()) * 4.;
-    let header_height = f32::from(space::s2() + px(28.) + space::s1());
+    let header_height = f32::from(space::s2() + size::control() + space::s1());
     let height = if fold.open {
         header_height + fold.rows_height.min(most) + f32::from(space::s2())
     } else {

@@ -5,7 +5,7 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{Div, div, px};
 
-use crate::ui::{color, size, space, text};
+use crate::ui::{color, size, space, text, tight};
 
 /// The size of a step's glyph.
 pub const MARK: f32 = 15.;
@@ -27,7 +27,7 @@ pub fn step_line() -> Div {
 /// past whatever the step has unfolded.
 pub fn step(joined: bool) -> Div {
     let row = size::chat_tool_row();
-    let reach = (row - px(MARK)) / 2. - px(3.);
+    let reach = (row - px(MARK)) / 2. - tight::XS;
     v_flex()
         .relative()
         .w_full()
@@ -35,10 +35,10 @@ pub fn step(joined: bool) -> Div {
         .children(joined.then(|| {
             div()
                 .absolute()
-                .left(space::s2() + px(MARK / 2.) - px(0.5))
+                .left(space::s2() + px(MARK / 2.) - size::hairline() / 2.)
                 .top(row - reach)
                 .bottom(-reach)
-                .w(px(1.))
+                .w(size::hairline())
                 .bg(color::border())
         }))
 }

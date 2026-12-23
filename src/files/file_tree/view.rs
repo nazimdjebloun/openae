@@ -6,21 +6,21 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use files_core::file_tree::FileTreeModel;
+use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::tree::{TreeItem, tree};
-use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::{Icon, IconName, h_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, ClipboardItem, DismissEvent, EmptyView, MouseButton, ScrollStrategy, SharedString, TextRun,
-    Window, div, px,
+    App, ClipboardItem, DismissEvent, EmptyView, MouseButton, ScrollStrategy, SharedString,
+    TextRun, Window, div,
 };
 
 use super::{FileTree, FileTreeEvent};
 use crate::perf;
-use crate::ui::{self, color, size, space};
+use crate::ui::{self, color, size, space, tight};
 
 /// The widget's items for everything loaded, made straight from the model.
 fn tree_items(model: &FileTreeModel) -> Vec<TreeItem> {
@@ -97,15 +97,15 @@ impl Render for FileTree {
                         };
 
                         let row = h_flex()
-                            .gap(px(6.))
+                            .gap(tight::LG)
                             .items_center()
                             .text_color(label_color)
                             .child(match chevron {
                                 Some(chevron) => Icon::new(chevron)
-                                    .size(px(12.))
+                                    .size(size::icon_xs())
                                     .text_color(color::text_tertiary())
                                     .into_any_element(),
-                                None => div().w(px(12.)).flex_shrink_0().into_any_element(),
+                                None => div().w(size::icon_xs()).flex_shrink_0().into_any_element(),
                             })
                             .child(icon)
                             .child(name_cell(ix, name.clone(), in_project, menu_open))

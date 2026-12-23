@@ -100,7 +100,7 @@ impl Page {
                     .aria_expanded(open)
                     .tab_index(0)
                     .w_full()
-                    .h(px(28.))
+                    .h(size::control())
                     .px(space::s2())
                     .gap(space::s2())
                     .items_center()

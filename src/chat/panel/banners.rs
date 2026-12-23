@@ -2,6 +2,7 @@
 //! that is running or waiting to be delivered.
 
 use super::*;
+use crate::ui::tight;
 
 /// The provider handoff: preparing with a spinner
 /// and cancel, failed with retry/dismiss (keeping the previous provider), or
@@ -92,7 +93,7 @@ impl ChatPanel {
                         v_flex()
                             .flex_1()
                             .min_w_0()
-                            .gap(px(1.))
+                            .gap(tight::HAIR)
                             .child(
                                 div()
                                     .text_size(text::sm())
@@ -160,7 +161,7 @@ impl ChatPanel {
                                 v_flex()
                                     .flex_1()
                                     .min_w_0()
-                                    .gap(px(2.))
+                                    .gap(tight::XXS)
                                     .child(
                                         div()
                                             .text_size(text::sm())
@@ -208,7 +209,7 @@ impl ChatPanel {
                     v_flex()
                         .flex_1()
                         .min_w_0()
-                        .gap(px(1.))
+                        .gap(tight::HAIR)
                         .child(
                             div()
                                 .text_size(text::sm())

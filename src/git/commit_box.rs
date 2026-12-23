@@ -21,7 +21,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnimationExt as _, App, Entity, Focusable as _, FontWeight, SharedString, Subscription, Task,
-    Window, div, px,
+    Window, div,
 };
 
 use crate::git::repo_store::{GitWrite, RepoStore, WriteFinished};
@@ -341,7 +341,12 @@ impl Render for CommitBox {
                         )
                     }),
             )
-            .child(div().h(px(1.)).mx(space::s2()).bg(color::border_subtle()))
+            .child(
+                div()
+                    .h(size::hairline())
+                    .mx(space::s2())
+                    .bg(color::border_subtle()),
+            )
             .child(
                 div()
                     .px(space::s1())

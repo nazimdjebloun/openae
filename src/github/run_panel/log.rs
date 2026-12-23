@@ -13,10 +13,11 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Div, ListHorizontalSizingBehavior, Pixels, Rgba, ScrollStrategy, SharedString,
-    UniformListScrollHandle, Window, div, px, uniform_list,
+    UniformListScrollHandle, Window, div, uniform_list,
 };
 
 use crate::github::job_log::{JobLog, LineKind, LogLine};
+use crate::ui::tokens;
 use crate::ui::{self, chip, color, fonts, size, space, text};
 
 /// What a log keeps between frames.
@@ -67,7 +68,7 @@ fn line_row(ix: usize, line: &LogLine) -> Div {
         .when(wash, |row| row.bg(tint.opacity(0.1)))
         .child(
             h_flex()
-                .w(px(48.))
+                .w(tokens::github::LOG_NUMBER)
                 .pr(space::s3())
                 .flex_shrink_0()
                 .justify_end()
@@ -131,7 +132,7 @@ pub(super) fn log_view(
     });
     let copied = log.clone();
     let bar = h_flex()
-        .h(px(30.))
+        .h(tokens::github::STEP_ROW)
         .flex_shrink_0()
         .px(space::s3())
         .gap(space::s2())

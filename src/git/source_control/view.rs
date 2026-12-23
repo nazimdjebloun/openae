@@ -7,10 +7,10 @@ use gpui_kit::component::list::List;
 use gpui_kit::component::menu::ContextMenuExt as _;
 use gpui_kit::component::{Icon, IconName, h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Div, FontWeight, SharedString, Window, div, px};
+use gpui_kit::{App, Div, FontWeight, SharedString, Window, div};
 
 use super::{SourceControl, View};
-use crate::ui::{self, color, radius, size, space, text};
+use crate::ui::{self, color, radius, size, space, text, tight};
 
 impl SourceControl {
     /// Why the last write failed, in the danger color, with a close button.
@@ -271,7 +271,7 @@ impl SourceControl {
             .pl(space::s3())
             .pr(space::s2())
             .pb(space::s2())
-            .gap(px(1.))
+            .gap(tight::HAIR)
             .text_size(text::sm())
             .child(
                 h_flex()
@@ -293,7 +293,7 @@ impl SourceControl {
             )
             .children(upstream_text.map(|upstream| {
                 div()
-                    .pl(size::icon_sm() + space::s1() + px(2.))
+                    .pl(size::icon_sm() + space::s1() + tight::XXS)
                     .text_size(text::xs())
                     .text_color(color::text_tertiary())
                     .truncate()
@@ -316,7 +316,7 @@ impl SourceControl {
                 h_flex()
                     .mt(space::s1())
                     .px(space::s2())
-                    .py(px(3.))
+                    .py(tight::XS)
                     .gap(space::s1())
                     .items_center()
                     .flex_wrap()

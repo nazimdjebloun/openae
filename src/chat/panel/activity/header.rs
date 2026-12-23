@@ -7,6 +7,8 @@ use gpui_kit::{ClickEvent, Role};
 use super::super::*;
 use crate::chat::ui::activity_monitor::{kind_name, summarize};
 use crate::ui::glyph::swap;
+use crate::ui::tight;
+use crate::ui::tokens;
 
 /// Activities in the order the overview lists them: by kind while they run,
 /// then what is over.
@@ -61,8 +63,8 @@ impl ChatPanel {
                 .tab_index(0)
                 .flex_shrink_0()
                 .h(size::icon_button())
-                .px(px(7.))
-                .gap(px(5.))
+                .px(tokens::chat::ACTIVITY_BUTTON_SIDES)
+                .gap(tight::MD)
                 .items_center()
                 .rounded(radius::MD)
                 .bg(fill)
@@ -195,7 +197,7 @@ impl ChatPanel {
         Some(
             h_flex()
                 .flex_shrink_0()
-                .gap(px(2.))
+                .gap(tight::XXS)
                 .items_center()
                 .child(
                     div()

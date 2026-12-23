@@ -26,14 +26,15 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Div, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, Rgba,
-    SharedString, Subscription, Task, Window, div, px,
+    SharedString, Subscription, Task, Window, div,
 };
 
 use crate::git::repo_store::{GitWrite, RepoChanged, RepoStore, WriteFinished};
 use crate::git::source_control::is_delete_conflict;
 use crate::tab::TabActivated;
+use crate::ui::tokens;
 use crate::ui::tokens::radius;
-use crate::ui::{self, color, size, space, text};
+use crate::ui::{self, color, size, space, text, tight};
 
 /// How one conflict is settled.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -417,7 +418,7 @@ impl MergePanel {
             v_flex()
                 .flex_1()
                 .min_w_0()
-                .gap(px(2.))
+                .gap(tight::XXS)
                 .child(
                     div()
                         .text_size(text::xs())
@@ -490,7 +491,7 @@ impl MergePanel {
             )
             .child(
                 h_flex()
-                    .gap(px(2.))
+                    .gap(tight::XXS)
                     .flex_wrap()
                     .child(pick("merge-ours", "Take ours", Choice::Ours))
                     .child(pick("merge-theirs", "Take theirs", Choice::Theirs))
@@ -512,7 +513,7 @@ impl MergePanel {
             )
             .child(
                 v_flex()
-                    .gap(px(2.))
+                    .gap(tight::XXS)
                     .child(
                         div()
                             .text_size(text::xs())
@@ -568,7 +569,7 @@ fn code(body: &str) -> Div {
                 .lines()
                 .map(|line| {
                     div()
-                        .min_h(px(16.))
+                        .min_h(tokens::git::MERGE_LINE)
                         .child(line.to_owned())
                         .into_any_element()
                 })
@@ -582,7 +583,7 @@ fn same_view(text: &str) -> Div {
     let lines: Vec<&str> = text.lines().collect();
     let line = |line: &str| {
         div()
-            .min_h(px(16.))
+            .min_h(tokens::git::MERGE_LINE)
             .child(line.to_owned())
             .into_any_element()
     };

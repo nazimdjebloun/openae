@@ -9,12 +9,12 @@ use gpui_kit::component::diff::DiffLineRange;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ClickEvent, WeakEntity, Window, div, px};
+use gpui_kit::{AnyElement, App, ClickEvent, WeakEntity, Window, div};
 
 use super::{DIFF_WIDTH, PullRequestPanel, Read, file_mark, standing_in};
 use crate::github::pr_panel::{MAX_CARDS, PullRequestEvent};
 use crate::github::widgets::{page, skeleton_cards};
-use crate::ui::{self, Button, DiffCard, card_note, space};
+use crate::ui::{self, Button, DiffCard, card_note, size, space};
 
 /// A press on one of a card's buttons, which isn't one on the card.
 fn on_panel(
@@ -56,7 +56,7 @@ impl PullRequestPanel {
                 });
                 h_flex()
                     .w_full()
-                    .h(px(24.))
+                    .h(size::control_sm())
                     .gap(space::s2())
                     .items_center()
                     .child(ui::change_totals(

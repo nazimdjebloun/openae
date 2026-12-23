@@ -2,8 +2,9 @@ use crate::chat::at_work::AtWork;
 
 use super::{
     AnyElement, FluentBuilder, FontWeight, InteractiveElement, IntoElement, PROJECT_COLORS,
-    ParentElement, PathBuf, Project, Rgba, SharedString, Styled, color, div, px, radius, size, ui,
+    ParentElement, PathBuf, Project, Rgba, SharedString, Styled, color, div, radius, size, ui,
 };
+use crate::ui::tight;
 
 /// A project's face on the rail: its favicon or chosen image, or else two
 /// letters on a rounded tile of its color. A little dimmed at rest, full
@@ -69,9 +70,9 @@ pub(super) fn project_avatar(
             avatar.child(
                 div()
                     .absolute()
-                    .right(px(-2.))
-                    .bottom(px(-2.))
-                    .size(px(7.))
+                    .right(-tight::XXS)
+                    .bottom(-tight::XXS)
+                    .size(size::rail_dot())
                     .rounded_full()
                     .bg(color::warning()),
             )

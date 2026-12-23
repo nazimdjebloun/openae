@@ -15,6 +15,8 @@ use crate::chat::ui::activity_monitor::{
     state_glyph, status_tint, step_mark,
 };
 use crate::chat::ui::transcript::{AgentStep, agent_message_with_id, animated_error_detail};
+use crate::ui::tight;
+use crate::ui::tokens;
 use crate::ui::wash_chip;
 
 /// A task longer than this starts cut off.
@@ -123,7 +125,7 @@ impl Page {
                     .child(
                         div()
                             .flex_shrink_0()
-                            .mt(px(3.))
+                            .mt(tight::XS)
                             .child(step_mark("activity-head", &step)),
                     )
                     .child(
@@ -140,7 +142,7 @@ impl Page {
                     .child(
                         div()
                             .flex_shrink_0()
-                            .mt(px(3.))
+                            .mt(tight::XS)
                             .text_size(text::xs())
                             .text_color(color::text_tertiary())
                             .child(duration_text(info, self.now)),
@@ -167,7 +169,7 @@ impl Page {
                     ))
                     .child(ui::mark_chip(
                         model,
-                        provider_mark(info, px(12.)),
+                        provider_mark(info, size::icon_xs()),
                         color::text_secondary(),
                     ))
                     .children(
@@ -213,7 +215,7 @@ impl Page {
                 .w_full()
                 .min_w_0()
                 .flex_shrink_0()
-                .h(px(40.))
+                .h(tokens::chat::ADDRESS_BAR)
                 .pl(space::s3())
                 .pr(space::s2())
                 .gap(space::s2())
@@ -303,7 +305,7 @@ impl Page {
                     .tab_index(0)
                     .w_full()
                     .min_w_0()
-                    .h(px(28.))
+                    .h(size::control())
                     .px(space::s2())
                     .gap(space::s2())
                     .items_center()
@@ -392,7 +394,7 @@ impl Page {
             h_flex()
                 .flex_shrink_0()
                 .w_full()
-                .h(px(48.))
+                .h(tokens::chat::STOP_BAR)
                 .pl(space::s3() + space::s2())
                 .pr(space::s3())
                 .gap(space::s2())

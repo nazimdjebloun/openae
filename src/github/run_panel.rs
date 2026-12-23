@@ -34,7 +34,7 @@ use super::widgets::{Folds, page, placeholder, skeleton_cards, skeleton_page};
 use super::write::{self, Writes};
 use crate::tab::{TabActivated, TabPanel};
 use crate::ui::glyph::Glyph;
-use crate::ui::{self, Button, color, space};
+use crate::ui::{self, Button, color, size, space};
 
 mod actions;
 mod jobs;
@@ -657,7 +657,7 @@ impl Render for RunPanel {
             .child(
                 div()
                     .w_full()
-                    .h(px(1.))
+                    .h(size::hairline())
                     .flex_shrink_0()
                     .bg(color::border_subtle()),
             )

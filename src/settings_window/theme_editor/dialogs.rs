@@ -11,7 +11,7 @@ use gpui_kit::component::input::InputState;
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Entity, FontWeight, Window, div, px};
+use gpui_kit::{App, Entity, FontWeight, Window, div};
 use settings::{ColorRole, CustomThemeColors, Settings, ThemePref};
 
 use super::presets::PRESETS;
@@ -21,8 +21,9 @@ use crate::ui::runtime::{
     Appearance, Palette, apply_custom_colors, format_hex, palette, palette_role_color,
     parse_hex_rgba,
 };
+use crate::ui::tokens;
 use crate::ui::tokens::radius;
-use crate::ui::{PromptField, confirm, text_prompt};
+use crate::ui::{PromptField, confirm, text_prompt, tight};
 use crate::ui::{color, space, text};
 
 /// One thing a new theme can start from: a label, a subtitle, and the
@@ -172,7 +173,7 @@ impl Render for NewThemeDialog {
                     }))
                     .child(
                         h_flex()
-                            .gap(px(4.))
+                            .gap(tight::SM)
                             .flex_shrink_0()
                             .child(swatch_dot(
                                 base.swatch(base.colors.window.as_deref(), color::window_opaque()),
@@ -212,7 +213,7 @@ impl Render for NewThemeDialog {
             .gap(space::s3())
             .child(
                 v_flex()
-                    .gap(px(5.))
+                    .gap(tight::MD)
                     .child(
                         div()
                             .text_size(text::xs())
@@ -224,9 +225,9 @@ impl Render for NewThemeDialog {
             .child(
                 div()
                     .id("theme-bases")
-                    .h(px(264.))
+                    .h(tokens::settings::DIALOG_COLORS)
                     .overflow_y_scrollbar()
-                    .child(v_flex().gap(space::s2()).px(px(1.)).children(rows)),
+                    .child(v_flex().gap(space::s2()).px(tight::HAIR).children(rows)),
             )
             .child(
                 div()

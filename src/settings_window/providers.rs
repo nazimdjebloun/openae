@@ -30,8 +30,9 @@ use crate::chat::ui::brand::Harness;
 use crate::chat::ui::mode_picker::mode_name;
 use crate::provider_store::{ProviderInfo, ProviderStore, model_preference};
 use crate::provider_updates::{Step, menu};
+use crate::ui::tokens;
 use crate::ui::tokens::{radius, size, space, text};
-use crate::ui::{self, color, motion, wash_chip};
+use crate::ui::{self, color, motion, skeleton, tight, wash_chip};
 
 /// How wide the current default model's name grows before it truncates.
 const DEFAULT_LABEL_WIDTH: Pixels = px(220.);
@@ -240,7 +241,7 @@ impl SettingsWindow {
                 v_flex()
                     .flex_1()
                     .min_w_0()
-                    .gap(px(2.))
+                    .gap(tight::XXS)
                     .child(
                         div()
                             .text_size(text::base())
@@ -295,7 +296,7 @@ impl SettingsWindow {
                 .gap(space::s1())
                 .child(
                     div()
-                        .max_w(px(300.))
+                        .max_w(tokens::settings::ACCOUNT)
                         .truncate()
                         .text_size(text::sm())
                         .text_color(color::text_secondary())
@@ -521,7 +522,7 @@ impl SettingsWindow {
                             .on_click(toggle)
                             .child(
                                 Icon::new(IconName::CircleAlert)
-                                    .size(px(14.))
+                                    .size(size::icon_md())
                                     .flex_shrink_0()
                                     .text_color(color::danger()),
                             )
@@ -529,7 +530,7 @@ impl SettingsWindow {
                                 v_flex()
                                     .flex_1()
                                     .min_w_0()
-                                    .gap(px(2.))
+                                    .gap(tight::XXS)
                                     .child(
                                         div()
                                             .text_size(text::sm())
@@ -551,7 +552,7 @@ impl SettingsWindow {
                                 } else {
                                     IconName::ChevronRight
                                 })
-                                .size(px(12.))
+                                .size(size::icon_xs())
                                 .flex_shrink_0()
                                 .text_color(color::text_tertiary()),
                             ),
@@ -591,7 +592,7 @@ impl SettingsWindow {
                 .child(
                     v_flex()
                         .w_full()
-                        .max_w(px(480.))
+                        .max_w(tokens::settings::MODELS_PROBLEM)
                         .min_w_0()
                         .gap(space::s2())
                         .rounded(radius::LG)
@@ -610,7 +611,7 @@ impl SettingsWindow {
                                 .on_click(toggle)
                                 .child(
                                     Icon::new(IconName::CircleAlert)
-                                        .size(px(14.))
+                                        .size(size::icon_md())
                                         .flex_shrink_0()
                                         .text_color(color::danger()),
                                 )
@@ -618,7 +619,7 @@ impl SettingsWindow {
                                     v_flex()
                                         .flex_1()
                                         .min_w_0()
-                                        .gap(px(2.))
+                                        .gap(tight::XXS)
                                         .child(
                                             div()
                                                 .text_size(text::sm())
@@ -643,7 +644,7 @@ impl SettingsWindow {
                                     } else {
                                         IconName::ChevronRight
                                     })
-                                    .size(px(12.))
+                                    .size(size::icon_xs())
                                     .flex_shrink_0()
                                     .text_color(color::text_tertiary()),
                                 ),
@@ -676,12 +677,12 @@ impl SettingsWindow {
                 .gap(space::s2())
                 .child(
                     Icon::new(IconName::Inbox)
-                        .size(px(24.))
+                        .size(tokens::settings::MODELS_ICON)
                         .text_color(color::text_tertiary()),
                 )
                 .child(
                     div()
-                        .max_w(px(420.))
+                        .max_w(size::prompt())
                         .text_center()
                         .text_size(text::sm())
                         .text_color(color::text_tertiary())
@@ -1016,7 +1017,12 @@ fn skeleton_row(index: usize) -> Div {
         .px(space::s2())
         .gap(space::s3())
         .items_center()
-        .child(div().size(px(14.)).rounded_full().bg(color::raised()))
+        .child(
+            div()
+                .size(size::icon_md())
+                .rounded_full()
+                .bg(color::raised()),
+        )
         .child(
             v_flex()
                 .flex_1()
@@ -1025,21 +1031,36 @@ fn skeleton_row(index: usize) -> Div {
                 .child(
                     div()
                         .w(px(name_width))
-                        .h(px(9.))
+                        .h(skeleton::TITLE)
                         .rounded(radius::SM)
                         .bg(color::raised()),
                 )
                 .child(
                     div()
                         .w(px(meta_width))
-                        .h(px(7.))
+                        .h(skeleton::META)
                         .rounded(radius::SM)
                         .bg(color::raised()),
                 ),
         )
-        .child(div().size(px(20.)).rounded(radius::MD).bg(color::raised()))
-        .child(div().size(px(20.)).rounded(radius::MD).bg(color::raised()))
-        .child(div().size(px(20.)).rounded(radius::MD).bg(color::raised()))
+        .child(
+            div()
+                .size(size::control_xs())
+                .rounded(radius::MD)
+                .bg(color::raised()),
+        )
+        .child(
+            div()
+                .size(size::control_xs())
+                .rounded(radius::MD)
+                .bg(color::raised()),
+        )
+        .child(
+            div()
+                .size(size::control_xs())
+                .rounded(radius::MD)
+                .bg(color::raised()),
+        )
 }
 
 fn card_row(title: &'static str, description: &'static str, control: AnyElement) -> Div {
@@ -1055,7 +1076,7 @@ fn card_row(title: &'static str, description: &'static str, control: AnyElement)
 
 fn divider() -> Div {
     div()
-        .h(px(1.))
+        .h(size::hairline())
         .w_full()
         .flex_shrink_0()
         .bg(color::separator())

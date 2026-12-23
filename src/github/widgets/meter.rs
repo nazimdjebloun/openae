@@ -5,11 +5,13 @@ use std::time::Duration;
 use forge::{CheckSummary, JobStep};
 use gpui_kit::component::h_flex;
 use gpui_kit::prelude::*;
-use gpui_kit::{Animation, AnimationExt as _, AnyElement, SharedString, div, px, relative};
+use gpui_kit::{Animation, AnimationExt as _, AnyElement, SharedString, div, relative};
 
 use super::verdict;
 use crate::ui::color;
 use crate::ui::glyph::{bump, snap, still};
+use crate::ui::tight;
+use crate::ui::tokens;
 
 /// A thin bar split between what failed, runs, passed and was skipped. The
 /// parts slide as checks land.
@@ -23,7 +25,7 @@ pub(crate) fn check_meter(id: &str, summary: &CheckSummary) -> AnyElement {
     ];
     h_flex()
         .w_full()
-        .h(px(4.))
+        .h(tokens::github::METER)
         .rounded_full()
         .overflow_hidden()
         .bg(color::hover())
@@ -45,7 +47,7 @@ const PIPS: usize = 28;
 pub(crate) fn step_pips(id: &str, steps: &[JobStep]) -> AnyElement {
     h_flex()
         .flex_shrink_0()
-        .gap(px(2.))
+        .gap(tight::XXS)
         .items_center()
         .children(steps.iter().take(PIPS).enumerate().map(|(ix, step)| {
             let face = verdict(step.status, step.conclusion);
@@ -54,7 +56,11 @@ pub(crate) fn step_pips(id: &str, steps: &[JobStep]) -> AnyElement {
             } else {
                 face.tint
             };
-            let pip = div().w(px(3.)).h(px(10.)).rounded_full().bg(tint);
+            let pip = div()
+                .w(tokens::github::PIP_WIDTH)
+                .h(tokens::github::PIP_HEIGHT)
+                .rounded_full()
+                .bg(tint);
             if !face.moving || still() {
                 return pip.into_any_element();
             }

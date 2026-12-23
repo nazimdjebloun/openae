@@ -13,6 +13,9 @@ use gpui_kit::{
 
 use super::{ChatPanel, PanelSnapshot, permission_card, question_card};
 use crate::ui::glyph::{Glyph, glyph, once, shake};
+use crate::ui::motion;
+use crate::ui::tight;
+use crate::ui::tokens;
 use crate::ui::tokens::{color, space, text};
 
 /// How tall a request's words grow before they scroll: five lines.
@@ -110,7 +113,7 @@ fn answered_line(answered: &Answered, turn: usize) -> AnyElement {
         .relative()
         .w_full()
         .min_w_0()
-        .h(px(22.))
+        .h(tokens::chat::ANSWERED_LINE)
         .gap(space::s2())
         .items_center()
         .text_size(text::sm())
@@ -134,7 +137,7 @@ fn answered_line(answered: &Answered, turn: usize) -> AnyElement {
             if allowed {
                 line
             } else {
-                line.left(px(6. * shake(t)))
+                line.left(motion::SLIDE * shake(t))
             }
         })
         .into_any_element()
@@ -162,7 +165,7 @@ pub(super) fn card_heading(
         .min_w_0()
         .gap(space::s2())
         .items_start()
-        .child(div().pt(px(2.)).child(glyph(
+        .child(div().pt(tight::XXS).child(glyph(
             SharedString::from(format!("held-mark-{id}")),
             mark,
             16.,
@@ -184,7 +187,7 @@ pub(super) fn card_heading(
         .children((waiting > 1).then(|| {
             div()
                 .flex_shrink_0()
-                .pt(px(2.))
+                .pt(tight::XXS)
                 .text_size(text::xs())
                 .text_color(color::text_tertiary())
                 .child(format!("1 of {waiting}"))

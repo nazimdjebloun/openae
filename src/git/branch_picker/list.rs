@@ -9,11 +9,11 @@ use gpui_kit::component::list::{ListDelegate, ListItem, ListState};
 use gpui_kit::component::{Icon, IndexPath, h_flex};
 use gpui_kit::{
     App, Context, Div, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, Styled as _, Task, WeakEntity, Window, div, px,
+    SharedString, Styled as _, Task, WeakEntity, Window, div,
 };
 
 use super::{BranchPicker, Mode};
-use crate::ui::{self, color, size, space, text};
+use crate::ui::{self, color, size, space, text, tight};
 
 /// One row of the list: what typing makes first, then the local branches,
 /// then the remote ones, each group under a heading. (A list section's
@@ -315,7 +315,7 @@ fn render_row(
     };
     item.child(
         h_flex()
-            .gap(px(6.))
+            .gap(tight::LG)
             .items_center()
             .child(
                 Icon::new(icon)
@@ -392,7 +392,7 @@ fn row_buttons(owner: &WeakEntity<BranchPicker>, name: &str, current: bool, ix: 
     });
     h_flex()
         .flex_shrink_0()
-        .gap(px(2.))
+        .gap(tight::XXS)
         .invisible()
         .group_hover("branch-row", |style| style.visible())
         .children(worktree)

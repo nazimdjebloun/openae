@@ -12,7 +12,8 @@ use super::{MARK, RowView, TranscriptView, quiet_time, step, step_line};
 use crate::chat::ui::activity::{self, ActivityGroup, ActivityTool, ToolCategory, ToolState};
 use crate::chat::ui::transcript_view::links::{link_key, open_picture};
 use crate::ui::glyph::{Glyph, glyph, resting, shimmer, swap};
-use crate::ui::{self, color, radius, space, text};
+use crate::ui::tokens;
+use crate::ui::{self, color, radius, size, space, text, tight};
 use crate::when;
 
 /// How many tool rows an activity group shows before folding the rest behind
@@ -113,7 +114,7 @@ impl RowView {
             .children((running.is_some() && steps > 1).then(|| {
                 h_flex()
                     .flex_shrink_0()
-                    .gap(px(4.))
+                    .gap(tight::SM)
                     .text_size(text::xs())
                     .text_color(color::text_tertiary())
                     .child(ui::rolling(&format!("group-steps-{}", group.key), steps))
@@ -276,7 +277,7 @@ impl RowView {
                 .child(
                     div()
                         .flex_shrink_0()
-                        .max_w(px(168.))
+                        .max_w(tokens::chat::TOOL_NAME)
                         .truncate()
                         .text_color(color::text())
                         .child(tool.verb.clone()),
@@ -443,9 +444,9 @@ fn tool_output(index: usize, at: usize, tool: &ActivityTool) -> AnyElement {
         .child(
             h_flex()
                 .min_w_0()
-                .h(px(28.))
+                .h(size::control())
                 .pl(space::s3())
-                .pr(px(2.))
+                .pr(tight::XXS)
                 .gap(space::s1())
                 .items_center()
                 .text_size(text::xs())

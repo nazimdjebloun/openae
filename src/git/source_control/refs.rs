@@ -9,13 +9,14 @@ use git::{BranchWrite, CommitId, RemoteWrite, StashWrite, SyncWrite, TagWrite, r
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::component::{WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{App, SharedString, WeakEntity, Window, div, px};
+use gpui_kit::{App, SharedString, WeakEntity, Window, div};
 
 use super::rows::{StashRow, TagRow};
 use super::{SourceControl, SourceControlEvent};
 use crate::git::repo_store::GitWrite;
 use crate::ui::InteractionExt as _;
-use crate::ui::{self, PromptField, color, space, text};
+use crate::ui::tokens;
+use crate::ui::{self, PromptField, color, radius, space, text, tight};
 use crate::when::{ago, unix_now};
 
 /// Reflog entries shown.
@@ -532,7 +533,7 @@ fn open_reflog(
     window.open_dialog(cx, move |dialog, _, _| {
         let list = v_flex()
             .id("reflog-list")
-            .max_h(px(440.))
+            .max_h(tokens::git::REFLOG_HEIGHT)
             .overflow_y_scroll()
             .children(problem.clone().map(|problem| {
                 div()
@@ -558,8 +559,8 @@ fn open_reflog(
                             .group("reflog-row")
                             .gap(space::s2())
                             .px(space::s2())
-                            .py(px(3.))
-                            .rounded(px(4.))
+                            .py(tight::XS)
+                            .rounded(radius::SM)
                             .items_center()
                             .clickable_row()
                             .text_size(text::sm())

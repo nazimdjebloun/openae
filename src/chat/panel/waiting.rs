@@ -3,6 +3,8 @@
 //! turn end first, or stop it.
 
 use super::*;
+use crate::ui::tight;
+use crate::ui::tokens;
 
 /// What becomes of the message in the composer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -155,10 +157,10 @@ impl ChatPanel {
                 .child(
                     h_flex()
                         .flex_1()
-                        .min_w(px(200.))
+                        .min_w(tokens::chat::HELD_WORDS)
                         .items_start()
                         .gap(space::s2())
-                        .child(div().flex_shrink_0().pt(px(2.)).child(mark))
+                        .child(div().flex_shrink_0().pt(tight::XXS).child(mark))
                         .child(words),
                 )
                 .child(h_flex().flex_shrink_0().gap(space::s1()).map(|row| {

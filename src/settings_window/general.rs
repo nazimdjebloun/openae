@@ -151,7 +151,7 @@ impl SettingsWindow {
     fn customize_button(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         div()
             .id("open-theme-editor")
-            .h(gpui_kit::px(28.))
+            .h(size::control())
             .px(space::s3())
             .flex()
             .items_center()

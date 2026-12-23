@@ -18,7 +18,12 @@ use gpui_kit::{Pixels, Rgba, px};
 use super::runtime;
 
 pub mod browser;
+pub mod chat;
+pub mod git;
+pub mod github;
+pub mod settings;
 pub mod terminal;
+pub mod usage;
 
 pub mod color {
     use super::{Rgba, runtime};
@@ -364,6 +369,10 @@ pub mod color {
 pub mod radius {
     use super::{Pixels, px};
 
+    /// Thin bars and marks.
+    pub const XS: Pixels = px(2.);
+    /// A small square of color.
+    pub const DOT: Pixels = px(3.);
     pub const SM: Pixels = px(4.);
     pub const MD: Pixels = px(6.);
     pub const LG: Pixels = px(10.);
@@ -418,6 +427,33 @@ pub mod space {
     }
 }
 
+/// The gaps inside one control or line: between an icon and its label, two
+/// lines of one entry, a pill's edge and its text. They keep their size at
+/// every density, unlike [`space`], which sets things apart from each other.
+pub mod tight {
+    use super::{Pixels, px};
+
+    pub const HAIR: Pixels = px(1.);
+    pub const XXS: Pixels = px(2.);
+    pub const XS: Pixels = px(3.);
+    pub const SM: Pixels = px(4.);
+    pub const MD: Pixels = px(5.);
+    pub const LG: Pixels = px(6.);
+}
+
+/// The heights of the bars that stand in for text while it loads, by what the
+/// text will be.
+pub mod skeleton {
+    use super::{Pixels, px};
+
+    pub const META: Pixels = px(7.);
+    pub const LINE: Pixels = px(8.);
+    pub const TITLE: Pixels = px(9.);
+    pub const LABEL: Pixels = px(10.);
+    pub const PAGE_TITLE: Pixels = px(13.);
+    pub const HEADING: Pixels = px(14.);
+}
+
 /// Font sizes, scaled by the interface font size setting. Sizes snap to
 /// whole pixels: a fractional size (14.7px from a scaled setting) makes
 /// the text rasterizer hint glyphs at subpixel offsets, which reads as
@@ -454,6 +490,82 @@ pub mod text {
 pub mod size {
     use super::{Pixels, density, px, runtime, text};
 
+    /// The app's window the first time it opens, and the smallest it gets.
+    pub fn app_window() -> gpui_kit::Size<Pixels> {
+        gpui_kit::Size {
+            width: px(1280.),
+            height: px(820.),
+        }
+    }
+    pub fn app_window_least() -> gpui_kit::Size<Pixels> {
+        gpui_kit::Size {
+            width: px(640.),
+            height: px(400.),
+        }
+    }
+    /// A line that divides, one pixel thick.
+    pub fn hairline() -> Pixels {
+        px(1.)
+    }
+    /// The heights of pills, buttons and one-line rows.
+    pub fn control_xs() -> Pixels {
+        px(20.)
+    }
+    pub fn control_sm() -> Pixels {
+        px(24.)
+    }
+    pub fn control() -> Pixels {
+        px(28.)
+    }
+    pub fn control_lg() -> Pixels {
+        px(32.)
+    }
+    pub fn control_xl() -> Pixels {
+        px(36.)
+    }
+    /// A button that shows on a list row under the pointer.
+    pub fn row_button() -> Pixels {
+        px(18.)
+    }
+    /// A small square or dot that only shows a color.
+    pub fn color_dot() -> Pixels {
+        px(10.)
+    }
+    /// The widest a page that is read or filled in from top to bottom grows.
+    pub fn reading_column() -> Pixels {
+        px(720.)
+    }
+    /// The widest the words in the middle of an empty page grow.
+    pub fn prompt() -> Pixels {
+        px(420.)
+    }
+    /// The tallest a long menu grows before it scrolls.
+    pub fn menu_height() -> Pixels {
+        px(360.)
+    }
+    /// The tallest a commit's message grows above its files.
+    pub fn commit_message() -> Pixels {
+        px(140.)
+    }
+    /// What a resizable pane that takes the rest of the room may grow to.
+    pub fn unlimited() -> Pixels {
+        px(4000.)
+    }
+    /// The strip along the sidebar's edge that drags it wider.
+    pub fn resize_handle() -> Pixels {
+        px(10.)
+    }
+    /// The narrowest window whose status bar shows everything.
+    pub fn status_bar_full() -> Pixels {
+        px(900.)
+    }
+    /// The wordmark and the words where no project is open.
+    pub fn start_wordmark() -> Pixels {
+        px(72.)
+    }
+    pub fn start_words() -> Pixels {
+        px(340.)
+    }
     /// Gap between the window edge and panels. The gap between the sidebar
     /// and the content is [`card_gap`], which follows a setting.
     pub fn gutter() -> Pixels {
@@ -618,8 +730,16 @@ pub mod size {
     pub fn scrollbar_slim_lane() -> Pixels {
         px(6.)
     }
+    /// The icon of a small button, or beside small text.
+    pub fn icon_xs() -> Pixels {
+        px(12.)
+    }
     pub fn icon_sm() -> Pixels {
         px(13.)
+    }
+    /// The icon at the start of a row, or beside body text.
+    pub fn icon_md() -> Pixels {
+        px(14.)
     }
     pub fn icon() -> Pixels {
         px(16.)
@@ -816,7 +936,15 @@ pub mod size {
 pub mod motion {
     use std::time::Duration;
 
-    use super::runtime;
+    use super::{Pixels, px, runtime};
+
+    /// How far something comes from as it appears: a detail that settles
+    /// under its row, a thing that slides in beside another, a card that
+    /// rises into place, and a list that sweeps in.
+    pub const SETTLE: Pixels = px(4.);
+    pub const SLIDE: Pixels = px(6.);
+    pub const RISE: Pixels = px(8.);
+    pub const SWEEP: Pixels = px(10.);
 
     fn reduced() -> bool {
         runtime::with(|runtime| runtime.reduced_motion)

@@ -1,6 +1,7 @@
 //! The tab's header, and the conversation as Markdown for its copy button.
 
 use super::*;
+use crate::ui::tokens;
 
 /// The conversation as Markdown for the clipboard: user and assistant text
 /// and tool outcomes. Reasoning text is intentionally left out.
@@ -87,7 +88,7 @@ impl ChatPanel {
             .flex_shrink(1.)
             .min_w_0()
             .overflow_hidden()
-            .max_w(px(300.))
+            .max_w(tokens::chat::HEADER_TITLE)
             .gap(space::s1())
             .items_center()
             .child(harness.logo(size::icon()))

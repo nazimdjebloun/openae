@@ -1,4 +1,5 @@
 use super::*;
+use crate::ui::tokens;
 
 impl Focusable for SessionList {
     fn focus_handle(&self, _: &App) -> FocusHandle {
@@ -31,7 +32,7 @@ impl SessionList {
             search,
             query: String::new(),
             focus: cx.focus_handle(),
-            list_state: ListState::new(0, ListAlignment::Top, px(400.)),
+            list_state: ListState::new(0, ListAlignment::Top, tokens::chat::LIST_AHEAD),
             entry_keys: Vec::new(),
             open_sections: HashSet::from([Section::Inactive, Section::Working]),
             reveal_generations: [0; Section::COUNT],
@@ -40,13 +41,13 @@ impl SessionList {
             close_starts: [None; Section::COUNT],
             closing_sections: HashSet::new(),
             active_id: None,
-            working_list_state: ListState::new(0, ListAlignment::Top, px(400.)),
+            working_list_state: ListState::new(0, ListAlignment::Top, tokens::chat::LIST_AHEAD),
             working_entry_keys: Vec::new(),
-            trash_list_state: ListState::new(0, ListAlignment::Top, px(400.)),
+            trash_list_state: ListState::new(0, ListAlignment::Top, tokens::chat::LIST_AHEAD),
             trash_entry_keys: Vec::new(),
-            done_list_state: ListState::new(0, ListAlignment::Top, px(400.)),
+            done_list_state: ListState::new(0, ListAlignment::Top, tokens::chat::LIST_AHEAD),
             done_entry_keys: Vec::new(),
-            provider_list_state: ListState::new(0, ListAlignment::Top, px(400.)),
+            provider_list_state: ListState::new(0, ListAlignment::Top, tokens::chat::LIST_AHEAD),
             provider_entry_keys: Vec::new(),
             hovered: None,
             open_agents: HashSet::new(),
