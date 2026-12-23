@@ -39,12 +39,16 @@ want.
   or a log, and is sent only to GitHub, over HTTPS.
 - **No shared secrets.** The program contains no key, client secret or GitHub
   App of its own.
-- **Agents are held to their permission mode**, and their requests wait for
-  your answer.
+- **You choose how much an agent may do without asking.** New conversations
+  start in the mode that never asks, so the agent can edit files and run
+  commands on its own. Pick another mode for a conversation in its composer,
+  or for every new one in Settings → Providers. In a mode that asks, requests
+  wait for your answer; openAE never answers one for you.
 - **Agents use openAE's terminals over a private connection**, not a port
   another program could reach. For OpenCode, that is a socket openAE opens to
-  its local service, and sessions openAE hasn't open are refused. You are shown the exact text before it is typed, unless
-  the conversation is in a mode that doesn't ask.
+  its local service, and sessions openAE hasn't open are refused. You are
+  shown the exact text before it is typed, unless the conversation is in a
+  mode that doesn't ask.
 - **The browser is kept apart.** Pages run in Chromium's own sandbox, which
   openAE never turns off, and it is worked over a private pipe. openAE checks
   what it downloads against a checksum in its code. Pages open only web
