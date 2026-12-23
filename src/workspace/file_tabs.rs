@@ -196,11 +196,19 @@ impl Workspace {
     ) -> PanelId {
         let id = panel.panel_id(cx);
         let beside = self.pane_beside(chat, cx, &|_| true);
+        let shown = chat.and_then(|chat| {
+            let mut panes = self.panes(cx).into_iter();
+            panes.find(|pane| pane.node == chat)?.displayed()
+        });
         self.add_panel(panel, beside.or(chat), window, cx);
         if let (None, Some(chat)) = (beside, chat) {
             self.dock.update(cx, |dock, cx| {
                 dock.split_at(chat, id, Placement::Right, window, cx);
             });
+            // It left the chat's pane, which would turn to its last tab.
+            if let Some(shown) = shown {
+                self.select(shown, window, cx);
+            }
         }
         id
     }
