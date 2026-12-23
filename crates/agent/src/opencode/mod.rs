@@ -342,6 +342,7 @@ impl Harness for OpenCodeHarness {
             efforts: effort_catalog(&models),
             // It takes an effort only together with a picked model.
             default_model: None,
+            windows: data::window_catalog(&models),
         })
     }
 

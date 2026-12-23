@@ -5,8 +5,8 @@ use serde_json::{Value, json};
 
 use super::wire::{array_of, num_of, text_of, truncate};
 use crate::events::{
-    AgentKindRef, ModeAccess, ModelEfforts, ModelRef, SessionRef, SessionSummary, TokenCounts,
-    TranscriptEntry, TranscriptItem, Usage,
+    AgentKindRef, ModeAccess, ModelEfforts, ModelRef, ModelWindow, SessionRef, SessionSummary,
+    TokenCounts, TranscriptEntry, TranscriptItem, Usage,
 };
 
 /// Reads a session-list response into [`SessionSummary`] rows.
@@ -404,6 +404,22 @@ pub fn effort_catalog(response: &Value) -> Vec<ModelEfforts> {
                 model_id: model_id.to_string(),
                 levels,
                 default: text_of(model.pointer("/experimental/defaultVariant")).map(str::to_string),
+            })
+        })
+        .collect()
+}
+
+/// Reads how much the same response's models hold.
+pub(super) fn window_catalog(response: &Value) -> Vec<ModelWindow> {
+    let models = array_of(response, "data").into_iter().flatten();
+    models
+        .filter_map(|model| {
+            let (provider_id, model_id) = model_ids(model)?;
+            let tokens = model.pointer("/limit/context")?.as_u64()?;
+            (tokens > 0).then(|| ModelWindow {
+                provider_id: provider_id.to_string(),
+                model_id: model_id.to_string(),
+                tokens,
             })
         })
         .collect()

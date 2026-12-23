@@ -735,6 +735,17 @@ pub struct ModelEfforts {
     pub default: Option<String>,
 }
 
+/// How much a model holds, when its provider says.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModelWindow {
+    /// The model's provider.
+    pub provider_id: String,
+    /// The model.
+    pub model_id: String,
+    /// The tokens it holds, its answer included.
+    pub tokens: u64,
+}
+
 /// What the pickers can offer for a provider.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Catalog {
@@ -744,6 +755,8 @@ pub struct Catalog {
     pub models: Vec<ModelRef>,
     /// The effort levels of the models that have them.
     pub efforts: Vec<ModelEfforts>,
+    /// How much the models hold, for those the provider says it of.
+    pub windows: Vec<ModelWindow>,
     /// The model used when none is picked, when the provider says.
     pub default_model: Option<ModelRef>,
 }
@@ -766,6 +779,16 @@ pub fn mode_for_new_chats<'a>(
 }
 
 impl Catalog {
+    /// How many tokens `model` holds, when that is known.
+    pub fn window_of(&self, model: &ModelRef) -> Option<u64> {
+        self.windows
+            .iter()
+            .find(|window| {
+                window.provider_id == model.provider_id && window.model_id == model.model_id
+            })
+            .map(|window| window.tokens)
+    }
+
     /// The effort levels `model` accepts, or nothing when it has none.
     pub fn efforts_for(&self, model: &ModelRef) -> Option<&ModelEfforts> {
         self.efforts

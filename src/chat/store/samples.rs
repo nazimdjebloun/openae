@@ -844,3 +844,4 @@ impl Harness for Rehearsal {
         Ok(())
     }
 }
+            windows: Vec::new(),

@@ -90,6 +90,7 @@ pub(super) fn catalog_from_initialize(response: &Value, modes: Vec<AgentKindRef>
             .cloned(),
         models,
         efforts: efforts_from_initialize(response),
+        windows: Vec::new(),
     }
 }
 

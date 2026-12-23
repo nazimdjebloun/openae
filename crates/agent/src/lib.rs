@@ -31,8 +31,9 @@ pub use claude::ClaudeHarness;
 pub use codex::CodexHarness;
 pub use events::{
     AgentError, AgentEvent, AgentKindRef, Catalog, ErrorCategory, FormValue, HeldRequest,
-    ModeAccess, ModelEfforts, ModelRef, PermissionDecision, PermissionRequest, Question,
-    QuestionField, SessionRef, TokenCounts, TranscriptItem, TurnOutcome, Usage, classify_error,
+    ModeAccess, ModelEfforts, ModelRef, ModelWindow, PermissionDecision, PermissionRequest,
+    Question, QuestionField, SessionRef, TokenCounts, TranscriptItem, TurnOutcome, Usage,
+    classify_error,
 };
 pub use harness::{Capabilities, Harness, HarnessError, SessionSetup};
 pub use opencode::OpenCodeHarness;

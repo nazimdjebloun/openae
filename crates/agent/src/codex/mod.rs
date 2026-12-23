@@ -576,6 +576,7 @@ impl Harness for CodexHarness {
                 _ => break,
             }
         }
+            windows: Vec::new(),
         Ok(summaries)
     }
 
