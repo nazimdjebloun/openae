@@ -21,7 +21,7 @@ impl ChatStore {
             .rename_conversation(conversation_id, trimmed, now)
             .unwrap_or(false)
         {
-            if let Some(live) = self.live.get_mut(conversation_id) {
+            if let Some(live) = self.chats.live_mut(conversation_id) {
                 live.title = trimmed.to_owned();
             }
             self.reload_lists();
@@ -74,7 +74,7 @@ impl ChatStore {
     /// opening its row or focusing its tab): the done check clears until
     /// the next execution completes.
     pub fn acknowledge_completion(&mut self, conversation_id: &str, cx: &mut Context<Self>) {
-        if let Some(live) = self.live.get_mut(conversation_id)
+        if let Some(live) = self.chats.live_mut(conversation_id)
             && let Some(execution) = &live.execution
             && execution.state == sessions::ExecutionState::Completed
             && live.seen_execution_id != Some(execution.id)
@@ -91,8 +91,8 @@ impl ChatStore {
     /// Stops the agent of a conversation that is being put away: nobody is
     /// left to watch it or answer it.
     fn stop_for_removal(&mut self, conversation_id: &str, cx: &mut Context<Self>) {
-        self.queued_sends.remove(conversation_id);
-        self.pending_switches.remove(conversation_id);
+        self.chats.take_queued(conversation_id);
+        self.chats.unstage(conversation_id);
         if self.turn_active(conversation_id) {
             self.interrupt(conversation_id, cx);
         } else {
@@ -105,39 +105,40 @@ impl ChatStore {
     fn at_work(&self, conversation_id: &str) -> bool {
         self.turn_active(conversation_id)
             || self
-                .live
-                .get(conversation_id)
+                .chats
+                .live(conversation_id)
                 .is_some_and(|live| live.status != SessionLiveStatus::Idle || live.working())
     }
 
     /// What a tab keeps while it shows the conversation, which stays loaded
     /// for that long.
     pub fn watch(&mut self, conversation_id: &str) -> Arc<Watched> {
-        if let Some(watched) = self.watched.get(conversation_id).and_then(Weak::upgrade) {
+        let chat = self.chats.entry(conversation_id);
+        if let Some(watched) = chat.watched.upgrade() {
             return watched;
         }
         let watched = Arc::new(Watched);
-        self.watched
-            .insert(conversation_id.to_owned(), Arc::downgrade(&watched));
+        chat.watched = Arc::downgrade(&watched);
         watched
     }
 
     /// The user writes a message: has the session ready by the time it is
     /// sent.
     pub fn warm_session(&mut self, conversation_id: &str, cx: &mut Context<Self>) {
-        self.used.insert(conversation_id.to_owned(), Instant::now());
-        self.rested.remove(conversation_id);
-        let staged_elsewhere = self
-            .pending_switches
-            .get(conversation_id)
+        let chat = self.chats.entry(conversation_id);
+        chat.used = Some(Instant::now());
+        chat.rested = false;
+        let staged_elsewhere = chat
+            .staged
+            .as_ref()
             .is_some_and(|staged| staged.provider.is_some());
-        if staged_elsewhere || self.warmed.contains(conversation_id) {
+        if staged_elsewhere || chat.warmed {
             return;
         }
         let Some(target) = self.send_target(conversation_id) else {
             return;
         };
-        self.warmed.insert(conversation_id.to_owned());
+        self.chats.entry(conversation_id).warmed = true;
         let (session, setup) = (target.session, target.setup);
         self.provider_call(
             target.harness,
@@ -159,23 +160,14 @@ impl ChatStore {
     pub(super) fn rest_idle(&mut self, cx: &mut Context<Self>) {
         /// How long a conversation is left as it is.
         const REST_AFTER: Duration = Duration::from_secs(10 * 60);
-        let now = Instant::now();
-        let mut idle = Vec::new();
-        for (id, live) in &self.live {
-            if live.status != SessionLiveStatus::Idle || live.working() {
-                self.used.insert(id.clone(), now);
-                self.rested.remove(id);
-            } else if now.duration_since(*self.used.entry(id.clone()).or_insert(now)) > REST_AFTER {
-                idle.push(id.clone());
-            }
-        }
-        for id in idle {
+        for id in self.chats.idle_for(REST_AFTER) {
             // Asks the database too, so only now.
             if self.at_work(&id) {
                 continue;
             }
-            if self.rested.insert(id.clone()) {
-                self.warmed.remove(&id);
+            let chat = self.chats.entry(&id);
+            if !std::mem::replace(&mut chat.rested, true) {
+                chat.warmed = false;
                 if let Some(target) = self.send_target(&id) {
                     let session = target.session;
                     self.provider_call(
@@ -196,30 +188,21 @@ impl ChatStore {
     /// Forgets what was loaded of an idle conversation, unless a tab shows
     /// it or something is under way in it. Opening it reads it again.
     fn unload(&mut self, id: &str) {
-        let watched = self
-            .watched
-            .get(id)
-            .is_some_and(|watched| watched.strong_count() > 0);
-        let under_way = self.creating.contains(id)
-            || self.applying.contains(id)
-            || self.attaching.contains(id)
-            || self.syncing.contains(id)
-            || self.queued_sends.contains_key(id)
-            || self.pending_switches.contains_key(id);
-        if watched || under_way || self.at_work(id) {
-            return;
+        let in_use = self.chats.get(id).is_some_and(Chat::in_use);
+        if !in_use && !self.at_work(id) {
+            self.chats.forget(id);
         }
-        self.live.remove(id);
-        self.used.remove(id);
-        self.rested.remove(id);
-        self.watched.remove(id);
     }
 
     /// A window shows the project again. Another one may have changed its
     /// chats meanwhile, so what nothing goes on in is read again.
     pub(crate) fn come_back(&mut self) {
         self.reload_lists();
-        let loaded: Vec<String> = self.live.keys().cloned().collect();
+        let loaded: Vec<String> = self
+            .chats
+            .lives()
+            .map(|live| live.conversation_id.clone())
+            .collect();
         for id in loaded {
             self.unload(&id);
         }
@@ -231,7 +214,9 @@ impl ChatStore {
         if self.at_work(conversation_id) {
             return;
         }
-        self.warmed.remove(conversation_id);
+        if let Some(chat) = self.chats.get_mut(conversation_id) {
+            chat.warmed = false;
+        }
         let Some(target) = self.send_target(conversation_id) else {
             return;
         };
@@ -277,12 +262,12 @@ impl ChatStore {
             .soft_delete_conversation(conversation_id, now)
             .unwrap_or(false)
         {
-            if self.live.get(conversation_id).is_some_and(|live| {
+            if self.chats.live(conversation_id).is_some_and(|live| {
                 live.execution
                     .as_ref()
                     .is_none_or(|execution| !execution.state.is_active())
             }) {
-                self.live.remove(conversation_id);
+                self.chats.take_live(conversation_id);
             }
             self.reload_lists();
             self.changed(cx);
@@ -312,7 +297,7 @@ impl ChatStore {
             .purge_conversation(conversation_id)
             .unwrap_or(false)
         {
-            self.live.remove(conversation_id);
+            self.chats.forget(conversation_id);
             self.reload_lists();
             self.changed(cx);
         }

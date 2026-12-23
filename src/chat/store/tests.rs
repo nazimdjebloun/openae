@@ -432,13 +432,10 @@ fn self_connected_offline_test(
     harness: TestHarness,
     capabilities: Capabilities,
 ) {
-    store.harnesses.insert(kind, test_arc(harness));
-    store.capabilities.insert(kind, capabilities);
-    store.errors.remove(&kind);
-    if capabilities.session_discovery {
-        store.unsupported_discovery.remove(&kind);
-    } else {
-        store.unsupported_discovery.insert(kind);
+    store.providers[kind].harness = Some(test_arc(harness));
+    store.providers[kind].capabilities = Some(capabilities);
+    store.providers[kind].error = None;
+    if !capabilities.session_discovery {
         let root = store.project_root_string();
         let _ =
             store
@@ -466,14 +463,12 @@ fn handoff_compacts_switches_in_place_and_next_send_delivers_package(cx: &mut Te
             let (codex, codex_handles) = TestHarness::new();
             let (opencode, opencode_handles) = TestHarness::new();
             let id = store.update(cx, |store, cx| {
-                store.harnesses.insert(HarnessKind::Codex, test_arc(codex));
+                store.providers[HarnessKind::Codex].harness = Some(test_arc(codex));
                 store
-                    .capabilities
-                    .insert(HarnessKind::Codex, test_caps(true));
-                store.harnesses.insert(HarnessKind::OpenCode, test_arc(opencode));
+                    .providers[HarnessKind::Codex].capabilities = Some(test_caps(true));
+                store.providers[HarnessKind::OpenCode].harness = Some(test_arc(opencode));
                 store
-                    .capabilities
-                    .insert(HarnessKind::OpenCode, test_caps(true));
+                    .providers[HarnessKind::OpenCode].capabilities = Some(test_caps(true));
                 let id = store.seed_conversation_for_test(
                     HarnessKind::Claude,
                     "Session migration",
@@ -744,10 +739,8 @@ fn failed_handoff_keeps_previous_provider_and_retry_makes_a_new_version(cx: &mut
                     10,
                 )],
             );
-            store.harnesses.insert(HarnessKind::Codex, test_arc(codex));
-            store
-                .capabilities
-                .insert(HarnessKind::Codex, test_caps(true));
+            store.providers[HarnessKind::Codex].harness = Some(test_arc(codex));
+            store.providers[HarnessKind::Codex].capabilities = Some(test_caps(true));
             store.handoff(&id, HarnessKind::Codex, cx);
             id
         });
@@ -1343,12 +1336,8 @@ fn conversations_restore_from_disk_after_restart(cx: &mut TestAppContext) {
         let reopened = cx.new(|_| ChatStore::with_store(PathBuf::from("/project"), db));
         let (claude, claude_handles) = TestHarness::new();
         reopened.update(cx, |store, _| {
-            store
-                .harnesses
-                .insert(HarnessKind::Claude, test_arc(claude));
-            store
-                .capabilities
-                .insert(HarnessKind::Claude, test_caps(true));
+            store.providers[HarnessKind::Claude].harness = Some(test_arc(claude));
+            store.providers[HarnessKind::Claude].capabilities = Some(test_caps(true));
         });
         (reopened, claude_handles)
     });
@@ -1382,7 +1371,7 @@ fn conversations_restore_from_disk_after_restart(cx: &mut TestAppContext) {
     });
     wait_until(cx, |cx| {
         let state = reopened.read(cx);
-        state.attaching.is_empty()
+        state.chats.iter().all(|(_, chat)| !chat.attaching)
             && _claude_handles
                 .attached
                 .lock()
@@ -1435,30 +1424,27 @@ fn provider_preferences_disable_providers_and_pick_new_chat_model(cx: &mut TestA
 
             // The picker catalog hides disabled models and floats pinned
             // models to the top.
-            store.catalogs.insert(
-                HarnessKind::Claude,
-                Catalog {
-                    agents: Vec::new(),
-                    models: vec![
-                        ModelRef {
-                            provider_id: "anthropic".into(),
-                            model_id: "claude-sonnet".into(),
-                            name: "Sonnet".into(),
-                        },
-                        ModelRef {
-                            provider_id: "anthropic".into(),
-                            model_id: "claude-haiku".into(),
-                            name: "Haiku".into(),
-                        },
-                        ModelRef {
-                            provider_id: "anthropic".into(),
-                            model_id: "claude-opus".into(),
-                            name: "Opus".into(),
-                        },
-                    ],
-                    ..Catalog::default()
-                },
-            );
+            store.providers[HarnessKind::Claude].catalog = Some(Catalog {
+                agents: Vec::new(),
+                models: vec![
+                    ModelRef {
+                        provider_id: "anthropic".into(),
+                        model_id: "claude-sonnet".into(),
+                        name: "Sonnet".into(),
+                    },
+                    ModelRef {
+                        provider_id: "anthropic".into(),
+                        model_id: "claude-haiku".into(),
+                        name: "Haiku".into(),
+                    },
+                    ModelRef {
+                        provider_id: "anthropic".into(),
+                        model_id: "claude-opus".into(),
+                        name: "Opus".into(),
+                    },
+                ],
+                ..Catalog::default()
+            });
             let offered: Vec<String> = store
                 .models_for(HarnessKind::Claude)
                 .into_iter()
@@ -1488,8 +1474,8 @@ fn provider_preferences_disable_providers_and_pick_new_chat_model(cx: &mut TestA
             // choice, but no provider session exists until first send.
             store.new_chat(cx);
             draft_id = store
-                .live
-                .values()
+                .chats
+                .lives()
                 .find(|live| {
                     live.model
                         .as_ref()
@@ -1741,10 +1727,11 @@ fn new_chat_stays_a_draft_until_first_send_and_switching_back_is_free(cx: &mut T
             store.harness_kind = HarnessKind::Claude;
             store.new_chat(cx);
             store
-                .live
-                .keys()
+                .chats
+                .lives()
                 .next()
                 .expect("draft live session")
+                .conversation_id
                 .clone()
         });
         (store, claude_handles, codex_handles, id)
@@ -1943,10 +1930,11 @@ fn failed_first_send_keeps_the_draft_and_sends_nothing(cx: &mut TestAppContext) 
             store.harness_kind = HarnessKind::Claude;
             store.new_chat(cx);
             store
-                .live
-                .keys()
+                .chats
+                .lives()
                 .next()
                 .expect("draft live session")
+                .conversation_id
                 .clone()
         });
         (store, handles, id)
@@ -2117,7 +2105,8 @@ fn opening_reconciles_provider_history_in_order_and_persists_provider_keys(
     });
     wait_until(cx, |cx| {
         let state = store.read(cx);
-        state.attaching.is_empty() && state.live(&id).is_some_and(|live| live.entries.len() == 4)
+        state.chats.iter().all(|(_, chat)| !chat.attaching)
+            && state.live(&id).is_some_and(|live| live.entries.len() == 4)
     });
     cx.update(|cx| {
         let state = store.read(cx);
@@ -2278,7 +2267,7 @@ fn provider_events_reconcile_external_turns_from_another_client(cx: &mut TestApp
     });
     wait_until(cx, |cx| {
         let state = store.read(cx);
-        state.syncing.is_empty()
+        state.chats.iter().all(|(_, chat)| !chat.syncing.running())
             && state.live(&id).is_some_and(|live| {
                 live.entries.len() == 4
                     && live.entries.last()
@@ -2621,13 +2610,10 @@ fn the_permission_mode_follows_a_provider_switch_and_never_loosens(cx: &mut Test
                     ],
                 ),
             ] {
-                store.catalogs.insert(
-                    kind,
-                    Catalog {
-                        agents,
-                        ..Catalog::default()
-                    },
-                );
+                store.providers[kind].catalog = Some(Catalog {
+                    agents,
+                    ..Catalog::default()
+                });
             }
             store.set_mode(&id, mode("default", ModeAccess::Ask), cx);
 

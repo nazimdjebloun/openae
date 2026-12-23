@@ -48,16 +48,15 @@ impl ChatStore {
             created_at: now,
         });
         if let Err(error) = saved {
-            self.errors
-                .insert(kind, format!("couldn't save conversation: {error}").into());
+            self.providers[kind].error =
+                Some(format!("couldn't save conversation: {error}").into());
             cx.notify();
             cx.emit(ChatEvent::Changed);
             return;
         }
         let mut live = LiveSession::blank(id.clone(), kind);
         live.model = model.or_else(|| self.preferred_model(kind));
-        self.live.insert(id.clone(), live);
-        self.kinds.insert(id.clone(), kind);
+        self.chats.load(live);
         if effort.is_some() {
             self.store_effort(&id, effort.as_deref());
         }
@@ -70,7 +69,7 @@ impl ChatStore {
         });
         // Warm the connection and catalog only. Connecting a provider must
         // never create the draft's session; that happens on first send.
-        if !self.harnesses.contains_key(&kind) {
+        if !self.providers[kind].connected() {
             self.ensure_provider_connected(kind, cx);
         }
     }
@@ -104,7 +103,7 @@ impl ChatStore {
         // already there hears the event.
         self.asked_activity = Some((conversation_id.to_owned(), activity_id.map(str::to_owned)));
         self.open_conversation(conversation_id, cx);
-        if self.live.contains_key(conversation_id) {
+        if self.chats.is_loaded(conversation_id) {
             cx.emit(ChatEvent::ShowActivity {
                 conversation_id: conversation_id.to_owned(),
             });
@@ -135,13 +134,17 @@ impl ChatStore {
     /// them all.
     pub fn restore_conversation_tab(&mut self, conversation_id: &str) -> Option<String> {
         let title = self.load_conversation(conversation_id)?;
-        self.dormant.insert(conversation_id.to_owned());
+        self.chats.entry(conversation_id).dormant = true;
         Some(title)
     }
 
     /// The conversation's tab shows for the first time since it came back.
     pub fn wake_dormant(&mut self, conversation_id: &str, cx: &mut Context<Self>) {
-        if self.dormant.contains(conversation_id) {
+        if self
+            .chats
+            .get(conversation_id)
+            .is_some_and(|chat| chat.dormant)
+        {
             self.wake(conversation_id, cx);
         }
     }
@@ -157,15 +160,14 @@ impl ChatStore {
         if record.deleted_at.is_some() {
             return None;
         }
-        if !self.live.contains_key(conversation_id) {
+        if !self.chats.is_loaded(conversation_id) {
             let live = self.make_live_from_db(&record);
-            self.live.insert(conversation_id.to_owned(), live);
+            self.chats.load(live);
         }
         let kind = self.harness_of_conversation(conversation_id);
-        self.kinds.insert(conversation_id.to_owned(), kind);
         if let Some(native) = self
-            .live
-            .get(conversation_id)
+            .chats
+            .live(conversation_id)
             .and_then(|live| live.native_session_id.as_deref())
         {
             self.native_index
@@ -176,9 +178,9 @@ impl ChatStore {
 
     /// Connects the conversation's provider and picks up its session.
     fn wake(&mut self, conversation_id: &str, cx: &mut Context<Self>) {
-        self.dormant.remove(conversation_id);
+        self.chats.entry(conversation_id).dormant = false;
         let kind = self.harness_of_conversation(conversation_id);
-        if !self.harnesses.contains_key(&kind) {
+        if !self.providers[kind].connected() {
             self.ensure_provider_connected(kind, cx);
         } else {
             self.attach_replay_if_possible(conversation_id, cx);
@@ -233,7 +235,6 @@ impl ChatStore {
         match created {
             Ok(record) => {
                 let mut live = self.make_live_from_db(&record);
-                self.kinds.insert(id.clone(), kind);
                 self.native_index.insert(
                     native_key(Some(kind), &discovered.native_session_id),
                     id.clone(),
@@ -249,7 +250,7 @@ impl ChatStore {
                     },
                 };
                 live.title = title.clone();
-                self.live.insert(id.clone(), live);
+                self.chats.load(live);
                 self.reload_lists();
                 cx.notify();
                 cx.emit(ChatEvent::Changed);
@@ -257,17 +258,15 @@ impl ChatStore {
                     conversation_id: id.clone(),
                     title,
                 });
-                if !self.harnesses.contains_key(&kind) {
+                if !self.providers[kind].connected() {
                     self.ensure_provider_connected(kind, cx);
                 } else {
                     self.attach_replay_if_possible(&id, cx);
                 }
             }
             Err(error) => {
-                self.errors.insert(
-                    kind,
-                    format!("couldn't adopt provider session: {error}").into(),
-                );
+                self.providers[kind].error =
+                    Some(format!("couldn't adopt provider session: {error}").into());
                 cx.notify();
                 cx.emit(ChatEvent::Changed);
             }
@@ -277,10 +276,15 @@ impl ChatStore {
     /// Reattaches any live conversations of a newly connected provider.
     pub(super) fn attach_live_on(&mut self, kind: HarnessKind, cx: &mut Context<Self>) {
         let ids: Vec<String> = self
-            .live
-            .values()
+            .chats
+            .lives()
             .filter(|live| live.harness == kind && live.native_session_id.is_some())
-            .filter(|live| !self.dormant.contains(&live.conversation_id))
+            .filter(|live| {
+                !self
+                    .chats
+                    .get(&live.conversation_id)
+                    .is_some_and(|chat| chat.dormant)
+            })
             .map(|live| live.conversation_id.clone())
             .collect();
         for id in ids {
@@ -296,7 +300,7 @@ impl ChatStore {
         conversation_id: &str,
         cx: &mut Context<Self>,
     ) {
-        let Some(live) = self.live.get(conversation_id) else {
+        let Some(live) = self.chats.live(conversation_id) else {
             return;
         };
         let kind = live.harness;
@@ -306,7 +310,11 @@ impl ChatStore {
         let Some(harness) = self.harness_for(kind) else {
             return;
         };
-        if !self.attaching.insert(conversation_id.to_owned()) {
+        if self
+            .chats
+            .get(conversation_id)
+            .is_some_and(|chat| chat.attaching)
+        {
             return;
         }
         // Only a turn known before asking can be found to have ended: one
@@ -319,6 +327,7 @@ impl ChatStore {
         let wants_transcript = live.takes_transcript();
         let id = conversation_id.to_owned();
         let setup = live.setup();
+        self.chats.entry(conversation_id).attaching = true;
         let session = SessionRef {
             provider_session_id: native.clone(),
         };
@@ -332,11 +341,13 @@ impl ChatStore {
                 Ok((attached, status, held, transcript))
             },
             move |this, read, cx| {
-                this.attaching.remove(&id);
+                if let Some(chat) = this.chats.get_mut(&id) {
+                    chat.attaching = false;
+                }
                 let Ok((attached, status, held, transcript)) = read else {
                     return;
                 };
-                let current = this.live.get(&id).is_some_and(|live| {
+                let current = this.chats.live(&id).is_some_and(|live| {
                     live.harness == kind && live.native_session_id.as_deref() == Some(&native)
                 });
                 if !current {
@@ -368,7 +379,7 @@ impl ChatStore {
     ) {
         let db = self.sessions_db.clone();
         let now = when::unix_now();
-        let Some(live) = self.live.get_mut(conversation_id) else {
+        let Some(live) = self.chats.live_mut(conversation_id) else {
             return;
         };
         // The provider's list replaces ours: anything it no longer holds was

@@ -11,16 +11,13 @@ impl ChatStore {
     /// One conversation's live state, once it has been opened or created in
     /// this process.
     pub fn live(&self, conversation_id: &str) -> Option<&LiveSession> {
-        self.live.get(conversation_id)
+        self.chats.live(conversation_id)
     }
 
     /// The provider a conversation is currently active on.
     pub fn harness_of_conversation(&self, conversation_id: &str) -> HarnessKind {
-        if let Some(live) = self.live.get(conversation_id) {
+        if let Some(live) = self.chats.live(conversation_id) {
             return live.harness;
-        }
-        if let Some(kind) = self.kinds.get(conversation_id) {
-            return *kind;
         }
         self.conversations
             .iter()
@@ -33,8 +30,8 @@ impl ChatStore {
     /// or the persisted conversation record.
     pub(super) fn active_model_of(&self, conversation_id: &str) -> Option<ModelRef> {
         if let Some(model) = self
-            .live
-            .get(conversation_id)
+            .chats
+            .live(conversation_id)
             .and_then(|live| live.model.clone())
         {
             return Some(model);
@@ -49,8 +46,8 @@ impl ChatStore {
     /// The provider and model staged for this conversation's next message,
     /// if any.
     pub fn pending_switch(&self, conversation_id: &str) -> Option<&PendingSwitch> {
-        self.pending_switches
-            .get(conversation_id)
+        self.chats
+            .staged(conversation_id)
             .filter(|pending| !pending.is_empty())
     }
 
@@ -125,7 +122,7 @@ impl ChatStore {
         self.sessions_db
             .retarget_conversation(conversation_id, kind.id(), spec.as_ref(), None, now)
             .log_err("chat", "store the draft's provider");
-        if let Some(live) = self.live.get_mut(conversation_id) {
+        if let Some(live) = self.chats.live_mut(conversation_id) {
             if moving {
                 live.native_session_id = None;
                 live.agent = None;
@@ -137,8 +134,7 @@ impl ChatStore {
         if mode.is_some() {
             self.store_mode(conversation_id, mode.as_deref());
         }
-        self.kinds.insert(conversation_id.to_owned(), kind);
-        self.pending_switches.remove(conversation_id);
+        self.chats.unstage(conversation_id);
         self.reload_lists();
         self.ensure_provider_connected(kind, cx);
         cx.notify();
@@ -170,12 +166,13 @@ impl ChatStore {
         }
         let active = self.harness_of_conversation(conversation_id);
         if to == active {
-            self.pending_switches.remove(conversation_id);
+            self.chats.unstage(conversation_id);
         } else {
             let pending = self
-                .pending_switches
-                .entry(conversation_id.to_owned())
-                .or_default();
+                .chats
+                .entry(conversation_id)
+                .staged
+                .get_or_insert_default();
             if pending.provider != Some(to) {
                 *pending = PendingSwitch::default();
             }
@@ -198,15 +195,15 @@ impl ChatStore {
         }
         let active_model = self.active_model_of(conversation_id);
         let has_staged_provider = self
-            .pending_switches
-            .get(conversation_id)
+            .chats
+            .staged(conversation_id)
             .is_some_and(|pending| pending.provider.is_some());
         if !has_staged_provider
             && active_model
                 .as_ref()
                 .is_some_and(|active| same_model(active, &model))
         {
-            self.pending_switches.remove(conversation_id);
+            self.chats.unstage(conversation_id);
         } else {
             // The effort in use carries over as long as the new model has
             // it (see `effort_choice`).
@@ -214,15 +211,16 @@ impl ChatStore {
                 .effort_choice(conversation_id)
                 .and_then(|choice| choice.current);
             let pending = self
-                .pending_switches
-                .entry(conversation_id.to_owned())
-                .or_default();
+                .chats
+                .entry(conversation_id)
+                .staged
+                .get_or_insert_default();
             pending.model = Some(model);
             pending.effort = effort;
             let kept = self
                 .effort_choice(conversation_id)
                 .and_then(|choice| choice.current);
-            if let Some(pending) = self.pending_switches.get_mut(conversation_id) {
+            if let Some(pending) = self.chats.staged_mut(conversation_id) {
                 pending.effort = kept;
             }
         }
@@ -233,7 +231,7 @@ impl ChatStore {
     /// Drops any staged provider/model switch without changing the active
     /// session.
     pub fn clear_pending_switch(&mut self, conversation_id: &str, cx: &mut Context<Self>) {
-        if self.pending_switches.remove(conversation_id).is_some() {
+        if self.chats.unstage(conversation_id).is_some() {
             cx.notify();
             cx.emit(ChatEvent::Changed);
         }
@@ -242,8 +240,8 @@ impl ChatStore {
     /// Whether a handoff is preparing for this conversation (sends are
     /// blocked meanwhile).
     pub fn handoff_preparing(&self, conversation_id: &str) -> bool {
-        self.live
-            .get(conversation_id)
+        self.chats
+            .live(conversation_id)
             .and_then(|live| live.handoff.as_ref())
             .is_some_and(|handoff| handoff.state == HandoffState::Preparing)
             || self
@@ -290,25 +288,23 @@ impl ChatStore {
     /// Loads the next older page of canonical history into a conversation's
     /// live transcript. Returns `false` when there is nothing older to load.
     pub fn load_older_messages(&mut self, conversation_id: &str, cx: &mut Context<Self>) -> bool {
-        let Some(live) = self.live.get(conversation_id) else {
+        let Some(live) = self.chats.live(conversation_id) else {
             return false;
         };
-        if !live.has_older || !self.loading_older.insert(conversation_id.to_owned()) {
+        if !live.has_older {
             return false;
         }
         let Some(oldest_seq) = live.oldest_seq else {
-            if let Some(live) = self.live.get_mut(conversation_id) {
+            if let Some(live) = self.chats.live_mut(conversation_id) {
                 live.has_older = false;
             }
-            self.loading_older.remove(conversation_id);
             return false;
         };
         let older = self
             .sessions_db
             .messages_before(conversation_id, oldest_seq, HISTORY_PAGE)
             .unwrap_or_default();
-        self.loading_older.remove(conversation_id);
-        let Some(live) = self.live.get_mut(conversation_id) else {
+        let Some(live) = self.chats.live_mut(conversation_id) else {
             return false;
         };
         if older.is_empty() {
@@ -345,8 +341,8 @@ impl ChatStore {
 
     /// Whether a conversation still has older canonical messages to load.
     pub fn has_older_messages(&self, conversation_id: &str) -> bool {
-        self.live
-            .get(conversation_id)
+        self.chats
+            .live(conversation_id)
             .is_some_and(|live| live.has_older)
     }
 }

@@ -15,8 +15,8 @@ impl ChatStore {
 
     /// How many conversations have an agent waiting for the user's answer.
     pub fn waiting_on_user(&self) -> usize {
-        self.live
-            .values()
+        self.chats
+            .lives()
             .filter(|live| !live.held.is_empty())
             .count()
     }
@@ -54,7 +54,7 @@ impl ChatStore {
             if !self.provider_enabled(kind) {
                 continue;
             }
-            if self.harnesses.contains_key(&kind) {
+            if self.providers[kind].connected() {
                 self.refresh_sessions(kind, cx);
             } else {
                 self.ensure_provider_connected(kind, cx);
@@ -66,14 +66,13 @@ impl ChatStore {
     /// and updates linked openAE conversations. On error the previous rows are
     /// kept. While one read is running, asking again means once more after it.
     pub fn refresh_sessions(&mut self, kind: HarnessKind, cx: &mut Context<Self>) {
-        if self.unsupported_discovery.contains(&kind) {
+        if self.providers[kind].lacks_discovery() {
             return;
         }
         let Some(harness) = self.harness_for(kind) else {
             return;
         };
-        if !self.refreshing.insert(kind) {
-            self.refresh_again.insert(kind);
+        if !self.providers[kind].refreshing.begin() {
             return;
         }
         let root = self.root.clone();
@@ -92,23 +91,23 @@ impl ChatStore {
                 Ok(summaries)
             },
             move |this, read, cx| {
-                this.refreshing.remove(&kind);
+                let again = this.providers[kind].refreshing.end();
                 this.refresh_count = this.refresh_count.wrapping_add(1);
                 match read {
                     Ok(summaries) => {
                         let now = when::unix_now();
-                        this.errors.remove(&kind);
+                        this.providers[kind].error = None;
                         for summary in &summaries {
                             this.absorb(summary, kind, now);
                         }
                         this.reload_lists();
                     }
                     Err(error) => {
-                        this.errors.insert(kind, error.to_string().into());
+                        this.providers[kind].error = Some(error.to_string().into());
                     }
                 }
                 this.changed(cx);
-                if this.refresh_again.remove(&kind) {
+                if again {
                     this.refresh_sessions(kind, cx);
                 }
             },
@@ -187,7 +186,7 @@ impl ChatStore {
                 .set_conversation_agent(&conversation_id, Some(agent), now)
                 .log_err("chat", "store the permission mode");
         }
-        if let Some(live) = self.live.get_mut(&conversation_id) {
+        if let Some(live) = self.chats.live_mut(&conversation_id) {
             live.title = effective_title;
             if let Some(model) = &model {
                 live.model = Some(model_ref_from_spec(model));
@@ -241,7 +240,6 @@ impl ChatStore {
             .collect();
         let mut rows = Vec::with_capacity(records.len());
         let mut native_index = HashMap::new();
-        let mut kinds = HashMap::new();
         for record in records {
             let parts = participation_map.remove(&record.id).unwrap_or_default();
             for participation in &parts {
@@ -259,9 +257,6 @@ impl ChatStore {
                     record.id.clone(),
                 );
             }
-            if let Some(kind) = HarnessKind::from_id(&record.active_provider) {
-                kinds.insert(record.id.clone(), kind);
-            }
             rows.push(ConversationRow {
                 execution: execution_map.get(&record.id).cloned(),
                 handoff: handoff_map.get(&record.id).cloned(),
@@ -270,7 +265,6 @@ impl ChatStore {
             });
         }
         self.native_index = native_index;
-        self.kinds = kinds;
         self.conversations = rows;
         self.external_sessions = self
             .sessions_db

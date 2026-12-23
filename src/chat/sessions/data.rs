@@ -148,7 +148,10 @@ impl RowData {
         Self {
             id: record.id.clone(),
             title,
-            provider: store.harness_of_conversation(&record.id),
+            provider: live
+                .map(|live| live.harness)
+                .or_else(|| HarnessKind::from_id(&record.active_provider))
+                .unwrap_or_else(|| store.default_provider()),
             participations: row.participations.clone(),
             execution,
             live_status,

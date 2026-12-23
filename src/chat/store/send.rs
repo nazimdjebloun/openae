@@ -48,7 +48,7 @@ impl ChatStore {
     /// The newest message the user sent, for sending it again after a turn
     /// that failed.
     pub fn last_message(&self, conversation_id: &str) -> Option<String> {
-        let live = self.live.get(conversation_id)?;
+        let live = self.chats.live(conversation_id)?;
         live.entries.iter().rev().find_map(|entry| match entry {
             TranscriptEntry::User { text } => Some(text.clone()),
             _ => None,
@@ -70,14 +70,16 @@ impl ChatStore {
         if self.handoff_preparing(conversation_id) {
             return Some("Preparing the conversation for the new provider. Sending is paused.");
         }
-        if self.queued_sends.contains_key(conversation_id) {
-            return Some("Your last message is still waiting to go out.");
-        }
-        if self.applying.contains(conversation_id) {
-            return Some("Applying the selected model. Sending is paused for a moment.");
-        }
-        if self.creating.contains(conversation_id) {
-            return Some("Starting the agent session. Sending is paused for a moment.");
+        if let Some(chat) = self.chats.get(conversation_id) {
+            if chat.queued.is_some() {
+                return Some("Your last message is still waiting to go out.");
+            }
+            if chat.applying {
+                return Some("Applying the selected model. Sending is paused for a moment.");
+            }
+            if chat.creating {
+                return Some("Starting the agent session. Sending is paused for a moment.");
+            }
         }
         if self.turn_active(conversation_id) {
             return Some("A turn is already running. Wait for it to finish or stop it first.");
@@ -96,15 +98,13 @@ impl ChatStore {
     /// turn goes on with the one it has.
     pub fn steers(&self, conversation_id: &str) -> bool {
         self.steering
-            && self.live.get(conversation_id).is_some_and(|live| {
+            && self.chats.live(conversation_id).is_some_and(|live| {
                 live.execution
                     .as_ref()
                     .is_some_and(|execution| execution.state.is_active())
             })
             && self.pending_switch(conversation_id).is_none()
-            && !self.queued_sends.contains_key(conversation_id)
-            && !self.applying.contains(conversation_id)
-            && !self.creating.contains(conversation_id)
+            && !self.chats.get(conversation_id).is_some_and(Chat::sending)
             && !self.handoff_preparing(conversation_id)
             && self.send_target(conversation_id).is_some()
     }
@@ -116,7 +116,7 @@ impl ChatStore {
         let Some(target) = self.send_target(conversation_id) else {
             return false;
         };
-        let Some(live) = self.live.get_mut(conversation_id) else {
+        let Some(live) = self.chats.live_mut(conversation_id) else {
             return false;
         };
         self.steered += 1;
@@ -136,7 +136,7 @@ impl ChatStore {
             move |harness| harness.steer(&session, &prompt),
             move |this, taken, cx| {
                 let db = this.sessions_db.clone();
-                let Some(live) = this.live.get_mut(&id) else {
+                let Some(live) = this.chats.live_mut(&id) else {
                     return;
                 };
                 let waiting = live.steered.iter().position(|one| one.number == number);
@@ -164,8 +164,8 @@ impl ChatStore {
 
     /// Whether a turn is in flight, as far as openAE knows.
     pub fn turn_active(&self, conversation_id: &str) -> bool {
-        self.live
-            .get(conversation_id)
+        self.chats
+            .live(conversation_id)
             .and_then(|live| live.execution.as_ref())
             .is_some_and(|execution| execution.state.is_active())
             || self
@@ -187,7 +187,7 @@ impl ChatStore {
         // A picker choice is staged until the next message is sent. Sending
         // is what actually starts the handoff or model switch, so a misclick
         // can be reverted before anything runs.
-        if let Some(staged) = self.pending_switches.get(conversation_id).cloned() {
+        if let Some(staged) = self.chats.staged(conversation_id).cloned() {
             if let Some(to) = staged.provider
                 && to != self.harness_of_conversation(conversation_id)
             {
@@ -207,13 +207,13 @@ impl ChatStore {
                     let kind = self.harness_of_conversation(conversation_id);
                     return self.queue_until_connected(conversation_id, kind, text, cx);
                 };
-                self.pending_switches.remove(conversation_id);
+                self.chats.unstage(conversation_id);
                 self.apply_model_then_send(conversation_id, target, model, staged.effort, text, cx);
                 return true;
             }
-            self.pending_switches.remove(conversation_id);
+            self.chats.unstage(conversation_id);
         }
-        let Some(live) = self.live.get(conversation_id) else {
+        let Some(live) = self.chats.live(conversation_id) else {
             return false;
         };
         let kind = live.harness;
@@ -243,8 +243,7 @@ impl ChatStore {
             );
             return false;
         }
-        self.queued_sends.insert(conversation_id.to_owned(), text);
-        self.kinds.insert(conversation_id.to_owned(), kind);
+        self.chats.entry(conversation_id).queued = Some(text);
         self.note(
             conversation_id,
             format!(
@@ -270,13 +269,17 @@ impl ChatStore {
     /// prepared waits for that instead and is left alone.
     pub(super) fn take_queued(&mut self, kind: HarnessKind) -> Vec<(String, String)> {
         let ids: Vec<String> = self
-            .queued_sends
-            .keys()
-            .filter(|id| self.kinds.get(*id) == Some(&kind) && !self.handoff_preparing(id))
-            .cloned()
+            .chats
+            .iter()
+            .filter(|(id, chat)| {
+                chat.queued.is_some()
+                    && self.harness_of_conversation(id) == kind
+                    && !self.handoff_preparing(id)
+            })
+            .map(|(id, _)| id.clone())
             .collect();
         ids.into_iter()
-            .filter_map(|id| self.queued_sends.remove(&id).map(|text| (id, text)))
+            .filter_map(|id| self.chats.take_queued(&id).map(|text| (id, text)))
             .collect()
     }
 
@@ -344,7 +347,7 @@ impl ChatStore {
             }
         };
         let title = self.title_from_first_message(conversation_id, &text, now);
-        let Some(live) = self.live.get_mut(conversation_id) else {
+        let Some(live) = self.chats.live_mut(conversation_id) else {
             return false;
         };
         // They were about the turn before.
@@ -428,7 +431,7 @@ impl ChatStore {
                 .sessions_db
                 .mark_handoff_delivered(handoff_id, when::unix_now())
                 .unwrap_or(false)
-            && let Some(live) = self.live.get_mut(conversation_id)
+            && let Some(live) = self.chats.live_mut(conversation_id)
             && live.handoff.as_ref().map(|handoff| handoff.id) == Some(handoff_id)
         {
             live.handoff = None;
@@ -460,7 +463,7 @@ impl ChatStore {
             .latest_execution(conversation_id)
             .ok()
             .flatten();
-        if let Some(live) = self.live.get_mut(conversation_id) {
+        if let Some(live) = self.chats.live_mut(conversation_id) {
             live.execution = latest;
             if still_open {
                 live.held.clear();
@@ -481,7 +484,7 @@ impl ChatStore {
         text: String,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some(live) = self.live.get(conversation_id) else {
+        let Some(live) = self.chats.live(conversation_id) else {
             return false;
         };
         let kind = live.harness;
@@ -501,7 +504,7 @@ impl ChatStore {
         if let Some(mode) = to_start_in {
             setup.mode = mode;
         }
-        self.creating.insert(conversation_id.to_owned());
+        self.chats.entry(conversation_id).creating = true;
         let id = conversation_id.to_owned();
         let root = self.root.clone();
         let model = setup.model.clone();
@@ -531,12 +534,14 @@ impl ChatStore {
                 Ok((session, setup.mode))
             },
             move |this, created, cx| {
-                this.creating.remove(&id);
+                if let Some(chat) = this.chats.get_mut(&id) {
+                    chat.creating = false;
+                }
                 let session = match created {
                     Ok((session, mode)) => {
                         // Kept with the conversation: a later change of the
                         // default is for the chats after it.
-                        if let Some(live) = this.live.get_mut(&id)
+                        if let Some(live) = this.chats.live_mut(&id)
                             && live.agent.is_none()
                         {
                             live.agent = mode;
@@ -588,10 +593,9 @@ impl ChatStore {
         if !stored {
             return Err("the conversation was deleted".to_owned());
         }
-        self.kinds.insert(conversation_id.to_owned(), kind);
         self.native_index
             .insert(native_key(Some(kind), native), conversation_id.to_owned());
-        let picked = self.live.get_mut(conversation_id).map(|live| {
+        let picked = self.chats.live_mut(conversation_id).map(|live| {
             live.harness = kind;
             live.native_session_id = Some(native.clone());
             live.model = model;
@@ -622,7 +626,7 @@ impl ChatStore {
         text: String,
         cx: &mut Context<Self>,
     ) {
-        self.applying.insert(conversation_id.to_owned());
+        self.chats.entry(conversation_id).applying = true;
         self.changed(cx);
         let id = conversation_id.to_owned();
         let applied = model.clone();
@@ -640,7 +644,9 @@ impl ChatStore {
                 apply_model(harness, &session, &setup, &applied, level.as_deref())
             },
             move |this, switched, cx| {
-                this.applying.remove(&id);
+                if let Some(chat) = this.chats.get_mut(&id) {
+                    chat.applying = false;
+                }
                 if let Err(error) = switched {
                     this.report(&id, "Couldn't switch the model", error, cx);
                     this.return_text(&id, text, cx);
@@ -660,7 +666,7 @@ impl ChatStore {
 
     /// Records the active provider's model, on screen and on disk.
     pub(super) fn store_model(&mut self, conversation_id: &str, model: &ModelRef) {
-        if let Some(live) = self.live.get_mut(conversation_id) {
+        if let Some(live) = self.chats.live_mut(conversation_id) {
             live.model = Some(model.clone());
         }
         self.sessions_db
@@ -677,7 +683,7 @@ impl ChatStore {
         // Still waiting for its provider: taking the message back is all
         // there is to stop.
         if !self.handoff_preparing(conversation_id)
-            && let Some(text) = self.queued_sends.remove(conversation_id)
+            && let Some(text) = self.chats.take_queued(conversation_id)
         {
             self.return_text(conversation_id, text, cx);
             return;
@@ -780,7 +786,7 @@ impl ChatStore {
     /// on when it was the last.
     fn settle_held(&mut self, conversation_id: &str, request_id: &str) -> Option<HeldRequest> {
         let db = self.sessions_db.clone();
-        let live = self.live.get_mut(conversation_id)?;
+        let live = self.chats.live_mut(conversation_id)?;
         let request = live.settle(request_id)?;
         if live.held.is_empty() {
             resume_execution(&db, &mut live.execution, when::unix_now());
@@ -791,7 +797,7 @@ impl ChatStore {
     /// Puts a request in the conversation's queue.
     fn hold(&mut self, conversation_id: &str, request: HeldRequest) {
         let db = self.sessions_db.clone();
-        if let Some(live) = self.live.get_mut(conversation_id) {
+        if let Some(live) = self.chats.live_mut(conversation_id) {
             hold_request(&db, live, request, when::unix_now());
         }
     }

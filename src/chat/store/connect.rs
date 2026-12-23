@@ -56,7 +56,9 @@ impl ChatStore {
 
     /// Whether any provider is connected or about to be.
     pub(crate) fn has_connections(&self) -> bool {
-        !self.harnesses.is_empty() || !self.connecting.is_empty()
+        self.providers
+            .iter()
+            .any(|provider| provider.connected() || provider.connecting)
     }
 
     /// Connects one provider if it is not connected yet: when it is first
@@ -64,16 +66,16 @@ impl ChatStore {
     /// [`ChatStore::provider_error`] once they settle.
     pub fn ensure_provider_connected(&mut self, kind: HarnessKind, cx: &mut Context<Self>) {
         if !self.provider_enabled(kind)
-            || self.harnesses.contains_key(&kind)
-            || self.connecting.contains(&kind)
+            || self.providers[kind].connected()
+            || self.providers[kind].connecting
         {
             return;
         }
-        if let Some(wanted) = self.held.get_mut(&kind) {
+        if let Some(wanted) = &mut self.providers[kind].held {
             *wanted = true;
             return;
         }
-        self.connecting.insert(kind);
+        self.providers[kind].connecting = true;
         cx.notify();
         // Headless tests put their own providers in place; a real one is
         // never started for them.
@@ -88,11 +90,8 @@ impl ChatStore {
             })
             .await;
             this.update(cx, |this, cx| {
-                this.connecting.remove(&kind);
-                match program {
-                    Some(program) => this.programs.insert(kind, program),
-                    None => this.programs.remove(&kind),
-                };
+                this.providers[kind].connecting = false;
+                this.providers[kind].program = program;
                 match connected {
                     Ok(harness) => {
                         crate::agent_tools::serve(kind, asks, cx);
@@ -113,33 +112,33 @@ impl ChatStore {
 
     /// Why one provider is unavailable or its discovery failed.
     pub fn provider_error(&self, kind: HarnessKind) -> Option<SharedString> {
-        self.errors.get(&kind).cloned()
+        self.providers[kind].error.clone()
     }
 
     /// Errors currently known, in provider order.
     pub fn errors(&self) -> Vec<(HarnessKind, SharedString)> {
         HarnessKind::ALL
             .into_iter()
-            .filter_map(|kind| self.errors.get(&kind).cloned().map(|error| (kind, error)))
+            .filter_map(|kind| self.provider_error(kind).map(|error| (kind, error)))
             .collect()
     }
 
     /// Whether one provider is connecting.
     pub fn connecting_provider(&self, kind: HarnessKind) -> bool {
-        self.connecting.contains(&kind)
+        self.providers[kind].connecting
     }
 
     /// Whether one provider supports external session discovery, once its
     /// capabilities are known.
     #[cfg(test)]
     pub fn discovery_supported(&self, kind: HarnessKind) -> Option<bool> {
-        self.capabilities
-            .get(&kind)
+        self.providers[kind]
+            .capabilities
             .map(|capabilities| capabilities.session_discovery)
     }
 
     pub(super) fn harness_for(&self, kind: HarnessKind) -> Option<Arc<dyn Harness>> {
-        self.harnesses.get(&kind).cloned()
+        self.providers[kind].harness.clone()
     }
 
     /// The connected provider, once it is: right away when it already is,
@@ -153,7 +152,7 @@ impl ChatStore {
         if let Some(harness) = self.harness_for(kind) {
             let _ = tx.try_send(Ok(harness));
         } else if self.provider_enabled(kind) {
-            self.connect_waiters.entry(kind).or_default().push(tx);
+            self.providers[kind].waiters.push(tx);
             self.ensure_provider_connected(kind, cx);
         } else {
             let _ = tx.try_send(Err(format!("{} is switched off in settings", kind.label())));
@@ -170,13 +169,10 @@ impl ChatStore {
         cx: &mut Context<Self>,
     ) {
         let capabilities = harness.capabilities();
-        self.harnesses.insert(kind, harness.clone());
-        self.capabilities.insert(kind, capabilities);
-        self.errors.remove(&kind);
-        if capabilities.session_discovery {
-            self.unsupported_discovery.remove(&kind);
-        } else {
-            self.unsupported_discovery.insert(kind);
+        self.providers[kind].harness = Some(harness.clone());
+        self.providers[kind].capabilities = Some(capabilities);
+        self.providers[kind].error = None;
+        if !capabilities.session_discovery {
             self.sessions_db
                 .replace_discovered_sessions(
                     &self.project_root_string(),
@@ -188,7 +184,7 @@ impl ChatStore {
         }
         self.load_catalog(kind, cx);
         self.start_pump(kind, cx);
-        for waiter in self.connect_waiters.remove(&kind).unwrap_or_default() {
+        for waiter in self.providers[kind].waiters.split_off(0) {
             let _ = waiter.try_send(Ok(harness.clone()));
         }
         self.refresh_sessions(kind, cx);
@@ -205,7 +201,7 @@ impl ChatStore {
             "chat",
             format_args!("couldn't connect to {}: {error}", kind.label()),
         );
-        for waiter in self.connect_waiters.remove(&kind).unwrap_or_default() {
+        for waiter in self.providers[kind].waiters.split_off(0) {
             let _ = waiter.try_send(Err(error.clone()));
         }
         let doing = format!("Couldn't connect to {}", kind.label());
@@ -218,11 +214,11 @@ impl ChatStore {
 
     /// Forgets a provider's connection, so the next action makes a new one.
     pub(super) fn disconnect(&mut self, kind: HarnessKind, error: String, cx: &mut Context<Self>) {
-        self.errors.insert(kind, error.into());
-        if let Some(harness) = self.harnesses.remove(&kind) {
+        self.providers[kind].error = Some(error.into());
+        if let Some(harness) = self.providers[kind].harness.take() {
             retire(harness);
         }
-        self.connecting.remove(&kind);
+        self.providers[kind].connecting = false;
         self.changed(cx);
     }
 
@@ -237,7 +233,7 @@ impl ChatStore {
                 if let Some(catalog) =
                     read.log_err("chat", &format!("read what {} offers", kind.label()))
                 {
-                    this.catalogs.insert(kind, catalog);
+                    this.providers[kind].catalog = Some(catalog);
                     this.changed(cx);
                 }
             })
@@ -250,9 +246,9 @@ impl ChatStore {
     /// pinned models come first, and the rest keep the catalog's order.
     pub fn models_for(&self, kind: HarnessKind) -> Vec<ModelRef> {
         let preference = self.provider_prefs.get(kind.id());
-        let mut models: Vec<ModelRef> = self
-            .catalogs
-            .get(&kind)
+        let mut models: Vec<ModelRef> = self.providers[kind]
+            .catalog
+            .as_ref()
             .map(|catalog| {
                 catalog
                     .models
@@ -281,7 +277,7 @@ impl ChatStore {
     /// Re-reads one provider's catalog so the model picker has the models
     /// the CLI currently offers (account plan and model list can change).
     pub fn refresh_catalog(&mut self, kind: HarnessKind, cx: &mut Context<Self>) {
-        if !self.harnesses.contains_key(&kind) {
+        if !self.providers[kind].connected() {
             // Connecting reads it.
             return self.ensure_provider_connected(kind, cx);
         }
@@ -291,7 +287,7 @@ impl ChatStore {
         if kind == HarnessKind::OpenCode {
             return;
         }
-        let Some(started_from) = self.programs.get(&kind).cloned() else {
+        let Some(started_from) = self.providers[kind].program.clone() else {
             return;
         };
         cx.spawn(async move |this, cx| {
@@ -307,38 +303,35 @@ impl ChatStore {
 
     /// Whether something in this project works on `kind`, or is about to.
     pub(crate) fn busy_with(&self, kind: HarnessKind) -> bool {
-        self.connecting.contains(&kind)
+        self.providers[kind].connecting
             || self
-                .live
-                .values()
+                .chats
+                .lives()
                 .any(|live| live.harness == kind && live.working())
-            || self
-                .queued_sends
-                .keys()
-                .chain(&self.creating)
-                .chain(&self.applying)
-                .any(|id| self.live.get(id).is_none_or(|live| live.harness == kind))
+            || self.chats.iter().any(|(id, chat)| {
+                chat.sending() && self.chats.live(id).is_none_or(|live| live.harness == kind)
+            })
     }
 
     /// Lets go of `kind` while its program is updated. What is sent
     /// meanwhile waits for [`Self::release_provider`]. The caller drops the harness
     /// away from the UI thread: that ends its processes.
     pub(crate) fn hold_provider(&mut self, kind: HarnessKind) -> Option<Arc<dyn Harness>> {
-        self.outdated.remove(&kind);
-        let harness = self.harnesses.remove(&kind);
-        *self.held.entry(kind).or_default() |= harness.is_some();
+        self.providers[kind].outdated = false;
+        let harness = self.providers[kind].harness.take();
+        *self.providers[kind].held.get_or_insert_default() |= harness.is_some();
         harness
     }
 
     /// Its service was stopped: only a message that waits for it is worth
     /// starting `kind` again.
     pub(crate) fn release_stopped(&mut self, kind: HarnessKind, cx: &mut Context<Self>) {
-        let awaited = self.connect_waiters.contains_key(&kind)
-            || self
-                .queued_sends
-                .keys()
-                .any(|id| self.live.get(id).is_some_and(|live| live.harness == kind));
-        if self.held.remove(&kind).is_some() && awaited {
+        let awaited = !self.providers[kind].waiters.is_empty()
+            || self.chats.iter().any(|(id, chat)| {
+                chat.queued.is_some()
+                    && self.chats.live(id).is_some_and(|live| live.harness == kind)
+            });
+        if self.providers[kind].held.take().is_some() && awaited {
             self.ensure_provider_connected(kind, cx);
         }
     }
@@ -346,7 +339,7 @@ impl ChatStore {
     /// The update is over: connects `kind` again, on what is installed now,
     /// if it was in use or has been asked for since.
     pub(crate) fn release_provider(&mut self, kind: HarnessKind, cx: &mut Context<Self>) {
-        if self.held.remove(&kind) == Some(true) {
+        if self.providers[kind].held.take() == Some(true) {
             self.ensure_provider_connected(kind, cx);
         }
     }
@@ -354,22 +347,19 @@ impl ChatStore {
     /// Starts `kind` again on the program installed now, as soon as none of
     /// its replies is under way. Its chats carry on where they were.
     pub(crate) fn restart_when_idle(&mut self, kind: HarnessKind, cx: &mut Context<Self>) {
-        if self.harnesses.contains_key(&kind) {
-            self.outdated.insert(kind);
+        if self.providers[kind].connected() {
+            self.providers[kind].outdated = true;
             self.restart_outdated(cx);
         }
     }
 
     pub(super) fn restart_outdated(&mut self, cx: &mut Context<Self>) {
-        let idle: Vec<HarnessKind> = self
-            .outdated
-            .iter()
-            .copied()
-            .filter(|kind| !self.busy_with(*kind))
-            .collect();
-        for kind in idle {
-            self.outdated.remove(&kind);
-            if let Some(harness) = self.harnesses.remove(&kind) {
+        for kind in HarnessKind::ALL {
+            if !self.providers[kind].outdated || self.busy_with(kind) {
+                continue;
+            }
+            self.providers[kind].outdated = false;
+            if let Some(harness) = self.providers[kind].harness.take() {
                 retire(harness);
             }
             self.ensure_provider_connected(kind, cx);
@@ -379,7 +369,9 @@ impl ChatStore {
     /// Providers whose capabilities are known and do not support session
     /// discovery.
     pub fn unsupported_discovery(&self) -> impl Iterator<Item = HarnessKind> + '_ {
-        self.unsupported_discovery.iter().copied()
+        HarnessKind::ALL
+            .into_iter()
+            .filter(|kind| self.providers[*kind].lacks_discovery())
     }
 }
 

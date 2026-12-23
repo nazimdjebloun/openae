@@ -89,8 +89,8 @@ impl ChatStore {
             self.native_index.insert(key, id.clone());
             return Some(id);
         }
-        self.live
-            .values()
+        self.chats
+            .lives()
             .find(|live| live.harness == kind && live.native_session_id.as_deref() == Some(native))
             .map(|live| live.conversation_id.clone())
     }
@@ -111,8 +111,8 @@ impl ChatStore {
     ) -> Option<crate::agent_tools::Caller> {
         let conversation = self.conversation_for_update(kind, native)?;
         let title = self
-            .live
-            .get(&conversation)
+            .chats
+            .live(&conversation)
             .map(|live| live.title.clone())
             .or_else(|| {
                 let mut rows = self.conversations.iter();
@@ -156,16 +156,16 @@ impl ChatStore {
                 // Session-less harness updates (stream lost, app-server
                 // stopped, connected notices) apply to every open
                 // conversation of that provider instead of being dropped.
-                self.live
-                    .iter()
-                    .filter(|(_, live)| live.harness == kind)
-                    .map(|(id, _)| id.clone())
+                self.chats
+                    .lives()
+                    .filter(|live| live.harness == kind)
+                    .map(|live| live.conversation_id.clone())
                     .collect()
             } else {
                 let Some(conversation_id) = self.conversation_for_update(kind, &native) else {
                     continue;
                 };
-                if !self.live.contains_key(&conversation_id) {
+                if !self.chats.is_loaded(&conversation_id) {
                     let Some(record) = self
                         .sessions_db
                         .conversation(&conversation_id)
@@ -175,7 +175,7 @@ impl ChatStore {
                         continue;
                     };
                     let live = self.make_live_from_db(&record);
-                    self.live.insert(conversation_id.clone(), live);
+                    self.chats.load(live);
                 }
                 vec![conversation_id]
             };
@@ -238,7 +238,7 @@ impl ChatStore {
                 | AgentEvent::ActivitiesReconciled { .. }
         );
         about_activities
-            || self.live.get(conversation_id).is_some_and(|live| {
+            || self.chats.live(conversation_id).is_some_and(|live| {
                 live.harness == kind
                     && (native.is_empty() || live.native_session_id.as_deref() == Some(native))
             })
@@ -269,7 +269,7 @@ impl ChatStore {
         let changed = !transcript_only;
         let mut refresh_sessions = None;
         let mut sync_transcript = false;
-        let Some(mut live) = self.live.remove(conversation_id) else {
+        let Some(mut live) = self.chats.take_live(conversation_id) else {
             return EventEffect::default();
         };
         let db = self.sessions_db.clone();
@@ -482,7 +482,7 @@ impl ChatStore {
             ),
         }
 
-        self.live.insert(conversation_id.to_owned(), live);
+        self.chats.load(live);
         EventEffect {
             changed,
             transcript,

@@ -201,8 +201,8 @@ impl ChatStore {
         cx: &mut Context<Self>,
     ) {
         let Some(activity) = self
-            .live
-            .get(conversation_id)
+            .chats
+            .live(conversation_id)
             .and_then(|live| {
                 live.activities
                     .iter()
@@ -231,8 +231,8 @@ impl ChatStore {
                     return;
                 }
                 let snapshot = this
-                    .live
-                    .get_mut(&id)
+                    .chats
+                    .live_mut(&id)
                     .and_then(|live| {
                         Arc::make_mut(&mut live.activities)
                             .iter_mut()

@@ -29,7 +29,7 @@ impl ChatStore {
         conversation_id: &str,
         cx: &mut Context<Self>,
     ) {
-        let Some(live) = self.live.get(conversation_id) else {
+        let Some(live) = self.chats.live(conversation_id) else {
             return;
         };
         let kind = live.harness;
@@ -45,8 +45,7 @@ impl ChatStore {
         let Some(harness) = self.harness_for(kind) else {
             return;
         };
-        if !self.syncing.insert(conversation_id.to_owned()) {
-            self.sync_again.insert(conversation_id.to_owned());
+        if !self.chats.entry(conversation_id).syncing.begin() {
             return;
         }
         let id = conversation_id.to_owned();
@@ -57,10 +56,13 @@ impl ChatStore {
             harness,
             move |harness| harness.transcript_items(&session),
             move |this, read, cx| {
-                this.syncing.remove(&id);
+                let again = this
+                    .chats
+                    .get_mut(&id)
+                    .is_some_and(|chat| chat.syncing.end());
                 // Checks that the conversation still runs on that session.
                 this.apply_provider_transcript(&id, kind, &native, read, cx);
-                if this.sync_again.remove(&id) {
+                if again {
                     this.request_transcript_sync(&id, cx);
                 }
             },
@@ -78,7 +80,7 @@ impl ChatStore {
         read: Result<Vec<TranscriptItem>, HarnessError>,
         cx: &mut Context<Self>,
     ) {
-        let Some(live) = self.live.get(conversation_id) else {
+        let Some(live) = self.chats.live(conversation_id) else {
             return;
         };
         if live.harness != kind || live.native_session_id.as_deref() != Some(native_session_id) {
@@ -155,8 +157,8 @@ impl ChatStore {
     /// as reasoning or a tool still running, keeps its place.
     pub(super) fn reload_live_entries_from_db(&mut self, conversation_id: &str) {
         let loaded = self
-            .live
-            .get(conversation_id)
+            .chats
+            .live(conversation_id)
             .map(|live| {
                 live.persisted
                     .iter()
@@ -169,7 +171,7 @@ impl ChatStore {
             .sessions_db
             .messages_tail(conversation_id, loaded)
             .unwrap_or_default();
-        let Some(live) = self.live.get_mut(conversation_id) else {
+        let Some(live) = self.chats.live_mut(conversation_id) else {
             return;
         };
         let live_only = take_live_only(live);

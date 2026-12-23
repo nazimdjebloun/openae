@@ -459,10 +459,6 @@ impl ErrorLine {
 pub struct ChatStore {
     root: PathBuf,
     sessions_db: SessionStore,
-    /// Providers being connected right now.
-    connecting: HashSet<HarnessKind>,
-    /// Last connection or discovery error per provider.
-    errors: HashMap<HarnessKind, SharedString>,
     /// The provider new chats start on.
     harness_kind: HarnessKind,
     /// What new chats start on, from settings.
@@ -473,74 +469,24 @@ pub struct ChatStore {
     steered: u64,
     /// Provider switches and default models from the shared settings.
     provider_prefs: ProviderPreferences,
-    /// Every connected provider, kept so chats from one keep working while
-    /// another is active.
-    harnesses: HashMap<HarnessKind, Arc<dyn Harness>>,
-    /// Providers being updated, and whether each is wanted: none of them
-    /// starts until that is over.
-    held: HashMap<HarnessKind, bool>,
-    /// Which program each connected provider was started from.
-    programs: HashMap<HarnessKind, ProgramStamp>,
-    /// Providers to start again once nothing works in them, because their
-    /// program was updated.
-    outdated: HashSet<HarnessKind>,
-    /// Who waits for a provider being connected.
-    connect_waiters: HashMap<HarnessKind, Vec<ConnectWaiter>>,
-    capabilities: HashMap<HarnessKind, Capabilities>,
-    unsupported_discovery: HashSet<HarnessKind>,
-    catalogs: HashMap<HarnessKind, Catalog>,
-    /// Live conversation state, keyed by openAE conversation id.
-    live: HashMap<String, LiveSession>,
+    /// Each provider: its connection and what it offers.
+    providers: Providers,
+    /// Each chat that is loaded or that something is under way in.
+    chats: Chats,
     /// "provider_id:native_session_id" -> openAE conversation id, so provider
     /// events resolve without a database query.
     native_index: HashMap<String, String>,
-    /// The active provider of every known conversation, by openAE id.
-    kinds: HashMap<String, HarnessKind>,
-    /// Conversations whose first-send provider session is being created.
-    creating: HashSet<String>,
-    /// Conversations with an older-history page read in flight.
-    loading_older: HashSet<String>,
-    /// Provider/model choices staged until the next message is sent.
-    pending_switches: HashMap<String, PendingSwitch>,
-    /// The choice each switch being prepared was started with, staged again
-    /// when it doesn't work out.
-    staged_before: HashMap<String, PendingSwitch>,
-    /// Messages waiting for their provider: to connect, or to be ready for
-    /// the conversation after a switch.
-    queued_sends: HashMap<String, String>,
-    /// Conversations whose staged model is being applied before a send.
-    applying: HashSet<String>,
     /// Conversations restored from the database, for the session list.
     conversations: Vec<ConversationRow>,
     /// Unlinked provider sessions discovered for this project.
     external_sessions: Vec<DiscoveredSessionRecord>,
     filter: SessionFilter,
-    attaching: HashSet<String>,
-    /// Conversations loaded for a tab nobody has looked at yet: their
-    /// provider session is left alone until then.
-    dormant: HashSet<String>,
-    /// When each loaded conversation was last at work or typed in.
-    used: HashMap<String, Instant>,
-    /// Conversations whose session was made ready for a message.
-    warmed: HashSet<String>,
-    /// Conversations whose session was let go of since they were last used.
-    rested: HashSet<String>,
-    /// The open tabs, by conversation: each holds the other end.
-    watched: HashMap<String, Weak<Watched>>,
     /// The activity a conversation's tab was asked to show, until it does.
     asked_activity: Option<(String, Option<String>)>,
-    /// Conversations whose provider transcript is being fetched.
-    syncing: HashSet<String>,
-    /// Conversations that asked for another sync while one was in flight.
-    sync_again: HashSet<String>,
     /// Kept so dropping the store cancels the ticker instead of leaving a
     /// timer loop behind (important for short-lived test contexts).
     ticker_task: Option<Task<()>>,
     refresh_count: usize,
-    /// Providers whose session list is being read.
-    refreshing: HashSet<HarnessKind>,
-    /// Providers whose session list should be read once more after that.
-    refresh_again: HashSet<HarnessKind>,
 }
 
 /// Kept by a tab for as long as it shows a conversation.
@@ -564,17 +510,21 @@ mod open;
 pub mod samples;
 mod send;
 mod staging;
+mod state;
 #[cfg(test)]
 mod test_support;
 #[cfg(test)]
 mod tests;
 
 pub use modes::{EffortChoice, ModeChoice};
+use state::{Chat, Chats, Providers};
 
 impl Drop for ChatStore {
     fn drop(&mut self) {
-        for (_, harness) in self.harnesses.drain() {
-            connect::retire(harness);
+        for provider in self.providers.iter_mut() {
+            if let Some(harness) = provider.harness.take() {
+                connect::retire(harness);
+            }
         }
     }
 }
@@ -596,46 +546,20 @@ impl ChatStore {
         let mut this = Self {
             root,
             sessions_db,
-            connecting: HashSet::new(),
-            errors: HashMap::new(),
             harness_kind: HarnessKind::default(),
             default_chat: None,
             steering: false,
             steered: 0,
             provider_prefs: ProviderPreferences::default(),
-            harnesses: HashMap::new(),
-            held: HashMap::new(),
-            programs: HashMap::new(),
-            outdated: HashSet::new(),
-            connect_waiters: HashMap::new(),
-            capabilities: HashMap::new(),
-            unsupported_discovery: HashSet::new(),
-            catalogs: HashMap::new(),
-            live: HashMap::new(),
+            providers: Providers::default(),
+            chats: Chats::default(),
             native_index: HashMap::new(),
-            kinds: HashMap::new(),
-            creating: HashSet::new(),
-            loading_older: HashSet::new(),
-            pending_switches: HashMap::new(),
-            staged_before: HashMap::new(),
-            queued_sends: HashMap::new(),
-            applying: HashSet::new(),
             conversations: Vec::new(),
             external_sessions: Vec::new(),
             filter,
-            attaching: HashSet::new(),
-            dormant: HashSet::new(),
-            used: HashMap::new(),
-            warmed: HashSet::new(),
-            rested: HashSet::new(),
-            watched: HashMap::new(),
             asked_activity: None,
-            syncing: HashSet::new(),
-            sync_again: HashSet::new(),
             ticker_task: None,
             refresh_count: 0,
-            refreshing: HashSet::new(),
-            refresh_again: HashSet::new(),
         };
         this.reload_lists();
         this
@@ -672,10 +596,8 @@ impl ChatStore {
 
     /// Whether an agent is working, or a message is on its way to one.
     pub fn busy(&self) -> bool {
-        !self.queued_sends.is_empty()
-            || !self.creating.is_empty()
-            || !self.applying.is_empty()
-            || self.live.values().any(LiveSession::working)
+        self.chats.iter().any(|(_, chat)| chat.sending())
+            || self.chats.lives().any(LiveSession::working)
     }
 
     /// The provider new chats start on.
@@ -737,7 +659,7 @@ impl ChatStore {
                 _ => {}
             }
         }
-        let running = self.live.values().any(LiveSession::working)
+        let running = self.chats.lives().any(LiveSession::working)
             || self
                 .conversations
                 .iter()

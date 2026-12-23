@@ -37,7 +37,7 @@ impl ChatStore {
     /// provider has said which it has.
     pub fn mode_choice(&self, conversation_id: &str) -> Option<ModeChoice> {
         let provider = self.next_provider(conversation_id);
-        let modes = self.catalogs.get(&provider)?.agents.clone();
+        let modes = self.providers[provider].catalog.as_ref()?.agents.clone();
         let picked = if self.staged_provider(conversation_id).is_some() {
             self.mode_after_switch(conversation_id, provider)
         } else {
@@ -70,7 +70,7 @@ impl ChatStore {
     /// effect right away, or when the first message creates the session.
     pub fn set_mode(&mut self, conversation_id: &str, mode: AgentKindRef, cx: &mut Context<Self>) {
         if self.staged_provider(conversation_id).is_some() {
-            if let Some(pending) = self.pending_switches.get_mut(conversation_id) {
+            if let Some(pending) = self.chats.staged_mut(conversation_id) {
                 pending.mode = Some(mode.id);
             }
             self.changed(cx);
@@ -112,14 +112,20 @@ impl ChatStore {
             }
             None => self.active_model_of(conversation_id),
         };
-        picked.or_else(|| self.catalogs.get(&provider)?.default_model.clone())
+        picked.or_else(|| {
+            self.providers[provider]
+                .catalog
+                .as_ref()?
+                .default_model
+                .clone()
+        })
     }
 
     /// The effort levels to offer for the next message's model, or `None`
     /// when it has none to choose from.
     pub fn effort_choice(&self, conversation_id: &str) -> Option<EffortChoice> {
         let provider = self.next_provider(conversation_id);
-        let catalog = self.catalogs.get(&provider)?;
+        let catalog = self.providers[provider].catalog.as_ref()?;
         let pending = self.pending_switch(conversation_id);
         let staged =
             pending.is_some_and(|pending| pending.provider.is_some() || pending.model.is_some());
@@ -128,8 +134,8 @@ impl ChatStore {
         let current = if staged {
             pending.and_then(|pending| pending.effort.clone())
         } else {
-            self.live
-                .get(conversation_id)
+            self.chats
+                .live(conversation_id)
                 .and_then(|live| live.effort.clone())
         };
         Some(EffortChoice {
@@ -147,7 +153,7 @@ impl ChatStore {
         effort: Option<String>,
         cx: &mut Context<Self>,
     ) {
-        if let Some(pending) = self.pending_switches.get_mut(conversation_id)
+        if let Some(pending) = self.chats.staged_mut(conversation_id)
             && !pending.is_empty()
         {
             pending.effort = effort;
@@ -155,8 +161,8 @@ impl ChatStore {
             return;
         }
         let before = self
-            .live
-            .get(conversation_id)
+            .chats
+            .live(conversation_id)
             .and_then(|live| live.effort.clone());
         if before == effort {
             return;
@@ -169,7 +175,7 @@ impl ChatStore {
             conversation_id,
             move |harness, session| harness.set_effort(session, effort.as_deref()),
             move |this, error, cx| {
-                let current = this.live.get(&id).and_then(|live| live.effort.clone());
+                let current = this.chats.live(&id).and_then(|live| live.effort.clone());
                 if current == picked {
                     this.store_effort(&id, before.as_deref());
                 }
@@ -189,7 +195,7 @@ impl ChatStore {
         failed: impl FnOnce(&mut Self, HarnessError, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) {
-        let Some(live) = self.live.get(conversation_id) else {
+        let Some(live) = self.chats.live(conversation_id) else {
             return;
         };
         let Some(native) = live.native_session_id.clone() else {
@@ -228,8 +234,8 @@ impl ChatStore {
     /// The mode id the conversation runs with, when one was picked or
     /// reported.
     fn current_mode(&self, conversation_id: &str) -> Option<String> {
-        self.live
-            .get(conversation_id)
+        self.chats
+            .live(conversation_id)
             .and_then(|live| live.agent.clone())
     }
 
@@ -239,13 +245,13 @@ impl ChatStore {
     /// outer one means the conversation has started already, and keeps what
     /// it started with, or the provider's modes aren't known yet.
     pub(super) fn mode_to_start_in(&self, conversation_id: &str) -> Option<Option<String>> {
-        let live = self.live.get(conversation_id)?;
+        let live = self.chats.live(conversation_id)?;
         let started = live.native_session_id.is_some() || !live.entries.is_empty();
         if started || live.agent.is_some() {
             return None;
         }
         let picked = self.provider_prefs.get(live.harness.id()).mode;
-        let catalog = self.catalogs.get(&live.harness)?;
+        let catalog = self.providers[live.harness].catalog.as_ref()?;
         Some(new_chat_mode(catalog, picked.as_deref()))
     }
 
@@ -253,7 +259,7 @@ impl ChatStore {
     /// asking.
     pub(super) fn allows_all(&self, conversation_id: &str) -> bool {
         let kind = self.harness_of_conversation(conversation_id);
-        let Some(catalog) = self.catalogs.get(&kind) else {
+        let Some(catalog) = self.providers[kind].catalog.as_ref() else {
             return false;
         };
         let mode = match self.current_mode(conversation_id) {
@@ -267,8 +273,9 @@ impl ChatStore {
     /// was picked, or its provider can't say.
     pub(super) fn picked_access(&self, conversation_id: &str) -> Option<ModeAccess> {
         let mode = self.current_mode(conversation_id)?;
-        self.catalogs
-            .get(&self.harness_of_conversation(conversation_id))?
+        self.providers[self.harness_of_conversation(conversation_id)]
+            .catalog
+            .as_ref()?
             .agents
             .iter()
             .find(|agent| agent.id == mode)?
@@ -296,8 +303,9 @@ impl ChatStore {
             return Some(earlier);
         }
         let access = self.picked_access(conversation_id)?;
-        self.catalogs
-            .get(&to)?
+        self.providers[to]
+            .catalog
+            .as_ref()?
             .mode_for_access(Some(access))
             .map(|mode| mode.id.clone())
     }
@@ -330,7 +338,7 @@ impl ChatStore {
 
     /// Records the active provider's mode, on screen and on disk.
     pub(super) fn store_mode(&mut self, conversation_id: &str, mode: Option<&str>) {
-        if let Some(live) = self.live.get_mut(conversation_id) {
+        if let Some(live) = self.chats.live_mut(conversation_id) {
             live.agent = mode.map(str::to_owned);
         }
         self.sessions_db
@@ -340,7 +348,7 @@ impl ChatStore {
 
     /// Records the active provider's effort, on screen and on disk.
     pub(super) fn store_effort(&mut self, conversation_id: &str, effort: Option<&str>) {
-        if let Some(live) = self.live.get_mut(conversation_id) {
+        if let Some(live) = self.chats.live_mut(conversation_id) {
             live.effort = effort.map(str::to_owned);
         }
         self.sessions_db

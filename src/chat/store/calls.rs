@@ -33,7 +33,7 @@ impl ChatStore {
 
     /// The connected provider and native session a conversation runs on.
     pub(super) fn send_target(&self, conversation_id: &str) -> Option<SendTarget> {
-        let live = self.live.get(conversation_id)?;
+        let live = self.chats.live(conversation_id)?;
         Some(SendTarget {
             kind: live.harness,
             harness: self.harness_for(live.harness)?,
@@ -68,7 +68,7 @@ impl ChatStore {
     ) {
         let detail = error.to_string();
         host::log::warn("chat", format_args!("{doing}: {detail}"));
-        if let Some(live) = self.live.get_mut(conversation_id) {
+        if let Some(live) = self.chats.live_mut(conversation_id) {
             push_error(
                 live,
                 ErrorLine::new(classify_error(&detail, None), Some(doing), detail),
@@ -85,7 +85,7 @@ impl ChatStore {
         text: impl Into<String>,
         cx: &mut Context<Self>,
     ) {
-        if let Some(live) = self.live.get_mut(conversation_id) {
+        if let Some(live) = self.chats.live_mut(conversation_id) {
             push_notice(live, text.into(), NoticeLevel::Info);
         }
         self.changed(cx);

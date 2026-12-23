@@ -61,7 +61,7 @@ impl ChatStore {
         cx: &mut Context<Self>,
     ) {
         self.ensure_live_for_test(conversation_id);
-        let Some(mut live) = self.live.remove(conversation_id) else {
+        let Some(mut live) = self.chats.take_live(conversation_id) else {
             return;
         };
         let now = when::unix_now();
@@ -107,7 +107,7 @@ impl ChatStore {
         };
         live.entries.push(entry);
         live.persisted.push(persisted);
-        self.live.insert(conversation_id.to_owned(), live);
+        self.chats.load(live);
         self.reload_lists();
         cx.notify();
         cx.emit(ChatEvent::Changed);
@@ -120,13 +120,13 @@ impl ChatStore {
     /// headless tests.
     pub(crate) fn live_mut_for_test(&mut self, conversation_id: &str) -> &mut LiveSession {
         self.ensure_live_for_test(conversation_id);
-        self.live
-            .get_mut(conversation_id)
+        self.chats
+            .live_mut(conversation_id)
             .expect("live session was just ensured")
     }
 
     pub(super) fn ensure_live_for_test(&mut self, conversation_id: &str) {
-        if self.live.contains_key(conversation_id) {
+        if self.chats.is_loaded(conversation_id) {
             return;
         }
         let now = when::unix_now();
@@ -157,7 +157,7 @@ impl ChatStore {
             .flatten()
         {
             let live = self.make_live_from_db(&record);
-            self.live.insert(conversation_id.to_owned(), live);
+            self.chats.load(live);
             self.reload_lists();
         }
     }
@@ -195,7 +195,7 @@ impl ChatStore {
         }
         if let Some(record) = self.sessions_db.conversation(&id).ok().flatten() {
             let live = self.make_live_from_db(&record);
-            self.live.insert(id.clone(), live);
+            self.chats.load(live);
         }
         self.reload_lists();
         id

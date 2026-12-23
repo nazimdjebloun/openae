@@ -39,8 +39,8 @@ impl ChatStore {
             return false;
         }
         let from = HarnessKind::from_id(&record.active_provider).unwrap_or_else(|| {
-            self.live
-                .get(conversation_id)
+            self.chats
+                .live(conversation_id)
                 .map_or(self.harness_kind, |live| live.harness)
         });
         if from == to {
@@ -60,7 +60,7 @@ impl ChatStore {
         {
             return false;
         }
-        let live_busy = self.live.get(conversation_id).is_some_and(|live| {
+        let live_busy = self.chats.live(conversation_id).is_some_and(|live| {
             !live.held.is_empty()
                 || !matches!(live.status, SessionLiveStatus::Idle)
                 || live
@@ -96,7 +96,7 @@ impl ChatStore {
                 completed_at: Some(now),
             });
             if let Ok(failed) = failed {
-                if let Some(live) = self.live.get_mut(conversation_id) {
+                if let Some(live) = self.chats.live_mut(conversation_id) {
                     live.handoff = Some(failed);
                 }
                 self.reload_lists();
@@ -106,9 +106,9 @@ impl ChatStore {
             return false;
         }
 
-        if !self.live.contains_key(conversation_id) {
+        if !self.chats.is_loaded(conversation_id) {
             let live = self.make_live_from_db(&record);
-            self.live.insert(conversation_id.to_owned(), live);
+            self.chats.load(live);
         }
         let created = self.sessions_db.create_handoff(NewHandoff {
             conversation_id: conversation_id.to_owned(),
@@ -126,7 +126,7 @@ impl ChatStore {
         let handoff = match created {
             Ok(handoff) => handoff,
             Err(error) => {
-                if let Some(live) = self.live.get_mut(conversation_id) {
+                if let Some(live) = self.chats.live_mut(conversation_id) {
                     let detail = error.to_string();
                     push_error(
                         live,
@@ -142,23 +142,22 @@ impl ChatStore {
                 return false;
             }
         };
-        if let Some(live) = self.live.get_mut(conversation_id) {
+        if let Some(live) = self.chats.live_mut(conversation_id) {
             live.handoff = Some(handoff.clone());
         }
         // Everything the switch depends on is settled now: what the user
         // staged for this provider, or what the conversation last used on it.
         let staged = self
-            .pending_switches
-            .remove(conversation_id)
+            .chats
+            .unstage(conversation_id)
             .filter(|pending| pending.provider == Some(to));
         let mode = {
             // Read back through the staged choice it may contain.
             if let Some(staged) = &staged {
-                self.pending_switches
-                    .insert(conversation_id.to_owned(), staged.clone());
+                self.chats.entry(conversation_id).staged = Some(staged.clone());
             }
             let mode = self.mode_after_switch(conversation_id, to);
-            self.pending_switches.remove(conversation_id);
+            self.chats.unstage(conversation_id);
             mode
         };
         let requested = staged.as_ref().and_then(|staged| staged.model.clone());
@@ -191,15 +190,13 @@ impl ChatStore {
             },
             root: self.root.clone(),
         };
-        self.staged_before.insert(
-            conversation_id.to_owned(),
-            staged.unwrap_or_else(|| PendingSwitch {
-                provider: Some(to),
-                ..PendingSwitch::default()
-            }),
-        );
-        if let Some(text) = queued {
-            self.queued_sends.insert(conversation_id.to_owned(), text);
+        let chat = self.chats.entry(conversation_id);
+        chat.staged_before = Some(staged.unwrap_or_else(|| PendingSwitch {
+            provider: Some(to),
+            ..PendingSwitch::default()
+        }));
+        if queued.is_some() {
+            chat.queued = queued;
         }
 
         let prior_providers: Vec<String> = self
@@ -304,8 +301,7 @@ impl ChatStore {
             }
             Ok(true) => {}
         }
-        self.staged_before.remove(conversation_id);
-        self.kinds.insert(conversation_id.to_owned(), to);
+        self.chats.entry(conversation_id).staged_before = None;
         self.native_index
             .insert(native_key(Some(to), &native), conversation_id.to_owned());
         let handoff = self
@@ -314,7 +310,7 @@ impl ChatStore {
             .ok()
             .flatten()
             .filter(visible_handoff);
-        if let Some(live) = self.live.get_mut(conversation_id) {
+        if let Some(live) = self.chats.live_mut(conversation_id) {
             live.harness = to;
             live.native_session_id = Some(native);
             live.status = SessionLiveStatus::Idle;
@@ -337,7 +333,7 @@ impl ChatStore {
         // The message that triggered this switch goes out as soon as the
         // destination provider is ready; the handoff summary travels with it
         // through the normal send path.
-        if let Some(text) = self.queued_sends.remove(conversation_id)
+        if let Some(text) = self.chats.take_queued(conversation_id)
             && !self.send(conversation_id, text.clone(), cx)
         {
             self.return_text(conversation_id, text, cx);
@@ -349,13 +345,10 @@ impl ChatStore {
     /// composer, so sending it retries. It is never sent to the provider the
     /// user meant to leave.
     fn undo_switch(&mut self, conversation_id: &str, cx: &mut Context<Self>) {
-        let staged = self.staged_before.remove(conversation_id);
-        if let Some(text) = self.queued_sends.remove(conversation_id) {
-            if let Some(staged) = staged {
-                self.pending_switches
-                    .entry(conversation_id.to_owned())
-                    .or_insert(staged);
-            }
+        let chat = self.chats.entry(conversation_id);
+        let staged = chat.staged_before.take();
+        if let Some(text) = chat.queued.take() {
+            chat.staged = chat.staged.take().or(staged);
             self.return_text(conversation_id, text, cx);
         }
     }
@@ -374,7 +367,7 @@ impl ChatStore {
             .fail_handoff(handoff_id, &error, now)
             .log_err("chat", "record the failed switch");
         if let Ok(Some(handoff)) = self.sessions_db.handoff(handoff_id)
-            && let Some(live) = self.live.get_mut(conversation_id)
+            && let Some(live) = self.chats.live_mut(conversation_id)
             && live.handoff.as_ref().map(|current| current.id) == Some(handoff_id)
         {
             live.handoff = Some(handoff).filter(visible_handoff);
@@ -388,8 +381,8 @@ impl ChatStore {
     /// active and the canonical history is untouched.
     pub fn cancel_handoff(&mut self, conversation_id: &str, cx: &mut Context<Self>) {
         let Some(handoff) = self
-            .live
-            .get(conversation_id)
+            .chats
+            .live(conversation_id)
             .and_then(|live| live.handoff.clone())
         else {
             return;
@@ -401,7 +394,7 @@ impl ChatStore {
         self.sessions_db
             .cancel_handoff(handoff.id, now)
             .log_err("chat", "cancel the switch");
-        if let Some(live) = self.live.get_mut(conversation_id) {
+        if let Some(live) = self.chats.live_mut(conversation_id) {
             live.handoff = self
                 .sessions_db
                 .handoff(handoff.id)
@@ -417,8 +410,8 @@ impl ChatStore {
     /// Retries a failed handoff to its destination as a new handoff version.
     pub fn retry_handoff(&mut self, conversation_id: &str, cx: &mut Context<Self>) {
         let Some(handoff) = self
-            .live
-            .get(conversation_id)
+            .chats
+            .live(conversation_id)
             .and_then(|live| live.handoff.clone())
         else {
             return;
@@ -435,7 +428,7 @@ impl ChatStore {
     /// Dismisses a failed or cancelled handoff banner without discarding the
     /// handoff row from history.
     pub fn dismiss_handoff(&mut self, conversation_id: &str, cx: &mut Context<Self>) {
-        if let Some(live) = self.live.get_mut(conversation_id) {
+        if let Some(live) = self.chats.live_mut(conversation_id) {
             let dismissible = live
                 .handoff
                 .as_ref()

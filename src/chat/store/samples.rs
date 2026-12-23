@@ -106,7 +106,7 @@ impl ChatStore {
     /// Makes a sample's turn as old as it says it is.
     fn age_sample(&mut self, id: &str, turn: &Turn) {
         let now = when::unix_now();
-        let Some(live) = self.live.get_mut(id) else {
+        let Some(live) = self.chats.live_mut(id) else {
             return;
         };
         let Some(execution) = live.execution.as_mut() else {
