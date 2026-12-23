@@ -34,7 +34,7 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Animation, AnimationExt, AnyElement, App, DismissEvent, Entity, FocusHandle, Focusable,
+    Animation, AnimationExt, AnyElement, App, DismissEvent, Div, Entity, FocusHandle, Focusable,
     FontWeight, ListAlignment, ListState, Pixels, Point, Rgba, Role, SharedString, Subscription,
     TestSupportExt as _, WeakEntity, Window, div, list, px,
 };
@@ -50,6 +50,7 @@ use crate::ui::{self, ActionMenu, PromptField, color, radius, size, space, text}
 use crate::when;
 
 mod cards;
+mod contents;
 mod data;
 mod list;
 mod menu;
@@ -96,6 +97,19 @@ enum Section {
 }
 
 impl Section {
+    /// How many sections there are.
+    const COUNT: usize = 7;
+
+    /// The sections openAE's threads can be in.
+    const THREADS: [Self; 6] = [
+        Self::Inactive,
+        Self::Working,
+        Self::Snoozed,
+        Self::Archived,
+        Self::Trash,
+        Self::Done,
+    ];
+
     fn label(self) -> &'static str {
         match self {
             Self::Inactive => "Inactive",
@@ -154,14 +168,14 @@ pub struct SessionList {
     open_sections: HashSet<Section>,
     /// Per-section reveal generations, bumped each time a section opens so
     /// its rows replay the reveal animation.
-    reveal_generations: [u64; 7],
+    reveal_generations: [u64; Section::COUNT],
     /// When each section last opened, for retiring its reveal animation.
-    reveal_starts: [Option<Instant>; 7],
+    reveal_starts: [Option<Instant>; Section::COUNT],
     /// Per-section close generations, bumped each time a section closes
     /// so its rows play the same reveal in reverse while they fold away.
-    close_generations: [u64; 7],
+    close_generations: [u64; Section::COUNT],
     /// When each section last started closing.
-    close_starts: [Option<Instant>; 7],
+    close_starts: [Option<Instant>; Section::COUNT],
     /// Sections mid-close: their rows stay listed (animating out) until
     /// the close animation retires them.
     closing_sections: HashSet<Section>,
