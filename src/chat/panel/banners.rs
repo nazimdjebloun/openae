@@ -1,12 +1,11 @@
 //! What the composer's drawer says of a switch: a staged one, and a handoff
 //! that is running or waiting to be delivered.
 
-use super::*;
-use crate::ui::tight;
+use std::rc::Rc;
 
-/// The provider handoff: preparing with a spinner
-/// and cancel, failed with retry/dismiss (keeping the previous provider), or
-/// ready with the summary waiting for the next message.
+use super::*;
+use crate::chat::ui::switching::{self, OnSwitch, SwitchAction};
+
 impl ChatPanel {
     /// The staged provider/model choice for the next message, with an Undo
     /// action that reverts it before anything runs.
@@ -15,240 +14,52 @@ impl ChatPanel {
         snapshot: &PanelSnapshot,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let provider = snapshot.pending_provider;
-        let model_name = snapshot
-            .pending_model
-            .as_ref()
-            .map(|model| display_model_name(&model.name))
-            .filter(|name| !name.is_empty());
-        if provider.is_none() && model_name.is_none() {
-            return None;
-        }
-        let harness = Harness::from(provider.unwrap_or(snapshot.harness));
-        let title = match (provider, &model_name) {
-            (Some(provider), Some(model)) => {
-                format!("Next message switches to {} · {model}", provider.label())
-            }
-            (Some(provider), None) => format!("Next message switches to {}", provider.label()),
-            (None, Some(model)) => format!("Next message uses {model}"),
-            (None, None) => return None,
-        };
-        let undo = cx.listener(|this, _, _, cx| {
-            let conversation_id = this.conversation_id.clone();
-            this.store.update(cx, |store, cx| {
-                store.clear_pending_switch(&conversation_id, cx);
-            });
-        });
-        Some(
-            h_flex()
-                .w_full()
-                .min_w_0()
-                .gap(space::s2())
-                .items_center()
-                .child(harness.logo(size::icon()))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .text_size(text::sm())
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(color::text())
-                        .child(title),
-                )
-                .child(
-                    flat_button("staged-switch-undo", "Undo", color::text_secondary())
-                        .test_support()
-                        .on_click(undo),
-                )
-                .into_any_element(),
+        switching::staged(
+            snapshot.harness,
+            snapshot.pending_provider,
+            snapshot
+                .pending_model
+                .as_ref()
+                .map(|model| model.name.as_str()),
+            &Self::on_switch(cx),
         )
     }
 
+    /// How the switch under way stands.
     pub(super) fn handoff_banner(
         &self,
         snapshot: &PanelSnapshot,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let handoff = snapshot.handoff.as_ref()?;
-        let destination = destination_label(&handoff.to_provider);
-        let content = match handoff.state {
-            HandoffState::Preparing => {
-                let cancel = cx.listener(|this, _, _, cx| {
-                    let conversation_id = this.conversation_id.clone();
-                    this.store
-                        .update(cx, |store, cx| store.cancel_handoff(&conversation_id, cx));
-                });
-                h_flex()
-                    .w_full()
-                    .gap(space::s2())
-                    .items_center()
-                    .child(glyph(
-                        "handoff-preparing",
-                        Glyph::Compact,
-                        18.,
-                        color::accent(),
-                    ))
-                    .child(
-                        v_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .gap(tight::HAIR)
-                            .child(
-                                div()
-                                    .text_size(text::sm())
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .child(shimmer(
-                                        "handoff-words",
-                                        format!("Preparing conversation for {destination}"),
-                                        color::text_secondary(),
-                                        color::text(),
-                                        0.,
-                                    )),
-                            )
-                            .child(
-                                div()
-                                    .text_size(text::xs())
-                                    .text_color(color::text_secondary())
-                                    .child("Compacting context. Sending is paused until the switch is ready."),
-                            ),
-                    )
-                    .child(
-                        flat_button("handoff-cancel", "Cancel", color::text_secondary())
-                            .on_click(cancel),
-                    )
-            }
-            HandoffState::Failed => {
-                let retry = cx.listener(|this, _, _, cx| {
-                    let conversation_id = this.conversation_id.clone();
-                    this.store
-                        .update(cx, |store, cx| store.retry_handoff(&conversation_id, cx));
-                });
-                let dismiss = cx.listener(|this, _, _, cx| {
-                    let conversation_id = this.conversation_id.clone();
-                    this.store
-                        .update(cx, |store, cx| store.dismiss_handoff(&conversation_id, cx));
-                });
-                let toggle = cx.listener(|this, _, _, cx| {
-                    this.handoff_error_expanded = !this.handoff_error_expanded;
-                    cx.notify();
-                });
-                let raw_error = handoff.error.clone().unwrap_or_else(|| {
-                    "The provider switch failed. The previous provider is still active.".to_owned()
-                });
-                let category = agent::events::classify_error(&raw_error, None);
-                let (_, explanation) = chat_ui::transcript::error_copy(category);
-                let has_detail = !raw_error.trim().is_empty();
-                let expanded = self.handoff_error_expanded;
-                v_flex()
-                    .w_full()
-                    .min_w_0()
-                    .gap(space::s2())
-                    .child(
-                        h_flex()
-                            .id("handoff-error-toggle")
-                            .w_full()
-                            .gap(space::s2())
-                            .items_start()
-                            .when(has_detail, |row| {
-                                row.role(::gpui_kit::Role::Button)
-                                    .aria_label("Show error details")
-                                    .cursor_pointer()
-                                    .on_click(toggle)
-                            })
-                            .child(glyph("handoff-failed", Glyph::Error, 16., color::danger()))
-                            .child(
-                                v_flex()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .gap(tight::XXS)
-                                    .child(
-                                        div()
-                                            .text_size(text::sm())
-                                            .font_weight(FontWeight::MEDIUM)
-                                            .text_color(color::danger())
-                                            .child(format!("Couldn't switch to {destination}")),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_size(text::sm())
-                                            .line_height(relative(1.5))
-                                            .text_color(color::text_secondary())
-                                            .child(explanation),
-                                    ),
-                            )
-                            .when(has_detail, |row| {
-                                row.child(ui::chevron("handoff-chevron", expanded))
-                            }),
-                    )
-                    .when(has_detail && expanded, |card| {
-                        card.child(chat_ui::transcript::animated_error_detail(
-                            "handoff-error-detail",
-                            &raw_error,
-                        ))
-                    })
-                    .child(
-                        h_flex()
-                            .gap(space::s2())
-                            .child(
-                                flat_button("handoff-retry", "Retry", color::accent())
-                                    .on_click(retry),
-                            )
-                            .child(
-                                flat_button("handoff-dismiss", "Dismiss", color::text_secondary())
-                                    .on_click(dismiss),
-                            ),
-                    )
-            }
-            HandoffState::Completed if handoff.delivered_at.is_none() => h_flex()
-                .w_full()
-                .gap(space::s2())
-                .items_center()
-                .child(glyph("handoff-ready", Glyph::Done, 16., color::success()))
-                .child(
-                    v_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .gap(tight::HAIR)
-                        .child(
-                            div()
-                                .text_size(text::sm())
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(color::text())
-                                .child(format!("Ready for {destination}")),
-                        )
-                        .child(
-                            div()
-                                .text_size(text::xs())
-                                .text_color(color::text_secondary())
-                                .child("The handoff summary will be sent with your next message."),
-                        ),
-                ),
-            _ => return None,
-        };
-        Some(content.into_any_element())
+        switching::card(
+            snapshot.handoff.as_ref()?,
+            snapshot.summary_writer,
+            self.handoff_error_expanded,
+            &Self::on_switch(cx),
+        )
     }
-}
 
-/// A compact tinted action for the banners.
-fn flat_button(
-    id: impl Into<gpui_kit::ElementId>,
-    label: &'static str,
-    tint: gpui_kit::Rgba,
-) -> gpui_kit::Stateful<Div> {
-    div()
-        .id(id)
-        .px(space::s3())
-        .h(size::chat_action())
-        .flex()
-        .items_center()
-        .rounded(radius::MD)
-        .bg(tint.opacity(0.16))
-        .text_color(tint)
-        .text_size(text::sm())
-        .font_weight(FontWeight::MEDIUM)
-        .cursor_pointer()
-        .hover(|row| row.bg(tint.opacity(0.26)))
-        .active(|row| row.bg(tint.opacity(0.32)))
-        .child(label)
+    fn on_switch(cx: &mut Context<Self>) -> OnSwitch {
+        let panel = cx.weak_entity();
+        Rc::new(move |action, cx| {
+            panel.update(cx, |this, cx| this.act(action, cx)).ok();
+        })
+    }
+
+    fn act(&mut self, action: SwitchAction, cx: &mut Context<Self>) {
+        if action == SwitchAction::Details {
+            self.handoff_error_expanded = !self.handoff_error_expanded;
+            cx.notify();
+            return;
+        }
+        let id = self.conversation_id.clone();
+        self.store.update(cx, |store, cx| match action {
+            SwitchAction::Undo => store.clear_pending_switch(&id, cx),
+            SwitchAction::Skip => store.skip_summary(&id, cx),
+            SwitchAction::Cancel => store.cancel_handoff(&id, cx),
+            SwitchAction::Retry => store.retry_handoff(&id, cx),
+            SwitchAction::Dismiss => store.dismiss_handoff(&id, cx),
+            SwitchAction::Details => {}
+        });
+    }
 }

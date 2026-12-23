@@ -14,6 +14,8 @@
 //! - [`seen`]: the pictures a tool call looked at.
 //! - [`sent`]: the files sent along with a message.
 //! - [`steps`]: the line a step of work is on.
+//! - [`switching`]: a chat moving to another agent, in the composer's drawer
+//!   and in the conversation.
 //! - [`transcript`]: the conversation's row model and markdown, notice and
 //!   error components.
 //! - [`transcript_view`]: the stateful, virtualized transcript with
@@ -31,6 +33,7 @@ pub mod mode_picker;
 pub mod seen;
 pub mod sent;
 pub mod steps;
+pub mod switching;
 pub mod transcript;
 pub mod transcript_view;
 

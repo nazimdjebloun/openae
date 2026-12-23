@@ -21,6 +21,12 @@ use super::*;
 /// The thread the tab opens on.
 pub const OPENING: &str = "sample-working";
 
+/// The thread of [`ChatStore::sample_switch`].
+pub const SWITCHING: &str = "sample-switching";
+
+/// How long the stand-in agent takes over a summary, in tenths of a second.
+const WRITING: u32 = 80;
+
 const MINUTE: i64 = 60;
 const HOUR: i64 = 60 * MINUTE;
 const DAY: i64 = 24 * HOUR;
@@ -68,6 +74,129 @@ impl ChatStore {
         this.read_lists_now();
         this.start_ticker(cx);
         this
+    }
+
+    /// A store of one long thread that already moved from Codex to Claude,
+    /// and moves on to OpenCode with the next message.
+    pub fn sample_switch(cx: &mut Context<Self>) -> Self {
+        let mut this = Self::new(PathBuf::from("sample-project"));
+        this.add_sample(&Sample {
+            id: SWITCHING,
+            title: "Rework the settings page",
+            kind: HarnessKind::Codex,
+            turn: Turn::Over(HOUR, true),
+            events: Vec::new(),
+        });
+        this.fill_switch()
+            .log_err("chat", "write the sample that switches");
+        let record = this.db.direct().conversation(SWITCHING);
+        if let Some(record) = record
+            .log_err("chat", "read the sample that switches")
+            .flatten()
+        {
+            let live = super::staging::read_live(this.db.direct(), &record);
+            this.chats.load(live);
+        }
+        this.read_lists_now();
+        for kind in HarnessKind::ALL {
+            this.connection_made(kind, Arc::new(Rehearsal::new(kind)), cx);
+        }
+        this.set_summaries(true);
+        this.stage_provider(SWITCHING, HarnessKind::OpenCode, cx);
+        this.start_ticker(cx);
+        this
+    }
+
+    /// What was said in the thread that switches: more than can be passed on
+    /// whole.
+    fn fill_switch(&self) -> Result<(), sessions::SessionError> {
+        const PARTS: [&str; 12] = [
+            "the page's layout",
+            "the search box",
+            "the theme picker",
+            "keyboard focus",
+            "the font list",
+            "the reset button",
+            "the provider rows",
+            "the shortcuts table",
+            "the update check",
+            "saving",
+            "the empty states",
+            "the tests",
+        ];
+        let db = self.db.direct();
+        let (before, after) = (HarnessKind::Codex, HarnessKind::Claude);
+        let by = |kind: HarnessKind| Some(kind.id().to_owned());
+        let now = when::unix_now() - HOUR;
+        for part in PARTS {
+            let mut said = format!("Here is where {part} stands.");
+            for step in 1..=20 {
+                said.push_str(&format!(
+                    "\n\n{step}. I went through {part} once more and compared it with the rest \
+                     of the window. The spacing now comes from the same tokens, the states read \
+                     the same in both themes, and nothing else on the page moved. The one thing \
+                     left open is noted in the review list, together with what was tried."
+                ));
+            }
+            db.append_message(
+                SWITCHING,
+                NewMessage::user(format!("Now look at {part}."), by(before), now),
+            )?;
+            db.append_message(SWITCHING, NewMessage::assistant(said, by(before), now))?;
+        }
+        let switch = db.create_handoff(NewHandoff {
+            id: None,
+            conversation_id: SWITCHING.to_owned(),
+            from_provider: before.id().to_owned(),
+            to_provider: after.id().to_owned(),
+            state: HandoffState::Preparing,
+            context_from_seq: 1,
+            context_to_seq: db.max_seq(SWITCHING)?,
+            destination_limit: handoff_budget(None) as i64,
+            from_native_session_id: Some(native(SWITCHING)),
+            error: None,
+            created_at: now,
+            completed_at: None,
+        })?;
+        db.finalize_handoff(HandoffFinalize {
+            handoff_id: switch.id,
+            conversation_id: SWITCHING.to_owned(),
+            to_provider: after.id().to_owned(),
+            summary: compact_conversation(&CompactionInput {
+                title: "Rework the settings page".to_owned(),
+                project_root: self.project_root_string(),
+                from_provider: before.id().to_owned(),
+                to_provider: after.id().to_owned(),
+                prior_providers: vec![before.id().to_owned()],
+                messages: db.messages(SWITCHING, None)?,
+                returning: false,
+                written: Some(SUMMARY.to_owned()),
+                budget_chars: handoff_budget(None),
+            }),
+            native_session_id: format!("{}-after", native(SWITCHING)),
+            model: models(after).into_iter().next().map(|model| ModelSpec {
+                provider_id: model.provider_id,
+                model_id: model.model_id,
+                name: model.name,
+            }),
+            agent: Some("default".to_owned()),
+            effort: None,
+            now,
+        })?;
+        let mut first = NewMessage::user("Pick it up from here.", by(after), now);
+        first.handoff_id = Some(switch.id);
+        db.append_message(SWITCHING, first)?;
+        db.mark_handoff_delivered(switch.id, now)?;
+        db.append_message(
+            SWITCHING,
+            NewMessage::assistant(
+                "I have the whole picture. The shortcuts table is the one part still open; \
+                 I'll start there.",
+                by(after),
+                now,
+            ),
+        )?;
+        Ok(())
     }
 
     /// Stores a sample's conversation and its first message.
@@ -693,6 +822,12 @@ fn second_half(allowed: bool) -> Vec<(u64, AgentEvent)> {
     script
 }
 
+/// The summary the stand-in agent writes.
+pub const SUMMARY: &str = "The user wants the settings page reworked, one part at a time, without \
+    new dependencies.\n\nDone: the layout, the theme picker, the font list and saving, all in \
+    src/settings_window.\n\nTried and dropped: a second column, which left the search box without \
+    room.\n\nNext: the shortcuts table still wraps at small widths. The tests pass.";
+
 /// Said when asked for something only a real provider has: the threads'
 /// state and history are the store's own.
 fn not_kept() -> HarnessError {
@@ -759,6 +894,7 @@ impl Harness for Rehearsal {
             default_model: models.first().cloned(),
             models,
             efforts,
+            windows: Vec::new(),
         })
     }
 
@@ -806,6 +942,22 @@ impl Harness for Rehearsal {
         Ok(())
     }
 
+    fn ask_aside(
+        &self,
+        _session: &SessionRef,
+        _setup: &SessionSetup,
+        _prompt: &str,
+        give_up: &agent::GiveUp,
+    ) -> Result<String, HarnessError> {
+        for _ in 0..WRITING {
+            if give_up.stopped() {
+                return Err(HarnessError::Failed("stopped".to_owned()));
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        Ok(SUMMARY.to_owned())
+    }
+
     fn interrupt(&self, session: &SessionRef) -> Result<(), HarnessError> {
         let stopped = AgentEvent::TurnCompleted(TurnOutcome::Interrupted);
         self.play(session, vec![(0, stopped)]);
@@ -844,4 +996,3 @@ impl Harness for Rehearsal {
         Ok(())
     }
 }
-            windows: Vec::new(),

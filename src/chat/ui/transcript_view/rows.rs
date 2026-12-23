@@ -18,6 +18,7 @@ use super::links::{Links, follow, open_picture, text_key};
 use super::{Clocks, Opened, TranscriptEvent, TranscriptView};
 use crate::chat::ui::COLUMN_WIDTH;
 use crate::chat::ui::steps::{MARK, quiet_time, step, step_line};
+use crate::chat::ui::switching;
 use crate::chat::ui::transcript::{self, ChatRow, WorkingKind};
 use crate::ui::glyph::{Glyph, glyph, once, shimmer, swap};
 use crate::ui::{self, Button, color, motion, size, space, text, tight};
@@ -63,6 +64,18 @@ impl RowView {
             .overflow_hidden()
             .px(space::s4());
         let column = match row {
+            ChatRow::Handoff(switch) => {
+                let key = format!("handoff:{}", switch.id);
+                let open = self.opened.tools.contains(&key);
+                let view = self.view.clone();
+                let toggle = move |_: &gpui_kit::ClickEvent, _: &mut Window, cx: &mut App| {
+                    view.update(cx, |view, cx| view.toggle_tool(index, &key, cx))
+                        .ok();
+                };
+                column
+                    .pt(space::s3())
+                    .child(switching::line(switch, open, toggle, window, cx))
+            }
             ChatRow::User { text } => {
                 column
                     .pt(space::s3())

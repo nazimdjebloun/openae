@@ -2,9 +2,12 @@
 //! the keys and fingerprints that tell the virtual list what changed.
 
 use std::hash::{Hash as _, Hasher as _};
+use std::sync::Arc;
 
 use agent::activity::{ActivityInfo, ActivityKind, ActivityStatus};
 use agent::events::{ErrorCategory, SessionLiveStatus, TranscriptEntry};
+
+use sessions::HandoffRecord;
 
 use crate::chat::store::{ErrorLine, LiveSession, NoticeLine};
 use crate::chat::ui::activity::{self, ActivityGroup, ActivityTool};
@@ -14,6 +17,8 @@ use crate::ui::glyph::Glyph;
 /// One row of the conversation, derived from the live session each frame.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ChatRow {
+    /// The chat moved to another agent, with what that one was given.
+    Handoff(Arc<HandoffRecord>),
     /// A message the person sent.
     User { text: String },
     /// A markdown reply from the agent, complete or still streaming.
@@ -147,11 +152,20 @@ pub fn build_rows(live: &LiveSession) -> Vec<ChatRow> {
     let mut turns: Vec<Turn> = Vec::new();
     let mut rows = Vec::new();
     let mut index = 0usize;
+    // A message that didn't go out brings it again.
+    let mut last_switch = None;
 
     while let Some(entry) = entries.get(index) {
         match entry {
             TranscriptEntry::User { text } => {
+                let start = rows.len();
+                if let Some(switch) = live.brought_by(index)
+                    && last_switch.replace(switch.id) != Some(switch.id)
+                {
+                    rows.push(ChatRow::Handoff(switch.clone()));
+                }
                 turns.push(Turn {
+                    start,
                     row: rows.len(),
                     message: live.persisted.get(index).copied().flatten(),
                     from_ms: live.said_at_ms(index),
@@ -305,6 +319,9 @@ pub fn build_rows(live: &LiveSession) -> Vec<ChatRow> {
 
 /// A message of the user and what followed it.
 struct Turn {
+    /// The first row that belongs to it: the switch before the message, or
+    /// the message.
+    start: usize,
     /// The message's row.
     row: usize,
     /// Its stored id.
@@ -367,7 +384,7 @@ fn place_in_turns(
     // are.
     for (index, activities) in by_turn.iter().enumerate().rev() {
         let from = turns.get(index).map_or(0, |turn| turn.row + 1);
-        let to = turns.get(index + 1).map_or(rows.len(), |turn| turn.row);
+        let to = turns.get(index + 1).map_or(rows.len(), |turn| turn.start);
         let at = rows[from..to]
             .iter()
             .rposition(|row| matches!(row, ChatRow::Activity(_) | ChatRow::Agents(_)))
@@ -393,6 +410,7 @@ fn agents_block(key: String, activities: &[&ActivityInfo]) -> Option<ChatRow> {
 #[cfg(test)]
 pub fn row_key(row: &ChatRow, index: usize) -> String {
     match row {
+        ChatRow::Handoff(switch) => format!("handoff:{}", switch.id),
         ChatRow::User { .. } => format!("user:{index}"),
         ChatRow::Assistant {
             streaming: true, ..
@@ -417,6 +435,7 @@ fn hash_text(text: &str) -> u64 {
 /// so older history prepended above keeps every existing row's key.
 fn row_base_identity(row: &ChatRow) -> String {
     match row {
+        ChatRow::Handoff(switch) => format!("handoff:{}", switch.id),
         ChatRow::User { text } => format!("user:{:x}", hash_text(text)),
         ChatRow::Assistant {
             streaming: true, ..
@@ -486,7 +505,9 @@ fn row_fingerprint(row: &ChatRow) -> u64 {
     std::mem::discriminant(row).hash(&mut hasher);
     match row {
         // Their text is in their key: with other text they are other rows.
-        ChatRow::User { .. }
+        // What was handed over never changes.
+        ChatRow::Handoff(_)
+        | ChatRow::User { .. }
         | ChatRow::Assistant {
             streaming: false, ..
         } => {}

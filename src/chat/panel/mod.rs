@@ -82,6 +82,8 @@ struct PanelSnapshot {
     has_conversation: bool,
     execution: Option<ExecutionRecord>,
     handoff: Option<HandoffRecord>,
+    /// The agent being left, while it writes a summary for the next one.
+    summary_writer: Option<HarnessKind>,
     pending_provider: Option<HarnessKind>,
     pending_model: Option<ModelRef>,
 }
@@ -510,6 +512,7 @@ impl ChatPanel {
                 || !live.streaming_thinking.is_empty(),
             execution: live.execution.clone(),
             handoff: live.handoff.clone(),
+            summary_writer: store.summary_writer(&self.conversation_id),
             pending_provider: pending.and_then(|pending| pending.provider),
             pending_model: pending.and_then(|pending| pending.model.clone()),
         })

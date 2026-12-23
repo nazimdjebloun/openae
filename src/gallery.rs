@@ -13,6 +13,7 @@
 //! One file per group of sections:
 //! - `controls`: buttons, inputs, tabs, icon buttons, chips.
 //! - `chat`: the pieces of a conversation.
+//! - `switching`: a chat moving to another agent.
 //! - `motion`: glyphs and click feedback.
 //! - `tab_states`: every state a chat's tab can be in.
 //! - `agents`: the agent sidebar beside a chat.
@@ -45,17 +46,19 @@ mod foundations;
 mod github;
 mod motion;
 mod surfaces;
+mod switching;
 mod tab_states;
 
 use agents::Agents;
 use diffs::Diffs;
 use github::GitHub;
 use motion::Motion;
+use switching::Switching;
 
 /// The gallery's sections, in nav order, each with a line saying what it
 /// reviews. `Gallery::section` 0 is the overview; 1.. shows the one at that
 /// index minus one.
-const SECTIONS: [(Section, &str, &str); 17] = [
+const SECTIONS: [(Section, &str, &str); 18] = [
     (
         Section::Buttons,
         "Buttons",
@@ -85,6 +88,11 @@ const SECTIONS: [(Section, &str, &str); 17] = [
         Section::Chat,
         "Chat",
         "Messages, notices, errors, the composer and the empty state.",
+    ),
+    (
+        Section::Switching,
+        "Switching agents",
+        "A chat moving to another agent: a real one over a sample thread, then every state. Nothing is sent.",
     ),
     (
         Section::Motion,
@@ -151,6 +159,7 @@ enum Section {
     IconButtons,
     Chips,
     Chat,
+    Switching,
     Motion,
     Agents,
     GitHub,
@@ -197,6 +206,8 @@ pub struct Gallery {
     slider_value: f32,
     /// The demo stepper's value.
     steps: u8,
+    /// The sample switch, made when its section is first looked at.
+    switching: Option<Entity<Switching>>,
     motion: Entity<Motion>,
     diffs: Entity<Diffs>,
     /// The sample threads, made when their section is first looked at.
@@ -306,6 +317,7 @@ impl Gallery {
             slider,
             slider_value: 40.,
             steps: 3,
+            switching: None,
             motion: cx.new(|_| Motion::default()),
             diffs: cx.new(Diffs::new),
             agents: None,
@@ -435,6 +447,11 @@ impl Gallery {
             Section::IconButtons => self.icon_buttons(cx).into_any_element(),
             Section::Chips => self.chips().into_any_element(),
             Section::Chat => self.chat(window, cx).into_any_element(),
+            Section::Switching => self
+                .switching
+                .get_or_insert_with(|| cx.new(|cx| Switching::new(window, cx)))
+                .clone()
+                .into_any_element(),
             Section::Motion => self.motion.clone().into_any_element(),
             Section::Agents => self
                 .agents
