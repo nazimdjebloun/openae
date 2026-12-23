@@ -90,6 +90,16 @@ impl ColorRole {
         }
     }
 
+    /// Whether, unless the theme says otherwise, how see-through this color
+    /// is comes from the opacity and backdrop settings. A theme must not take
+    /// that alpha as its own, or the settings stop reaching it.
+    pub const fn alpha_follows_settings(self) -> bool {
+        matches!(
+            self,
+            Self::Window | Self::Sunken | Self::Panel | Self::Raised
+        )
+    }
+
     /// Brief explanation of where the color role is used.
     pub const fn description(self) -> &'static str {
         match self {

@@ -43,6 +43,15 @@ impl ColorPickerDialog {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        // An alpha that comes from the opacity setting is not the theme's:
+        // picked here it would be stored, and the setting would stop reaching
+        // the color. So it shows as full, which stores none.
+        let declared = settings.read(cx).settings().custom_colors.get(role);
+        let initial = if role.alpha_follows_settings() && declared.is_none_or(|hex| hex.len() < 9) {
+            Rgba { a: 1., ..initial }
+        } else {
+            initial
+        };
         let r = (initial.r.clamp(0., 1.) * 255.).round();
         let g = (initial.g.clamp(0., 1.) * 255.).round();
         let b = (initial.b.clamp(0., 1.) * 255.).round();

@@ -47,9 +47,13 @@ impl ThemeBase {
 fn materialize(palette: &Palette, overrides: &CustomThemeColors) -> CustomThemeColors {
     let mut colors = overrides.clone();
     for role in ColorRole::ALL {
+        // What the theme says itself stays as it says it.
+        if colors.get(role).is_some() {
+            continue;
+        }
         let color = palette_role_color(palette, role);
-        let hex = format_hex(color, color.a < 0.999);
-        colors.set(role, Some(&hex));
+        let alpha = !role.alpha_follows_settings() && color.a < 0.999;
+        colors.set(role, Some(&format_hex(color, alpha)));
     }
     colors
 }
