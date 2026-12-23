@@ -362,7 +362,20 @@ impl Workspace {
         for panel in panels {
             self.track_panel(panel, window, cx);
         }
-        self.active_panel = self.panes(cx).first().and_then(|pane| pane.displayed());
+        let shown: Vec<PanelId> = self
+            .panes(cx)
+            .iter()
+            .filter_map(|pane| pane.displayed())
+            .collect();
+        self.active_panel = shown.first().copied();
+        // The chat on show, though nobody clicked it yet.
+        let chat = shown.into_iter().find(|tab| {
+            self.panel(*tab, cx)
+                .is_some_and(|view| view.as_any().is::<Entity<ChatPanel>>())
+        });
+        if let Some(chat) = chat {
+            self.turned_to_chat(chat, cx);
+        }
     }
 
     /// Follows a restored tab the way a newly opened one is followed.

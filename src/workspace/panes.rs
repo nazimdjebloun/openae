@@ -191,7 +191,7 @@ impl Workspace {
         let is_chat = TypeId::of::<P>() == TypeId::of::<ChatPanel>();
         cx.subscribe(panel, move |this, _, _: &TabActivated, cx| {
             if is_chat {
-                this.last_chat = Some(id);
+                this.turned_to_chat(id, cx);
             }
             if this.active_panel != Some(id) {
                 this.active_panel = Some(id);
@@ -201,6 +201,19 @@ impl Workspace {
             }
         })
         .detach();
+    }
+
+    /// Remembers the chat tab the user is on, which the chats list marks.
+    pub(super) fn turned_to_chat(&mut self, tab: PanelId, cx: &mut Context<Self>) {
+        self.last_chat = Some(tab);
+        let Some(view) = self.panel(tab, cx) else {
+            return;
+        };
+        if let Some(chat) = view.as_any().downcast_ref::<Entity<ChatPanel>>() {
+            let id = chat.read(cx).conversation_id().to_owned();
+            self.chats_list
+                .update(cx, |list, cx| list.turned_to(&id, cx));
+        }
     }
 
     /// A new file tab showing `path`, opening its document once more.

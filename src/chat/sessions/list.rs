@@ -119,6 +119,15 @@ impl SessionList {
         cx.notify();
     }
 
+    /// Marks the conversation whose tab the user turned to. Its section stays
+    /// as it is: only opening a conversation unfolds one.
+    pub fn turned_to(&mut self, conversation_id: &str, cx: &mut Context<Self>) {
+        if self.active_id.as_deref() != Some(conversation_id) {
+            self.active_id = Some(conversation_id.to_owned());
+            cx.notify();
+        }
+    }
+
     /// The reveal a row should play, if its section opened (or is
     /// closing) moments ago.
     pub(super) fn reveal_for(
