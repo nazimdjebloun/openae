@@ -37,8 +37,9 @@ use sessions::{
     CanonicalMessage, CompactionInput, ConversationRecord, DiscoveredSessionInput,
     DiscoveredSessionRecord, ExecutionRecord, ExecutionState, HandoffFinalize, HandoffRecord,
     HandoffState, ModelSpec, NewConversation, NewHandoff, NewMessage, ProviderParticipation,
-    SessionFilter, SessionStore, build_handoff_package, compact_conversation, fits_whole,
-    handoff_budget, new_conversation_id, summary_request, unseen_by,
+    SessionFilter, SessionStore, build_cut_off_package, build_handoff_package,
+    compact_conversation, fits_whole, handoff_budget, new_conversation_id, summary_request,
+    unseen_by,
 };
 use settings::{ProviderModelPreference, ProviderPreferences};
 

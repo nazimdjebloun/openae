@@ -416,6 +416,34 @@ pub fn build_handoff_package(
     out
 }
 
+/// How much of the end of a cut-off answer its agent is reminded of.
+const REMINDER: usize = 1_000;
+
+/// Builds the prompt for an agent whose last answer, `cut_off`, was stopped
+/// in the middle and is missing from its own session: how that ended, and
+/// where the rest can be read, in front of the user's message.
+pub fn build_cut_off_package(cut_off: &CanonicalMessage, new_user_message: &str) -> String {
+    let text = cut_off.text.trim();
+    let count = char_count(text);
+    let written = if count <= REMINDER {
+        format!("This is all you had written of it:\n\n{text}")
+    } else {
+        let end: String = text.chars().skip(count - REMINDER).collect();
+        format!(
+            "It is message #{} of this conversation, {count} characters long. If you need the \
+             rest, read it with openAE's `{}` tool, if you have it. It ended with:\n\n…{end}",
+            cut_off.seq,
+            crate::reading::TOOL,
+        )
+    };
+    format!(
+        "A note from openAE, the app this conversation runs in: your last answer was stopped \
+         before it was complete. The user sees what you had written, but your session does not \
+         contain it. {written}\n\n## New user message\n\n{}",
+        new_user_message.trim()
+    )
+}
+
 pub(crate) fn one_line(text: &str, max_chars: usize) -> String {
     let normalized = text.split_whitespace().collect::<Vec<_>>().join(" ");
     truncate_chars(&normalized, max_chars)

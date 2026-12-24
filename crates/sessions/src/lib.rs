@@ -20,8 +20,9 @@ pub mod reading;
 pub mod store;
 
 pub use compact::{
-    CompactionInput, build_handoff_package, compact_conversation, fits_whole, handoff_budget,
-    has_written_summary, is_handoff_package, summary_request, unseen_by,
+    CompactionInput, build_cut_off_package, build_handoff_package, compact_conversation,
+    fits_whole, handoff_budget, has_written_summary, is_handoff_package, summary_request,
+    unseen_by,
 };
 pub use model::{
     ActivityRecord, CanonicalMessage, ConversationRecord, DiscoveredSessionInput,

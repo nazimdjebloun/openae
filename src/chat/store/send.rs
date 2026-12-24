@@ -836,6 +836,39 @@ pub(super) fn apply_model(
     Ok(())
 }
 
+/// The half-written answer that came last in a conversation, when `kind`
+/// doesn't have it in its session.
+fn forgotten_answer(
+    db: &SessionStore,
+    conversation_id: &str,
+    kind: HarnessKind,
+) -> Result<Option<CanonicalMessage>, SessionError> {
+    // Behind it is at most what the user said since without an answer.
+    const NEWEST: usize = 20;
+    let last = db
+        .messages_tail(conversation_id, NEWEST)?
+        .into_iter()
+        .rfind(|message| message.kind != sessions::MessageKind::User)
+        .filter(|message| {
+            message.kind == sessions::MessageKind::Assistant
+                && message.provider_id.as_deref() == Some(kind.id())
+        });
+    let Some((turn, answer)) = last.and_then(|last| Some((last.execution_id?, last))) else {
+        return Ok(None);
+    };
+    Ok(db
+        .execution(turn)?
+        .filter(|turn| turn.state == ExecutionState::Interrupted)
+        .filter(|turn| match kind {
+            HarnessKind::Codex => true,
+            // It keeps what it wrote when the user stops it, but not when
+            // openAE closed on it.
+            HarnessKind::Claude => turn.error.is_some(),
+            HarnessKind::OpenCode => false,
+        })
+        .map(|_| answer))
+}
+
 /// Stores a turn and the message that starts it. Returns the prompt for the
 /// provider and the handoff whose summary it brings, if there is one to
 /// bring.
@@ -854,7 +887,10 @@ fn store_turn(
             let recent = db.messages_after(conversation_id, handoff.context_to_seq)?;
             build_handoff_package(&handoff.summary, &recent, &message.text, kind.label())
         }
-        None => message.text.clone(),
+        None => match forgotten_answer(db, conversation_id, kind)? {
+            Some(answer) => build_cut_off_package(&answer, &message.text),
+            None => message.text.clone(),
+        },
     };
     let handoff_id = undelivered.map(|handoff| handoff.id);
     message.handoff_id = handoff_id;
