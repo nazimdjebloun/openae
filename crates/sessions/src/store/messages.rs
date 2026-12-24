@@ -1,5 +1,7 @@
 //! The canonical messages of a conversation.
 
+use std::collections::HashMap;
+
 use rusqlite::params;
 
 use super::rows::{MESSAGE_COLUMNS, message_from_row};
@@ -147,6 +149,7 @@ impl SessionStore {
     /// once plus any new messages. Existing row ids, executions and handoff
     /// links are preserved; sequence numbers are renumbered from 1. Provider
     /// transcript keys are refreshed and new rows inserted in provider order.
+    /// Rows that stay as they are are not written.
     /// Returns the conversation's messages in their final order.
     pub fn replace_ordered_messages(
         &self,
@@ -155,46 +158,63 @@ impl SessionStore {
     ) -> Result<Vec<CanonicalMessage>, SessionError> {
         let mut connection = self.connection.lock();
         let tx = connection.transaction()?;
-        let existing: Vec<(i64, i64)> = {
-            let mut statement =
-                tx.prepare("SELECT id, seq FROM canonical_messages WHERE conversation_id = ?1")?;
+        // Where each row is now, and its provider key.
+        let existing: HashMap<i64, (i64, Option<String>)> = {
+            let mut statement = tx.prepare(
+                "SELECT id, seq, provider_key FROM canonical_messages WHERE conversation_id = ?1",
+            )?;
             let rows = statement.query_map(params![conversation_id], |row| {
-                Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?))
+                Ok((row.get(0)?, (row.get(1)?, row.get(2)?)))
             })?;
-            let mut rows_out = Vec::new();
-            for row in rows {
-                rows_out.push(row?);
-            }
-            rows_out
+            rows.collect::<Result<_, _>>()?
         };
-        let existing_ids: std::collections::HashSet<i64> =
-            existing.iter().map(|(id, _)| *id).collect();
         let mut listed_ids = std::collections::HashSet::new();
         for item in ordered {
             if let OrderedMessage::Existing { id, .. } = item
-                && (!existing_ids.contains(id) || !listed_ids.insert(*id))
+                && (!existing.contains_key(id) || !listed_ids.insert(*id))
             {
                 return Err(SessionError::NotFound(format!(
                     "canonical message {id} in {conversation_id}"
                 )));
             }
         }
-        if listed_ids.len() != existing_ids.len() {
+        if listed_ids.len() != existing.len() {
             return Err(SessionError::NotFound(format!(
                 "every canonical message of {conversation_id}"
             )));
         }
-        let max_seq = existing.iter().map(|(_, seq)| *seq).max().unwrap_or(0);
+        let max_seq = existing.values().map(|(seq, _)| *seq).max().unwrap_or(0);
         let offset = max_seq.max(ordered.len() as i64) + 1;
-        // Move every row out of the target sequence range and clear provider
-        // keys first so renumbering and key reassignment cannot collide.
-        tx.execute(
-            "UPDATE canonical_messages SET seq = seq + ?1, provider_key = NULL
-             WHERE conversation_id = ?2",
-            params![offset, conversation_id],
-        )?;
+        let stays = |index: usize, item: &OrderedMessage| match item {
+            OrderedMessage::Existing {
+                id,
+                provider_key,
+                refresh: None,
+            } => existing
+                .get(id)
+                .is_some_and(|(seq, key)| *seq == index as i64 + 1 && key == provider_key),
+            _ => false,
+        };
+        // Move every row that changes out of the target sequence range and
+        // clear its provider key first, so renumbering and key reassignment
+        // cannot collide.
+        {
+            let mut step_aside = tx.prepare(
+                "UPDATE canonical_messages SET seq = seq + ?1, provider_key = NULL WHERE id = ?2",
+            )?;
+            for (index, item) in ordered.iter().enumerate() {
+                if let OrderedMessage::Existing { id, .. } = item
+                    && !stays(index, item)
+                {
+                    step_aside.execute(params![offset, id])?;
+                }
+            }
+        }
         let mut newest: Option<i64> = None;
         for (index, item) in ordered.iter().enumerate() {
+            if stays(index, item) {
+                continue;
+            }
             let seq = index as i64 + 1;
             match item {
                 OrderedMessage::Existing {

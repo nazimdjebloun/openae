@@ -702,6 +702,51 @@ fn new_ids_only_go_up_and_stay_above_the_stored_ones() {
     let _ = std::fs::remove_file(&path);
 }
 
+#[test]
+fn putting_messages_in_order_writes_only_those_that_moved() {
+    let store = SessionStore::open_in_memory().expect("open");
+    store
+        .create_conversation(new_conversation("c1", "opencode", Some("n1"), 100))
+        .expect("create");
+    let same = |id, key: &str| OrderedMessage::Existing {
+        id,
+        provider_key: Some(key.to_owned()),
+        refresh: None,
+    };
+    let ids: Vec<i64> = ["one", "two", "three"]
+        .into_iter()
+        .map(|key| {
+            let message = NewMessage::user(key, Some("opencode".to_owned()), 100)
+                .with_provider_key(Some(key.to_owned()));
+            store.append_message("c1", message).expect("append").id
+        })
+        .collect();
+    let writes = |ordered: &[OrderedMessage]| {
+        let before = store.connection.lock().total_changes();
+        let messages = store
+            .replace_ordered_messages("c1", ordered)
+            .expect("replace");
+        let texts: Vec<String> = messages.into_iter().map(|message| message.text).collect();
+        (store.connection.lock().total_changes() - before, texts)
+    };
+
+    let as_it_was = [
+        same(ids[0], "one"),
+        same(ids[1], "two"),
+        same(ids[2], "three"),
+    ];
+    assert_eq!(writes(&as_it_was).0, 0);
+    // The last two trade places, keys and all.
+    let swapped = [
+        same(ids[0], "one"),
+        same(ids[2], "two"),
+        same(ids[1], "three"),
+    ];
+    let (count, texts) = writes(&swapped);
+    assert_eq!(count, 4);
+    assert_eq!(texts, ["one", "three", "two"]);
+}
+
 /// What runs at launch and on every project switch must not read more as the
 /// other projects' history grows.
 #[test]
