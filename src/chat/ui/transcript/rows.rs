@@ -92,6 +92,7 @@ pub struct AgentStep {
 
 impl AgentStep {
     pub fn new(info: &ActivityInfo) -> Self {
+        let title = activity::one_line(&info.title);
         let doing = info
             .tools
             .last()
@@ -112,12 +113,12 @@ impl AgentStep {
                 let detail = failure
                     .or_else(|| activity_monitor::strip_meta(info))
                     .unwrap_or_default();
-                (glyph, detail)
+                (glyph, activity::beyond_title(&title, detail))
             }
         };
         Self {
             id: info.id.clone(),
-            title: activity::one_line(&info.title),
+            title,
             kind: info.kind,
             status: info.status,
             detail,

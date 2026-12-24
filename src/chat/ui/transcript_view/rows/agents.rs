@@ -206,7 +206,8 @@ impl RowView {
                         div()
                             .flex_shrink(1.)
                             .min_w_0()
-                            .max_w(relative(0.6))
+                            // Alone, it has the whole line.
+                            .when(detail.is_some(), |title| title.max_w(relative(0.6)))
                             .truncate()
                             .text_color(if active {
                                 color::text()
@@ -215,7 +216,7 @@ impl RowView {
                             })
                             .child(agent.title.clone()),
                     )
-                    .child(detail.unwrap_or_else(|| div().flex_1()))
+                    .child(detail.unwrap_or_else(|| div().flex_grow(1.)))
                     .children(
                         agent
                             .seconds(now)

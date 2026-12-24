@@ -494,6 +494,24 @@ pub fn one_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// What `detail` says beyond `title`, which stands right before it. Providers
+/// end a command with a sentence that quotes all of it: `Background command
+/// "…" completed`.
+pub fn beyond_title(title: &str, detail: String) -> String {
+    let rest = detail
+        .split_once(&format!("\"{title}\""))
+        .map(|(_, rest)| rest.trim())
+        .filter(|rest| !title.is_empty() && !rest.is_empty());
+    match rest {
+        Some(rest) => {
+            let mut rest = rest.to_owned();
+            capitalize_first(&mut rest);
+            rest
+        }
+        None => detail,
+    }
+}
+
 /// How many words of a tool's text are checked against the disk. A command's
 /// output can run to megabytes; the file it is about comes early.
 const MENTION_WORDS: usize = 200;

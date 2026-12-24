@@ -420,6 +420,14 @@ impl Page {
                 .child(step.detail.clone())
                 .into_any_element()
         };
+        // Alone, the title has the whole line.
+        let title = if step.detail.is_empty() {
+            div().flex_1().min_w_0()
+        } else {
+            div().flex_shrink_0().max_w(relative(0.5))
+        };
+        let detail = (!step.detail.is_empty())
+            .then(|| div().flex_1().min_w_0().text_size(text::xs()).child(detail));
         let time = step.seconds(self.now).map(when::elapsed);
         let bar = progress_bar(info).filter(|_| active).map(|bar| {
             div()
@@ -437,9 +445,7 @@ impl Page {
             .items_center()
             .child(step_mark("tray", &step))
             .child(
-                div()
-                    .flex_shrink_0()
-                    .max_w(relative(0.5))
+                title
                     .truncate()
                     .text_size(text::sm())
                     .font_weight(FontWeight::MEDIUM)
@@ -450,7 +456,7 @@ impl Page {
                     })
                     .child(step.title.clone()),
             )
-            .child(div().flex_1().min_w_0().text_size(text::xs()).child(detail))
+            .children(detail)
             .children(time.map(|time| {
                 div()
                     .flex_shrink_0()

@@ -16,6 +16,7 @@ use gpui_kit::component::{Icon, h_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Div, Pixels, SharedString, div, relative};
 
+use crate::chat::ui::activity::one_line;
 use crate::chat::ui::brand::Harness;
 use crate::chat::ui::steps::MARK;
 use crate::chat::ui::transcript::AgentStep;
@@ -357,8 +358,8 @@ pub fn progress_line(activity: &ActivityInfo) -> Option<String> {
 /// The compact second line for a strip/overview row, composed only
 /// from real fields: subagents lead with their model and progress,
 /// dev servers with the URL or port they announced, background tasks
-/// and processes with their command. Joined with " · " and truncated
-/// by the row itself.
+/// and processes with their command. What the title already says is left
+/// out. Joined with " · ", on one line, and truncated by the row itself.
 pub fn strip_meta(activity: &ActivityInfo) -> Option<String> {
     let mut parts: Vec<String> = Vec::new();
     match activity.kind {
@@ -434,17 +435,20 @@ pub fn strip_meta(activity: &ActivityInfo) -> Option<String> {
     }
     // De-duplicate while keeping order (a command repeated as title
     // and description should not print twice).
+    let title = one_line(&activity.title);
     let mut seen: Vec<String> = Vec::new();
     for part in parts {
-        if !seen.contains(&part) {
+        let part = one_line(&part);
+        if part != title && !seen.contains(&part) {
             seen.push(part);
         }
     }
     if seen.is_empty() {
         return activity
             .description
-            .clone()
-            .filter(|description| !description.is_empty());
+            .as_deref()
+            .map(one_line)
+            .filter(|description| !description.is_empty() && *description != title);
     }
     Some(seen.join(" · "))
 }
