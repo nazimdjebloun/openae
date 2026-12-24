@@ -228,7 +228,7 @@ fn realistic_long_conversation_renders_with_expanded_details(cx: &mut TestAppCon
                 })
                 .expect("an activity group row")
         };
-        // Expanding a tool, showing all rows and collapsing the group all
+        // Expanding a tool, showing all rows and opening the group all
         // change row heights; each must remeasure cleanly.
         handle.update(cx, |view, cx| {
             view.toggle_tool(row_index, "tool-0", cx);
@@ -282,12 +282,12 @@ fn toggling_activity_and_tool_details_remembers_state(cx: &mut TestAppContext) {
             view.toggle_tool(0, &group_key, cx);
             assert!(view.opened.tools.contains(&group_key));
             view.toggle_group(0, &group_key, cx);
-            assert!(view.opened.collapsed_groups.contains(&group_key));
+            assert!(view.opened.turned_groups.contains(&group_key));
             view.toggle_show_all(0, &group_key, cx);
             assert!(view.opened.show_all_groups.contains(&group_key));
-            // Toggling again restores the default expanded state.
+            // Toggling again restores how it started.
             view.toggle_group(0, &group_key, cx);
-            assert!(!view.opened.collapsed_groups.contains(&group_key));
+            assert!(!view.opened.turned_groups.contains(&group_key));
         });
     });
 }

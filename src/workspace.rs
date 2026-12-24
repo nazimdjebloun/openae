@@ -400,6 +400,7 @@ impl Workspace {
         let steering = settings_snapshot.steer_agents;
         let summaries = settings_snapshot.summarize_switches;
         let marking = settings_snapshot.mark_chats;
+        let unfold_steps = settings_snapshot.unfold_steps;
         let warn_limits = settings_snapshot.warn_limits;
         let hidden_limits = settings_snapshot.hidden_limits.clone();
         let filter = settings_snapshot.session_filter;
@@ -409,6 +410,7 @@ impl Workspace {
             store.set_steering(steering);
             store.set_summaries(summaries);
             store.set_marking(marking);
+            store.set_unfold_steps(unfold_steps, cx);
             store.set_limit_warnings(warn_limits, hidden_limits, cx);
             store.set_session_filter(filter, cx);
             store.set_folders(folders, cx);
@@ -534,6 +536,7 @@ impl Workspace {
                 store.set_steering(settings.steer_agents);
                 store.set_summaries(settings.summarize_switches);
                 store.set_marking(settings.mark_chats);
+                store.set_unfold_steps(settings.unfold_steps, cx);
                 store.set_limit_warnings(settings.warn_limits, settings.hidden_limits.clone(), cx);
                 store.set_session_filter(settings.session_filter, cx);
             });

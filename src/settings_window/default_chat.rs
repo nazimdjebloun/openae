@@ -313,6 +313,17 @@ impl SettingsWindow {
                 ),
                 self.switch_row(
                     Setting {
+                        id: "unfold-steps",
+                        title: "Show the agent's steps unfolded",
+                        about: "The files it read, the commands it ran and so on. Off, they are \
+                                folded into one line, and a click opens it.",
+                        get: |settings| settings.unfold_steps,
+                        set: |settings, on| settings.unfold_steps = on,
+                    },
+                    cx,
+                ),
+                self.switch_row(
+                    Setting {
                         id: "warn-limits",
                         title: "Warn when a usage limit is near",
                         about: "A line in the chat, for every agent that reports it. You can hide \

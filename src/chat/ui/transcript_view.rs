@@ -99,9 +99,12 @@ impl Clocks {
 /// What the reader opened or folded, by row key.
 #[derive(Clone, Default)]
 struct Opened {
+    /// Whether activity groups start unfolded, from settings.
+    unfold_steps: bool,
     /// Activity groups and sub-agent blocks the user turned from how they
-    /// start: groups expanded, blocks while something in them runs.
-    collapsed_groups: HashSet<String>,
+    /// start: groups as `unfold_steps` says, blocks open while something in
+    /// them runs.
+    turned_groups: HashSet<String>,
     /// Groups showing every tool row rather than the preview cap.
     show_all_groups: HashSet<String>,
     /// Tool rows whose original output is expanded.
@@ -154,6 +157,7 @@ impl EventEmitter<TranscriptEvent> for TranscriptView {}
 impl TranscriptView {
     pub fn new(store: Entity<ChatStore>, conversation_id: String, cx: &mut Context<Self>) -> Self {
         let scroller = cx.new(|cx| MessageScrollerState::new(0, cx));
+        let unfold_steps = store.read(cx).unfold_steps();
         let observe = cx.observe(&store, |this, _, cx| {
             this.sync_soon(cx);
         });
@@ -174,7 +178,10 @@ impl TranscriptView {
             rows: Rc::new(Vec::new()),
             keys: Vec::new(),
             marks: Vec::new(),
-            opened: Rc::default(),
+            opened: Rc::new(Opened {
+                unfold_steps,
+                ..Opened::default()
+            }),
             links: FileLinks::default(),
             clocks: Rc::default(),
             linked: Rc::default(),
@@ -210,9 +217,27 @@ impl TranscriptView {
         });
     }
 
+    /// Folds or unfolds every group when the setting for it was changed.
+    /// Returns whether it was.
+    fn follow_folding(&mut self, cx: &mut Context<Self>) -> bool {
+        let unfold_steps = self.store.read(cx).unfold_steps();
+        if self.opened.unfold_steps == unfold_steps {
+            return false;
+        }
+        let opened = Rc::make_mut(&mut self.opened);
+        opened.unfold_steps = unfold_steps;
+        opened.turned_groups.clear();
+        let rows = self.keys.len();
+        self.scroller.update(cx, |scroller, cx| {
+            let _ = scroller.remeasure_items(0..rows, cx);
+        });
+        true
+    }
+
     /// Derives the rows again and tells the virtual list what changed.
     /// Returns whether anything did.
     fn sync(&mut self, cx: &mut Context<Self>) -> bool {
+        let refolded = self.follow_folding(cx);
         let rows = {
             let store = self.store.read(cx);
             store
@@ -234,7 +259,7 @@ impl TranscriptView {
             .filter_map(|chat| Some((chat.clone(), sessions::short_title(store.title_of(chat)?))))
             .filter(|(chat, title)| self.names.get(chat) != Some(title))
             .collect();
-        let relinked = relinked || !renamed.is_empty();
+        let relinked = relinked || refolded || !renamed.is_empty();
         if !renamed.is_empty() {
             Rc::make_mut(&mut self.names).extend(renamed);
         }
@@ -470,14 +495,14 @@ impl TranscriptView {
     }
 
     fn toggle_group(&mut self, index: usize, key: &str, cx: &mut Context<Self>) {
-        flip(&mut Rc::make_mut(&mut self.opened).collapsed_groups, key);
+        flip(&mut Rc::make_mut(&mut self.opened).turned_groups, key);
         self.remeasure_row(index, cx);
         cx.notify();
     }
 
     /// Folds or unfolds a block of sub-agents.
     fn toggle_block(&mut self, key: &str, cx: &mut Context<Self>) {
-        flip(&mut Rc::make_mut(&mut self.opened).collapsed_groups, key);
+        flip(&mut Rc::make_mut(&mut self.opened).turned_groups, key);
         cx.notify();
     }
 

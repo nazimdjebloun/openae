@@ -106,6 +106,18 @@ impl ChatStore {
         self.steering = on;
     }
 
+    /// Takes the settings' choice of whether the steps of a turn start
+    /// unfolded.
+    pub fn set_unfold_steps(&mut self, on: bool, cx: &mut Context<Self>) {
+        if std::mem::replace(&mut self.unfold_steps, on) != on {
+            cx.notify();
+        }
+    }
+
+    pub fn unfold_steps(&self) -> bool {
+        self.unfold_steps
+    }
+
     /// Whether a message sent now joins the running turn instead of waiting
     /// for its end. One meant for another provider or model has to wait: the
     /// turn goes on with the one it has.

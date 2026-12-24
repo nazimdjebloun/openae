@@ -29,7 +29,7 @@ impl RowView {
     ) -> AnyElement {
         let working = block.working();
         // Finished work folds itself away; a click overrules either way.
-        let open = (working > 0) != self.opened.collapsed_groups.contains(&block.key);
+        let open = (working > 0) != self.opened.turned_groups.contains(&block.key);
         let now = now_ms();
         let label = agents_label(&block.agents);
         let (mark, words): (AnyElement, AnyElement) = if working > 0 {

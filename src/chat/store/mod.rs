@@ -582,6 +582,8 @@ pub struct ChatStore {
     /// Whether agents get openAE's titles for the chats it started, from
     /// settings.
     marking: bool,
+    /// Whether the steps of a turn start unfolded, from settings.
+    unfold_steps: bool,
     /// Whether chats warn of limits nearly used up, and the ones hidden until
     /// they start over, from settings.
     warn_limits: bool,
@@ -700,6 +702,7 @@ impl ChatStore {
             default_chat: None,
             steering: false,
             marking: false,
+            unfold_steps: false,
             warn_limits: true,
             hidden_limits: Vec::new(),
             untold: HashSet::new(),

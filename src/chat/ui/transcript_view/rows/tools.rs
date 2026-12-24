@@ -42,18 +42,19 @@ impl RowView {
                 .into_any_element();
         }
 
-        let open = !self.opened.collapsed_groups.contains(&group.key);
+        let open = self.opened.unfold_steps != self.opened.turned_groups.contains(&group.key);
         let running = group.tools.iter().find(|tool| tool.state.is_running());
         let steps = group.tools.len();
+        let since = running.and_then(|_| {
+            let running = |tool: &ActivityTool| self.clocks.running(&tool.key);
+            group.tools.iter().filter_map(running).max()
+        });
         let (mark, words): (AnyElement, AnyElement) = match running {
             Some(tool) => {
-                let (kind, _) = tool.doing();
-                let since = group
-                    .tools
-                    .iter()
-                    .filter_map(|tool| self.clocks.running(&tool.key))
-                    .max();
+                let (kind, doing) = tool.doing();
                 let label = match since {
+                    // Folded, this line is all there is to see of it.
+                    _ if !open => doing,
                     Some(since) if since.as_secs() > 0 => {
                         format!("Working for {}", brief(since))
                     }
@@ -129,11 +130,12 @@ impl RowView {
                     .child(format!("{failed} failed"))
             }))
             .children(
-                running
-                    .is_none()
-                    .then(|| self.clocks.total(&group.tools))
-                    .flatten()
-                    .map(|took| quiet_time(brief(took))),
+                match running {
+                    // Unfolded, the words say it.
+                    Some(_) => since.filter(|since| !open && since.as_secs() > 0),
+                    None => self.clocks.total(&group.tools),
+                }
+                .map(|took| quiet_time(brief(took))),
             )
             .child(ui::chevron(
                 SharedString::from(format!("group-chevron-{}", group.key)),

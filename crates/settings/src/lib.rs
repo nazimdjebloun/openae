@@ -185,6 +185,10 @@ pub struct Settings {
     /// summary for the next. Off, the next gets the newest messages alone.
     #[serde(default = "yes")]
     pub summarize_switches: bool,
+    /// The steps an agent took start unfolded in the chat. Off, each group of
+    /// them is one line until it is clicked.
+    #[serde(default)]
+    pub unfold_steps: bool,
     /// A chat says when a usage limit is nearly used up. One that is used up
     /// is always said.
     #[serde(default = "yes")]
@@ -280,6 +284,7 @@ impl Default for Settings {
             default_chat: None,
             steer_agents: true,
             summarize_switches: true,
+            unfold_steps: false,
             warn_limits: true,
             hidden_limits: Vec::new(),
             mark_chats: true,
