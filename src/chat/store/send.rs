@@ -10,7 +10,8 @@ use super::calls::SendTarget;
 use sessions::SessionError;
 
 use super::helpers::{
-    Steered, hold_request, model_spec_from_ref, native_key, place_steered, push_said, turn_resumes,
+    Steered, hold_request, is_meaningful_title, model_spec_from_ref, native_key, place_steered,
+    push_said, turn_resumes,
 };
 use super::modes::new_chat_mode;
 use super::*;
@@ -397,7 +398,7 @@ impl ChatStore {
             return;
         };
         let first_line = crate::chat::ui::sent::headline(text);
-        if live.title != "New chat" || locked || first_line.is_empty() {
+        if is_meaningful_title(&live.title) || locked || first_line.is_empty() {
             return;
         }
         let title: String = first_line.chars().take(48).collect();

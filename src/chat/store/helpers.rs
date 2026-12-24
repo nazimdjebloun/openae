@@ -122,10 +122,12 @@ pub(super) fn discovered_input_from_summary(summary: &SessionSummary) -> Discove
     }
 }
 
-/// Provider placeholder names never replace a conversation's title.
+/// Provider placeholder names never replace a conversation's title. Nor does
+/// the text a switch brings: Codex names a session after its first message.
 pub(super) fn is_meaningful_title(title: &str) -> bool {
     let lower = title.trim().to_lowercase();
     !lower.is_empty()
+        && !sessions::is_handoff_package(title)
         && !matches!(
             lower.as_str(),
             "new chat" | "new session" | "untitled" | "untitled session" | "new conversation"

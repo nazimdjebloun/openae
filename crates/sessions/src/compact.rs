@@ -75,6 +75,14 @@ const TOOL_CHARS: usize = 300;
 /// The title over a summary the provider being left wrote.
 const WRITTEN: &str = "## Summary written by ";
 
+/// How every handoff starts.
+const OPENING: &str = "You are continuing an openAE conversation on ";
+
+/// Whether `text` is, or starts like, what [`build_handoff_package`] made.
+pub fn is_handoff_package(text: &str) -> bool {
+    text.trim_start().starts_with(OPENING)
+}
+
 /// Whether a handoff brought a summary written by the provider that was left.
 pub fn has_written_summary(summary: &str) -> bool {
     summary.contains(WRITTEN)

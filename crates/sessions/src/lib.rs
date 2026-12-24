@@ -21,7 +21,7 @@ pub mod store;
 
 pub use compact::{
     CompactionInput, build_handoff_package, compact_conversation, fits_whole, handoff_budget,
-    has_written_summary, summary_request, unseen_by,
+    has_written_summary, is_handoff_package, summary_request, unseen_by,
 };
 pub use model::{
     ActivityRecord, CanonicalMessage, ConversationRecord, DiscoveredSessionInput,
