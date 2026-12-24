@@ -7,9 +7,9 @@ use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, Bounds, DispatchPhase, ElementInputHandler, HitboxBehavior, MouseButton,
-    MouseMoveEvent, MouseUpEvent, Pixels, SharedString, Window, canvas, div, outline, point, px,
-    relative, size,
+    AnyElement, Bounds, DispatchPhase, ElementInputHandler, Focusable as _, HitboxBehavior,
+    MouseButton, MouseMoveEvent, MouseUpEvent, Pixels, SharedString, Window, canvas, div, outline,
+    point, px, relative, size,
 };
 
 use super::engine::{Setup, browser as the_browser};
@@ -102,6 +102,12 @@ impl BrowserPanel {
             .child(words.into())
     }
 
+    /// Moves the focus to where the tab starts: a clicked button takes it
+    /// along when it leaves, and then no key arrives anywhere.
+    fn keep_focus(&self, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.focus_handle(cx), cx);
+    }
+
     /// Asks before anything is downloaded, and shows how far it is.
     fn offer(&self, setup: &Setup, cx: &mut Context<Self>) -> AnyElement {
         let Some(build) = install::build() else {
@@ -116,8 +122,9 @@ impl BrowserPanel {
             Button::new("browser-download")
                 .label(label)
                 .primary()
-                .on_click(cx.listener(|_, _, _, cx| {
+                .on_click(cx.listener(|this, _, window, cx| {
                     the_browser(cx).update(cx, |browser, cx| browser.download(cx));
+                    this.keep_focus(window, cx);
                 }))
         };
         let card = v_flex().gap(space::s3()).items_center();
@@ -149,8 +156,9 @@ impl BrowserPanel {
                         Button::new("browser-download-stop")
                             .label("Stop")
                             .secondary()
-                            .on_click(cx.listener(|_, _, _, cx| {
+                            .on_click(cx.listener(|this, _, window, cx| {
                                 the_browser(cx).update(cx, |browser, cx| browser.stop_download(cx));
+                                this.keep_focus(window, cx);
                             })),
                     )
             }
@@ -179,7 +187,10 @@ impl BrowserPanel {
                     Button::new("browser-again")
                         .label("Try again")
                         .secondary()
-                        .on_click(cx.listener(|this, _, _, cx| this.reload(cx))),
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.reload(cx);
+                            this.keep_focus(window, cx);
+                        })),
                 ),
         )
     }
