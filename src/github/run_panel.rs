@@ -18,7 +18,10 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use forge::{Annotation, Artifact, CheckState, Job, RunConclusion, RunStatus, WorkflowRun};
+use forge::{
+    Annotation, Artifact, CheckState, Forge, ForgeError, Job, RemoteRepo, RunConclusion, RunStatus,
+    WorkflowRun,
+};
 use gpui_kit::component::dock::{BasePanel, PanelEvent, PanelState};
 use gpui_kit::component::v_flex;
 use gpui_kit::prelude::*;
@@ -30,11 +33,12 @@ use gpui_kit::{
 use super::forge_store::{ForgeChanged, ForgeStore};
 use super::job_log::JobLog;
 use super::panel::{Need, explain};
-use super::widgets::{Folds, page, placeholder, skeleton_cards, skeleton_page};
+use super::reads::{Lane, Reads, pause};
+use super::widgets::{Folds, page, placeholder, skeleton_cards, skeleton_page, trouble};
 use super::write::{self, Writes};
 use crate::tab::{TabActivated, TabPanel};
 use crate::ui::glyph::Glyph;
-use crate::ui::{self, Button, color, size, space};
+use crate::ui::{Button, color, size, space};
 
 mod actions;
 mod jobs;
@@ -48,6 +52,9 @@ pub(crate) use rows::{status_words, took};
 const CONTENT_WIDTH: f32 = super::tools::CONVERSATION_WIDTH;
 /// Jobs whose annotations are read, at most.
 const ANNOTATED_JOBS: usize = 20;
+/// How often a log that couldn't be read is tried again by itself: GitHub
+/// may take a moment to have it once its job has finished.
+const LOG_TRIES: u32 = 4;
 
 /// What a run tab asks the workspace to do.
 #[derive(Debug, Clone)]
@@ -70,28 +77,38 @@ struct Read {
     jobs: Vec<Job>,
     /// Each annotation, with the job that left it.
     annotations: Vec<(String, Annotation)>,
-    artifacts: Vec<Artifact>,
     /// Whether `jobs` came from the run's own read. While false the header
     /// can already show (seeded from the runs list) and jobs show a skeleton.
     jobs_loaded: bool,
 }
 
 enum LogState {
-    Loading { _read: Task<()> },
+    Loading {
+        _read: Task<()>,
+    },
     Ready(Arc<JobLog>),
-    Failed(SharedString),
+    Failed {
+        note: SharedString,
+        /// Tries again by itself.
+        _again: Option<Task<()>>,
+    },
 }
 
 pub struct RunPanel {
     store: Entity<ForgeStore>,
     id: u64,
     read: Option<Read>,
+    /// The files the run kept.
+    artifacts: Vec<Artifact>,
     error: Option<SharedString>,
-    loading: bool,
     /// There was no sign-in to read with: read once there is.
     waiting: bool,
-    /// A refresh asked for while one was in flight; runs once it lands.
-    pending_refresh: bool,
+    /// The run and its jobs.
+    reads: Reads,
+    /// What fills in around them: annotations and artifacts, which must not
+    /// hold them up.
+    extras: Reads,
+    artifacts_out: bool,
     /// Jobs whose steps show, by id. Failed jobs open on first read.
     open: Folds<u64>,
     /// Jobs the user opened or closed: a reread leaves them as they are.
@@ -106,11 +123,14 @@ pub struct RunPanel {
     failed_at: Rc<Cell<Option<Pixels>>>,
     /// Logs read, by job id.
     logs: HashMap<u64, LogState>,
+    /// Failed reads of a job's log, in a row.
+    log_failures: HashMap<u64, u32>,
     /// Finished jobs whose annotations have been read for this attempt.
     annotated: HashSet<u64>,
+    /// Jobs whose annotations are being read.
+    annotating: HashSet<u64>,
     writes: Writes,
     focus: FocusHandle,
-    task: Option<Task<()>>,
     /// Reads again shortly while the run is going.
     follow: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
@@ -163,6 +183,8 @@ impl RunPanel {
                     this.refresh(cx);
                     return;
                 }
+                // A log opened while there was no sign-in.
+                this.load_open_logs(cx);
                 let listed = store.read(cx).runs().value().and_then(|runs| {
                     runs.iter()
                         .find(|run| run.id == this.id)
@@ -188,17 +210,18 @@ impl RunPanel {
                 run,
                 jobs: Vec::new(),
                 annotations: Vec::new(),
-                artifacts: Vec::new(),
                 jobs_loaded: false,
             });
         let mut this = Self {
             store,
             id,
             read: seeded,
+            artifacts: Vec::new(),
             error: None,
-            loading: false,
             waiting: false,
-            pending_refresh: false,
+            reads: Reads::default(),
+            extras: Reads::default(),
+            artifacts_out: false,
             open: Folds::default(),
             touched: HashSet::new(),
             open_steps: Folds::default(),
@@ -206,10 +229,11 @@ impl RunPanel {
             scroll: ScrollHandle::new(),
             failed_at: Rc::default(),
             logs: HashMap::new(),
+            log_failures: HashMap::new(),
             annotated: HashSet::new(),
+            annotating: HashSet::new(),
             writes: Writes::default(),
             focus,
-            task: None,
             follow: None,
             _subscriptions: subscriptions,
         };
@@ -238,14 +262,42 @@ impl RunPanel {
         self.read.as_ref().map(|read| read.run.check_state())
     }
 
+    /// The run and its jobs.
+    const READS: Lane<Self> = Lane {
+        reads: |this| &mut this.reads,
+        again: Self::refresh,
+        done: |_, _| {},
+    };
+
+    /// Annotations and artifacts.
+    const EXTRAS: Lane<Self> = Lane {
+        reads: |this| &mut this.extras,
+        again: Self::read_extras,
+        done: |_, _| {},
+    };
+
+    /// The user asks for it anew: what looks stuck is given up, and what
+    /// failed is tried again at once.
+    pub fn restart(&mut self, cx: &mut Context<Self>) {
+        let stuck = Self::READS.give_up(self);
+        let extras_stuck = Self::EXTRAS.give_up(self);
+        if extras_stuck {
+            self.artifacts_out = false;
+            self.annotating.clear();
+        }
+        if stuck || extras_stuck {
+            self.store.read(cx).reconnect(cx);
+        }
+        self.error = None;
+        self.log_failures.clear();
+        self.logs
+            .retain(|_, state| !matches!(state, LogState::Failed { .. }));
+        self.load_open_logs(cx);
+        self.refresh(cx);
+    }
+
     /// Reads the run, its jobs, annotations and artifacts.
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
-        // A read already on its way will land fresh; don't stack another,
-        // but remember to read again once it lands if asked to.
-        if self.loading {
-            self.pending_refresh = true;
-            return;
-        }
         let client = self.store.read(cx).client(cx);
         self.waiting = client.is_err();
         let (repo, forge) = match client {
@@ -256,6 +308,9 @@ impl RunPanel {
                 return;
             }
         };
+        if !Self::READS.begin(self, cx) {
+            return;
+        }
         let id = self.id;
         // The runs list may already know this run: show its header at once
         // and let the jobs fill in under a skeleton.
@@ -271,162 +326,145 @@ impl RunPanel {
                     run,
                     jobs: Vec::new(),
                     annotations: Vec::new(),
-                    artifacts: Vec::new(),
                     jobs_loaded: false,
                 });
             }
         }
-        self.loading = true;
-        let annotated = self.annotated.clone();
-        self.task = Some(cx.spawn(async move |this, cx| {
-            // First the run, its jobs and its artifacts, so the page can
-            // show at once; annotations (a call per finished job) are
-            // extras that fill in when they land. A sign-in that can't
-            // read them still sees the run.
-            let forge2 = forge.clone();
-            let repo2 = repo.clone();
-            // These are independent host requests. Run them concurrently so
-            // opening a run waits for the slower request, not each in
-            // series. Artifacts need only the run's id, so they no longer
-            // wait behind the run and jobs.
-            let run_read = smol::unblock({
-                let forge = forge.clone();
-                let repo = repo.clone();
-                move || forge.workflow_run(&repo, id)
-            });
-            let jobs_read = smol::unblock({
-                let forge = forge.clone();
-                let repo = repo.clone();
-                move || forge.run_jobs(&repo, id)
-            });
-            let artifacts_read = smol::unblock({
-                let forge = forge.clone();
-                let repo = repo.clone();
-                move || forge.run_artifacts(&repo, id).ok()
-            });
-            let ((run, jobs), artifacts) =
-                smol::future::zip(smol::future::zip(run_read, jobs_read), artifacts_read).await;
-            let first = run.and_then(|run| jobs.map(|jobs| (run, jobs)));
-            let attempt = first.as_ref().ok().map(|(run, _)| run.attempt);
-            let finished: Vec<(u64, String)> = match &first {
-                Ok((_, jobs)) => jobs
-                    .iter()
-                    .filter(|job| {
-                        job.status == RunStatus::Completed && !annotated.contains(&job.id)
-                    })
-                    .take(ANNOTATED_JOBS)
-                    .map(|job| (job.id, job.name.clone()))
-                    .collect(),
-                Err(_) => Vec::new(),
-            };
-            let mut loaded = false;
-            this.update(cx, |this, cx| {
-                match first {
-                    Ok((run, jobs)) => {
-                        loaded = true;
-                        // Keep the previous extras on a follow-up read of the
-                        // same attempt so sections don't blink out while the
-                        // fresh ones are fetched. A new attempt starts clean.
-                        let same_attempt = this.read.as_ref().is_some_and(|old| {
-                            old.run.id == run.id && old.run.attempt == run.attempt
-                        });
-                        if !same_attempt {
-                            this.annotated.clear();
-                        }
-                        let (annotations, kept_artifacts) = this
-                            .read
-                            .as_ref()
-                            .filter(|old| old.run.id == run.id && old.run.attempt == run.attempt)
-                            .map(|old| (old.annotations.clone(), old.artifacts.clone()))
-                            .unwrap_or_default();
-                        // A failed artifacts read keeps the last good list
-                        // of this attempt, as the extras used to.
-                        let artifacts = artifacts.unwrap_or(kept_artifacts);
-                        this.took_in(
-                            Read {
-                                run,
-                                jobs,
-                                annotations,
-                                artifacts,
-                                jobs_loaded: true,
-                            },
-                            cx,
-                        );
-                    }
-                    Err(error) => {
-                        this.loading = false;
-                        this.pending_refresh = false;
-                        this.error = Some(explain(&error, Need::Actions).into());
-                        // One failed read must not freeze a run that is
-                        // still going.
-                        if this.read.as_ref().is_some_and(going) {
-                            this.follow_after(FOLLOW_AFTER_ERROR, cx);
-                        }
-                    }
+        // The run and its jobs are asked for side by side, and show as soon
+        // as both are here. Artifacts and annotations (a call per finished
+        // job) are extras that fill in when they land. A sign-in that can't
+        // read them still sees the run.
+        Self::READS.read(
+            self,
+            cx,
+            move || {
+                std::thread::scope(|scope| {
+                    let run = scope.spawn(|| forge.workflow_run(&repo, id));
+                    let jobs = forge.run_jobs(&repo, id);
+                    let run = run
+                        .join()
+                        .map_err(|_| ForgeError::Decode("reading the run failed".to_owned()))?;
+                    Ok((run?, jobs?))
+                })
+            },
+            Self::landed,
+        );
+        self.read_extras(cx);
+        cx.notify();
+    }
+
+    /// The run and its jobs are here, or why not.
+    fn landed(
+        &mut self,
+        answer: Result<(WorkflowRun, Vec<Job>), ForgeError>,
+        cx: &mut Context<Self>,
+    ) {
+        let (run, jobs) = match answer {
+            Ok(answer) => answer,
+            Err(error) => {
+                self.error = Some(explain(&error, Need::Actions).into());
+                // One failed read must not freeze a run that is still going.
+                // A failure that may pass is tried again anyway.
+                if !error.is_transient() && self.read.as_ref().is_some_and(going) {
+                    self.follow_after(FOLLOW_AFTER_ERROR, cx);
                 }
-                cx.notify();
-            })
-            .ok();
-            if !loaded {
                 return;
             }
-            let extras = smol::unblock(move || {
-                // One call per newly finished job, all out together, so
-                // opening a run waits for one round trip instead of a
-                // chain of them.
-                std::thread::scope(|scope| {
-                    let jobs: Vec<_> = finished
-                        .into_iter()
-                        .map(|(job_id, name)| {
-                            let (forge, repo) = (&forge2, &repo2);
-                            scope.spawn(move || {
-                                let read = forge.annotations(repo, job_id).ok().map(|found| {
-                                    found
-                                        .into_iter()
-                                        .map(|annotation| (name.clone(), annotation))
-                                        .collect::<Vec<_>>()
-                                });
-                                (job_id, read)
-                            })
-                        })
-                        .collect();
-                    let mut annotations: Vec<(String, Annotation)> = Vec::new();
-                    let mut done: Vec<u64> = Vec::new();
-                    for handle in jobs {
-                        if let Ok((job_id, Some(found))) = handle.join() {
-                            done.push(job_id);
-                            annotations.extend(found);
-                        }
+        };
+        // Keep the annotations on a follow-up read of the same attempt, so
+        // they don't blink out. A new attempt starts clean.
+        let annotations = match self.read.take() {
+            Some(old) if old.run.id == run.id && old.run.attempt == run.attempt => old.annotations,
+            _ => {
+                self.annotated.clear();
+                Vec::new()
+            }
+        };
+        self.took_in(
+            Read {
+                run,
+                jobs,
+                annotations,
+                jobs_loaded: true,
+            },
+            cx,
+        );
+        if let Ok((repo, forge)) = self.store.read(cx).client(cx) {
+            self.read_annotations(&repo, &forge, cx);
+        }
+    }
+
+    /// Reads the artifacts, and the annotations that are missing.
+    fn read_extras(&mut self, cx: &mut Context<Self>) {
+        let Ok((repo, forge)) = self.store.read(cx).client(cx) else {
+            return;
+        };
+        if !self.artifacts_out {
+            self.artifacts_out = true;
+            let (id, repo, forge) = (self.id, repo.clone(), forge.clone());
+            Self::EXTRAS.join(self, cx);
+            Self::EXTRAS.read(
+                self,
+                cx,
+                move || forge.run_artifacts(&repo, id),
+                |this, answer, _| {
+                    this.artifacts_out = false;
+                    // A failed read keeps the last good list.
+                    if let Ok(artifacts) = answer {
+                        this.artifacts = artifacts;
                     }
-                    (annotations, done)
-                })
+                },
+            );
+        }
+        self.read_annotations(&repo, &forge, cx);
+    }
+
+    /// Reads the annotations of jobs that have finished since, a call each.
+    fn read_annotations(
+        &mut self,
+        repo: &RemoteRepo,
+        forge: &Arc<dyn Forge>,
+        cx: &mut Context<Self>,
+    ) {
+        let finished: Vec<(u64, String)> = self
+            .read
+            .iter()
+            .flat_map(|read| &read.jobs)
+            .filter(|job| {
+                job.status == RunStatus::Completed
+                    && !self.annotated.contains(&job.id)
+                    && !self.annotating.contains(&job.id)
             })
-            .await;
-            let (new_annotations, annotated_jobs) = extras;
-            this.update(cx, |this, cx| {
-                this.loading = false;
-                if let Some(read) = &mut this.read
-                    && read.run.id == id
-                    && Some(read.run.attempt) == attempt
-                {
-                    read.annotations.extend(new_annotations);
-                    this.annotated.extend(annotated_jobs);
-                }
-                let again = std::mem::take(&mut this.pending_refresh);
-                cx.notify();
-                if again {
-                    this.refresh(cx);
-                }
-            })
-            .ok();
-        }));
-        cx.notify();
+            .take(ANNOTATED_JOBS.saturating_sub(self.annotating.len()))
+            .map(|job| (job.id, job.name.clone()))
+            .collect();
+        for (job, name) in finished {
+            self.annotating.insert(job);
+            let (repo, forge) = (repo.clone(), forge.clone());
+            Self::EXTRAS.join(self, cx);
+            Self::EXTRAS.read(
+                self,
+                cx,
+                move || forge.annotations(&repo, job),
+                move |this, answer, _| {
+                    this.annotating.remove(&job);
+                    // Not of an attempt that has been left behind.
+                    if let Ok(found) = answer
+                        && let Some(read) = &mut this.read
+                        && read.jobs.iter().any(|known| known.id == job)
+                        && this.annotated.insert(job)
+                    {
+                        let found = found.into_iter().map(|note| (name.clone(), note));
+                        read.annotations.extend(found);
+                    }
+                },
+            );
+        }
     }
 
     /// Shows a fresh read: failed jobs open on their failed steps, whose
     /// logs are read.
     fn took_in(&mut self, read: Read, cx: &mut Context<Self>) {
-        let mut wanted = Vec::new();
         for job in &read.jobs {
             if self.touched.contains(&job.id) || job.check_state() != CheckState::Failure {
                 continue;
@@ -437,7 +475,6 @@ impl RunPanel {
                     && step.conclusion != Some(RunConclusion::Skipped)
                 {
                     self.open_steps.open((job.id, step.number));
-                    wanted.push(job.id);
                 }
             }
         }
@@ -448,8 +485,9 @@ impl RunPanel {
             .filter(|job| job.status == RunStatus::Completed)
             .map(|job| job.id)
             .collect();
-        self.logs
-            .retain(|job, state| !matches!(state, LogState::Failed(_)) || finished.contains(job));
+        self.logs.retain(|job, state| {
+            !matches!(state, LogState::Failed { .. }) || finished.contains(job)
+        });
         // Steps move on inside a job without the run list noticing: follow
         // the run here until it's done.
         if going(&read) {
@@ -459,9 +497,7 @@ impl RunPanel {
         }
         self.read = Some(read);
         self.error = None;
-        for job in wanted {
-            self.load_log(job, cx);
-        }
+        self.load_open_logs(cx);
     }
 
     /// Reads the run again after `wait`.
@@ -470,6 +506,15 @@ impl RunPanel {
             cx.background_executor().timer(wait).await;
             this.update(cx, |this, cx| this.refresh(cx)).ok();
         }));
+    }
+
+    /// Reads the logs of every open step whose job has finished: a step can
+    /// be opened before there is a log, or before there is a sign-in.
+    fn load_open_logs(&mut self, cx: &mut Context<Self>) {
+        let jobs: HashSet<u64> = self.open_steps.open_keys().map(|(job, _)| *job).collect();
+        for job in jobs {
+            self.load_log(job, cx);
+        }
     }
 
     fn load_log(&mut self, job_id: u64, cx: &mut Context<Self>) {
@@ -487,8 +532,7 @@ impl RunPanel {
         if job.status != RunStatus::Completed {
             return;
         }
-        let store = self.store.read(cx);
-        let (Some((_, repo)), Some(forge)) = (store.remote().cloned(), store.forge(cx)) else {
+        let Ok((repo, forge)) = self.store.read(cx).client(cx) else {
             return;
         };
         let task = cx.spawn(async move |this, cx| {
@@ -500,8 +544,11 @@ impl RunPanel {
             .await;
             this.update(cx, |this, cx| {
                 let state = match log {
-                    Ok(log) => LogState::Ready(Arc::new(log)),
-                    Err(error) => LogState::Failed(explain(&error, Need::Actions).into()),
+                    Ok(log) => {
+                        this.log_failures.remove(&job_id);
+                        LogState::Ready(Arc::new(log))
+                    }
+                    Err(error) => this.log_failed(job_id, &error, cx),
                 };
                 this.logs.insert(job_id, state);
                 cx.notify();
@@ -509,6 +556,45 @@ impl RunPanel {
             .ok();
         });
         self.logs.insert(job_id, LogState::Loading { _read: task });
+        cx.notify();
+    }
+
+    /// Why a job's log isn't here. A failure that may pass is tried again a
+    /// few times.
+    fn log_failed(&mut self, job: u64, error: &ForgeError, cx: &mut Context<Self>) -> LogState {
+        let failures = self.log_failures.entry(job).or_default();
+        *failures += 1;
+        let may_pass = error.is_transient() || matches!(error, ForgeError::NotFound);
+        let again = (may_pass && *failures < LOG_TRIES).then(|| {
+            let wait = pause(error, *failures);
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(wait).await;
+                this.update(cx, |this, cx| {
+                    this.logs.remove(&job);
+                    this.load_log(job, cx);
+                    cx.notify();
+                })
+                .ok();
+            })
+        });
+        let note = match error {
+            ForgeError::NotFound => {
+                "GitHub has no log for this job: not yet, or not any more.".to_owned()
+            }
+            ForgeError::Http { status: 410, .. } => "GitHub no longer keeps this log.".to_owned(),
+            other => explain(other, Need::Actions),
+        };
+        LogState::Failed {
+            note: note.into(),
+            _again: again,
+        }
+    }
+
+    /// Reads a job's log anew.
+    fn retry_log(&mut self, job: u64, cx: &mut Context<Self>) {
+        self.log_failures.remove(&job);
+        self.logs.remove(&job);
+        self.load_log(job, cx);
         cx.notify();
     }
 
@@ -622,15 +708,21 @@ impl Render for RunPanel {
                             .label("Try again")
                             .retry()
                             .small()
-                            .on_click(cx.listener(|this, _, _, cx| this.refresh(cx)))
+                            .on_click(cx.listener(|this, _, _, cx| this.restart(cx)))
                             .into_any_element(),
                     ),
                 ),
                 None => skeleton_page(0, CONTENT_WIDTH, skeleton_cards(5)),
             };
+            let slow = self.reads.slow() && self.error.is_none();
             return v_flex()
                 .size_full()
                 .track_focus(&self.focus)
+                .children(trouble(
+                    None,
+                    slow,
+                    cx.listener(|this, _, _, cx| this.restart(cx)),
+                ))
                 .child(body)
                 .into_any_element();
         };
@@ -641,8 +733,8 @@ impl Render for RunPanel {
                 .children(self.failure(&read, cx))
                 .children(self.annotations(&read.annotations, cx))
                 .child(self.jobs(&read.jobs, window, cx))
-                .children(self.artifacts(&read.artifacts, &read.run.url, cx))
-        } else if self.loading {
+                .children(self.artifacts(&self.artifacts, &read.run.url, cx))
+        } else if self.reads.going() {
             content.child(skeleton_cards(4))
         } else {
             content
@@ -653,7 +745,11 @@ impl Render for RunPanel {
             .track_focus(&self.focus)
             .child(self.header(&read.run, cx))
             .child(strip)
-            .children(self.error.clone().map(ui::note_line))
+            .children(trouble(
+                self.error.clone(),
+                self.reads.slow() && !read.jobs_loaded,
+                cx.listener(|this, _, _, cx| this.restart(cx)),
+            ))
             .child(
                 div()
                     .w_full()

@@ -24,7 +24,9 @@ pub(crate) use folds::{Folds, fold};
 pub(crate) use header::{Head, tab_header};
 pub(crate) use meter::{check_meter, step_pips};
 pub(crate) use row::{Row, row_button};
-pub(crate) use sections::{banner, framed, group_label, page, placeholder, ruled, width_of};
+pub(crate) use sections::{
+    banner, framed, group_label, page, placeholder, ruled, trouble, width_of,
+};
 pub(crate) use skeletons::{
     bar, skeleton_cards, skeleton_comments, skeleton_detail, skeleton_details, skeleton_list,
     skeleton_page,

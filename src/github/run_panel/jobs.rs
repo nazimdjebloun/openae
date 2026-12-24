@@ -409,7 +409,7 @@ impl RunPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let note = |mark: Option<AnyElement>, words: AnyElement| {
+        let note = |mark: Option<AnyElement>, words: AnyElement, action: Option<Button>| {
             h_flex()
                 .w_full()
                 .min_w_0()
@@ -424,6 +424,7 @@ impl RunPanel {
                 .text_color(color::text_tertiary())
                 .children(mark)
                 .child(div().min_w_0().child(words))
+                .children(action)
                 .into_any_element()
         };
         let plain = |words: &str| div().child(words.to_owned()).into_any_element();
@@ -431,11 +432,28 @@ impl RunPanel {
             return note(
                 None,
                 plain("GitHub has the log once the whole job finishes."),
+                None,
             );
         }
-        let key = format!("run-log-{}-{}", job.id, step.number);
+        let (job_id, key) = (job.id, format!("run-log-{}-{}", job.id, step.number));
+        let retry = || {
+            Button::new(SharedString::from(format!("{key}-retry")))
+                .label("Try again")
+                .retry()
+                .ghost()
+                .xsmall()
+                .on_click(cx.listener(move |this, _, _, cx| this.retry_log(job_id, cx)))
+        };
         match self.logs.get(&job.id) {
-            None | Some(LogState::Loading { .. }) => note(
+            // Nothing is reading it: say so rather than look busy.
+            None => {
+                let why = match self.store.read(cx).client(cx) {
+                    Ok(_) => "The log hasn't been read.".into(),
+                    Err(why) => why,
+                };
+                note(None, plain(&why), Some(retry()))
+            }
+            Some(LogState::Loading { .. }) => note(
                 Some(glyph(
                     SharedString::from(format!("{key}-reading")),
                     Glyph::Read,
@@ -449,16 +467,18 @@ impl RunPanel {
                     color::text(),
                     0.,
                 ),
+                None,
             ),
-            Some(LogState::Failed(error)) => note(
+            Some(LogState::Failed { note: why, .. }) => note(
                 Some(
                     crate::ui::glyph::resting(Glyph::Error, 15., color::danger())
                         .into_any_element(),
                 ),
-                plain(error),
+                plain(why),
+                Some(retry()),
             ),
             Some(LogState::Ready(log)) if log.step(step.number).is_empty() => {
-                note(None, plain("Nothing logged."))
+                note(None, plain("Nothing logged."), None)
             }
             Some(LogState::Ready(log)) => log_view(
                 key.into(),

@@ -25,17 +25,19 @@ impl RunPanel {
     pub(super) fn restarted(&mut self, done: &str, cx: &mut Context<Self>) {
         // The old attempt's reads and extras are stale; stop them before
         // asking for the new attempt.
-        self.task = None;
+        self.reads.stop();
+        self.extras.stop();
+        self.artifacts_out = false;
+        self.annotating.clear();
         self.follow = None;
-        self.loading = false;
-        self.pending_refresh = false;
         if let Some(read) = &mut self.read {
             read.jobs.clear();
             read.jobs_loaded = false;
             read.annotations.clear();
-            read.artifacts.clear();
         }
+        self.artifacts.clear();
         self.logs.clear();
+        self.log_failures.clear();
         self.annotated.clear();
         self.open_steps.fold_all();
         self.touched.clear();

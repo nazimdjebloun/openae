@@ -22,7 +22,7 @@ use super::{
 };
 use crate::github::forge_store::Part;
 use crate::github::widgets::{
-    Row, group_label, merged_tint, placeholder, row_button, skeleton_list,
+    Row, group_label, merged_tint, placeholder, row_button, skeleton_list, trouble,
 };
 use crate::ui::glyph::Glyph;
 use crate::ui::{self, ActionMenu, Button, color, space};
@@ -159,14 +159,28 @@ fn missing<T>(
         return None;
     }
     let Some(error) = part.error() else {
-        return Some(skeleton_list(8));
+        let slow = trouble(
+            None,
+            part.slow(),
+            cx.listener(|this, _, _, cx| {
+                this.store.update(cx, |store, cx| store.restart(cx));
+            }),
+        );
+        return Some(
+            v_flex()
+                .flex_1()
+                .min_h_0()
+                .children(slow)
+                .child(skeleton_list(8))
+                .into_any_element(),
+        );
     };
     let retry = Button::new("github-list-retry")
         .label("Try again")
         .retry()
         .small()
         .on_click(cx.listener(|this, _, _, cx| {
-            this.store.update(cx, |store, cx| store.refresh(cx));
+            this.store.update(cx, |store, cx| store.restart(cx));
         }));
     Some(say(
         Glyph::Error,
@@ -769,7 +783,17 @@ impl GitHubPanel {
                     Glyph::Error,
                     "Couldn't read the notifications",
                     Some(error),
-                    None,
+                    Some(
+                        Button::new("github-inbox-retry")
+                            .label("Try again")
+                            .retry()
+                            .small()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.account
+                                    .update(cx, |account, cx| account.read_inbox(cx));
+                            }))
+                            .into_any_element(),
+                    ),
                 ),
                 None => v_flex()
                     .pt(space::s2())

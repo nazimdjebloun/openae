@@ -7,13 +7,13 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnimationExt as _, AnyElement, App, Div, FontWeight, Pixels, Rgba, ScrollHandle, SharedString,
-    Window, canvas, div, ease_out_quint, px,
+    AnimationExt as _, AnyElement, App, ClickEvent, Div, FontWeight, Pixels, Rgba, ScrollHandle,
+    SharedString, Window, canvas, div, ease_out_quint, px,
 };
 
 use crate::ui::glyph::{Glyph, glyph, once, shimmer};
 use crate::ui::tokens;
-use crate::ui::{color, count_pill, radius, size, space, text};
+use crate::ui::{self, Button, color, count_pill, radius, size, space, text};
 
 /// A hairline card, the same as a changed file's.
 pub(crate) fn framed() -> Div {
@@ -106,6 +106,28 @@ pub(crate) fn banner(
             move |banner, t| banner.bg(tint.opacity(0.24 - 0.14 * t)),
         )
         .into_any_element()
+}
+
+/// The line over a page whose reads failed (`error`) or take long, with the
+/// way to ask anew. `None` when all is well.
+pub(crate) fn trouble(
+    error: Option<SharedString>,
+    slow: bool,
+    ask_again: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Option<AnyElement> {
+    let words = error.or_else(|| slow.then(|| "GitHub is slow".into()))?;
+    Some(
+        ui::note_line(words)
+            .child(
+                Button::new("ask-again")
+                    .label("Try again")
+                    .retry()
+                    .ghost()
+                    .xsmall()
+                    .on_click(ask_again),
+            )
+            .into_any_element(),
+    )
 }
 
 /// What a list or a page says when there is nothing to list. A title that

@@ -283,6 +283,7 @@ pub(crate) enum Need {
     PullRequests,
     Issues,
     Actions,
+    Checks,
     Repository,
 }
 
@@ -293,6 +294,7 @@ impl Need {
             Self::PullRequests => ("pull requests", "Pull requests"),
             Self::Issues => ("issues", "Issues"),
             Self::Actions => ("CI runs", "Actions"),
+            Self::Checks => ("checks", "Checks"),
             Self::Repository => ("this repo", "Metadata and Contents"),
         }
     }

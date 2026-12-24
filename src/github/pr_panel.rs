@@ -26,8 +26,8 @@ mod view;
 mod writes;
 
 use forge::{
-    CheckRun, CheckSummary, Comment, Forge, ForgeCommit, MergeMethod, PrCommit, PrFile, PrState,
-    PullRequest, RemoteRepo, Review, ReviewComment, ReviewThread,
+    CheckRun, CheckSummary, Comment, Forge, ForgeCommit, ForgeError, MergeMethod, PrCommit, PrFile,
+    PrState, PullRequest, RemoteRepo, Review, ReviewComment, ReviewThread,
 };
 
 use gpui_kit::component::dock::{BasePanel, PanelEvent, PanelState};
@@ -44,13 +44,14 @@ use gpui_kit::{
 
 use super::forge_store::{ForgeChanged, ForgeStore};
 use super::panel::{Need, explain, pr_icon};
+use super::reads::{Lane, Reads};
 use super::tools::{self, Host, Tools};
-use super::widgets::{Folds, placeholder, width_of};
+use super::widgets::{Folds, placeholder, trouble, width_of};
 use super::write::{self, Writes};
 use crate::git::repo_store::WriteFinished;
 use crate::tab::TabActivated;
 use crate::ui::glyph::Glyph;
-use crate::ui::{self, Button, DiffCards};
+use crate::ui::{Button, DiffCards};
 
 pub(crate) use discussion::{markdown, review_face, section_title};
 use patch::parse_patch;
@@ -97,6 +98,11 @@ impl<T> Part<T> {
         }
     }
 
+    /// Its first read is still out.
+    fn waiting(&self) -> bool {
+        matches!(self, Self::Waiting)
+    }
+
     /// Why the part has nothing, when its read failed.
     pub(super) fn failed_note(&self) -> Option<&SharedString> {
         match self {
@@ -127,6 +133,18 @@ struct Read {
     /// The pull request itself has been read in full: the merge state and
     /// the description are current, not the list's copy.
     pull_landed: bool,
+}
+
+impl Read {
+    /// Some part has nothing to show yet.
+    fn waiting(&self) -> bool {
+        self.files.waiting()
+            || self.comments.waiting()
+            || self.reviews.waiting()
+            || self.review_comments.waiting()
+            || self.commits.waiting()
+            || self.check_runs.waiting()
+    }
 }
 
 /// The tab's first read, from the list's copy of the pull request: the
@@ -162,14 +180,14 @@ pub struct PullRequestPanel {
     number: u64,
     read: Option<Read>,
     error: Option<SharedString>,
+    /// Something of this round of reads failed, which `error` tells.
+    failing: bool,
     /// There was no sign-in to read with: read once there is.
     waiting: bool,
-    /// How many of the tab's reads are still out.
-    pending: usize,
-    /// Asked to read again while reads were going: read once more after
-    /// they land, rather than cancel them (polls can ask faster than a
-    /// read finishes).
-    read_again: bool,
+    /// Every read the tab does, but a commit's.
+    reads: Reads,
+    /// The commit whose checks are read, or were last.
+    checks_of: Option<String>,
     /// The body tab under the header.
     tab: PrTab,
     /// The files tab's cards and which are open, and the patch each was
@@ -337,9 +355,10 @@ impl PullRequestPanel {
             number,
             read: seeded,
             error: None,
+            failing: false,
             waiting: false,
-            pending: 0,
-            read_again: false,
+            reads: Reads::default(),
+            checks_of: None,
             tab: PrTab::Files,
             cards: DiffCards::default(),
             patches: HashMap::new(),
@@ -386,6 +405,22 @@ impl PullRequestPanel {
         }
     }
 
+    const READS: Lane<Self> = Lane {
+        reads: |this| &mut this.reads,
+        again: Self::refresh,
+        done: Self::all_read,
+    };
+
+    /// The user asks for it anew: what looks stuck is given up, and what
+    /// failed is tried again at once.
+    pub fn restart(&mut self, cx: &mut Context<Self>) {
+        if Self::READS.give_up(self) {
+            self.store.read(cx).reconnect(cx);
+        }
+        self.error = None;
+        self.refresh(cx);
+    }
+
     /// Reads the pull request, its files, comments and checks.
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         let client = self.store.read(cx).client(cx);
@@ -398,11 +433,11 @@ impl PullRequestPanel {
                 return;
             }
         };
-        let number = self.number;
-        if self.pending > 0 {
-            self.read_again = true;
+        if !Self::READS.begin(self, cx) {
             return;
         }
+        self.failing = false;
+        let number = self.number;
         if self.read.is_none() {
             self.read = self
                 .store
@@ -419,215 +454,240 @@ impl PullRequestPanel {
         }
         // Opened from somewhere other than the list: the pull request
         // itself first, since every part lands in it.
-        if self.read.is_none() {
-            self.error = None;
+        let Some(head) = self.read.as_ref().map(|read| read.pull.head_sha.clone()) else {
             self.read_part(
                 cx,
-                forge,
-                repo,
+                Need::PullRequests,
+                &forge,
+                &repo,
                 move |forge, repo| forge.pull_request(repo, number),
                 |this, answer, cx| match answer {
                     Ok(pull) => {
                         this.read = Some(seeded_read(pull));
                         this.refresh(cx);
                     }
-                    Err(message) => this.error = Some(message),
+                    Err(message) => this.fail(message),
                 },
             );
             cx.notify();
             return;
-        }
+        };
         // Each part is its own request, run on its own: they land one by
         // one, and each section shows what it has as soon as it has it
         // instead of when the slowest call comes back.
-        self.error = None;
         self.read_part(
             cx,
-            forge.clone(),
-            repo.clone(),
-            move |forge, repo| {
-                forge.pull_request(repo, number).map(|pull| {
-                    // Checks are a nicety: a failure leaves them out.
-                    let (checks, check_runs, head_gone) = std::thread::scope(|inner| {
-                        let checks = inner.spawn(|| forge.checks(repo, &pull.head_sha).ok());
-                        let runs = inner
-                            .spawn(|| forge.check_runs(repo, &pull.head_sha).unwrap_or_default());
-                        let gone = inner.spawn(|| {
-                            pull.state != PrState::Open
-                                && !pull.head.contains(':')
-                                && !forge.branch_exists(repo, &pull.head_branch).unwrap_or(true)
-                        });
-                        (
-                            checks.join().unwrap_or_default(),
-                            runs.join().unwrap_or_default(),
-                            gone.join().unwrap_or(false),
-                        )
-                    });
-                    (pull, checks, check_runs, head_gone)
-                })
-            },
-            |this, answer, cx| {
-                if let Some(read) = this.read.as_mut() {
-                    read.head_gone = false;
-                    match answer {
-                        Ok((pull, checks, check_runs, head_gone)) => {
-                            read.pull = pull;
-                            read.checks = checks.map_or(
-                                Part::Failed("Checks couldn't be read".into()),
-                                Part::Ready,
-                            );
-                            read.check_runs = Part::Ready(check_runs);
-                            read.head_gone = head_gone;
-                            read.pull_landed = true;
-                        }
-                        Err(message) => {
-                            // Without the pull request itself the tab is
-                            // stuck: say so above everything.
-                            this.error = Some(message.clone());
-                            read.checks = Part::Failed("Checks couldn't be read".into());
-                            read.check_runs = Part::Failed(message);
-                        }
-                    }
-                }
-                cx.notify();
-            },
+            Need::PullRequests,
+            &forge,
+            &repo,
+            move |forge, repo| forge.pull_request(repo, number),
+            Self::pull_landed,
         );
+        // The checks of the head as known: nearly always still the head.
+        self.read_checks(head, &forge, &repo, cx);
         self.read_part(
             cx,
-            forge.clone(),
-            repo.clone(),
+            Need::PullRequests,
+            &forge,
+            &repo,
             move |forge, repo| forge.pull_request_files(repo, number),
             |this, answer, cx| {
-                if let Some(read) = this.read.as_mut() {
-                    read.files = match answer {
-                        Ok(files) => Part::Ready(files),
-                        Err(message) => Part::Failed(message),
-                    };
-                }
+                this.fill(|read| &mut read.files, answer);
                 this.reconcile_files(cx);
-                cx.notify();
             },
         );
         self.read_part(
             cx,
-            forge.clone(),
-            repo.clone(),
+            Need::PullRequests,
+            &forge,
+            &repo,
             move |forge, repo| forge.comments(repo, number),
-            |this, answer, cx| {
-                if let Some(read) = this.read.as_mut() {
-                    read.comments = match answer {
-                        Ok(comments) => Part::Ready(comments),
-                        Err(message) => Part::Failed(message),
-                    };
-                }
-                cx.notify();
-            },
+            |this, answer, _| this.fill(|read| &mut read.comments, answer),
         );
         self.read_part(
             cx,
-            forge.clone(),
-            repo.clone(),
+            Need::PullRequests,
+            &forge,
+            &repo,
             move |forge, repo| forge.reviews(repo, number),
-            |this, answer, cx| {
-                if let Some(read) = this.read.as_mut() {
-                    read.reviews = match answer {
-                        Ok(reviews) => Part::Ready(reviews),
-                        Err(message) => Part::Failed(message),
-                    };
-                }
-                cx.notify();
-            },
+            |this, answer, _| this.fill(|read| &mut read.reviews, answer),
         );
         self.read_part(
             cx,
-            forge.clone(),
-            repo.clone(),
+            Need::PullRequests,
+            &forge,
+            &repo,
             move |forge, repo| forge.review_comments(repo, number),
-            |this, answer, cx| {
-                if let Some(read) = this.read.as_mut() {
-                    read.review_comments = match answer {
-                        Ok(review_comments) => Part::Ready(review_comments),
-                        Err(message) => Part::Failed(message),
-                    };
-                }
-                cx.notify();
-            },
+            |this, answer, _| this.fill(|read| &mut read.review_comments, answer),
         );
         self.read_part(
             cx,
-            forge.clone(),
-            repo.clone(),
+            Need::PullRequests,
+            &forge,
+            &repo,
             move |forge, repo| forge.pull_request_commits(repo, number),
-            |this, answer, cx| {
-                if let Some(read) = this.read.as_mut() {
-                    read.commits = match answer {
-                        Ok(commits) => Part::Ready(commits),
-                        Err(message) => Part::Failed(message),
-                    };
-                }
-                cx.notify();
-            },
+            |this, answer, _| this.fill(|read| &mut read.commits, answer),
         );
         // Resolved-or-not comes from GraphQL; without it threads show
         // without Resolve. A nicety: it lands late, without a note.
         self.read_part(
             cx,
-            forge,
-            repo,
-            move |forge, repo| Ok(forge.review_threads(repo, number).unwrap_or_default()),
-            |this, answer, cx| {
+            Need::PullRequests,
+            &forge,
+            &repo,
+            move |forge, repo| forge.review_threads(repo, number),
+            |this, answer, _| {
                 if let Some(read) = this.read.as_mut()
                     && let Ok(threads) = answer
                 {
                     read.threads = threads;
                 }
-                cx.notify();
             },
         );
+        // A commit's detail that failed.
+        if self.commit_detail.failed_note().is_some()
+            && let Some(sha) = self.selected_commit.clone()
+        {
+            self.read_commit(sha, cx);
+        }
         cx.notify();
+    }
+
+    /// The pull request in full is here. Its checks follow when its head
+    /// has moved since they were asked for.
+    fn pull_landed(&mut self, answer: Result<PullRequest, SharedString>, cx: &mut Context<Self>) {
+        let pull = match answer {
+            Ok(pull) => pull,
+            Err(message) => return self.fail(message),
+        };
+        let Some(read) = self.read.as_mut() else {
+            return;
+        };
+        let (head, branch) = (pull.head_sha.clone(), pull.head_branch.clone());
+        // Only a branch of this repo can be missed, or brought back.
+        let may_be_gone = pull.state != PrState::Open && !pull.head.contains(':');
+        if !may_be_gone {
+            read.head_gone = false;
+        }
+        read.pull = pull;
+        read.pull_landed = true;
+        let Ok((repo, forge)) = self.store.read(cx).client(cx) else {
+            return;
+        };
+        if self.checks_of.as_ref() != Some(&head) {
+            self.read_checks(head, &forge, &repo, cx);
+        }
+        if may_be_gone {
+            self.read_part(
+                cx,
+                Need::PullRequests,
+                &forge,
+                &repo,
+                move |forge, repo| forge.branch_exists(repo, &branch),
+                |this, answer, _| {
+                    if let Some(read) = this.read.as_mut()
+                        && let Ok(exists) = answer
+                    {
+                        read.head_gone = !exists;
+                    }
+                },
+            );
+        }
+    }
+
+    /// Reads the checks on `head`, in sum and each.
+    fn read_checks(
+        &mut self,
+        head: String,
+        forge: &Arc<dyn Forge>,
+        repo: &RemoteRepo,
+        cx: &mut Context<Self>,
+    ) {
+        // Those of another commit say nothing about this one.
+        if self.checks_of.as_ref() != Some(&head)
+            && let Some(read) = self.read.as_mut()
+        {
+            read.checks = Part::Waiting;
+            read.check_runs = Part::Waiting;
+        }
+        self.checks_of = Some(head.clone());
+        let (asked, of) = (head.clone(), head.clone());
+        self.read_part(
+            cx,
+            Need::Checks,
+            forge,
+            repo,
+            move |forge, repo| forge.checks(repo, &asked),
+            move |this, answer, _| {
+                if this.checks_of.as_ref() == Some(&of) {
+                    this.fill(|read| &mut read.checks, answer);
+                }
+            },
+        );
+        let (asked, of) = (head.clone(), head);
+        self.read_part(
+            cx,
+            Need::Checks,
+            forge,
+            repo,
+            move |forge, repo| forge.check_runs(repo, &asked),
+            move |this, answer, _| {
+                if this.checks_of.as_ref() == Some(&of) {
+                    this.fill(|read| &mut read.check_runs, answer);
+                }
+            },
+        );
+    }
+
+    /// Takes a part's answer in. A failed read keeps what the part had, and
+    /// is told over the page; without anything the part says so itself.
+    fn fill<T>(&mut self, part: fn(&mut Read) -> &mut Part<T>, answer: Result<T, SharedString>) {
+        let Some(read) = self.read.as_mut() else {
+            return;
+        };
+        let part = part(read);
+        match answer {
+            Ok(value) => *part = Part::Ready(value),
+            Err(message) if part.value().is_some() => self.fail(message),
+            Err(message) => *part = Part::Failed(message),
+        }
+    }
+
+    /// Something couldn't be read, which is told over the page.
+    fn fail(&mut self, message: SharedString) {
+        self.failing = true;
+        self.error = Some(message);
     }
 
     /// Sends one part's read out, and lands its answer into the read when
     /// it comes back. A failure lands as the part's note; the rest of the
     /// tab carries on.
-    fn read_part<T, F, L>(
+    fn read_part<T: Send + 'static>(
         &mut self,
         cx: &mut Context<Self>,
-        forge: Arc<dyn Forge>,
-        repo: RemoteRepo,
-        read: F,
-        land: L,
-    ) where
-        T: Send + 'static,
-        F: FnOnce(&dyn Forge, &RemoteRepo) -> Result<T, forge::ForgeError> + Send + 'static,
-        L: Fn(&mut Self, Result<T, SharedString>, &mut Context<Self>) + 'static,
-    {
-        self.pending += 1;
-        cx.spawn(async move |this, cx| {
-            let answer = smol::unblock(move || read(&*forge, &repo))
-                .await
-                .map_err(|error| SharedString::from(explain(&error, Need::PullRequests)));
-            this.update(cx, |this, cx| {
-                this.read_landed(cx);
+        need: Need,
+        forge: &Arc<dyn Forge>,
+        repo: &RemoteRepo,
+        read: impl FnOnce(&dyn Forge, &RemoteRepo) -> Result<T, ForgeError> + Send + 'static,
+        land: impl FnOnce(&mut Self, Result<T, SharedString>, &mut Context<Self>) + 'static,
+    ) {
+        let (forge, repo) = (forge.clone(), repo.clone());
+        Self::READS.read(
+            self,
+            cx,
+            move || read(&*forge, &repo),
+            move |this, answer, cx| {
+                let answer = answer.map_err(|error| SharedString::from(explain(&error, need)));
                 land(this, answer, cx);
-                cx.notify();
-            })
-            .ok();
-        })
-        .detach();
+            },
+        );
     }
 
-    /// One read landed: fewer are out, and when the last one has, an
-    /// asked-for read goes out, and GitHub's half-worked-out merge state
-    /// may ask for another.
-    fn read_landed(&mut self, cx: &mut Context<Self>) {
-        self.pending = self.pending.saturating_sub(1);
-        if self.pending > 0 {
-            return;
-        }
-        if std::mem::take(&mut self.read_again) {
-            self.refresh(cx);
-            return;
+    /// Everything asked for is here, or failed. GitHub's half-worked-out
+    /// merge state may ask for another round.
+    fn all_read(&mut self, cx: &mut Context<Self>) {
+        if !self.failing {
+            self.error = None;
         }
         // GitHub works the merge state out after it's asked: ask again
         // shortly, a few times at most.
@@ -639,7 +699,7 @@ impl PullRequestPanel {
                     .as_deref()
                     .is_none_or(|state| state == "unknown")
         });
-        if unknown && self.rechecks < RECHECKS {
+        if unknown && !self.failing && self.rechecks < RECHECKS {
             self.rechecks += 1;
             self.recheck = Some(cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(RECHECK_AFTER).await;
@@ -682,17 +742,23 @@ impl Render for PullRequestPanel {
                             .label("Try again")
                             .retry()
                             .small()
-                            .on_click(cx.listener(|this, _, _, cx| this.refresh(cx)))
+                            .on_click(cx.listener(|this, _, _, cx| this.restart(cx)))
                             .into_any_element(),
                     ),
                 ),
                 None => self.skeleton(),
             };
+            let slow = self.reads.slow() && self.error.is_none();
             return v_flex()
                 .relative()
                 .size_full()
                 .track_focus(&self.focus)
                 .child(room)
+                .children(trouble(
+                    None,
+                    slow,
+                    cx.listener(|this, _, _, cx| this.restart(cx)),
+                ))
                 .child(body)
                 .into_any_element();
         };
@@ -704,7 +770,7 @@ impl Render for PullRequestPanel {
             && let Some(first) = commits.first()
         {
             let sha = first.sha.clone();
-            self.select_commit(&sha, window, cx);
+            self.select_commit(&sha, cx);
         }
         // The header and the tab bar stay put; each body tab arranges its
         // own scrolling, so data arriving never moves the title or tabs.
@@ -725,7 +791,11 @@ impl Render for PullRequestPanel {
             .child(self.header(&read, cx))
             .child(strip)
             .child(self.tab_bar(&read, cx))
-            .children(self.error.clone().map(ui::note_line))
+            .children(trouble(
+                self.error.clone(),
+                self.reads.slow() && read.waiting(),
+                cx.listener(|this, _, _, cx| this.restart(cx)),
+            ))
             .child(
                 v_flex()
                     .id("pr-body")

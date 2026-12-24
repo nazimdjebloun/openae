@@ -21,11 +21,13 @@ use forge::{
     CheckState, CheckSummary, Fetched, Forge, ForgeError, Invalidation, Issue, ListState, PrState,
     PullRequest, RemoteRepo, RepoKey, Repository, WorkflowRun, parse_remote,
 };
+use futures::StreamExt as _;
 use gpui_kit::component::dock::{PanelInfo, PanelState};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Entity, EventEmitter, SharedString, Task};
 
 use super::account::{AccountChanged, Connection, GitHubAccount, RemoteInvalidated};
+use super::reads::{SLOW, pause};
 use super::sample;
 use crate::git::repo_store::{RepoChanged, RepoStore};
 
@@ -37,8 +39,6 @@ const SHOWN: Duration = Duration::from_secs(60);
 const HIDDEN: Duration = Duration::from_secs(5 * 60);
 /// While a relay is live.
 const SAFETY_NET: Duration = Duration::from_secs(10 * 60);
-/// After a failed poll, at least this long, doubling up to [`HIDDEN`].
-const BACKOFF: Duration = Duration::from_secs(60);
 /// Check summaries read per poll at most, for the open pull requests shown
 /// first.
 const CHECKS_PER_POLL: usize = 15;
@@ -55,6 +55,8 @@ pub struct Part<T> {
     value: Option<T>,
     etag: Option<String>,
     loading: bool,
+    /// The read has been out for longer than [`SLOW`].
+    slow: bool,
     /// Something changed while a read was running: read once more after it.
     again: bool,
     error: Option<ForgeError>,
@@ -62,6 +64,7 @@ pub struct Part<T> {
     task: Option<Task<()>>,
     /// The read of its first rows, ahead of the whole.
     newest: Option<Task<()>>,
+    clock: Option<Task<()>>,
 }
 
 impl<T> Default for Part<T> {
@@ -70,11 +73,13 @@ impl<T> Default for Part<T> {
             value: None,
             etag: None,
             loading: false,
+            slow: false,
             again: false,
             error: None,
             read_at: None,
             task: None,
             newest: None,
+            clock: None,
         }
     }
 }
@@ -88,6 +93,26 @@ impl<T> Part<T> {
     /// A read is running.
     pub fn loading(&self) -> bool {
         self.loading
+    }
+
+    /// The read running has been at it for long.
+    pub fn slow(&self) -> bool {
+        self.slow
+    }
+
+    /// Gives a read that looks stuck up, so that another can start at once.
+    /// `true` when there was one.
+    fn give_up(&mut self) -> bool {
+        let stuck = self.loading && self.slow;
+        if stuck {
+            self.loading = false;
+            self.slow = false;
+            self.again = false;
+            self.task = None;
+            self.newest = None;
+            self.clock = None;
+        }
+        stuck
     }
 
     /// Why the last read failed, if it did.
@@ -148,6 +173,8 @@ pub struct ForgeStore {
     runs: Part<Arc<[WorkflowRun]>>,
     /// Check summaries by commit.
     checks: HashMap<String, CheckSummary>,
+    /// Commits whose summary is to be read again, showing meanwhile.
+    checks_stale: HashSet<String>,
     checks_reading: HashSet<String>,
     /// The latest pull request from a branch in any state, by branch, for
     /// branches the open list has none for; `None` when it has never had one.
@@ -163,6 +190,8 @@ pub struct ForgeStore {
     dirty: bool,
     /// Polls failed in a row.
     failures: u32,
+    /// How long to wait before the next one then.
+    backoff: Duration,
     /// The current poll has been counted in `failures`.
     poll_failed: bool,
     _timer: Option<Task<()>>,
@@ -232,6 +261,7 @@ impl ForgeStore {
             issues: Part::default(),
             runs: Part::default(),
             checks: HashMap::new(),
+            checks_stale: HashSet::new(),
             checks_reading: HashSet::new(),
             branch_pulls: HashMap::new(),
             branch_reading: HashSet::new(),
@@ -241,6 +271,7 @@ impl ForgeStore {
             visible: false,
             dirty: false,
             failures: 0,
+            backoff: SHOWN,
             poll_failed: false,
             _timer: None,
             _subscriptions: subscriptions,
@@ -374,6 +405,24 @@ impl ForgeStore {
         self.account.read(cx).forge()
     }
 
+    /// Has the next reads go out on new connections (see
+    /// [`Forge::reconnect`]).
+    pub fn reconnect(&self, cx: &App) {
+        if let Some(forge) = self.forge(cx) {
+            forge.reconnect();
+        }
+    }
+
+    /// Some list has been read, at some point.
+    pub fn has_read(&self) -> bool {
+        self.pulls.value.is_some() || self.issues.value.is_some() || self.runs.value.is_some()
+    }
+
+    /// Reading a list takes long.
+    pub fn slow(&self) -> bool {
+        self.pulls.slow || self.issues.slow || self.runs.slow
+    }
+
     pub fn account(&self) -> &Entity<GitHubAccount> {
         &self.account
     }
@@ -403,10 +452,7 @@ impl ForgeStore {
 
     /// The signed-in login, when connected.
     pub fn login(&self, cx: &App) -> Option<String> {
-        match self.account.read(cx).connection() {
-            super::account::Connection::Connected { account, .. } => Some(account.login.clone()),
-            _ => None,
-        }
+        self.account.read(cx).login().map(str::to_owned)
     }
 
     /// The account may push here (merge, close, re-run). Unknown until the
@@ -491,10 +537,27 @@ impl ForgeStore {
         }
     }
 
+    /// The user asks for it all anew: reads that look stuck are given up
+    /// first, with the connections they were stuck on.
+    pub fn restart(&mut self, cx: &mut Context<Self>) {
+        let stuck = [
+            self.repository.give_up(),
+            self.pulls.give_up(),
+            self.issues.give_up(),
+            self.runs.give_up(),
+        ];
+        if stuck.contains(&true) {
+            self.checks_reading.clear();
+            self.branch_reading.clear();
+            self.reconnect(cx);
+        }
+        self.refresh(cx);
+    }
+
     /// Reads everything shown again.
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         self.dirty = false;
-        self.checks.clear();
+        self.checks_stale.extend(self.checks.keys().cloned());
         self.branch_pulls.clear();
         self.repository.stale();
         self.pulls.stale();
@@ -531,7 +594,6 @@ impl ForgeStore {
                 self.read_runs(cx);
             }
             Invalidation::Checks(key, sha) if ours(key) => {
-                self.checks.remove(sha);
                 self.read_checks(vec![sha.clone()], cx);
             }
             _ => {}
@@ -574,8 +636,7 @@ impl ForgeStore {
 
     fn usual_every(&self, cx: &App) -> Duration {
         if self.failures > 0 {
-            let backoff = BACKOFF * 2u32.saturating_pow(self.failures.min(4) - 1);
-            return backoff.min(HIDDEN);
+            return self.backoff;
         }
         if self.account.read(cx).push_live() {
             return SAFETY_NET;
@@ -615,9 +676,11 @@ impl ForgeStore {
             .filter(|pull| pull.state == PrState::Open)
             .map(|pull| pull.head_sha.clone())
             .filter(|sha| {
-                self.checks
-                    .get(sha)
-                    .is_none_or(|summary| summary.state() == CheckState::Pending)
+                self.checks_stale.contains(sha)
+                    || self
+                        .checks
+                        .get(sha)
+                        .is_none_or(|summary| summary.state() == CheckState::Pending)
             })
             .take(CHECKS_PER_POLL)
             .collect();
@@ -681,12 +744,26 @@ impl ForgeStore {
         }
         slot.loading = true;
         let etag = slot.etag.clone();
+        slot.clock = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(SLOW).await;
+            this.update(cx, |this, cx| {
+                let slot = part(this);
+                if slot.loading {
+                    slot.slow = true;
+                    cx.emit(ForgeChanged);
+                    cx.notify();
+                }
+            })
+            .ok();
+        }));
         slot.task = Some(cx.spawn(async move |this, cx| {
             let read = smol::unblock(move || call(forge.as_ref(), &repo, etag.as_deref())).await;
             this.update(cx, |this, cx| {
                 let failed = read.as_ref().err().cloned();
                 let slot = part(this);
                 slot.loading = false;
+                slot.slow = false;
+                slot.clock = None;
                 let again = std::mem::take(&mut slot.again);
                 slot.read_at = Some(SystemTime::now());
                 match read {
@@ -709,7 +786,10 @@ impl ForgeStore {
                     }
                     Some(error) if error.is_transient() => {
                         if !std::mem::replace(&mut this.poll_failed, true) {
-                            this.failures += 1;
+                            this.failures = this.failures.saturating_add(1);
+                            this.backoff = pause(&error, this.failures);
+                            // The timer still waits for the usual turn.
+                            this.start_timer(cx);
                         }
                     }
                     _ if !this.failing() => this.failures = 0,
@@ -872,39 +952,46 @@ impl ForgeStore {
         if shas.is_empty() {
             return;
         }
+        // Each summary shows as soon as it is here: one that takes long, or
+        // can't be read, holds none of the others up.
+        let (sender, mut landed) = futures::channel::mpsc::unbounded();
         cx.spawn(async move |this, cx| {
-            let asked = shas.clone();
-            let read = smol::unblock(move || {
+            let reading = smol::unblock(move || {
                 // One pair of requests per commit (see `Forge::checks`), a
                 // few commits at a time; each call uses its own two reads
                 // side by side.
                 const PARALLEL: usize = 4;
                 let left = parking_lot::Mutex::new(shas.into_iter());
-                let done = parking_lot::Mutex::new(Vec::new());
                 let next = || left.lock().next();
                 std::thread::scope(|scope| {
                     for _ in 0..PARALLEL {
                         scope.spawn(|| {
                             while let Some(sha) = next() {
-                                if let Ok(summary) = forge.checks(&repo, &sha) {
-                                    done.lock().push((sha, summary));
-                                }
+                                let summary = forge.checks(&repo, &sha);
+                                // Gone receiver: nobody is waiting for it.
+                                sender.unbounded_send((sha, summary)).ok();
                             }
                         });
                     }
                 });
-                done.into_inner()
-            })
-            .await;
-            this.update(cx, |this, cx| {
-                for sha in &asked {
-                    this.checks_reading.remove(sha);
+            });
+            while let Some((sha, summary)) = landed.next().await {
+                let shown = this.update(cx, |this, cx| {
+                    this.checks_reading.remove(&sha);
+                    // A failed read keeps the last good one; the next poll
+                    // asks again.
+                    if let Ok(summary) = summary {
+                        this.checks_stale.remove(&sha);
+                        this.checks.insert(sha, summary);
+                        cx.emit(ForgeChanged);
+                        cx.notify();
+                    }
+                });
+                if shown.is_err() {
+                    break;
                 }
-                this.checks.extend(read);
-                cx.emit(ForgeChanged);
-                cx.notify();
-            })
-            .ok();
+            }
+            reading.await;
         })
         .detach();
     }
@@ -965,6 +1052,7 @@ impl ForgeStore {
         self.pull_lists.clear();
         self.issue_lists.clear();
         self.checks.clear();
+        self.checks_stale.clear();
         self.checks_reading.clear();
         self.branch_pulls.clear();
         self.failures = 0;

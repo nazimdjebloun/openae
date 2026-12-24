@@ -69,7 +69,16 @@ impl PullRequestPanel {
                 Glyph::Error,
                 "Couldn't read this commit",
                 Some(message.clone()),
-                None,
+                self.selected_commit.clone().map(|sha| {
+                    Button::new("pr-commit-retry")
+                        .label("Try again")
+                        .retry()
+                        .small()
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.read_commit(sha.clone(), cx);
+                        }))
+                        .into_any_element()
+                }),
             ),
             Part::Ready(detail) => self.commit_detail_view(detail, window, cx),
         };
@@ -118,8 +127,8 @@ impl PullRequestPanel {
             ))
             .selected(selected)
             .build()
-            .on_click(cx.listener(move |this, _, window, cx| {
-                this.select_commit(&sha, window, cx);
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.select_commit(&sha, cx);
             }))
         });
         // The line the dots sit on, behind the rows.

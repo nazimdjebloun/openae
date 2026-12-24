@@ -33,6 +33,10 @@ impl<K: Eq + Hash + Clone> Folds<K> {
         self.open.contains(key)
     }
 
+    pub(crate) fn open_keys(&self) -> impl Iterator<Item = &K> {
+        self.open.iter()
+    }
+
     /// Something of it is on screen: it is open, or still folding away. What
     /// it holds needs building only then.
     pub(crate) fn draws(&self, key: &K) -> bool {

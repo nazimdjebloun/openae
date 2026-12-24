@@ -12,6 +12,7 @@ pub(crate) mod job_log;
 pub(crate) mod panel;
 pub(crate) mod pr_file_diff;
 pub(crate) mod pr_panel;
+pub(crate) mod reads;
 pub(crate) mod repo_panel;
 pub(crate) mod run_panel;
 pub(crate) mod sample;

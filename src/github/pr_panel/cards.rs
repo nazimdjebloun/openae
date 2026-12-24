@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use files_core::file_content;
 use forge::PrFile;
-use gpui_kit::{Context, SharedString, Window};
+use gpui_kit::{Context, SharedString};
 
 use super::{Part, PullRequestEvent, PullRequestPanel};
 use crate::github::panel::{Need, explain};
@@ -115,12 +115,17 @@ impl PullRequestPanel {
 
     /// Shows a commit's detail beside the list: its message, who wrote it,
     /// and its files as cards.
-    pub(super) fn select_commit(&mut self, sha: &str, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn select_commit(&mut self, sha: &str, cx: &mut Context<Self>) {
         if self.selected_commit.as_deref() == Some(sha) {
             return;
         }
         self.selected_commit = Some(sha.to_owned());
         self.commit_cards.clear();
+        self.read_commit(sha.to_owned(), cx);
+    }
+
+    /// Reads the detail of `sha`, the commit picked.
+    pub(super) fn read_commit(&mut self, sha: String, cx: &mut Context<Self>) {
         self.commit_detail = Part::Waiting;
         let forge = self.store.read(cx).forge(cx);
         let repo = self.store.read(cx).remote().cloned().map(|(_, repo)| repo);
@@ -129,9 +134,8 @@ impl PullRequestPanel {
             cx.notify();
             return;
         };
-        let sha = sha.to_owned();
         let selected = sha.clone();
-        cx.spawn_in(window, async move |this, cx| {
+        cx.spawn(async move |this, cx| {
             let detail = smol::unblock(move || forge.commit(&repo, &sha))
                 .await
                 .map_err(|error| SharedString::from(explain(&error, Need::PullRequests)));

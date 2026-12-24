@@ -69,6 +69,8 @@ pub(crate) struct Tools {
     body: Entity<TextareaState>,
     choices: Option<Choices>,
     choices_error: Option<SharedString>,
+    /// Reading them failed for a reason that may pass: read them again.
+    choices_again: bool,
     _choices_task: Option<Task<()>>,
 }
 
@@ -86,6 +88,7 @@ impl Tools {
             }),
             choices: None,
             choices_error: None,
+            choices_again: false,
             _choices_task: None,
         }
     }
@@ -98,7 +101,8 @@ impl Tools {
 
 /// Reads the labels, people and milestones the edit menus offer, once.
 pub(crate) fn load_choices<V: Host>(this: &mut V, cx: &mut Context<V>) {
-    if this.tools().choices.is_some() || this.tools()._choices_task.is_some() {
+    let read = this.tools().choices.is_some() && !this.tools().choices_again;
+    if read || this.tools()._choices_task.is_some() {
         return;
     }
     let store = this.forge_store().read(cx);
@@ -134,9 +138,15 @@ pub(crate) fn load_choices<V: Host>(this: &mut V, cx: &mut Context<V>) {
         .await;
         this.update(cx, |this, cx| {
             let tools = this.tools_mut();
+            tools._choices_task = None;
+            tools.choices_again = false;
             match read {
-                Ok(choices) => tools.choices = Some(choices),
+                Ok(choices) => {
+                    tools.choices = Some(choices);
+                    tools.choices_error = None;
+                }
                 Err(error) => {
+                    tools.choices_again = error.is_transient();
                     tools.choices = Some(Choices::default());
                     tools.choices_error = Some(error.to_string().into());
                 }

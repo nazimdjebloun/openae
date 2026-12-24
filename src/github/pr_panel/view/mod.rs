@@ -75,7 +75,7 @@ impl PullRequestPanel {
         let (url, link) = (pull.url.clone(), pull.url.clone());
         buttons.push(
             ui::icon_button("pr-refresh", Lucide::RefreshCw, "Refresh")
-                .on_click(cx.listener(|this, _, _, cx| this.refresh(cx)))
+                .on_click(cx.listener(|this, _, _, cx| this.restart(cx)))
                 .into_any_element(),
         );
         buttons.push(
@@ -123,7 +123,7 @@ impl PullRequestPanel {
             state,
             title: pull.title.clone().into(),
             number: format!("#{}", pull.number),
-            updating: self.pending > 0,
+            updating: self.reads.going(),
             tools: buttons,
             facts,
             actions: self.actions(read, cx),

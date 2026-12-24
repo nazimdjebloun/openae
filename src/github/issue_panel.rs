@@ -11,15 +11,16 @@ use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Entity, EventEmitter, FocusHandle, Focusable, ScrollHandle, SharedString,
-    Subscription, Task, Window, div, px,
+    Subscription, Window, div, px,
 };
 
 use super::forge_store::{ForgeChanged, ForgeStore};
 use super::panel::{Need, explain, explain_write, issue_icon, since};
+use super::reads::{Lane, Reads};
 use super::tools::{self, Host, Meta, Tools};
 use super::widgets::{
     Head, avatar, fact, framed, icon_node, merged_tint, page, placeholder, skeleton_comments,
-    skeleton_details, skeleton_page, tab_header, timeline_item, width_of,
+    skeleton_details, skeleton_page, tab_header, timeline_item, trouble, width_of,
 };
 use super::write::{self, Writes};
 use crate::tab::{TabActivated, TabPanel};
@@ -37,12 +38,9 @@ pub struct IssuePanel {
     number: u64,
     read: Option<Read>,
     error: Option<SharedString>,
-    loading: bool,
+    reads: Reads,
     /// There was no sign-in to read with: read once there is.
     waiting: bool,
-    /// Asked to read again while a read was going: read once more after it,
-    /// rather than cancel it (polls can ask faster than a read finishes).
-    read_again: bool,
     /// The reply box under the conversation.
     reply: Entity<TextareaState>,
     writes: Writes,
@@ -52,7 +50,6 @@ pub struct IssuePanel {
     /// There is room for the details beside the conversation.
     wide: bool,
     focus: FocusHandle,
-    task: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -152,16 +149,14 @@ impl IssuePanel {
             number,
             read: None,
             error: None,
-            loading: false,
+            reads: Reads::default(),
             waiting: false,
-            read_again: false,
             reply,
             writes: Writes::default(),
             tools: Tools::new(window, cx),
             scroll: ScrollHandle::new(),
             wide: true,
             focus,
-            task: None,
             _subscriptions: subscriptions,
         };
         this.refresh(cx);
@@ -183,6 +178,21 @@ impl IssuePanel {
         }
     }
 
+    const READS: Lane<Self> = Lane {
+        reads: |this| &mut this.reads,
+        again: Self::refresh,
+        done: |_, _| {},
+    };
+
+    /// The user asks for it anew: a read that looks stuck is given up.
+    pub fn restart(&mut self, cx: &mut Context<Self>) {
+        if Self::READS.give_up(self) {
+            self.store.read(cx).reconnect(cx);
+        }
+        self.error = None;
+        self.refresh(cx);
+    }
+
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         let client = self.store.read(cx).client(cx);
         self.waiting = client.is_err();
@@ -194,48 +204,36 @@ impl IssuePanel {
                 return;
             }
         };
-        if self.loading {
-            self.read_again = true;
+        if !Self::READS.begin(self, cx) {
             return;
         }
         let number = self.number;
-        self.loading = true;
-        self.task = Some(cx.spawn(async move |this, cx| {
-            let read = smol::unblock(move || {
+        Self::READS.read(
+            self,
+            cx,
+            move || {
                 // Issue and comments are independent reads: ask together.
                 std::thread::scope(|scope| {
                     let issue = scope.spawn(|| forge.issue(&repo, number));
-                    let comments = scope.spawn(|| forge.comments(&repo, number));
+                    let comments = forge.comments(&repo, number);
                     let issue = issue
                         .join()
                         .map_err(|_| forge::ForgeError::Decode("issue read failed".into()))?;
-                    let comments = comments
-                        .join()
-                        .map_err(|_| forge::ForgeError::Decode("comments read failed".into()))?;
-                    Ok::<_, forge::ForgeError>(Read {
+                    Ok(Read {
                         issue: issue?,
                         comments: comments?,
                     })
                 })
-            })
-            .await;
-            this.update(cx, |this, cx| {
-                this.loading = false;
-                if std::mem::take(&mut this.read_again) {
-                    this.refresh(cx);
+            },
+            |this, answer, cx| match answer {
+                Ok(read) => {
+                    this.read = Some(read);
+                    this.error = None;
+                    tools::load_choices(this, cx);
                 }
-                match read {
-                    Ok(read) => {
-                        this.read = Some(read);
-                        this.error = None;
-                        tools::load_choices(this, cx);
-                    }
-                    Err(error) => this.error = Some(explain(&error, Need::Issues).into()),
-                }
-                cx.notify();
-            })
-            .ok();
-        }));
+                Err(error) => this.error = Some(explain(&error, Need::Issues).into()),
+            },
+        );
         cx.notify();
     }
 }
@@ -460,7 +458,7 @@ impl IssuePanel {
         let (url, link) = (issue.url.clone(), issue.url.clone());
         buttons.push(
             ui::icon_button("issue-refresh", Lucide::RefreshCw, "Refresh")
-                .on_click(cx.listener(|this, _, _, cx| this.refresh(cx)))
+                .on_click(cx.listener(|this, _, _, cx| this.restart(cx)))
                 .into_any_element(),
         );
         buttons.push(
@@ -497,7 +495,7 @@ impl IssuePanel {
             state,
             title: issue.title.trim().to_owned().into(),
             number: format!("#{}", issue.number),
-            updating: self.loading,
+            updating: self.reads.going(),
             tools: buttons,
             facts,
             actions: Vec::new(),
@@ -579,7 +577,7 @@ impl Render for IssuePanel {
                             .label("Try again")
                             .retry()
                             .small()
-                            .on_click(cx.listener(|this, _, _, cx| this.refresh(cx)))
+                            .on_click(cx.listener(|this, _, _, cx| this.restart(cx)))
                             .into_any_element(),
                     ),
                 ),
@@ -589,11 +587,17 @@ impl Render for IssuePanel {
                     tools::beside(skeleton_details(self.wide), skeleton_comments(3), self.wide),
                 ),
             };
+            let slow = self.reads.slow() && self.error.is_none();
             return v_flex()
                 .relative()
                 .size_full()
                 .track_focus(&self.focus)
                 .child(room)
+                .children(trouble(
+                    None,
+                    slow,
+                    cx.listener(|this, _, _, cx| this.restart(cx)),
+                ))
                 .child(body)
                 .into_any_element();
         };
@@ -616,7 +620,11 @@ impl Render for IssuePanel {
             .child(room)
             .child(self.header(issue, cx))
             .child(strip)
-            .children(self.error.clone().map(ui::note_line))
+            .children(trouble(
+                self.error.clone(),
+                false,
+                cx.listener(|this, _, _, cx| this.restart(cx)),
+            ))
             .child(
                 div()
                     .w_full()

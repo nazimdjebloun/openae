@@ -15,12 +15,14 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Entity, EventEmitter, FocusHandle, Focusable, Hsla, SharedString,
-    Subscription, Task, Window, div,
+    Subscription, Window, div,
 };
 
 use super::forge_store::{ForgeChanged, ForgeStore};
 use super::panel::{Need, explain, since};
 use super::pr_panel::{markdown, section_title};
+use super::reads::{Lane, Reads};
+use super::widgets::trouble;
 use crate::tab::TabActivated;
 use crate::ui::tokens;
 use crate::ui::{self, chip, color, size, space, text};
@@ -43,11 +45,10 @@ pub struct RepoPanel {
     store: Entity<ForgeStore>,
     read: Option<Read>,
     error: Option<SharedString>,
-    loading: bool,
+    reads: Reads,
     /// There was no sign-in to read with: read once there is.
     waiting: bool,
     focus: FocusHandle,
-    task: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -88,10 +89,9 @@ impl RepoPanel {
             store,
             read: None,
             error: None,
-            loading: false,
+            reads: Reads::default(),
             waiting: false,
             focus,
-            task: None,
             _subscriptions: subscriptions,
         };
         this.refresh(cx);
@@ -110,6 +110,21 @@ impl RepoPanel {
         }
     }
 
+    const READS: Lane<Self> = Lane {
+        reads: |this| &mut this.reads,
+        again: Self::refresh,
+        done: |_, _| {},
+    };
+
+    /// The user asks for it anew: a read that looks stuck is given up.
+    pub fn restart(&mut self, cx: &mut Context<Self>) {
+        if Self::READS.give_up(self) {
+            self.store.read(cx).reconnect(cx);
+        }
+        self.error = None;
+        self.refresh(cx);
+    }
+
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         let client = self.store.read(cx).client(cx);
         self.waiting = client.is_err();
@@ -121,9 +136,13 @@ impl RepoPanel {
                 return;
             }
         };
-        self.loading = true;
-        self.task = Some(cx.spawn(async move |this, cx| {
-            let read = smol::unblock(move || {
+        if !Self::READS.begin(self, cx) {
+            return;
+        }
+        Self::READS.read(
+            self,
+            cx,
+            move || {
                 std::thread::scope(|scope| {
                     let repository = scope.spawn(|| forge.repository(&repo));
                     let languages = scope.spawn(|| forge.languages(&repo));
@@ -163,21 +182,15 @@ impl RepoPanel {
                         readme_note,
                     })
                 })
-            })
-            .await;
-            this.update(cx, |this, cx| {
-                this.loading = false;
-                match read {
-                    Ok(read) => {
-                        this.read = Some(read);
-                        this.error = None;
-                    }
-                    Err(error) => this.error = Some(explain(&error, Need::Repository).into()),
+            },
+            |this, answer, _| match answer {
+                Ok(read) => {
+                    this.read = Some(read);
+                    this.error = None;
                 }
-                cx.notify();
-            })
-            .ok();
-        }));
+                Err(error) => this.error = Some(explain(&error, Need::Repository).into()),
+            },
+        );
         cx.notify();
     }
 
@@ -249,7 +262,7 @@ impl RepoPanel {
                         line.child(chip("Archived", color::warning()))
                     })
                     .child(div().flex_1())
-                    .when(self.loading, |line| {
+                    .when(self.reads.going(), |line| {
                         line.child(
                             div()
                                 .text_size(text::xs())
@@ -259,7 +272,7 @@ impl RepoPanel {
                     })
                     .child(
                         ui::icon_menu_button("repo-refresh", Lucide::RefreshCw, "Refresh", cx)
-                            .on_click(cx.listener(|this, _, _, cx| this.refresh(cx))),
+                            .on_click(cx.listener(|this, _, _, cx| this.restart(cx))),
                     )
                     .child(
                         ui::icon_button("repo-web", Lucide::ExternalLink, "Open on GitHub")
@@ -359,14 +372,17 @@ impl RepoPanel {
 impl Render for RepoPanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(read) = self.read.clone() else {
-            let message = self
-                .error
-                .clone()
-                .unwrap_or_else(|| "Reading the repo…".into());
+            let line = trouble(
+                self.error.clone(),
+                self.reads.slow(),
+                cx.listener(|this, _, _, cx| this.restart(cx)),
+            );
+            let reading = line.is_none().then(|| ui::note("Reading the repo…"));
             return div()
                 .size_full()
                 .track_focus(&self.focus)
-                .child(ui::note(message))
+                .children(line)
+                .children(reading)
                 .into_any_element();
         };
         div()
@@ -379,7 +395,11 @@ impl Render for RepoPanel {
                     .p(space::s4())
                     .gap(space::s4())
                     .max_w(tokens::github::REPO_PAGE)
-                    .children(self.error.clone().map(ui::note_line))
+                    .children(trouble(
+                        self.error.clone(),
+                        false,
+                        cx.listener(|this, _, _, cx| this.restart(cx)),
+                    ))
                     .child(self.header(&read.repository, cx))
                     .child(self.facts(&read.repository, cx))
                     .when(!read.languages.is_empty(), |column| {

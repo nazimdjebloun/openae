@@ -37,8 +37,8 @@ const INBOX_EVERY_WITH_PUSH: Duration = Duration::from_secs(10 * 60);
 
 /// How soon a saved sign-in that couldn't be checked is tried again,
 /// doubling up to [`RETRY_MOST`].
-const RETRY_FIRST: Duration = Duration::from_secs(10);
-const RETRY_MOST: Duration = Duration::from_secs(5 * 60);
+const RETRY_FIRST: Duration = Duration::from_secs(5);
+const RETRY_MOST: Duration = Duration::from_secs(60);
 
 /// Where signing in stands.
 #[derive(Debug, Clone)]
@@ -87,7 +87,11 @@ pub struct RemoteInvalidated(pub Invalidation);
 pub struct GitHubAccount {
     host: String,
     connection: Connection,
+    /// Reads GitHub. There is one for a saved sign-in before GitHub has said
+    /// whose it is, and while it can't be reached to ask.
     forge: Option<Arc<dyn Forge>>,
+    /// Whose the saved sign-in was when it was kept.
+    saved_login: Option<String>,
     /// How many clients there have been.
     sessions: u64,
     /// Stops a device flow waiting on the user.
@@ -161,6 +165,7 @@ impl GitHubAccount {
             host: DEFAULT_HOST.to_owned(),
             connection: Connection::Loading,
             forge: None,
+            saved_login: None,
             sessions: 0,
             cancel: Arc::new(AtomicBool::new(false)),
             sign_in: None,
@@ -219,6 +224,16 @@ impl GitHubAccount {
     /// The client, while signed in.
     pub fn forge(&self) -> Option<Arc<dyn Forge>> {
         self.forge.clone()
+    }
+
+    /// The signed-in login: as GitHub said, or as it was kept with the
+    /// sign-in while that is still being checked.
+    pub fn login(&self) -> Option<&str> {
+        match &self.connection {
+            Connection::Connected { account } => Some(&account.login),
+            _ if self.forge.is_some() => self.saved_login.as_deref(),
+            _ => None,
+        }
     }
 
     pub fn host(&self) -> &str {
@@ -374,6 +389,7 @@ impl GitHubAccount {
     /// Drops what the signed-in account had.
     fn disconnect(&mut self) {
         self.forge = None;
+        self.saved_login = None;
         self.inbox = None;
         self.inbox_etag = None;
         self.inbox_error = None;
@@ -383,7 +399,12 @@ impl GitHubAccount {
 
     /// A read was refused: the token is no good any more.
     pub fn refused(&mut self, cx: &mut Context<Self>) {
-        if matches!(self.connection, Connection::Connected { .. }) {
+        // While the sign-in is being checked, that check says so.
+        if matches!(
+            self.connection,
+            Connection::Connected { .. } | Connection::Offline { .. }
+        ) {
+            self.sign_in = None;
             self.disconnect();
             let note = "GitHub refused the saved sign-in; sign in again".into();
             self.set(Connection::SignedOut { note: Some(note) }, cx);
@@ -392,8 +413,9 @@ impl GitHubAccount {
 
     /// Checks `stored` with GitHub; keeps it (when `save`) and connects if
     /// it works. A saved token that can't be checked because GitHub is out
-    /// of reach is kept and tried again.
+    /// of reach is kept and tried again, and so is what was read with it.
     fn validate(&mut self, stored: StoredToken, save: bool, cx: &mut Context<Self>) {
+        self.saved_login = stored.login.clone();
         self.set(Connection::Validating, cx);
         let host = self.host.clone();
         self.sign_in = Some(cx.spawn(async move |this, cx| {
@@ -417,13 +439,17 @@ impl GitHubAccount {
                         if save || this.forge.is_none() {
                             this.read_with(&forge, cx);
                         }
+                        let was_offline = matches!(this.connection, Connection::Offline { .. });
                         this.set(Connection::Connected { account }, cx);
+                        if was_offline {
+                            // What failed meanwhile can be read now.
+                            cx.emit(RemoteInvalidated(Invalidation::Everything));
+                        }
                         this.start_inbox(cx);
                         this.start_live(cx);
                         false
                     }
                     Err(error) if !save && error.is_transient() => {
-                        this.forge = None;
                         let note = error.to_string().into();
                         this.set(Connection::Offline { note }, cx);
                         true

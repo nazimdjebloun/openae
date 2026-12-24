@@ -23,7 +23,7 @@ use gpui_kit::{
 use super::account::{AccountChanged, Connection, GitHubAccount, LiveStatus};
 use super::forge_store::{ForgeChanged, ForgeStore};
 use super::widgets::{
-    TAB_ICON, TabItem, merged_tint, placeholder, skeleton_list, tab_bar, verdict,
+    TAB_ICON, TabItem, merged_tint, placeholder, skeleton_list, tab_bar, trouble, verdict,
 };
 use crate::ui::glyph::{Glyph, glyph};
 use crate::ui::{self, ActionMenu, color, count_pill, size, space};
@@ -201,30 +201,26 @@ impl GitHubPanel {
 
     /// The signed-in login, when connected.
     fn login(&self, cx: &App) -> Option<String> {
-        match self.account.read(cx).connection() {
-            Connection::Connected { account, .. } => Some(account.login.clone()),
-            _ => None,
-        }
+        self.account.read(cx).login().map(str::to_owned)
     }
 
-    fn connected(&self, cx: &App) -> bool {
-        matches!(
-            self.account.read(cx).connection(),
-            Connection::Connected { .. }
-        )
+    /// There is a sign-in to read with, checked or not.
+    fn can_read(&self, cx: &App) -> bool {
+        self.account.read(cx).forge().is_some()
     }
 
     /// The sidebar header's actions: the repository's own page, reading
     /// everything again, and live updates.
     pub fn header_actions(this: &Entity<Self>, cx: &mut App) -> Option<AnyElement> {
         let panel = this.read(cx);
-        if !panel.connected(cx) {
+        if !panel.can_read(cx) {
             return None;
         }
         let store = panel.store.read(cx);
         let loading = store.pulls().loading() || store.issues().loading() || store.runs().loading();
+        let slow = store.slow();
         let repo_panel = this.downgrade();
-        let refresh = if loading {
+        let refresh = if loading && !slow {
             // The button's place, so nothing beside it moves.
             div()
                 .size(size::icon_button())
@@ -243,10 +239,14 @@ impl GitHubPanel {
             ui::icon_button(
                 "github-refresh",
                 Lucide::RefreshCw,
-                format!("Refresh · updated {}", since(panel.read_at(cx))),
+                if slow {
+                    "GitHub is slow to answer. Try again".to_owned()
+                } else {
+                    format!("Refresh · updated {}", since(panel.read_at(cx)))
+                },
             )
             .on_click(move |_, _, cx| {
-                store.update(cx, |store, cx| store.refresh(cx)).ok();
+                store.update(cx, |store, cx| store.restart(cx)).ok();
                 account
                     .update(cx, |account, cx| account.read_inbox(cx))
                     .ok();
@@ -497,6 +497,8 @@ impl GitHubPanel {
 impl Render for GitHubPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let content = match self.account.read(cx).connection().clone() {
+            // The saved sign-in is read with while GitHub is asked about it.
+            Connection::Validating if self.can_read(cx) => self.body(cx),
             Connection::Loading | Connection::Validating | Connection::Starting => v_flex()
                 .flex_1()
                 .min_h_0()
@@ -504,6 +506,20 @@ impl Render for GitHubPanel {
                 .child(skeleton_list(7))
                 .into_any_element(),
             Connection::SignedOut { note } => self.signed_out(note, cx),
+            // The sidebar has no room for the reason: the log has it.
+            Connection::Offline { .. } if self.store.read(cx).has_read() => v_flex()
+                .flex_1()
+                .min_h_0()
+                .children(trouble(
+                    Some("Can't reach GitHub".into()),
+                    false,
+                    cx.listener(|this, _, _, cx| {
+                        this.account
+                            .update(cx, |account, cx| account.connect_saved(cx));
+                    }),
+                ))
+                .child(self.body(cx))
+                .into_any_element(),
             Connection::Offline { note } => self.offline(note, cx),
             Connection::WaitingForCode {
                 code,

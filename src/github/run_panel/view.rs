@@ -107,10 +107,10 @@ impl RunPanel {
             state: face.chip("run-state"),
             title: title.into(),
             number: format!("#{}", run.number),
-            updating: self.loading,
+            updating: self.reads.going(),
             tools: vec![
                 ui::icon_button("run-refresh", Lucide::RefreshCw, "Refresh")
-                    .on_click(cx.listener(|this, _, _, cx| this.refresh(cx)))
+                    .on_click(cx.listener(|this, _, _, cx| this.restart(cx)))
                     .into_any_element(),
                 ui::copy_button("run-copy", "Copy link", move |_| copied.clone())
                     .into_any_element(),
