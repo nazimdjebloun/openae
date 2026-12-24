@@ -124,6 +124,14 @@ async fn an_agent_runs_reads_and_closes_its_own_terminal(cx: &mut TestAppContext
         assert!(before.contains("came before"), "{before}");
         let (_, again) = agents.call("one", "terminal_wait", wait, cx);
         assert!(again.contains("did not come"), "{again}");
+    } else if cfg!(windows) {
+        // On a busy computer PowerShell answers later than a call waits.
+        let wait = json!({ "terminal": id, "for": "first2", "seconds": 25 });
+        let (_, came) = agents.call("one", "terminal_wait", wait, cx);
+        assert!(
+            came.contains("first2") && !came.contains("did not come"),
+            "{came}"
+        );
     }
 
     let found = agents.call(
@@ -148,8 +156,16 @@ async fn an_agent_runs_reads_and_closes_its_own_terminal(cx: &mut TestAppContext
             json!({ "terminal": id, "text": "echo second$(2+2)" }),
             cx,
         );
-        assert!(typed.contains("second4"), "{typed}");
         assert!(!typed.contains("first2"), "{typed}");
+        if !typed.contains("second4") {
+            let wait = json!({ "terminal": id, "for": "second4", "seconds": 25 });
+            let (_, came) = agents.call("one", "terminal_wait", wait, cx);
+            assert!(
+                came.contains("second4") && !came.contains("did not come"),
+                "{came}"
+            );
+            assert!(!came.contains("first2"), "{came}");
+        }
     }
 
     // Another chat neither sees it nor can close it.
