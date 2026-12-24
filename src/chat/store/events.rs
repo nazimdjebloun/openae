@@ -110,7 +110,8 @@ impl ChatStore {
             .or_else(|| self.row(&conversation).map(|row| row.record.title.clone()))
             .unwrap_or_default();
         Some(crate::agent_tools::Caller {
-            root: self.root.clone(),
+            root: self.folder_of(&conversation).to_path_buf(),
+            project: self.root.clone(),
             allow_all: self.allows_all(&conversation),
             conversation,
             chat: title.into(),

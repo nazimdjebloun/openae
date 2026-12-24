@@ -10,7 +10,7 @@ use crate::commands::{
     MoveTabToNextPane, NewBrowserTab, NewChat, NewTerminal, NextTab, OpenDesignSystem, OpenDiff,
     OpenFolder, OpenLatestRun, OpenRepositoryOverview, OpenSettings, OpenUsage, PreviousTab,
     RefreshSourceControl, ShowChats, ShowExplorer, ShowFileHistory, ShowGitHub, ShowGitHubCi,
-    ShowHistory, ShowLineCommit, ShowSourceControl, SplitDown, SplitRight, StageAll,
+    ShowHistory, ShowLineCommit, ShowSourceControl, ShowWorktrees, SplitDown, SplitRight, StageAll,
     ToggleDiffMode, ToggleDiffWrap, ToggleInlineBlame, TogglePreview, ToggleSidebar, UnstageAll,
 };
 use crate::git::repo_store::GitWrite;
@@ -76,6 +76,9 @@ impl Workspace {
         }))
         .on_action(cx.listener(|this, _: &OpenDesignSystem, window, cx| {
             this.open_design_system(window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &ShowWorktrees, window, cx| {
+            this.open_worktrees(window, cx);
         }))
         .on_action(cx.listener(|this, _: &ShowChats, window, cx| {
             this.show_panel(Panel::Chats, window, cx);

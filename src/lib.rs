@@ -27,6 +27,7 @@ mod git;
 mod github;
 mod terminals;
 mod usage;
+mod worktrees;
 
 // Look and feel, and small platform helpers.
 mod assets;

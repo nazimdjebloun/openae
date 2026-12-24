@@ -29,4 +29,4 @@ pub mod ui;
 
 pub use panel::ChatPanel;
 pub use sessions::SessionList;
-pub use store::{ChatEvent, ChatStore, Database, PutAway};
+pub use store::{ChatEvent, ChatStore, Database, Folders, PutAway};

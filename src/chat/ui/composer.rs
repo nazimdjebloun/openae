@@ -153,12 +153,13 @@ pub fn popup_offset(input: Option<&Entity<TextareaState>>, cx: &App) -> Pixels {
 /// card sits in the lower part of. `drawer` stands on the card's top edge.
 ///
 /// `on_send`, `on_stop`, `on_attach` and `on_remove_attachment` are the
-/// chat's own actions.
+/// chat's own actions. `place` picks the folder of a chat that hasn't begun.
 #[allow(clippy::too_many_arguments)]
 pub fn composer(
     input: &Entity<TextareaState>,
     picker: &Entity<HarnessPicker>,
     mode_picker: Option<AnyElement>,
+    place: Option<AnyElement>,
     running: bool,
     can_send: bool,
     focused: bool,
@@ -220,6 +221,7 @@ pub fn composer(
         .items_center()
         .child(attach_button)
         .children(mode_picker)
+        .children(place)
         // The picker is the flexible middle item (its trigger slot, see
         // `HarnessPicker`), with the pill justified to the end of it.
         .child(picker.clone())

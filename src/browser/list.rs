@@ -67,7 +67,7 @@ pub(crate) fn find(id: &str, cx: &App) -> Option<Entity<WebPage>> {
         .cloned()
 }
 
-/// The open pages of the project at `root`, oldest first.
+/// The open pages of the project folder `root`, oldest first.
 pub(crate) fn of(root: &Path, cx: &App) -> Vec<Entity<WebPage>> {
     all(cx)
         .iter()
@@ -101,11 +101,12 @@ pub(crate) fn end(page: &Entity<WebPage>, cx: &mut App) {
     page.update(cx, WebPage::end);
 }
 
-/// Closes every page of the project at `root`: its window is closing.
-pub(crate) fn close_of(root: &Path, cx: &mut App) {
+/// Closes every page of a project in `folders`: its window is closing, or a
+/// worktree of it goes.
+pub(crate) fn close_of(folders: &[PathBuf], cx: &mut App) {
     let left = all(cx)
         .iter()
-        .filter(|page| page.read(cx).root() != root)
+        .filter(|page| !folders.iter().any(|root| root == page.read(cx).root()))
         .cloned()
         .collect();
     cx.default_global::<Pages>().open = left;

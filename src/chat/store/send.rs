@@ -11,7 +11,7 @@ use sessions::SessionError;
 
 use super::helpers::{
     Steered, hold_request, is_meaningful_title, model_spec_from_ref, native_key, place_steered,
-    push_said, turn_resumes,
+    push_notice, push_said, turn_resumes,
 };
 use super::modes::new_chat_mode;
 use super::*;
@@ -43,6 +43,10 @@ impl ChatStore {
         // its picked provider/model only choose where the first message
         // goes, and no handoff is ever prepared for it.
         if self.is_draft_conversation(conversation_id) {
+            let chat = self.chats.get(conversation_id);
+            if chat.is_some_and(|chat| chat.new_worktree) {
+                return self.send_in_new_worktree(conversation_id, text, cx);
+            }
             return self.send_first_message(conversation_id, text, cx);
         }
         self.send_started(conversation_id, text, cx)
@@ -80,9 +84,15 @@ impl ChatStore {
             if chat.applying {
                 return Some("Applying the selected model. Sending is paused for a moment.");
             }
+            if chat.making.is_some() {
+                return Some("Getting the worktree ready. Sending is paused for a moment.");
+            }
             if chat.creating {
                 return Some("Starting the agent session. Sending is paused for a moment.");
             }
+        }
+        if self.lost_folder(conversation_id).is_some() {
+            return Some("The folder this chat worked in is gone. Pick where it goes on.");
         }
         if self.turn_active(conversation_id) {
             return Some("A turn is already running. Wait for it to finish or stop it first.");
@@ -195,7 +205,7 @@ impl ChatStore {
             {
                 // A refused switch keeps the staged choice, so the user can
                 // retry or undo it.
-                return self.start_handoff(conversation_id, to, Some(text), cx);
+                return self.start_handoff(conversation_id, to, Some(text), None, cx);
             }
             let model = staged.model.filter(|model| {
                 !self
@@ -229,7 +239,7 @@ impl ChatStore {
     }
 
     /// Keeps a message until its provider is connected.
-    fn queue_until_connected(
+    pub(super) fn queue_until_connected(
         &mut self,
         conversation_id: &str,
         kind: HarnessKind,
@@ -295,6 +305,10 @@ impl ChatStore {
         text: String,
         cx: &mut Context<Self>,
     ) -> bool {
+        let to_tell = self
+            .chats
+            .get_mut(conversation_id)
+            .map(|chat| std::mem::take(&mut chat.to_tell));
         let Some(live) = self.chats.live_mut(conversation_id) else {
             return false;
         };
@@ -312,6 +326,9 @@ impl ChatStore {
         // They were about the turn before.
         live.notices.clear();
         live.errors.clear();
+        for words in to_tell.into_iter().flatten() {
+            push_notice(live, words, NoticeLevel::Warning);
+        }
         push_said(live, message_id, text.clone(), now);
         live.streaming_text.clear();
         live.streaming_thinking.clear();

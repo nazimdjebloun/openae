@@ -8,11 +8,11 @@ use gpui_kit::component::{TitleBar, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, ClickEvent, Div, FontWeight, div, hsla};
 
-use crate::commands::{self};
+use crate::commands::{self, ShowWorktrees};
 use crate::project_store::Folder;
 use crate::ui::{self, color, size, space, text};
 
-use super::{Panel, Workspace, new_tab};
+use super::{Panel, Workspace, dispatch, new_tab};
 
 impl Workspace {
     // Rendering --------------------------------------------------------------
@@ -67,6 +67,7 @@ impl Workspace {
                     row.child(div().text_color(color::text_tertiary()).child("/"))
                         .child(self.project_switcher(name, cx))
                 })
+                .children(self.folder_button(cx))
                 .when_some(branch, |row, branch| {
                     row.child(
                         h_flex()
@@ -84,6 +85,27 @@ impl Workspace {
                     )
                 }),
         )
+    }
+
+    /// Which of the project's folders is on show, once it has more than its
+    /// own. It opens the tab that lists them.
+    fn folder_button(&self, cx: &Context<Self>) -> Option<impl IntoElement> {
+        let shown = self.checkout.as_ref()?;
+        let others = self.projects.read(cx).checkouts(&shown.project).len() > 1;
+        (others || !shown.is_main).then(|| {
+            h_flex()
+                .gap(space::s2())
+                .items_center()
+                .child(div().text_color(color::text_tertiary()).child("/"))
+                .child(
+                    Button::new("title-folder")
+                        .label(shown.name())
+                        .ghost()
+                        .xsmall()
+                        .tooltip("Show the project's worktrees")
+                        .on_click(dispatch(ShowWorktrees)),
+                )
+        })
     }
 
     /// The dock, the empty state, or the prompt for a missing or absent

@@ -1,26 +1,26 @@
 //! Worktrees from the panel: open one in this window, add one for a
 //! branch, remove, lock, unlock and prune.
 //!
-//! Opening a worktree switches the window to its folder, as the project
-//! switcher would: each worktree is its own project, with its own status,
-//! tabs and layout. The one open here is never offered again.
+//! Opening a worktree shows its folder in the window, with its own status,
+//! tabs and layout. It stays the same project, with the same chats. The one
+//! open here is never offered again.
 //!
 //! Adding asks for a branch (an existing one, a remote one, or a new name)
-//! and a folder (beside the repo by default), then offers to open it.
-//! Removing deletes the folder and always asks; a worktree with changes
-//! asks a second time before they are thrown away.
+//! and a folder (where the settings put them by default), then offers to open
+//! it. Removing is the window's part, which knows what runs in the folder.
 
 use std::path::PathBuf;
 
-use git::{WorktreeWrite, default_worktree_path, is_dirty_worktree};
+use git::WorktreeWrite;
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::prelude::*;
-use gpui_kit::{App, ClipboardItem, WeakEntity, Window};
+use gpui_kit::{App, ClipboardItem, Task, WeakEntity, Window};
 
 use super::rows::WorktreeRow;
 use super::{SourceControl, SourceControlEvent};
 use crate::git::repo_store::{GitWrite, WriteFinished};
 use crate::ui::{self, PromptField};
+use crate::worktrees::{folder_for, usual_folder};
 
 impl SourceControl {
     fn write_worktree(&self, write: WorktreeWrite, cx: &mut Context<Self>) {
@@ -38,7 +38,7 @@ impl SourceControl {
         }
     }
 
-    /// The main worktree's folder, which new ones go beside.
+    /// The main worktree's folder, which new ones are named after.
     fn main_folder(&self, cx: &App) -> Option<PathBuf> {
         let store = self.repo.read(cx);
         store
@@ -61,6 +61,7 @@ impl SourceControl {
             return;
         };
         let this = cx.weak_entity();
+        let usual = usual_folder(&main, "branch", cx).display().to_string();
         ui::text_prompt(
             window,
             cx,
@@ -70,18 +71,25 @@ impl SourceControl {
                 PromptField::new("Branch: an existing one, a remote one, or a new name")
                     .placeholder("feature/login")
                     .value(branch.unwrap_or_default()),
-                PromptField::new("Folder (empty: beside the repo)")
-                    .placeholder(default_worktree_path(&main, "branch").display().to_string())
+                PromptField::new("Folder (empty: the usual place)")
+                    .placeholder(usual)
                     .optional(),
             ],
             move |values, _, cx| {
                 let mut values = values.into_iter();
                 let branch = values.next().unwrap_or_default();
                 let folder = values.next().filter(|folder| !folder.is_empty());
-                let path =
-                    folder.map_or_else(|| default_worktree_path(&main, &branch), PathBuf::from);
-                this.update(cx, |this, cx| this.add_worktree_at(branch, path, cx))
-                    .ok();
+                let path = match folder {
+                    Some(folder) => Task::ready(PathBuf::from(folder)),
+                    None => folder_for(&main, &branch, cx),
+                };
+                let this = this.clone();
+                cx.spawn(async move |cx| {
+                    let path = path.await;
+                    this.update(cx, |this, cx| this.add_worktree_at(branch, path, cx))
+                        .ok();
+                })
+                .detach();
             },
         );
     }
@@ -118,47 +126,11 @@ impl SourceControl {
         );
     }
 
-    /// Asks, then removes the worktree and deletes its folder; `force`
-    /// throws its changes away too.
-    pub fn remove_worktree(
-        &mut self,
-        worktree: &WorktreeRow,
-        force: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(path) = worktree.path.clone() else {
-            return;
-        };
-        let name = worktree.name.clone();
-        let (title, body, ok) = if force {
-            (
-                format!("Remove {name} and its changes?"),
-                format!(
-                    "{name} has uncommitted changes or untracked files. They are deleted with \
-                     the folder and can't be brought back."
-                ),
-                "Remove anyway",
-            )
-        } else {
-            (
-                format!("Remove the worktree {name}?"),
-                format!(
-                    "This deletes the folder {}. The branch it has checked out stays.",
-                    path.display()
-                ),
-                "Remove",
-            )
-        };
-        let this = cx.weak_entity();
-        ui::confirm(window, cx, title, body, ok, true, move |_, cx| {
-            let write = WorktreeWrite::Remove {
-                path: path.clone(),
-                force,
-            };
-            this.update(cx, |this, cx| this.write_worktree(write, cx))
-                .ok();
-        });
+    /// Has the window ask, then remove the worktree and delete its folder.
+    pub fn remove_worktree(&mut self, worktree: &WorktreeRow, cx: &mut Context<Self>) {
+        if let Some(path) = worktree.path.clone() {
+            cx.emit(SourceControlEvent::RemoveWorktree(path));
+        }
     }
 
     /// Asks for an optional reason, then locks the worktree against pruning.
@@ -194,78 +166,38 @@ impl SourceControl {
         self.write_worktree(WorktreeWrite::Prune, cx);
     }
 
-    /// After a worktree write: offers to open a new worktree, and to force a
-    /// remove refused for the worktree's changes.
+    /// After a worktree write: offers to open a new worktree.
     pub(super) fn worktree_written(
         &mut self,
         event: &WriteFinished,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let GitWrite::Worktree(write) = &event.write else {
+        let GitWrite::Worktree(WorktreeWrite::Add { path, .. }) = &event.write else {
             return;
         };
-        match (write, &event.error) {
-            (WorktreeWrite::Add { path, .. }, None) => {
-                let name = path.file_name().map_or_else(
-                    || path.display().to_string(),
-                    |name| name.to_string_lossy().into_owned(),
-                );
-                let (this, path) = (cx.weak_entity(), path.clone());
-                ui::confirm(
-                    window,
-                    cx,
-                    format!("Open {name}?"),
-                    format!("The worktree is ready at {}.", path.display()),
-                    "Open",
-                    false,
-                    move |_, cx| {
-                        this.update(cx, |_, cx| {
-                            cx.emit(SourceControlEvent::OpenFolder(path.clone()));
-                        })
-                        .ok();
-                    },
-                );
-            }
-            (WorktreeWrite::Remove { path, force: false }, Some(error))
-                if is_dirty_worktree(error) =>
-            {
-                let row = self.rows_worktree(path, cx);
-                if let Some(row) = row {
-                    self.repo
-                        .update(cx, |repo, cx| repo.dismiss_write_error(cx));
-                    self.remove_worktree(&row, true, window, cx);
-                }
-            }
-            _ => {}
+        if event.error.is_some() {
+            return;
         }
-    }
-
-    /// The worktree row for `path`, as last built.
-    fn rows_worktree(&self, path: &PathBuf, cx: &App) -> Option<WorktreeRow> {
-        let rows = &self.list.read(cx).delegate().rows;
-        rows.iter()
-            .find_map(|row| match row {
-                super::Row::Worktree(worktree) if worktree.path.as_ref() == Some(path) => {
-                    Some(worktree.clone())
-                }
-                _ => None,
-            })
-            .or_else(|| {
-                // Collapsed: build what removing needs from the path alone.
-                Some(WorktreeRow {
-                    path: Some(path.clone()),
-                    name: path
-                        .file_name()
-                        .map_or_else(String::new, |name| name.to_string_lossy().into_owned())
-                        .into(),
-                    detail: Default::default(),
-                    is_main: false,
-                    is_current: false,
-                    locked: false,
-                    prunable: false,
+        let name = path.file_name().map_or_else(
+            || path.display().to_string(),
+            |name| name.to_string_lossy().into_owned(),
+        );
+        let (this, path) = (cx.weak_entity(), path.clone());
+        ui::confirm(
+            window,
+            cx,
+            format!("Open {name}?"),
+            format!("The worktree is ready at {}.", path.display()),
+            "Open",
+            false,
+            move |_, cx| {
+                this.update(cx, |_, cx| {
+                    cx.emit(SourceControlEvent::OpenFolder(path.clone()));
                 })
-            })
+                .ok();
+            },
+        );
     }
 
     pub(super) fn worktree_menu(
@@ -319,13 +251,11 @@ impl SourceControl {
         }
         if !worktree.is_main && !worktree.is_current {
             let (remove, row) = (this.clone(), worktree.clone());
-            menu = menu.item(
-                PopupMenuItem::new("Remove…").on_click(move |_, window, cx| {
-                    remove
-                        .update(cx, |this, cx| this.remove_worktree(&row, false, window, cx))
-                        .ok();
-                }),
-            );
+            menu = menu.item(PopupMenuItem::new("Remove…").on_click(move |_, _, cx| {
+                remove
+                    .update(cx, |this, cx| this.remove_worktree(&row, cx))
+                    .ok();
+            }));
         }
         menu
     }

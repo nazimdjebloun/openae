@@ -95,4 +95,4 @@ pub use stash::{StashWrite, write_stash};
 pub use status::{BlobId, Change, Conflict, FileEntry, WorktreeStatus, read_worktree_status};
 pub use sync::{Progress, PullHow, SyncProblem, SyncWrite, run_sync, sync_problem};
 pub use tag::{TagWrite, write_tag};
-pub use worktree::{WorktreeWrite, default_worktree_path, is_dirty_worktree, write_worktree};
+pub use worktree::{WorktreeWrite, is_dirty_worktree, write_worktree};

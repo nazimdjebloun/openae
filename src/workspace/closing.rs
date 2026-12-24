@@ -21,7 +21,7 @@ struct Stakes {
     elsewhere: Vec<HarnessKind>,
     /// Tabs that hold something.
     unsaved: usize,
-    /// A program runs in another project's terminal.
+    /// A program runs in the terminal of a folder that isn't on show.
     terminal_elsewhere: bool,
     /// An agent is being updated.
     updating: bool,
@@ -47,7 +47,7 @@ impl Stakes {
         }
         if self.terminal_elsewhere {
             lost.push(
-                "A program is still running in another project's terminal. Closing stops it."
+                "A program is still running in another folder's terminal. Closing stops it."
                     .to_owned(),
             );
         }
@@ -100,16 +100,23 @@ impl Workspace {
     fn stakes(&self, cx: &App) -> Stakes {
         let mut stakes = Stakes {
             here: self.chats.read(cx).working_agents(),
-            unsaved: self.unsaved_tabs(cx),
+            unsaved: self.unsaved_tabs(cx) + self.kept_tabs(),
             ..Stakes::default()
         };
+        let mine = self
+            .project_id
+            .as_ref()
+            .map_or_else(Vec::new, |id| self.projects.read(cx).folders_of(id));
         // openAE ends with its last window, and what other projects run
         // with it.
         if windows::only_one(cx) {
             stakes.elsewhere = pool::working_agents(cx);
-            stakes.terminal_elsewhere = terminals::list::busy_elsewhere(&self.root, cx);
             stakes.updating = self.updates.read(cx).installing();
         }
+        let ends = |folder: &std::path::Path| {
+            folder != self.root && (windows::only_one(cx) || mine.iter().any(|root| root == folder))
+        };
+        stakes.terminal_elsewhere = terminals::list::busy_in(ends, cx) > 0;
         stakes
     }
 }

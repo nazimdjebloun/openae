@@ -153,6 +153,9 @@ struct Opening {
 struct Opened {
     database: Database,
     projects: SavedProjects,
+    /// The folders of the repo that the folder openAE was started with is a
+    /// worktree of.
+    repo: Vec<PathBuf>,
 }
 
 /// How opening the database goes.
@@ -185,6 +188,11 @@ impl Opening {
                     })?;
                     let projects = store.projects()?;
                     let database = Database::new(store);
+                    // Git is asked here, where no window waits for it.
+                    let repo = match &first {
+                        FirstProject::At(folder) => git::folders_of_worktree(folder),
+                        FirstProject::Last | FirstProject::None => Vec::new(),
+                    };
                     let first = match first {
                         FirstProject::At(folder) => projects.registry.find_by_path(&folder),
                         FirstProject::Last => projects.registry.last_opened(),
@@ -195,7 +203,11 @@ impl Opening {
                             .read_ahead(project.id.clone(), Vec::new())
                             .recv_blocking();
                     }
-                    Ok(Box::new(Opened { database, projects }))
+                    Ok(Box::new(Opened {
+                        database,
+                        projects,
+                        repo,
+                    }))
                 },
             );
             let _ = tell.try_send(Progress::Done(opened));
@@ -389,17 +401,24 @@ struct Launch {
 impl Launch {
     /// Opens the first project window.
     fn open(self, opened: Box<Opened>, cx: &mut App) -> WindowTask {
-        let Opened { database, projects } = *opened;
+        let Opened {
+            database,
+            projects,
+            repo,
+        } = *opened;
         let projects = cx.new(|_| ProjectStore::new(database.clone(), projects));
         // Folders are looked at and favicons found off the main thread; tiles
         // show initials until they arrive.
         projects.update(cx, |store, cx| store.look_at_folders(cx));
-        self.end_with_last_window(&database, cx);
+        self.end_with_last_window(&database, &projects, cx);
         let project_id = projects.update(cx, |store, cx| {
             let added = self.cli_folder.as_ref().and_then(|folder| {
-                store
-                    .add_path(folder, cx)
-                    .log_err("projects", "open the folder openAE was started with")
+                let checkout = store
+                    .open_folder(folder, &repo, cx)
+                    .log_err("projects", "open the folder openAE was started with")?;
+                store.show_next(&checkout, cx);
+                store.touch_opened(&checkout.project, cx);
+                Some(checkout.project)
             });
             if added.is_some() || !self.reopen_last {
                 return added;
@@ -424,16 +443,30 @@ impl Launch {
     }
 
     /// Saves and quits once the last window is closed.
-    fn end_with_last_window(&self, sessions: &Database, cx: &mut App) {
+    fn end_with_last_window(
+        &self,
+        sessions: &Database,
+        projects: &gpui_kit::Entity<ProjectStore>,
+        cx: &mut App,
+    ) {
         let settings = self.settings.clone();
+        let projects = projects.clone();
         let sessions = sessions.clone();
         cx.on_window_closed(move |cx, window_id| {
-            if let Some(root) = crate::windows::closed(window_id, cx) {
-                crate::terminals::list::close_of(&root, cx);
-                crate::browser::list::close_of(&root, cx);
+            if let Some((project, root)) = crate::windows::closed(window_id, cx) {
+                let folders = project.as_ref().map_or_else(
+                    || vec![root.clone()],
+                    |project| projects.read(cx).folders_of(project),
+                );
+                crate::terminals::list::close_of(&folders, cx);
+                crate::browser::list::close_of(&folders, cx);
                 crate::chat::at_work::end_of(&root, cx);
+                if let Some(project) = project {
+                    projects.update(cx, |store, cx| store.stop_setups_of(&project, cx));
+                }
             }
             if cx.windows().is_empty() {
+                projects.update(cx, |store, _| store.stop_setups());
                 crate::chat::at_work::end_all(cx);
                 crate::chat::pool::clear(cx);
                 crate::terminals::list::clear(cx);

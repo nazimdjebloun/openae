@@ -6,7 +6,7 @@
 //! Every page edits [`SettingsStore`] live; every change shows at once in
 //! the workspace and is saved in the background. Only categories with real
 //! settings are listed: General, Providers, Themes, Files, Source control,
-//! GitHub, Terminal, Browser, Keybindings (read-only) and About.
+//! Worktrees, GitHub, Terminal, Browser, Keybindings (read-only) and About.
 
 pub use self::category::Category;
 use crate::ui::Button;
@@ -19,9 +19,9 @@ use gpui_kit::component::{Icon, IndexPath, TitleBar, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Animation, AnimationExt as _, App, Bounds, Div, Entity, FocusHandle, Focusable, FontWeight,
-    KeyDownEvent, Role, Stateful, Subscription, Window, WindowBounds, WindowControlArea,
-    WindowKind, WindowOptions, div, ease_out_quint, point,
+    Animation, AnimationExt as _, AnyWindowHandle, App, Bounds, Div, Entity, FocusHandle,
+    Focusable, FontWeight, KeyDownEvent, Role, Stateful, Subscription, Window, WindowBounds,
+    WindowControlArea, WindowKind, WindowOptions, div, ease_out_quint, point,
 };
 
 use crate::chat::store::HarnessKind;
@@ -50,6 +50,7 @@ mod tests;
 mod theme_editor;
 mod themes;
 mod updates;
+mod worktrees;
 
 /// Opens the settings window over `parent`, centered on it. The window is
 /// modal: the workspace takes no input until it closes.
@@ -64,6 +65,7 @@ pub fn open_at(parent: &Window, settings: Entity<SettingsStore>, category: Categ
     // picks a place instead.
     let display = parent.display(cx);
     let display_id = display.as_ref().map(|display| display.id());
+    let over = parent.window_handle();
     let parent = parent.bounds();
     let mut extent = size::settings_window();
     // Never open larger than the display it lands on (small laptop screens).
@@ -97,7 +99,12 @@ pub fn open_at(parent: &Window, settings: Entity<SettingsStore>, category: Categ
         crate::ui::window_effects::remove_frame_shadow(window);
         crate::ui::theme::shade_glass(window);
         window.set_window_title("Settings");
-        cx.new(|cx| SettingsWindow::new(window, settings, account, provider_store, category, cx))
+        cx.new(|cx| {
+            let mut this =
+                SettingsWindow::new(window, settings, account, provider_store, category, cx);
+            this.over = Some(over);
+            this
+        })
     })
     .detach_and_log_err(cx);
 }
@@ -130,6 +137,10 @@ pub struct SettingsWindow {
     default_model: Entity<default_chat::DefaultModelPicker>,
     /// The shells on this machine, once they were looked for.
     shells: Vec<terminal::Shell>,
+    /// The window these were opened over.
+    over: Option<AnyWindowHandle>,
+    /// All worktrees there are, once their page was opened.
+    worktrees: Option<Entity<worktrees::WorktreesPage>>,
     /// Set once closing starts, so losing focus as it goes no longer dims
     /// the app window (see [`window_effects::mirror_activation_to_owner`]).
     closing: bool,
@@ -344,6 +355,8 @@ impl SettingsWindow {
             card_gap,
             default_model,
             shells: Vec::new(),
+            over: None,
+            worktrees: None,
             closing: false,
             _subscriptions: {
                 let mut subscriptions = vec![
@@ -468,13 +481,14 @@ impl SettingsWindow {
                         .hover(|item| item.bg(color::hover()).text_color(color::text()))
                 }
             })
-            .on_click(cx.listener(move |this, _, _, cx| {
+            .on_click(cx.listener(move |this, _, window, cx| {
                 this.category = category;
                 match category {
                     Category::General => this.load_models(cx),
                     Category::Providers => this
                         .provider_store
                         .update(cx, |store, cx| store.ensure_loaded(cx)),
+                    Category::Worktrees => this.load_worktrees(window, cx),
                     _ => {}
                 }
                 cx.notify();
@@ -554,6 +568,9 @@ impl SettingsWindow {
                                 Category::Files => column.children(self.files_page(window, cx)),
                                 Category::SourceControl => {
                                     column.children(self.source_control_page(window, cx))
+                                }
+                                Category::Worktrees => {
+                                    column.children(self.worktrees_page(window, cx))
                                 }
                                 Category::GitHub => column.child(self.github(cx)),
                                 Category::Terminal => {

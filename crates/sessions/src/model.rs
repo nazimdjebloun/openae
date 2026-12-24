@@ -260,6 +260,9 @@ pub struct ProviderParticipation {
     pub first_used_at: i64,
     /// Last time this provider was used.
     pub last_used_at: i64,
+    /// The conversation moved to another folder since, so it can't go on in
+    /// this session.
+    pub left_behind: bool,
 }
 
 /// One canonical message row.
@@ -595,6 +598,8 @@ pub struct HandoffFinalize {
     pub agent: Option<String>,
     /// Destination reasoning effort; `None` for the model's default.
     pub effort: Option<String>,
+    /// The checkout the chat goes on in, when that changes too.
+    pub checkout_id: Option<i64>,
     /// Current time.
     pub now: i64,
 }

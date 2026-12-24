@@ -96,6 +96,10 @@ impl ChatStore {
         for id in ids {
             drafts::give_up_waiting(&id, &self.db, cx);
             self.chats.take_queued(&id);
+            // A worktree that is being made comes too late for it.
+            if let Some(chat) = self.chats.get_mut(&id) {
+                chat.making = None;
+            }
         }
     }
 
@@ -180,7 +184,8 @@ impl ChatStore {
     }
 
     /// Removes the empty chats nobody can be using: no tab shows them, and
-    /// nothing happened in them for a while. `open` are the ones with a tab.
+    /// nothing happened in them for a while. `open` are the ones with a tab
+    /// in the folder on show; another folder's tabs are its own to know.
     pub(crate) fn clear_left_empty(&mut self, open: &[String], cx: &mut Context<Self>) {
         let before = when::unix_now() - LEFT_EMPTY;
         let left: Vec<String> = self
@@ -190,6 +195,10 @@ impl ChatStore {
             .filter(|row| {
                 let record = &row.record;
                 record.updated_at < before
+                    && self
+                        .shown
+                        .as_ref()
+                        .is_none_or(|(checkout, _)| *checkout == record.checkout_id)
                     && record.archived_at.is_none()
                     && record.done_at.is_none()
                     && record.snoozed_until.is_none()

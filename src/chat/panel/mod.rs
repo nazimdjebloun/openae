@@ -130,6 +130,8 @@ pub struct ChatPanel {
     /// The conversation was put away: what is typed here is no draft any
     /// more.
     put_away: bool,
+    /// Another tab takes over, so its session stays.
+    goes_along: bool,
     /// Keeps the conversation loaded.
     _watched: Arc<Watched>,
     /// The composer's focus handle: focusing the tab focuses the composer.
@@ -280,6 +282,7 @@ impl ChatPanel {
             answer_turn: 0,
             shown: false,
             put_away: false,
+            goes_along: false,
             _watched: watched,
             focus,
             _input_sub: input_sub,
@@ -302,6 +305,10 @@ impl ChatPanel {
             return;
         }
         let store = self.store.read(cx);
+        // The drawer asks where it goes on.
+        if store.lost_folder(conversation_id).is_some() {
+            return;
+        }
         if !store.steers(conversation_id) && store.send_blocked(conversation_id).is_some() {
             self.hold_message(cx);
             return;
@@ -344,7 +351,11 @@ impl ChatPanel {
     /// Whether the tabs that would go out are open. One that was closed
     /// leaves the message, and the user sees that before it is sent.
     fn tabs_still_open(&mut self, window: &mut gpui_kit::Window, cx: &mut Context<Self>) -> bool {
-        let root = self.store.read(cx).root().to_path_buf();
+        let root = self
+            .store
+            .read(cx)
+            .folder_of(&self.conversation_id)
+            .to_path_buf();
         let mut closed = Vec::new();
         self.attachments.retain_mut(|attached| {
             let Some(tab) = attached
@@ -378,7 +389,7 @@ impl ChatPanel {
     /// the chats.
     fn give_tabs(&self, cx: &mut Context<Self>) {
         let store = self.store.read(cx);
-        let root = store.root().to_path_buf();
+        let root = store.folder_of(&self.conversation_id).to_path_buf();
         let chat = store
             .live(&self.conversation_id)
             .map_or_else(|| self.title.clone(), |live| live.title.clone().into());
@@ -412,7 +423,11 @@ impl ChatPanel {
         window: &mut gpui_kit::Window,
         cx: &mut Context<Self>,
     ) {
-        let root = self.store.read(cx).root().to_path_buf();
+        let root = self
+            .store
+            .read(cx)
+            .folder_of(&self.conversation_id)
+            .to_path_buf();
         let mut files = Vec::new();
         let mut chats = Vec::new();
         let mut missing = false;
@@ -660,6 +675,14 @@ impl ChatPanel {
         &self.conversation_id
     }
 
+    /// The conversation works in another folder now. This tab goes, and one
+    /// there takes over what is typed in it.
+    pub(crate) fn go_along(&mut self, cx: &mut Context<Self>) {
+        self.keep_draft(cx);
+        self.put_away = true;
+        self.goes_along = true;
+    }
+
     /// The conversation left the list, and this tab is about to close.
     pub(crate) fn let_go(&mut self) {
         self.put_away = true;
@@ -684,6 +707,9 @@ impl BasePanel for ChatPanel {
     /// turn carries on.
     fn on_removed(&mut self, _: &mut gpui_kit::Window, cx: &mut Context<Self>) {
         self.keep_draft(cx);
+        if self.goes_along {
+            return;
+        }
         self.store.update(cx, |store, cx| {
             store.release_session(&self.conversation_id, cx)
         });
@@ -793,6 +819,7 @@ impl Render for ChatPanel {
         let drawer = Drawer::default()
             .asks(snapshot.held.as_ref().map(held::tint))
             .part(held(self, &snapshot, window.viewport_size().height, cx))
+            .part(self.place_banner(&snapshot, cx))
             .part(self.staged_banner(&snapshot, cx))
             .part(self.handoff_banner(&snapshot, cx))
             .part(self.held_message_part(&snapshot, cx))
@@ -818,8 +845,11 @@ impl Render for ChatPanel {
             let destination = snapshot
                 .handoff
                 .as_ref()
-                .map(|handoff| destination_label(&handoff.to_provider))
-                .unwrap_or_else(|| "the new provider".to_owned());
+                .filter(|handoff| handoff.from_provider != handoff.to_provider)
+                .map_or_else(
+                    || "its new folder".to_owned(),
+                    |handoff| destination_label(&handoff.to_provider),
+                );
             Some(format!("Preparing conversation for {destination}...").into())
         } else if execution_active
             && snapshot
@@ -843,7 +873,13 @@ impl Render for ChatPanel {
         let mode_picker = self.mode_picker.clone();
         let focused = self.focus.is_focused(window);
         let written = !input.read(cx).value().trim().is_empty() || !self.attachments.is_empty();
-        let can_send = written && !preparing && (!execution_active || steers);
+        let lost = self
+            .store
+            .read(cx)
+            .lost_folder(&self.conversation_id)
+            .is_some();
+        let can_send = written && !preparing && !lost && (!execution_active || steers);
+        let place = self.place_choice(cx);
         let send = cx.listener(|this, _, window, cx| {
             let conversation_id = this.conversation_id.clone();
             this.submit(&conversation_id, window, cx);
@@ -879,6 +915,7 @@ impl Render for ChatPanel {
                 &input,
                 &picker,
                 Some(mode_picker.into_any_element()),
+                place,
                 // The button stops the agent until there is something to
                 // send it.
                 running && !(steers && written),

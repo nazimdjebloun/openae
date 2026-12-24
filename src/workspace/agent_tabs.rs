@@ -53,9 +53,19 @@ pub(super) struct AgentTabs {
 }
 
 impl Workspace {
+    /// Whether the chat works in the folder on show, whose tabs and repo its
+    /// agent may ask about. Without an answer it is told that the user looks
+    /// at something else.
+    fn works_here(&self, chat: &str, cx: &App) -> bool {
+        self.chats.read(cx).folder_of(chat) == self.root
+    }
+
     /// Does what an agent asked about the tabs, and answers it.
     pub(super) fn tabs_asked(&mut self, ask: &TabAsk, window: &mut Window, cx: &mut Context<Self>) {
         let chat = &ask.conversation;
+        if !self.works_here(chat, cx) {
+            return;
+        }
         let given = match &ask.work {
             TabWork::Open(opening) => self.open_for_agent(chat, opening, window, cx),
             TabWork::Move { tab, to } => self.move_for_agent(chat, tab, to, window, cx),
@@ -67,6 +77,9 @@ impl Workspace {
 
     /// Says which repo the window shows.
     pub(super) fn repo_asked(&self, ask: &RepoAsk, cx: &App) {
+        if !self.works_here(&ask.conversation, cx) {
+            return;
+        }
         let slot = self.selected_repo();
         ask.answer(ShownRepo {
             folder: slot.root.clone(),
@@ -74,9 +87,12 @@ impl Workspace {
         });
     }
 
-    /// Opens the tabs agents asked for while another project was on show.
+    /// Opens the tabs agents asked for while another folder was on show.
     pub(super) fn open_kept_tabs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let kept = self.chats.update(cx, |store, _| store.take_kept_tabs());
+        let root = self.root.clone();
+        let kept = self
+            .chats
+            .update(cx, |store, _| store.take_kept_tabs(&root));
         for (chat, opening) in kept {
             if let Err(why) = self.open_for_agent(&chat, &opening, window, cx) {
                 host::log::warn(

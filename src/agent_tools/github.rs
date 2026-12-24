@@ -48,11 +48,15 @@ const CHANGED_REPO: &str = "The user turned to another repository since they wer
 
 /// Asks the project's window which repo it shows.
 #[derive(Debug, Clone)]
-pub(crate) struct RepoAsk(Sender<ShownRepo>);
+pub(crate) struct RepoAsk {
+    /// The openAE conversation that asks.
+    pub(crate) conversation: String,
+    reply: Sender<ShownRepo>,
+}
 
 impl RepoAsk {
     pub(crate) fn answer(&self, repo: ShownRepo) {
-        let _ = self.0.try_send(repo);
+        let _ = self.reply.try_send(repo);
     }
 }
 
@@ -612,7 +616,10 @@ fn site(caller: &Caller, cx: &mut Context<ChatStore>) -> Task<Result<Site, Strin
     };
     let host = account.host().to_owned();
     let (reply, shown) = smol::channel::bounded(1);
-    cx.emit(ChatEvent::RepoAsked(RepoAsk(reply)));
+    cx.emit(ChatEvent::RepoAsked(RepoAsk {
+        conversation: caller.conversation.clone(),
+        reply,
+    }));
     let root = caller.root.clone();
     cx.background_executor().spawn(async move {
         let shown = shown.recv().await.ok();

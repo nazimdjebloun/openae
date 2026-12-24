@@ -181,6 +181,7 @@ impl ChatStore {
             }),
             agent: Some("default".to_owned()),
             effort: None,
+            checkout_id: None,
             now,
         })?;
         let mut first = NewMessage::user("Pick it up from here.", by(after), now);

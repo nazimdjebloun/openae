@@ -29,6 +29,8 @@ actions!(
         OpenDesignSystem,
         /// Show the chat list in the sidebar.
         ShowChats,
+        /// Open the tab with the project's worktrees.
+        ShowWorktrees,
         /// Start a new chat session.
         NewChat,
         /// Open a terminal in the project's folder.
@@ -163,6 +165,12 @@ pub const COMMANDS: &[CommandSpec] = &[
         label: "Show chats",
         group: "View",
         default_keys: &["ctrl-shift-c"],
+    },
+    CommandSpec {
+        action: boxed::<ShowWorktrees>,
+        label: "Show worktrees",
+        group: "View",
+        default_keys: &[],
     },
     CommandSpec {
         action: boxed::<NewChat>,

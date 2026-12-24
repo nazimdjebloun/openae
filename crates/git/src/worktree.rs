@@ -112,23 +112,3 @@ pub fn is_dirty_worktree(message: &str) -> bool {
     let said = message.to_ascii_lowercase();
     said.contains("contains modified or untracked files") || said.contains("use --force to delete")
 }
-
-/// Where a new worktree for `branch` goes by default: beside the repo's
-/// folder, named after both (`app` + `feature/login` → `app-feature-login`).
-pub fn default_worktree_path(main: &Path, branch: &str) -> PathBuf {
-    let name = main.file_name().map_or_else(
-        || "repo".to_owned(),
-        |name| name.to_string_lossy().into_owned(),
-    );
-    let branch: String = branch
-        .chars()
-        .map(|c| {
-            if c.is_alphanumeric() || c == '-' || c == '_' || c == '.' {
-                c
-            } else {
-                '-'
-            }
-        })
-        .collect();
-    main.with_file_name(format!("{name}-{branch}"))
-}

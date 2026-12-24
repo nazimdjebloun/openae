@@ -11,11 +11,12 @@ use gpui_kit::prelude::*;
 use gpui_kit::{ClickEvent, Context, Div, Focusable as _, Window, div, px};
 
 use super::{Gallery, exhibit, noop};
-use crate::chat::store::{ErrorLine, HarnessKind, NoticeLine};
+use crate::chat::store::{ErrorLine, HarnessKind, NoticeLine, PlaceChoice};
 use crate::chat::ui::composer::{
     Attachment, AttachmentKind, OnRemove, Removal, attachment_card, composer,
 };
 use crate::chat::ui::from_chat::{OnOpenChat, Sender, from_chat_card};
+use crate::chat::ui::place::{self, OnPlace, PlaceAction};
 use crate::chat::ui::sent::{self, ChatChips};
 use crate::chat::ui::transcript::{self, RetryState};
 use crate::ui::pictures::{self, Picture};
@@ -94,10 +95,27 @@ impl Gallery {
                 &notice("The provider is slow to answer.", NoticeLevel::Warning),
                 false,
             ));
+        let view = cx.weak_entity();
+        let pick: OnPlace = Rc::new(move |action, cx| {
+            if let PlaceAction::Pick { new_worktree } = action {
+                view.update(cx, |this, cx| {
+                    this.in_worktree = new_worktree;
+                    cx.notify();
+                })
+                .ok();
+            }
+        });
         let composing = div().w(px(760.)).max_w_full().child(composer(
             &self.chat_input,
             &self.chat_picker,
             None,
+            Some(place::choice(
+                &PlaceChoice {
+                    here: "Project folder".into(),
+                    new_worktree: self.in_worktree,
+                },
+                &pick,
+            )),
             false,
             can_send,
             focused,

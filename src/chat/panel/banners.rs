@@ -1,9 +1,10 @@
 //! What the composer's drawer says of a switch: a staged one, and a handoff
-//! that is running or waiting to be delivered.
+//! that is running or waiting to be delivered; and of the chat's folder.
 
 use std::rc::Rc;
 
 use super::*;
+use crate::chat::ui::place::{self, OnPlace, PlaceAction};
 use crate::chat::ui::switching::{self, OnSwitch, SwitchAction};
 
 impl ChatPanel {
@@ -37,6 +38,56 @@ impl ChatPanel {
             self.handoff_error_expanded,
             &Self::on_switch(cx),
         )
+    }
+
+    /// The pick of a folder, until the first message is sent.
+    pub(super) fn place_choice(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let choice = self.store.read(cx).place_choice(&self.conversation_id)?;
+        Some(place::choice(&choice, &Self::on_place(cx)))
+    }
+
+    /// A worktree being made for the chat, or that its folder is gone.
+    pub(super) fn place_banner(
+        &self,
+        snapshot: &PanelSnapshot,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let on = Self::on_place(cx);
+        let store = self.store.read(cx);
+        if let Some(making) = store.making(&self.conversation_id) {
+            return Some(place::making(making, &on));
+        }
+        // Moving out of it is under way, or failed and says so itself.
+        let moving = snapshot.handoff.as_ref().is_some_and(|handoff| {
+            matches!(
+                handoff.state,
+                HandoffState::Preparing | HandoffState::Failed
+            )
+        });
+        let lost = store
+            .lost_folder(&self.conversation_id)
+            .filter(|_| !moving)?;
+        Some(place::lost(&lost, store.can_have_worktrees(), &on))
+    }
+
+    fn on_place(cx: &mut Context<Self>) -> OnPlace {
+        let panel = cx.weak_entity();
+        Rc::new(move |action, cx| {
+            panel
+                .update(cx, |this, cx| {
+                    let id = this.conversation_id.clone();
+                    this.store.update(cx, |store, cx| match action {
+                        PlaceAction::Pick { new_worktree } => {
+                            store.want_worktree(&id, new_worktree, cx);
+                        }
+                        PlaceAction::SkipSetup => store.skip_setup(&id, cx),
+                        PlaceAction::GoOn { new_worktree } => {
+                            store.go_on_in(&id, new_worktree, cx);
+                        }
+                    });
+                })
+                .ok();
+        })
     }
 
     fn on_switch(cx: &mut Context<Self>) -> OnSwitch {

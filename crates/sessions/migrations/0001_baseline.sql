@@ -66,6 +66,16 @@ CREATE TABLE checkout_layouts (
   layout      TEXT NOT NULL CHECK (json_valid(layout))
 ) STRICT;
 
+-- What a project's new worktrees need before an agent can work in them: files
+-- Git doesn't have, and a command to run.
+CREATE TABLE worktree_setups (
+  project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
+  -- A list of paths inside the project.
+  copy       TEXT NOT NULL CHECK (json_valid(copy)),
+  -- Empty for none.
+  command    TEXT NOT NULL
+) STRICT;
+
 -- Where the window used last was, for the next start. One row.
 CREATE TABLE last_window (
   one    INTEGER PRIMARY KEY CHECK (one = 1),
@@ -121,6 +131,9 @@ CREATE TABLE chat_sessions (
   -- What it had used in all when last heard of. The agents tell that and not
   -- always what one turn took, which is the difference.
   usage_total    TEXT CHECK (json_valid(usage_total)),
+  -- The chat has moved to another folder since. A session belongs to the
+  -- folder it was started in, so the chat never goes on in this one.
+  left_behind    INTEGER NOT NULL DEFAULT 0 CHECK (left_behind IN (0, 1)),
   UNIQUE (provider, native_id)
 ) STRICT;
 CREATE INDEX chat_sessions_chat ON chat_sessions(chat_id);

@@ -3,7 +3,7 @@
 //!
 //! Also the tabs agents asked for while no window showed the project.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use super::helpers::model_spec_from_ref;
 use super::{
@@ -158,13 +158,15 @@ impl ChatStore {
     }
 
     /// Starts a chat with `kind` for the agent of `by`, and sends `message`
-    /// in it. It may do no more without asking than the chat it comes from.
+    /// in it, in a `new_worktree` if asked. It may do no more without asking
+    /// than the chat it comes from.
     pub(crate) fn start_for_agent(
         &mut self,
         by: &str,
         kind: HarnessKind,
         title: String,
         message: &str,
+        new_worktree: bool,
         cx: &mut Context<Self>,
     ) -> Result<Started, String> {
         self.may_start(by, kind)?;
@@ -186,6 +188,7 @@ impl ChatStore {
             },
             cx,
         );
+        self.chats.entry(&conversation).new_worktree = new_worktree;
         // Its agent would name it after the line that says who wrote.
         self.rename_conversation(&conversation, &title, cx);
         let message = self.signed_by(by, &self.root, message);
@@ -269,7 +272,7 @@ impl ChatStore {
     // Tabs that wait ---------------------------------------------------------
 
     /// Keeps a tab the agent of `conversation` asked for until a window shows
-    /// the project.
+    /// the folder it works in.
     pub(crate) fn keep_tab(&mut self, conversation: String, opening: Opening) {
         /// More than anyone goes through on coming back.
         const MOST: usize = 12;
@@ -278,7 +281,12 @@ impl ChatStore {
         self.kept_tabs.drain(..over);
     }
 
-    pub(crate) fn take_kept_tabs(&mut self) -> Vec<(String, Opening)> {
-        std::mem::take(&mut self.kept_tabs)
+    /// Takes those that wait for `folder` to be on show.
+    pub(crate) fn take_kept_tabs(&mut self, folder: &Path) -> Vec<(String, Opening)> {
+        let (here, elsewhere) = std::mem::take(&mut self.kept_tabs)
+            .into_iter()
+            .partition(|(conversation, _)| self.folder_of(conversation) == folder);
+        self.kept_tabs = elsewhere;
+        here
     }
 }

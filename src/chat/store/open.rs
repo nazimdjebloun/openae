@@ -40,7 +40,7 @@ impl ChatStore {
                 model,
                 effort,
                 mode: None,
-                place: None,
+                place: self.shown.clone(),
             },
             cx,
         );
@@ -233,6 +233,11 @@ impl ChatStore {
     /// Connects the conversation's provider and picks up its session.
     pub(super) fn wake(&mut self, conversation_id: &str, cx: &mut Context<Self>) {
         self.chats.entry(conversation_id).dormant = false;
+        let id = conversation_id.to_owned();
+        self.look_at_folder(conversation_id, move |this, cx| this.pick_up(&id, cx), cx);
+    }
+
+    fn pick_up(&mut self, conversation_id: &str, cx: &mut Context<Self>) {
         let kind = self.harness_of_conversation(conversation_id);
         if !self.providers[kind].connected() {
             self.ensure_provider_connected(kind, cx);
@@ -323,6 +328,10 @@ impl ChatStore {
         let Some(native) = live.native_session_id.clone() else {
             return;
         };
+        // An agent can't work where nothing is.
+        if self.lost_folder(conversation_id).is_some() {
+            return;
+        }
         let Some(harness) = self.harness_for(kind) else {
             return;
         };

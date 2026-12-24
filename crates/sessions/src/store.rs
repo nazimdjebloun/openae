@@ -35,7 +35,7 @@ use parking_lot::Mutex;
 use rusqlite::Connection;
 
 pub use self::opening::{Backup, OpenStep, backups, restore_backup};
-pub use self::projects::{SavedProjects, Worktree};
+pub use self::projects::{SavedProjects, Worktree, WorktreeSetup};
 
 /// Everything the session store can fail at.
 #[derive(Debug, thiserror::Error)]

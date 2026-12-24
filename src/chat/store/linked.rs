@@ -212,6 +212,7 @@ impl ChatStore {
     /// A store for another project, with the settings of this one.
     pub(crate) fn for_project(&self, project: ProjectId, root: &Path) -> Self {
         let mut other = Self::with_store(project, root.to_path_buf(), self.db.clone());
+        other.folders = self.folders.clone();
         other.filter = self.filter;
         other.default_chat = self.default_chat.clone();
         other.steering = self.steering;

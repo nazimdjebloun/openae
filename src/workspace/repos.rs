@@ -12,6 +12,7 @@ use std::sync::Arc;
 
 use crate::ui::Button;
 use files_core::debounce::GitChange;
+use git::WorktreeWrite;
 use git::git_status::GitStatus;
 use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::{h_flex, v_flex};
@@ -21,7 +22,7 @@ use projects::state::WorkspaceState;
 use serde_json::Value;
 
 use crate::files::watcher::GitDir;
-use crate::git::repo_store::{RepoChanged, RepoStore};
+use crate::git::repo_store::{GitWrite, RepoChanged, RepoStore, WriteFinished};
 use crate::git::source_control::{SourceControl, SourceControlEvent};
 use crate::github::compose_panel::ComposeKind;
 use crate::github::forge_store::ForgeStore;
@@ -49,7 +50,7 @@ pub(super) struct RepoSlot {
     pub(super) panel: Entity<SourceControl>,
     /// The panel showing its remote state on GitHub.
     pub(super) github: Entity<GitHubPanel>,
-    _subscriptions: [Subscription; 3],
+    _subscriptions: [Subscription; 4],
 }
 
 impl RepoSlot {
@@ -61,6 +62,22 @@ impl RepoSlot {
             this.update_marks(cx);
             cx.notify();
         });
+        let of = root.clone();
+        let written = cx.subscribe_in(
+            &store,
+            window,
+            move |this, _, done: &WriteFinished, window, cx| {
+                let made = match &done.write {
+                    GitWrite::Worktree(WorktreeWrite::Add { path, .. }) => Some(path),
+                    GitWrite::CheckoutPull(checkout) => checkout.worktree.as_ref(),
+                    _ => None,
+                };
+                // One of a repo inside the project is no folder of it.
+                if let Some(path) = made.filter(|_| done.error.is_none() && of == this.root) {
+                    this.worktree_made(path, window, cx);
+                }
+            },
+        );
         let events = cx.subscribe_in(&panel, window, Workspace::source_control_event);
         let forge = cx.new(|cx| ForgeStore::new(store.clone(), cx));
         let github = cx.new(|cx| GitHubPanel::new(forge.clone(), cx));
@@ -100,7 +117,7 @@ impl RepoSlot {
             forge,
             panel,
             github,
-            _subscriptions: [changed, events, github_events],
+            _subscriptions: [changed, written, events, github_events],
         }
     }
 
@@ -114,12 +131,14 @@ impl RepoSlot {
 }
 
 /// The slots to start `root` with: its own first, then the repos the tabs of
-/// `saved` need. Looking for all of them walks the folder, which can take a
+/// `saved` need. Those in `kept` are used again: tabs that waited are about
+/// them. Looking for all of them walks the folder, which can take a
 /// second on a disk that has not read it yet: [`Workspace::sync_repos`] does
 /// that.
 pub(super) fn discover(
     root: &Path,
     saved: Option<&WorkspaceState>,
+    mut kept: Vec<RepoSlot>,
     window: &mut Window,
     cx: &mut Context<Workspace>,
 ) -> Vec<RepoSlot> {
@@ -131,7 +150,17 @@ pub(super) fn discover(
         before.unwrap_or_else(|| dock.map_or_else(Vec::new, |dock| repos_of_tabs(root, dock)));
     std::iter::once(root.to_path_buf())
         .chain(inside)
-        .map(|repo| RepoSlot::new(repo, window, cx))
+        .map(
+            |repo| match kept.iter().position(|slot| slot.root == repo) {
+                // Nobody told it of changes meanwhile.
+                Some(at) => {
+                    let slot = kept.swap_remove(at);
+                    slot.store.update(cx, |store, cx| store.refresh(cx));
+                    slot
+                }
+                None => RepoSlot::new(repo, window, cx),
+            },
+        )
         .collect()
 }
 
@@ -265,7 +294,7 @@ impl Workspace {
     }
 
     /// Every store reads everything again, the one on show first.
-    pub(super) fn refresh_repos(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn refresh_repos(&mut self, cx: &mut Context<Self>) {
         let shown = self.selected_repo.min(self.repos.len() - 1);
         let rest = self.repos[..shown].iter().chain(&self.repos[shown + 1..]);
         for slot in std::iter::once(&self.repos[shown]).chain(rest) {
@@ -442,6 +471,10 @@ impl Workspace {
             SourceControlEvent::ShowCommit(id) => self.open_history(Some(*id), window, cx),
             SourceControlEvent::FileHistory(path) => self.open_file_history(path, window, cx),
             SourceControlEvent::OpenMerge(path) => self.open_merge(path, window, cx),
+            SourceControlEvent::ShowWorktrees => self.open_worktrees(window, cx),
+            SourceControlEvent::RemoveWorktree(path) => {
+                self.ask_to_remove_worktree(path, window, cx);
+            }
             SourceControlEvent::OpenFolder(path) => {
                 // After this event: switching rebuilds the workspace,
                 // panel and all.

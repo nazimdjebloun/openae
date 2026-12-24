@@ -33,7 +33,8 @@ pub(super) fn session_of(
 
 /// The session `native` of a conversation, as its provider calls it. That
 /// name goes to the one that had none yet, or else to a new session: one that
-/// was said something in keeps its own.
+/// was said something in keeps its own. One left behind in another folder
+/// never got a name and never gets one.
 pub(super) fn session_named(
     connection: &Connection,
     conversation_id: &str,
@@ -45,7 +46,8 @@ pub(super) fn session_named(
     let found: Option<(i64, bool)> = connection
         .prepare_cached(
             "SELECT id, native_id IS NULL FROM chat_sessions
-             WHERE chat_id = ?1 AND provider = ?2 AND (native_id = ?3 OR native_id IS NULL)
+             WHERE chat_id = ?1 AND provider = ?2
+               AND (native_id = ?3 OR (native_id IS NULL AND left_behind = 0))
              ORDER BY native_id IS NULL, used_at DESC, id DESC
              LIMIT 1",
         )?

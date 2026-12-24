@@ -6,7 +6,7 @@ use super::{
 
 use agent::activity::{ActivityInfo, ActivityKind};
 use agent::events::{ErrorCategory, TranscriptEntry};
-use gpui_kit::App;
+use gpui_kit::{App, SharedString};
 
 use crate::chat::drafts;
 use crate::chat::store::LiveSession;
@@ -38,6 +38,8 @@ pub(super) struct RowData {
     pub(super) waiting_title: Option<String>,
     /// The completed execution already opened by the user, if any.
     pub(super) seen_execution_id: Option<i64>,
+    /// The worktree it works in, when that isn't the project's own folder.
+    pub(super) worktree: Option<SharedString>,
     /// The model's name, when known.
     pub(super) model: Option<String>,
     /// What the running turn is doing right now.
@@ -180,6 +182,7 @@ impl RowData {
             deleted_at: record.deleted_at,
             waiting_on,
             waiting_title,
+            worktree: store.worktree_of(&record.id),
             model,
             doing: live.map(doing_now),
             agents,

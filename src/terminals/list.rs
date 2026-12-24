@@ -88,7 +88,7 @@ pub(crate) fn find(id: &str, cx: &App) -> Option<Entity<Terminal>> {
         .cloned()
 }
 
-/// The open terminals of the project at `root`, oldest first.
+/// The open terminals of the project folder `root`, oldest first.
 pub(crate) fn of(root: &Path, cx: &App) -> Vec<Entity<Terminal>> {
     all(cx)
         .iter()
@@ -115,11 +115,12 @@ pub(crate) fn end(terminal: &Entity<Terminal>, cx: &mut App) {
     close(&id, cx);
 }
 
-/// Ends every terminal of the project at `root`: its window is closing.
-pub(crate) fn close_of(root: &Path, cx: &mut App) {
+/// Ends every terminal of a project in `folders`: its window is closing, or a
+/// worktree of it goes.
+pub(crate) fn close_of(folders: &[PathBuf], cx: &mut App) {
     let left = all(cx)
         .iter()
-        .filter(|terminal| terminal.read(cx).root() != root)
+        .filter(|terminal| !folders.iter().any(|root| root == terminal.read(cx).root()))
         .cloned()
         .collect();
     cx.default_global::<Terminals>().open = left;
@@ -130,12 +131,13 @@ pub(crate) fn clear(cx: &mut App) {
     cx.default_global::<Terminals>().open.clear();
 }
 
-/// Whether a program runs in a terminal of a project other than `root`.
-pub(crate) fn busy_elsewhere(root: &Path, cx: &App) -> bool {
-    all(cx).iter().any(|terminal| {
-        let terminal = terminal.read(cx);
-        terminal.root() != root && terminal.running().is_some()
-    })
+/// How many programs run in terminals of the folders that are `meant`.
+pub(crate) fn busy_in(meant: impl Fn(&Path) -> bool, cx: &App) -> usize {
+    all(cx)
+        .iter()
+        .map(|terminal| terminal.read(cx))
+        .filter(|terminal| meant(terminal.root()) && terminal.running().is_some())
+        .count()
 }
 
 fn all(cx: &App) -> &[Entity<Terminal>] {

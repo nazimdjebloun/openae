@@ -47,17 +47,21 @@ impl ChatStore {
     /// a snapshot of the canonical history now; the destination provider is
     /// prepared for the same openAE conversation, but no turn is started. The
     /// prepared summary is delivered with the user's next message.
+    #[cfg(test)]
     pub fn handoff(&mut self, conversation_id: &str, to: HarnessKind, cx: &mut Context<Self>) {
-        let _ = self.start_handoff(conversation_id, to, None, cx);
+        let _ = self.start_handoff(conversation_id, to, None, None, cx);
     }
 
     /// Starts preparing a provider handoff, optionally carrying the message
-    /// whose send triggered it. Returns `false` when the switch was refused.
+    /// whose send triggered it. With a `destination` the conversation goes on
+    /// in another folder, which may be with the provider it has. Returns
+    /// `false` when the switch was refused.
     pub(super) fn start_handoff(
         &mut self,
         conversation_id: &str,
         to: HarnessKind,
         queued: Option<String>,
+        destination: Option<Destination>,
         cx: &mut Context<Self>,
     ) -> bool {
         if !self.provider_enabled(to) {
@@ -71,19 +75,20 @@ impl ChatStore {
             return false;
         };
         let from = live.harness;
-        let live_folder = live.folder.clone();
+        let folder = destination
+            .as_ref()
+            .map_or_else(|| live.folder.clone(), |to| to.folder.clone());
+        let as_it_was = (from == to).then(|| live.setup());
         // Nothing to hand off for a draft: it is retargeted by its first
         // send, never by compaction.
         if record.deleted_at.is_some()
-            || from == to
+            || (from == to && destination.is_none())
             || self.is_draft_conversation(conversation_id)
             || self.handoff_preparing(conversation_id)
         {
             return false;
         }
-        let busy = !live.held.is_empty()
-            || !matches!(live.status, SessionLiveStatus::Idle)
-            || self.turn_active(conversation_id);
+        let busy = self.too_busy_to_switch(conversation_id);
         let mut switch = NewHandoff {
             id: Some(self.db.new_id()),
             conversation_id: conversation_id.to_owned(),
@@ -123,7 +128,10 @@ impl ChatStore {
             mode
         };
         let requested = staged.as_ref().and_then(|staged| staged.model.clone());
-        let earlier = self.participation_of(conversation_id, to).cloned();
+        let earlier = self
+            .participation_of(conversation_id, to)
+            .filter(|_| destination.is_none())
+            .cloned();
         let effort = match &requested {
             Some(_) => staged.as_ref().and_then(|staged| staged.effort.clone()),
             None => earlier
@@ -142,13 +150,17 @@ impl ChatStore {
             to,
             handoff_id,
             access: self.picked_access(conversation_id),
-            earlier_session: earlier.map(|participation| participation.native_session_id),
-            setup: SessionSetup {
+            // A session belongs to the folder it was started in.
+            earlier_session: earlier
+                .filter(|participation| !participation.left_behind)
+                .map(|participation| participation.native_session_id),
+            setup: as_it_was.unwrap_or(SessionSetup {
                 mode,
                 model,
                 effort,
-            },
-            folder: live_folder,
+            }),
+            folder,
+            destination,
         };
         let chat = self.chats.entry(conversation_id);
         chat.staged_before = Some(staged.unwrap_or_else(|| PendingSwitch {
@@ -161,7 +173,7 @@ impl ChatStore {
         }
 
         let title = record.title;
-        let project_root = record.folder;
+        let project_root = plan.folder.to_string_lossy().into_owned();
         let returning = plan.earlier_session.is_some();
         let stored = self
             .db
@@ -244,6 +256,14 @@ impl ChatStore {
         true
     }
 
+    /// Whether the agent is on something that a switch would cut off.
+    pub(super) fn too_busy_to_switch(&self, conversation_id: &str) -> bool {
+        self.turn_active(conversation_id)
+            || self.chats.live(conversation_id).is_some_and(|live| {
+                !live.held.is_empty() || !matches!(live.status, SessionLiveStatus::Idle)
+            })
+    }
+
     /// Whether the switch `handoff_id` is still being prepared.
     fn prepares(&self, conversation_id: &str, handoff_id: i64) -> bool {
         self.chats
@@ -321,7 +341,11 @@ impl ChatStore {
         plan: &SwitchPlan,
         cx: &mut Context<Self>,
     ) -> Option<AskedSummary> {
-        if !self.summaries || !self.prepares(conversation_id, plan.handoff_id) {
+        // An agent can't be asked anything in a folder that is gone.
+        if !self.summaries
+            || plan.destination.is_some()
+            || !self.prepares(conversation_id, plan.handoff_id)
+        {
             return None;
         }
         let live = self.chats.live(conversation_id)?;
@@ -392,9 +416,11 @@ impl ChatStore {
             model: setup.model.as_ref().map(model_spec_from_ref),
             agent: setup.mode.clone(),
             effort: setup.effort.clone(),
+            checkout_id: plan.destination.as_ref().map(|to| to.checkout),
             now: when::unix_now(),
         };
         let id = conversation_id.to_owned();
+        let destination = plan.destination.clone();
         self.with_database(
             move |db| {
                 Ok::<_, SessionError>(if db.finalize_handoff(finalize)? {
@@ -405,7 +431,14 @@ impl ChatStore {
             },
             move |this, finalized, cx| match finalized {
                 Ok(Some(handoff)) => {
+                    if let Some(to) = &destination {
+                        this.chats.entry(&id).going_to = None;
+                        this.now_works_in(&id, to.checkout, &to.folder);
+                    }
                     this.switched(&id, to, handoff, native, setup, cx);
+                    if destination.is_some() {
+                        this.moved(&id, cx);
+                    }
                     // After the message went out, which clears the notes
                     // about the turn before.
                     if let Some(unwritten) = unwritten {
@@ -441,6 +474,8 @@ impl ChatStore {
         self.native_index
             .insert(native_key(Some(to), &native), conversation_id.to_owned());
         if let Some(live) = self.chats.live_mut(conversation_id) {
+            // It only moved to another folder.
+            let stays = live.harness == to;
             live.harness = to;
             live.native_session_id = Some(native);
             live.status = SessionLiveStatus::Idle;
@@ -450,10 +485,15 @@ impl ChatStore {
             live.effort = setup.effort;
             live.keep_handover(&handoff);
             live.handoff = Some(handoff);
+            let missed = if stays {
+                "what was said so far"
+            } else {
+                "what it missed"
+            };
             push_notice(
                 live,
                 format!(
-                    "{} is ready. It gets what it missed with your next message.",
+                    "{} is ready. It gets {missed} with your next message.",
                     to.label()
                 ),
                 NoticeLevel::Info,
@@ -581,7 +621,16 @@ impl ChatStore {
         let Some(to) = HarnessKind::from_id(&handoff.to_provider) else {
             return;
         };
-        self.handoff(conversation_id, to, cx);
+        let destination = self
+            .chats
+            .get(conversation_id)
+            .and_then(|chat| chat.going_to.clone());
+        // It was moving to another folder when openAE closed, and where to is
+        // not known anymore. Without this banner the user is asked again.
+        if destination.is_none() && handoff.from_provider == handoff.to_provider {
+            return self.dismiss_handoff(conversation_id, cx);
+        }
+        let _ = self.start_handoff(conversation_id, to, None, destination, cx);
     }
 
     /// Dismisses a failed or cancelled handoff banner without discarding the
@@ -595,6 +644,9 @@ impl ChatStore {
             if dismissible {
                 live.handoff = None;
             }
+        }
+        if let Some(chat) = self.chats.get_mut(conversation_id) {
+            chat.going_to = None;
         }
         self.changed(cx);
     }
@@ -642,6 +694,13 @@ struct Prepared {
     unwritten: Option<String>,
 }
 
+/// The folder a conversation goes on in, as the one it had is gone.
+#[derive(Clone, Debug)]
+pub(super) struct Destination {
+    pub(super) checkout: i64,
+    pub(super) folder: PathBuf,
+}
+
 /// What a provider switch was asked to do, fixed when it starts.
 #[derive(Clone)]
 struct SwitchPlan {
@@ -653,8 +712,10 @@ struct SwitchPlan {
     /// The session the conversation already has there.
     earlier_session: Option<String>,
     setup: SessionSetup,
-    /// The folder the conversation works in.
+    /// The folder the conversation works in from then on.
     folder: PathBuf,
+    /// Where that is, when it moves to another one.
+    destination: Option<Destination>,
 }
 
 impl SwitchPlan {

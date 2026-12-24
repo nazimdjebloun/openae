@@ -36,7 +36,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     Animation, AnimationExt, AnyElement, App, DismissEvent, Div, Entity, FocusHandle, Focusable,
     FontWeight, ListAlignment, ListState, Pixels, Point, Rgba, Role, SharedString, Subscription,
-    TestSupportExt as _, WeakEntity, Window, div, list, px,
+    TestSupportExt as _, WeakEntity, Window, div, list, px, relative,
 };
 use sessions::{
     DiscoveredSessionRecord, ExecutionRecord, ExecutionState, ModelSpec, ProviderParticipation,

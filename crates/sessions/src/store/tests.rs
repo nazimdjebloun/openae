@@ -384,6 +384,7 @@ fn handoffs_are_kept_and_switch_provider_atomically() {
         model: Some(model("openai", "gpt-5")),
         agent: None,
         effort: None,
+        checkout_id: None,
         now: 23,
     };
     assert!(store.finalize_handoff(finalize.clone()).expect("finalize"));
@@ -498,6 +499,7 @@ fn cancelling_prevents_finalize_and_keeps_previous_provider() {
                 model: None,
                 agent: None,
                 effort: None,
+                checkout_id: None,
                 now: 22,
             })
             .expect("finalize")

@@ -287,7 +287,11 @@ pub(super) fn follow(view: &WeakEntity<TranscriptView>, link: &str, cx: &mut App
         Some(path) => Some((path, line)),
         // Agents link files themselves too, by their path.
         None if link.contains("://") => None,
-        None => resolve_mention(this.read(cx).store.read(cx).root(), link),
+        None => {
+            let this = this.read(cx);
+            let folder = this.store.read(cx).folder_of(&this.conversation_id);
+            resolve_mention(folder, link)
+        }
     };
     let Some((path, line)) = file else {
         cx.open_url(link);
@@ -358,7 +362,11 @@ impl TranscriptView {
             return;
         }
         let mut files = self.links.files.clone();
-        let root = self.store.read(cx).root().to_path_buf();
+        let root = self
+            .store
+            .read(cx)
+            .folder_of(&self.conversation_id)
+            .to_path_buf();
         let read = cx.background_executor().spawn(async move {
             let links = wanted
                 .into_iter()

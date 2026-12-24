@@ -110,6 +110,9 @@ pub struct ProjectView {
     pub diff: DiffViewState,
     /// File tabs show the caret line's blame. On unless turned off.
     pub inline_blame: bool,
+    /// The worktree the window shows, by its checkout. `None` for the
+    /// project's own folder.
+    pub checkout: Option<i64>,
 }
 
 impl Default for ProjectView {
@@ -121,6 +124,7 @@ impl Default for ProjectView {
             window_bounds: None,
             diff: DiffViewState::default(),
             inline_blame: true,
+            checkout: None,
         }
     }
 }

@@ -14,6 +14,7 @@
 //! - `controls`: buttons, inputs, tabs, icon buttons, chips.
 //! - `chat`: the pieces of a conversation.
 //! - `switching`: a chat moving to another agent.
+//! - `worktrees`: a chat's folder, and the project's list of them.
 //! - `motion`: glyphs and click feedback.
 //! - `tab_states`: every state a chat's tab can be in.
 //! - `agents`: the agent sidebar beside a chat.
@@ -48,6 +49,7 @@ mod motion;
 mod surfaces;
 mod switching;
 mod tab_states;
+mod worktrees;
 
 use agents::Agents;
 use diffs::Diffs;
@@ -58,7 +60,7 @@ use switching::Switching;
 /// The gallery's sections, in nav order, each with a line saying what it
 /// reviews. `Gallery::section` 0 is the overview; 1.. shows the one at that
 /// index minus one.
-const SECTIONS: [(Section, &str, &str); 18] = [
+const SECTIONS: [(Section, &str, &str); 19] = [
     (
         Section::Buttons,
         "Buttons",
@@ -93,6 +95,11 @@ const SECTIONS: [(Section, &str, &str); 18] = [
         Section::Switching,
         "Switching agents",
         "A chat moving to another agent: a real one over a sample thread, then every state. Nothing is sent.",
+    ),
+    (
+        Section::Worktrees,
+        "Worktrees",
+        "What a chat says about its folder, and the rows of the Worktrees tab.",
     ),
     (
         Section::Motion,
@@ -160,6 +167,7 @@ enum Section {
     Chips,
     Chat,
     Switching,
+    Worktrees,
     Motion,
     Agents,
     GitHub,
@@ -199,6 +207,8 @@ pub struct Gallery {
     /// loading and the real models.
     chat_input: Entity<TextareaState>,
     chat_picker: Entity<HarnessPicker>,
+    /// The sample composer's pick of a folder.
+    in_worktree: bool,
     /// The demo error and limit cards that show their details.
     details: [bool; 2],
     /// The demo slider's state, and its last value for the label.
@@ -313,6 +323,7 @@ impl Gallery {
             name_input,
             chat_input,
             chat_picker,
+            in_worktree: false,
             details: [false; 2],
             slider,
             slider_value: 40.,
@@ -452,6 +463,7 @@ impl Gallery {
                 .get_or_insert_with(|| cx.new(|cx| Switching::new(window, cx)))
                 .clone()
                 .into_any_element(),
+            Section::Worktrees => worktrees::samples().into_any_element(),
             Section::Motion => self.motion.clone().into_any_element(),
             Section::Agents => self
                 .agents

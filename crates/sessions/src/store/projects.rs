@@ -21,6 +21,29 @@ pub struct SavedProjects {
     pub views: HashMap<ProjectId, ProjectView>,
     /// The tabs of each checkout, by its id.
     pub layouts: HashMap<i64, CheckoutLayout>,
+    /// The worktrees of every project, those that are gone too, oldest first.
+    pub worktrees: Vec<Worktree>,
+    /// What each project's new worktrees need, where the user chose.
+    pub setups: HashMap<ProjectId, WorktreeSetup>,
+}
+
+/// What a project's new worktrees need before an agent can work in them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WorktreeSetup {
+    /// Files Git doesn't have, to copy from the project's folder: paths
+    /// inside it, whose last part may hold a `*`.
+    pub copy: Vec<String>,
+    /// The command to run there first. Empty for none.
+    pub command: String,
+}
+
+impl Default for WorktreeSetup {
+    fn default() -> Self {
+        Self {
+            copy: vec![".env*".to_owned()],
+            command: String::new(),
+        }
+    }
 }
 
 /// A Git worktree a project is worked on in, beside its main folder.
@@ -72,6 +95,25 @@ impl SessionStore {
             "SELECT checkout_id, layout FROM checkout_layouts",
         )?
         .collect();
+        found.worktrees = connection
+            .prepare(&format!(
+                "SELECT {WORKTREE} FROM checkouts WHERE is_main = 0 ORDER BY id"
+            ))?
+            .query_map([], worktree_from_row)?
+            .collect::<Result<_, _>>()?;
+        found.setups = connection
+            .prepare("SELECT project_id, copy, command FROM worktree_setups")?
+            .query_map([], |row| {
+                let copy: String = row.get(1)?;
+                Ok((
+                    ProjectId(row.get(0)?),
+                    WorktreeSetup {
+                        copy: serde_json::from_str(&copy).unwrap_or_default(),
+                        command: row.get(2)?,
+                    },
+                ))
+            })?
+            .collect::<Result<_, _>>()?;
         found.registry.last_window = connection
             .query_row("SELECT bounds FROM last_window", [], |row| {
                 row.get::<_, String>(0)
@@ -155,6 +197,28 @@ impl SessionStore {
         Ok(())
     }
 
+    /// Stores what new worktrees of `project` need, unless it is gone.
+    pub fn save_worktree_setup(
+        &self,
+        project: &ProjectId,
+        setup: &WorktreeSetup,
+    ) -> Result<(), SessionError> {
+        self.connection
+            .lock()
+            .prepare_cached(
+                "INSERT INTO worktree_setups (project_id, copy, command)
+                 SELECT id, ?2, ?3 FROM projects WHERE id = ?1
+                 ON CONFLICT (project_id) DO UPDATE SET
+                    copy = excluded.copy, command = excluded.command",
+            )?
+            .execute(params![
+                project.as_str(),
+                to_json(&setup.copy)?,
+                setup.command
+            ])?;
+        Ok(())
+    }
+
     /// Stores where the window is.
     pub fn save_last_window(&self, bounds: &WindowBoundsState) -> Result<(), SessionError> {
         self.connection
@@ -215,24 +279,29 @@ impl SessionStore {
     /// The worktrees of `project`, those that are gone too, oldest first.
     pub fn worktrees(&self, project: &ProjectId) -> Result<Vec<Worktree>, SessionError> {
         let connection = self.connection.lock();
-        let mut query = connection.prepare_cached(
-            "SELECT id, project_id, path, base_branch, base_commit, ours, created_at, removed_at
-             FROM checkouts WHERE project_id = ?1 AND is_main = 0 ORDER BY id",
-        )?;
-        let found = query.query_map(params![project.as_str()], |row| {
-            Ok(Worktree {
-                id: row.get("id")?,
-                project: ProjectId(row.get("project_id")?),
-                path: PathBuf::from(row.get::<_, String>("path")?),
-                base_branch: row.get("base_branch")?,
-                base_commit: row.get("base_commit")?,
-                ours: row.get("ours")?,
-                created_at: row.get("created_at")?,
-                removed_at: row.get("removed_at")?,
-            })
-        })?;
+        let mut query = connection.prepare_cached(&format!(
+            "SELECT {WORKTREE} FROM checkouts WHERE project_id = ?1 AND is_main = 0 ORDER BY id"
+        ))?;
+        let found = query.query_map(params![project.as_str()], worktree_from_row)?;
         Ok(found.collect::<Result<_, _>>()?)
     }
+}
+
+/// What [`worktree_from_row`] reads.
+const WORKTREE: &str =
+    "id, project_id, path, base_branch, base_commit, ours, created_at, removed_at";
+
+fn worktree_from_row(row: &Row<'_>) -> rusqlite::Result<Worktree> {
+    Ok(Worktree {
+        id: row.get("id")?,
+        project: ProjectId(row.get("project_id")?),
+        path: PathBuf::from(row.get::<_, String>("path")?),
+        base_branch: row.get("base_branch")?,
+        base_commit: row.get("base_commit")?,
+        ours: row.get("ours")?,
+        created_at: row.get("created_at")?,
+        removed_at: row.get("removed_at")?,
+    })
 }
 
 fn project_from_row(row: &Row<'_>) -> rusqlite::Result<Project> {

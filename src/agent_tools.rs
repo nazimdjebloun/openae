@@ -88,8 +88,10 @@ enum Reply {
 /// The chat a call comes from.
 #[derive(Debug, Clone)]
 pub(crate) struct Caller {
-    /// Its project's folder.
+    /// The folder it works in: its project's own, or a worktree's.
     pub(crate) root: PathBuf,
+    /// Its project's own folder.
+    pub(crate) project: PathBuf,
     /// The openAE conversation.
     pub(crate) conversation: String,
     /// What the chat is called.

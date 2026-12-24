@@ -23,7 +23,7 @@ use gpui_kit::{
 };
 
 use super::actions::{FileAction, action_id};
-use super::{FileRow, Group, Row, SourceControl, Target, View};
+use super::{FileRow, Group, Row, SourceControl, SourceControlEvent, Target, View};
 use crate::ui::tokens;
 use crate::ui::{self, color, radius, size, space, text, tight};
 
@@ -617,10 +617,10 @@ pub(super) fn render_row(
                 let (owner, row) = (owner.clone(), worktree.clone());
                 ui::icon_button(("scm-worktree-remove", ix), Lucide::Trash, "Remove…")
                     .danger()
-                    .on_click(move |_, window, cx| {
+                    .on_click(move |_, _, cx| {
                         cx.stop_propagation();
                         owner
-                            .update(cx, |this, cx| this.remove_worktree(&row, false, window, cx))
+                            .update(cx, |this, cx| this.remove_worktree(&row, cx))
                             .ok();
                     })
             });
@@ -718,8 +718,15 @@ fn header_buttons(owner: &WeakEntity<SourceControl>, group: Group, ix: usize, sh
             )
         }
         Group::Worktrees => {
-            let owner = owner.clone();
-            buttons.child(
+            let (owner, all) = (owner.clone(), owner.clone());
+            let show_all =
+                ui::icon_button(("scm-worktrees-all", ix), Lucide::List, "Show all in a tab")
+                    .on_click(move |_, _, cx| {
+                        cx.stop_propagation();
+                        all.update(cx, |_, cx| cx.emit(SourceControlEvent::ShowWorktrees))
+                            .ok();
+                    });
+            buttons.child(show_all).child(
                 ui::icon_button(("scm-worktree-add", ix), Lucide::Plus, "Add worktree…").on_click(
                     move |_, window, cx| {
                         cx.stop_propagation();

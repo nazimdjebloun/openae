@@ -20,6 +20,7 @@ the same change, and its history is public.
 | Messages you typed and haven't sent, with the paths of the files attached to them, until you send or discard them | `openae.db` |
 | For each project you open, a list of the sessions its agents already had there: title, model, tokens and cost | `openae.db` |
 | Your projects' names and folders, open tabs and window layout. For a terminal, only the folder it was opened in. For a browser tab, its address only when it is on your own computer, such as `localhost:3000`. A project you remove is only hidden, with its chats, and comes back as it was when you add its folder again, unless you tick the box to delete its chats too | `openae.db` |
+| The Git worktrees of your projects: their folders, the branch and commit each was made from, and whether openAE made it. For each project, which files a new worktree gets a copy of and the command to run in it | `openae.db` |
 | Your settings and themes | `settings.json` |
 | Copies of `openae.db`, made before an update changes how it is laid out; the three newest are kept. They still hold what you deleted since. If you ever restore one, the file it takes the place of is kept too, as `replaced-…db` | `backups/`, and beside `openae.db` |
 | Errors and warnings. They can contain file paths, messages printed by the agents or by Git, and which GitHub address (repository and number, never your token) could not be read or was slow | `openae.log`, and one older copy |
@@ -80,6 +81,21 @@ more than openAE does: OpenCode's, for example, sends the version you have. The
 agents can also check for updates on their own, which their own settings
 control. openAE keeps, in `settings.json`, your choice and any version you
 skipped.
+
+**Worktrees.** A worktree is a second folder of your repository, on a branch of
+its own. openAE makes one only when you ask, or when you allow an agent to
+start a chat in one. It goes in a folder named `openAE-worktrees` in your home
+folder, or in the place you choose in Settings → Worktrees, sorted by project.
+Files that Git ignores and whose names begin with `.env` are copied into it, which can include passwords and keys; the
+copies stay on your computer until the worktree is removed. You can change
+which files are copied, and set a command such as `npm install` to run there,
+in the Worktrees tab. That command runs with your account's rights and can
+use the network. While you are signed in to GitHub, the Worktrees tab asks it
+for the pull requests of the branches it lists. If you choose another place,
+`settings.json` remembers the ones before, and the worktrees there stay until you
+remove them. openAE notes in Git's own folder about a worktree that it made it.
+Settings → Worktrees reads the names and sizes of the files in all of them, on your
+computer only.
 
 **Terminals.** What a terminal prints is kept in memory while it is open and
 never saved by openAE. Agents can read the terminals they open, and what you
@@ -159,6 +175,10 @@ whoever runs that relay can then see which repositories you follow in openAE.
 - **A project's conversations:** remove the project and tick **Also delete its
   chats**. They are deleted the same way, one after the other in the
   background; if you close openAE meanwhile, it goes on at the next start.
+- **A worktree:** remove it in the Worktrees tab, Settings → Worktrees or the Git
+  panel. openAE never removes one on its own, also not with its project. Its folder is
+  deleted with everything in it, the copied files too. Its branch and its chats
+  stay.
 - **The GitHub token:** Settings → GitHub → **Sign out** removes it from this
   computer. To make it useless everywhere, delete it at
   [github.com/settings/tokens](https://github.com/settings/tokens).

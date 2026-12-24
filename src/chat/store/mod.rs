@@ -31,7 +31,7 @@ use agent::{
     SessionSetup, Toolbox,
 };
 use gpui_kit::prelude::*;
-use gpui_kit::{AsyncApp, EventEmitter, SharedString, Task, WeakEntity};
+use gpui_kit::{AsyncApp, Entity, EventEmitter, SharedString, Task, WeakEntity};
 use host::log::LogErr as _;
 use projects::ProjectId;
 use sessions::{
@@ -181,6 +181,11 @@ pub enum ChatEvent {
         conversation_id: String,
         /// The conversation's title.
         title: String,
+    },
+    /// A conversation works in another folder of the project now.
+    Moved {
+        /// The openAE conversation.
+        conversation_id: String,
     },
     /// A conversation left the list: its tab closes.
     PutAway {
@@ -547,6 +552,17 @@ pub struct ChatStore {
     project: ProjectId,
     /// The project's main folder.
     root: PathBuf,
+    /// The project's folders. A store that only just started has none, and
+    /// keeps every chat in the main one.
+    folders: Option<Folders>,
+    /// The checkout on show, which new chats work in.
+    shown: Option<(i64, PathBuf)>,
+    /// The main folder is a Git repo.
+    is_repo: bool,
+    /// The project's worktrees that were removed, and those whose folder a
+    /// chat didn't find.
+    removed: HashSet<i64>,
+    missing: HashSet<i64>,
     /// The session database. What is stored and read goes through its queue.
     db: Database,
     /// The provider new chats start on.
@@ -605,6 +621,7 @@ mod calls;
 mod connect;
 mod database;
 mod events;
+mod folders;
 mod handoff;
 mod helpers;
 mod linked;
@@ -624,6 +641,7 @@ mod tests;
 mod unsent;
 
 pub use database::Database;
+pub use folders::{FolderChats, Folders, Making, PlaceChoice};
 use lists::{Lists, Stale};
 pub use modes::{EffortChoice, ModeChoice};
 pub(crate) use started::{Progress, Started};
@@ -656,6 +674,11 @@ impl ChatStore {
         let mut this = Self {
             project,
             root,
+            folders: None,
+            shown: None,
+            is_repo: false,
+            removed: HashSet::new(),
+            missing: HashSet::new(),
             db,
             harness_kind: HarnessKind::default(),
             default_chat: None,
@@ -720,7 +743,8 @@ impl ChatStore {
         });
     }
 
-    /// The project folder this store serves.
+    /// The main folder of the project this store serves. A chat may work in
+    /// another one: [`Self::folder_of`].
     pub fn root(&self) -> &Path {
         &self.root
     }

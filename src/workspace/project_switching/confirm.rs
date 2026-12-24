@@ -32,7 +32,7 @@ fn ask(
         let body = "Its folder and files stay untouched, and its tabs come back when you add the \
                     folder again.";
         ui::confirm(window, cx, title, body, "Remove", true, move |_, cx| {
-            projects.update(cx, |store, cx| store.remove(&id, cx));
+            remove(&projects, &id, cx);
         });
         return;
     }
@@ -65,18 +65,37 @@ fn ask(
             if delete {
                 remove_with_chats(&projects, &id, cx);
             } else {
-                projects.update(cx, |store, cx| store.remove(&id, cx));
+                remove(&projects, &id, cx);
             }
         },
     );
 }
 
-/// Ends the agents of project `id` and removes it with its chats.
+/// Takes project `id` off the list, with its terminals and pages: no window
+/// shows them anymore.
+fn remove(projects: &Entity<ProjectStore>, id: &ProjectId, cx: &mut App) {
+    close_tabs(projects, id, cx);
+    projects.update(cx, |store, cx| store.remove(id, cx));
+}
+
+/// Closes the terminals and pages of project `id` in all of its folders.
+fn close_tabs(projects: &Entity<ProjectStore>, id: &ProjectId, cx: &mut App) {
+    let folders = projects.read(cx).folders_of(id);
+    crate::terminals::list::close_of(&folders, cx);
+    crate::browser::list::close_of(&folders, cx);
+}
+
+/// Ends all that runs in project `id` and removes it with its chats.
 fn remove_with_chats(projects: &Entity<ProjectStore>, id: &ProjectId, cx: &mut App) {
     let Some(project) = projects.read(cx).project(id) else {
         return;
     };
     crate::chat::at_work::end_of(&project.path, cx);
     crate::chat::pool::forget(&project.path, cx);
-    projects.update(cx, |store, cx| store.remove_with_chats(id, cx));
+    // Its worktrees are forgotten with it, so before that.
+    close_tabs(projects, id, cx);
+    projects.update(cx, |store, cx| {
+        store.stop_setups_of(id, cx);
+        store.remove_with_chats(id, cx);
+    });
 }

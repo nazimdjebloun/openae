@@ -130,6 +130,17 @@ impl SessionStore {
         if changed == 0 {
             return Ok(false);
         }
+        if let Some(checkout) = finalize.checkout_id {
+            tx.execute(
+                "UPDATE chats SET checkout_id = ?1 WHERE id = ?2",
+                params![checkout, chat],
+            )?;
+            // They keep their names: they are still this chat's.
+            tx.execute(
+                "UPDATE chat_sessions SET left_behind = 1 WHERE chat_id = ?1",
+                params![chat],
+            )?;
+        }
         let new_id = || self.new_id();
         let session = session_named(
             &tx,

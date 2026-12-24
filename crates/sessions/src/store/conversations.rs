@@ -133,6 +133,27 @@ pub(super) fn insert_conversation(
 }
 
 impl SessionStore {
+    /// Has a chat that nothing was said in yet work in another checkout of
+    /// its project. `false` when it has started, or is gone.
+    pub fn move_chat(&self, id: &str, checkout: i64) -> Result<bool, SessionError> {
+        let mut connection = self.connection.lock();
+        let tx = connection.transaction()?;
+        let changed = tx.execute(
+            "UPDATE chats SET checkout_id = ?2
+             WHERE id = ?1 AND NOT EXISTS (SELECT 1 FROM turns WHERE chat_id = ?1)",
+            params![id, checkout],
+        )?;
+        if changed > 0 {
+            // A session its agent made already belongs to the other folder.
+            tx.execute(
+                "UPDATE chat_sessions SET native_id = NULL WHERE chat_id = ?1",
+                params![id],
+            )?;
+        }
+        tx.commit()?;
+        Ok(changed > 0)
+    }
+
     /// Creates one openAE conversation in a project that is stored, with the
     /// session its agent has or is yet to make.
     pub fn create_conversation(

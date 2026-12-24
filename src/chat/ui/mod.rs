@@ -11,6 +11,7 @@
 //!   chat tab, its model and permission selectors and its send/stop action.
 //! - [`harness_picker`]: the popup that picks a harness and a model.
 //! - [`mode_picker`]: the popup that picks what the agent may do unasked.
+//! - [`place`]: the folder a chat works in, in the composer and its drawer.
 //! - [`seen`]: the pictures a tool call looked at.
 //! - [`sent`]: the files sent along with a message.
 //! - [`steps`]: the line a step of work is on.
@@ -31,6 +32,7 @@ pub mod composer;
 pub mod from_chat;
 pub mod harness_picker;
 pub mod mode_picker;
+pub mod place;
 pub mod seen;
 pub mod sent;
 pub mod steps;

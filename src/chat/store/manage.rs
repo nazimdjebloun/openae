@@ -119,11 +119,12 @@ impl ChatStore {
 
     /// Stops the agent of a conversation that is being put away: nobody is
     /// left to watch it or answer it.
-    fn stop_for_removal(&mut self, conversation_id: &str, cx: &mut Context<Self>) {
+    pub(super) fn stop_for_removal(&mut self, conversation_id: &str, cx: &mut Context<Self>) {
         // Its message would never go out: it stays in the composer.
         if let Some(text) = self.chats.take_queued(conversation_id) {
             self.return_text(conversation_id, text, cx);
         }
+        self.give_up_worktree(conversation_id, cx);
         self.chats.unstage(conversation_id);
         if self.turn_active(conversation_id) {
             self.interrupt(conversation_id, cx);
@@ -164,7 +165,7 @@ impl ChatStore {
             .staged
             .as_ref()
             .is_some_and(|staged| staged.provider.is_some());
-        if staged_elsewhere || chat.warmed {
+        if staged_elsewhere || chat.warmed || self.lost_folder(conversation_id).is_some() {
             return;
         }
         let Some(target) = self.send_target(conversation_id) else {

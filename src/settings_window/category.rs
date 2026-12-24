@@ -11,6 +11,7 @@ pub enum Category {
     Themes,
     Files,
     SourceControl,
+    Worktrees,
     GitHub,
     Terminal,
     Browser,
@@ -19,12 +20,13 @@ pub enum Category {
 }
 
 impl Category {
-    pub(super) const ALL: [Self; 10] = [
+    pub(super) const ALL: [Self; 11] = [
         Self::General,
         Self::Providers,
         Self::Themes,
         Self::Files,
         Self::SourceControl,
+        Self::Worktrees,
         Self::GitHub,
         Self::Terminal,
         Self::Browser,
@@ -39,6 +41,7 @@ impl Category {
             Self::Themes => "Themes",
             Self::Files => "Files",
             Self::SourceControl => "Source control",
+            Self::Worktrees => "Worktrees",
             Self::GitHub => "GitHub",
             Self::Terminal => "Terminal",
             Self::Browser => "Browser",
@@ -54,6 +57,7 @@ impl Category {
             Self::Themes => IconName::Palette,
             Self::Files => IconName::Folder,
             Self::SourceControl => IconName::GitBranch,
+            Self::Worktrees => IconName::FolderGit2,
             Self::GitHub => IconName::Github,
             Self::Terminal => IconName::SquareTerminal,
             Self::Browser => IconName::Globe,
@@ -76,6 +80,7 @@ impl Category {
             Self::SourceControl => {
                 "Local Git: background fetching, diff defaults, blame and discarding safely."
             }
+            Self::Worktrees => "Where new worktrees go, all there are, and the space they take.",
             Self::GitHub => "Accounts, repositories, issues and pull requests.",
             Self::Terminal => "Shell, fonts, icons, and agents in your terminals.",
             Self::Browser => "Agents in your browser tabs, and the Chromium they run in.",

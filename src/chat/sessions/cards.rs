@@ -187,6 +187,12 @@ fn thread_row(context: &RowContext, row: &RowData) -> AnyElement {
                 .child(state_words(row, &face, &key)),
         )
         .children(
+            row.worktree
+                .as_ref()
+                .filter(|_| !hovered)
+                .map(|name| worktree_mark(name.clone())),
+        )
+        .children(
             hovered
                 .then(|| quick_actions(context, row, state))
                 .flatten(),
@@ -199,7 +205,10 @@ fn thread_row(context: &RowContext, row: &RowData) -> AnyElement {
     let menu = RowMenu::new(&context.store, row);
     frame(
         format!("conversation-{}", row.id),
-        format!("{}, {}", row.title, face.words),
+        match &row.worktree {
+            Some(name) => format!("{}, {}, in {name}", row.title, face.words),
+            None => format!("{}, {}", row.title, face.words),
+        },
         context.active_id.as_deref() == Some(row.id.as_str()),
         wash(&face, &key),
         avatar(row, if filed { 0.6 } else { 1. }),
@@ -225,6 +234,23 @@ fn thread_row(context: &RowContext, row: &RowData) -> AnyElement {
         },
     )
     .into_any_element()
+}
+
+/// The worktree a thread works in, on the right of its second line.
+fn worktree_mark(name: SharedString) -> impl IntoElement {
+    h_flex()
+        .flex_shrink_0()
+        .max_w(relative(0.5))
+        .min_w_0()
+        .gap(tight::SM)
+        .items_center()
+        .text_color(color::text_tertiary())
+        .child(
+            Icon::new(Lucide::FolderGit2)
+                .size(size::icon_xs())
+                .flex_shrink_0(),
+        )
+        .child(div().min_w_0().truncate().child(name))
 }
 
 /// The board that stands for `state`.

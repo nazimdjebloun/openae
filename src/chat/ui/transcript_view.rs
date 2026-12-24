@@ -538,7 +538,7 @@ impl Render for TranscriptView {
         };
         let row_view = RowView {
             view,
-            root: self.store.read(cx).root().into(),
+            root: self.store.read(cx).folder_of(&self.conversation_id).into(),
             opened: self.opened.clone(),
             links: self.links.found(),
             replies: self.links.replies(),

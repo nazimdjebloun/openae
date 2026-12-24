@@ -543,8 +543,8 @@ pub(super) fn open(
             let kept = this.update(cx, |store, _| store.keep_tab(conversation, opening));
             match kept {
                 Ok(()) => ToolAnswer::text(format!(
-                    "The user is looking at another project now. The tab opens when they come \
-                     back to this one.\n{PLAINLY}"
+                    "The user is looking at another project or worktree now. The tab opens \
+                     when they come back to this one.\n{PLAINLY}"
                 )),
                 Err(_) => ToolAnswer::failed(super::GONE),
             }
@@ -559,7 +559,8 @@ fn tell(conversation: &str, work: TabWork, cx: &mut Context<ChatStore>) -> Task<
         match done.recv().await {
             Ok(given) => answer(given),
             Err(_) => ToolAnswer::failed(
-                "The user is looking at another project now, so its tabs can't be seen or moved.",
+                "The user is looking at another project or worktree now, so this one's tabs can't be \
+                 seen or moved.",
             ),
         }
     })

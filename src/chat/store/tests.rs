@@ -767,7 +767,7 @@ fn a_long_chat_goes_with_a_summary_or_without_when_none_can_be_written(cx: &mut 
                 store.providers[HarnessKind::Codex].harness = Some(test_arc(codex));
                 store.set_summaries(true);
                 let go_on = Some("Go on".to_owned());
-                assert!(store.start_handoff(&id, HarnessKind::Codex, go_on, cx));
+                assert!(store.start_handoff(&id, HarnessKind::Codex, go_on, None, cx));
                 id
             });
             (store, id, codex_handles)

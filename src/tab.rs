@@ -30,6 +30,7 @@ use crate::github::repo_panel::RepoPanel;
 use crate::github::run_panel::RunPanel;
 use crate::terminals::TerminalPanel;
 use crate::ui;
+use crate::worktrees::WorktreesPanel;
 
 /// The thing a tab shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -129,6 +130,7 @@ fn as_tab(panel: &Arc<dyn BasePanelView>) -> Option<&dyn AnyTab> {
         ChatPanel,
         TerminalPanel,
         BrowserPanel,
+        WorktreesPanel,
         Gallery,
     );
     None

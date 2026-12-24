@@ -18,6 +18,7 @@ fn participation(provider_id: &str, first_used_at: i64) -> ProviderParticipation
         effort: None,
         first_used_at,
         last_used_at: first_used_at,
+        left_behind: false,
     }
 }
 

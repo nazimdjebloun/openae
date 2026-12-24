@@ -29,12 +29,11 @@ use crate::chat::at_work::AtWork;
 use crate::chat::pool;
 use crate::commands::OpenFolder;
 use crate::git::repo_store::memory;
-use crate::project_store::{Folder, ProjectStore};
+use crate::project_store::{Checkout, Folder, ProjectStore};
 use crate::ui::tokens::{color, radius, size, space, text};
 use crate::ui::{self, PromptField};
 
 use super::Workspace;
-use super::panes::Leaving;
 
 mod ahead;
 mod avatar;
@@ -79,7 +78,7 @@ impl Render for DragProject {
 
 impl Workspace {
     /// Shows project `id`: brings the window already showing it to the
-    /// front, or else opens it in this window.
+    /// front, or else opens it in this window, in the folder it showed last.
     pub(crate) fn open_project(
         &mut self,
         id: ProjectId,
@@ -99,38 +98,81 @@ impl Workspace {
     }
 
     /// Opens the project `id` in this window: the current project is saved,
-    /// `id` is marked opened, and its saved layout is put back. Asks first
-    /// when a tab holds something unsaved; agents at work carry on. Callers
-    /// outside this module go through [`Self::open_project`].
+    /// `id` is marked opened, and its saved layout is put back. Agents at
+    /// work carry on, and unfinished tabs wait. Callers outside this module
+    /// go through [`Self::open_project`].
     pub fn switch_project(&mut self, id: ProjectId, window: &mut Window, cx: &mut Context<Self>) {
         if self.project_id.as_ref() == Some(&id) && self.missing.is_none() {
             return;
         }
-        self.leaving_tabs(Leaving::Switching, window, cx, move |this, window, cx| {
-            this.read_then_show(id.clone(), window, cx);
-        });
+        // A folder that isn't there is looked for no longer than it takes.
+        let there = self.projects.read(cx).folder(&id) == Folder::There;
+        let checkout = {
+            let store = self.projects.read(cx);
+            if there {
+                store.last_checkout(&id)
+            } else {
+                store.main_checkout(&id)
+            }
+        };
+        if let Some(checkout) = checkout {
+            self.read_then_show(checkout, window, cx);
+        }
     }
 
-    /// Shows project `id` once its chats, its files and its branch are read.
+    /// Shows the project folder or the worktree `checkout`: in the window
+    /// that shows its project, or else here.
+    pub(crate) fn open_checkout(
+        &mut self,
+        checkout: Checkout,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.missing.is_none()
+            && self.checkout.as_ref().map(|shown| shown.id) == Some(checkout.id)
+        {
+            self.switching_to = None;
+            return;
+        }
+        let here = window.window_handle().window_id();
+        if let Some(other) = crate::windows::window_showing(&checkout.project, Some(here), cx) {
+            let workspace = crate::windows::workspace_in(other, cx);
+            other
+                .update(cx, |_, window, cx| {
+                    window.activate_window();
+                    if let Some(workspace) = workspace {
+                        workspace
+                            .update(cx, |this, cx| this.open_checkout(checkout, window, cx))
+                            .ok();
+                    }
+                })
+                .ok();
+            return;
+        }
+        self.read_then_show(checkout, window, cx);
+    }
+
+    /// Shows `checkout` once its chats, its files and its branch are read.
     /// That is a moment, but one this window needn't stand still for.
-    fn read_then_show(&mut self, id: ProjectId, window: &mut Window, cx: &mut Context<Self>) {
-        let project = self.projects.read(cx).project(&id);
+    fn read_then_show(&mut self, checkout: Checkout, window: &mut Window, cx: &mut Context<Self>) {
+        let id = checkout.project.clone();
         let there = self.projects.read(cx).folder(&id) == Folder::There;
-        let Some(root) = project
-            .map(|project| project.path)
-            .filter(|_| there && !cfg!(test))
-        else {
-            return self.show_project(&id, window, cx);
-        };
-        let saved = self.projects.read(cx).load_state(&id);
+        if !there || cfg!(test) {
+            return self.show(&checkout, window, cx);
+        }
+        let main = self.projects.read(cx).project(&id).map(|main| main.path);
+        let saved = self.projects.read(cx).load_checkout(&checkout);
         // Chats still in memory need no reading.
-        let chats = (!pool::has(&root, cx)).then(|| {
+        let in_memory =
+            self.project_id.as_ref() == Some(&id) || main.is_none_or(|main| pool::has(&main, cx));
+        let chats = (!in_memory).then(|| {
             let shown = saved.as_ref().map(shown_chats).unwrap_or_default();
             self.projects
                 .read(cx)
                 .database()
                 .read_ahead(id.clone(), shown)
         });
+        let root = checkout.path.clone();
         let wanted = Wanted {
             settings: self.settings.read(cx).settings().clone(),
             expanded: saved.map(|saved| saved.layout.expanded).unwrap_or_default(),
@@ -139,7 +181,7 @@ impl Workspace {
         };
         let files = cx.background_spawn(async move { wanted.read() });
         let too_long = cx.background_executor().timer(LONGEST);
-        self.switching_to = Some(id.clone());
+        self.switching_to = Some(checkout.id);
         cx.spawn_in(window, async move |this, cx| {
             let files = smol::future::or(async { Some(files.await) }, async {
                 too_long.await;
@@ -153,13 +195,13 @@ impl Workspace {
             let (files, ()) = smol::future::zip(files, chats).await;
             this.update_in(cx, |this, window, cx| {
                 // Unless another was picked meanwhile.
-                if this.switching_to.as_ref() == Some(&id) {
+                if this.switching_to == Some(checkout.id) {
                     let mut ahead = files.unwrap_or_default();
                     if let Some(branch) = ahead.branch.take() {
                         memory::expect_branch(root, branch, cx);
                     }
                     this.ahead = Some(ahead);
-                    this.show_project(&id, window, cx);
+                    this.show(&checkout, window, cx);
                     // Out of date by the time it is shown after all.
                     this.ahead = None;
                 }
@@ -170,23 +212,52 @@ impl Workspace {
         .detach();
     }
 
-    fn show_project(&mut self, id: &ProjectId, window: &mut Window, cx: &mut Context<Self>) {
+    pub(in crate::workspace) fn show(
+        &mut self,
+        checkout: &Checkout,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.save(cx);
         let saved = self.projects.update(cx, |store, cx| {
-            store.touch_opened(id, cx);
-            store.load_state(id)
+            store.touch_opened(&checkout.project, cx);
+            store.load_checkout(checkout)
         });
-        self.rebuild_with(Some(id.clone()), saved, window, cx);
+        self.rebuild_with(Some(checkout.project.clone()), saved, window, cx);
     }
 
-    /// Adds the folder at `path` to the project list if needed and opens it.
+    /// Opens the folder at `path`: a worktree as part of its project, any
+    /// other as a project, which is added to the list if needed.
     pub fn open_path(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         let path = normalize_path(&path);
-        let added = self
+        if self.projects.read(cx).knows_folder(&path) {
+            return self.open_found(&path, &[], window, cx);
+        }
+        let folder = path.clone();
+        let repo = cx.background_spawn(async move { git::folders_of_worktree(&folder) });
+        cx.spawn_in(window, async move |this, cx| {
+            let repo = repo.await;
+            this.update_in(cx, |this, window, cx| {
+                this.open_found(&path, &repo, window, cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Opens the folder at `path`, which is a worktree of `repo` if of any.
+    fn open_found(
+        &mut self,
+        path: &Path,
+        repo: &[PathBuf],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let opened = self
             .projects
-            .update(cx, |store, cx| store.add_path(&path, cx));
-        match added {
-            Ok(id) => self.open_project(id, window, cx),
+            .update(cx, |store, cx| store.open_folder(path, repo, cx));
+        match opened {
+            Ok(checkout) => self.open_checkout(checkout, window, cx),
             Err(message) => show_error(window, cx, "Couldn't open folder", message),
         }
     }

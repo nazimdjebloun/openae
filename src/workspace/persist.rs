@@ -22,7 +22,7 @@ use projects::state::{
 };
 use serde_json::Value;
 
-use super::{Panel, Workspace};
+use super::{Panel, Workspace, kept};
 use crate::agent_tools::Owner;
 use crate::browser::{self, BrowserPanel};
 use crate::chat::ChatPanel;
@@ -36,6 +36,7 @@ use crate::github::pr_panel::PullRequestPanel;
 use crate::github::repo_panel::RepoPanel;
 use crate::github::run_panel::RunPanel;
 use crate::terminals::{TerminalPanel, list};
+use crate::worktrees::WorktreesPanel;
 
 /// How long after the last change a save waits.
 const SAVE_DELAY: Duration = Duration::from_secs(1);
@@ -67,6 +68,7 @@ fn restorable(panel_name: &str) -> bool {
             | "github-repo"
             | "terminal"
             | "browser"
+            | "worktrees"
     )
 }
 
@@ -251,6 +253,11 @@ impl Workspace {
                 Arc::new(cx.new(|cx| BrowserPanel::new(page, window, cx)));
             panel
         });
+        let worktrees = self.worktrees_builder();
+        register_panel(cx, "worktrees", move |_, window, cx| {
+            let panel: Arc<dyn BasePanelView> = Arc::new(worktrees(window, cx));
+            panel
+        });
         let chats = self.chats.clone();
         register_panel(cx, "design-system", move |_, window, cx| {
             let panel: Arc<dyn BasePanelView> =
@@ -270,27 +277,54 @@ impl Workspace {
 
     fn register_github_builders(&self, cx: &mut App) {
         type Build = fn(Entity<ForgeStore>, u64, &mut Window, &mut App) -> Arc<dyn BasePanelView>;
-        let kinds: [(&'static str, Build); 4] = [
-            ("github-pull-request", |store, number, window, cx| {
-                Arc::new(cx.new(|cx| PullRequestPanel::new(store, number, window, cx)))
-            }),
-            ("github-issue", |store, number, window, cx| {
-                Arc::new(cx.new(|cx| IssuePanel::new(store, number, window, cx)))
-            }),
-            ("github-run", |store, id, window, cx| {
-                Arc::new(cx.new(|cx| RunPanel::new(store, id, window, cx)))
-            }),
-            ("github-repo", |store, _, window, cx| {
-                Arc::new(cx.new(|cx| RepoPanel::new(store, window, cx)))
-            }),
+        type Same = fn(&Arc<dyn BasePanelView>, &Entity<ForgeStore>, u64, &App) -> bool;
+        let kinds: [(&'static str, Build, Same); 4] = [
+            (
+                "github-pull-request",
+                |store, number, window, cx| {
+                    Arc::new(cx.new(|cx| PullRequestPanel::new(store, number, window, cx)))
+                },
+                |view, store, number, cx| {
+                    view.as_any()
+                        .downcast_ref::<Entity<PullRequestPanel>>()
+                        .map(|pull| pull.read(cx))
+                        .is_some_and(|pull| pull.number() == number && pull.store() == store)
+                },
+            ),
+            (
+                "github-issue",
+                |store, number, window, cx| {
+                    Arc::new(cx.new(|cx| IssuePanel::new(store, number, window, cx)))
+                },
+                |view, store, number, cx| {
+                    view.as_any()
+                        .downcast_ref::<Entity<IssuePanel>>()
+                        .map(|issue| issue.read(cx))
+                        .is_some_and(|issue| issue.number() == number && issue.store() == store)
+                },
+            ),
+            (
+                "github-run",
+                |store, id, window, cx| Arc::new(cx.new(|cx| RunPanel::new(store, id, window, cx))),
+                |_, _, _, _| false,
+            ),
+            (
+                "github-repo",
+                |store, _, window, cx| Arc::new(cx.new(|cx| RepoPanel::new(store, window, cx))),
+                |_, _, _, _| false,
+            ),
         ];
-        for (name, build) in kinds {
+        for (name, build, same) in kinds {
             let forges = self.forges();
+            let returning = self.returning.clone();
             register_panel(cx, name, move |context, window, cx| {
                 let info = panel_info(context.info());
                 // `can_restore` checked the repo is still here.
                 let store = forges.of(&info).unwrap_or_else(|| forges.0[0].1.clone());
-                build(store, saved_number(&info).unwrap_or_default(), window, cx)
+                let number = saved_number(&info).unwrap_or_default();
+                // One with something typed in it waited as it was.
+                kept::pick(&returning, |view| same(view, &store, number, cx))
+                    .unwrap_or_else(|| build(store, number, window, cx))
             });
         }
     }
@@ -298,7 +332,7 @@ impl Workspace {
     /// Whether a saved tab can come back: what it shows is still there.
     fn can_restore(&self, panel_name: &str, info: &Value, cx: &App) -> bool {
         match panel_name {
-            "history" | "design-system" | "terminal" => true,
+            "history" | "design-system" | "terminal" | "worktrees" => true,
             // A page on this computer, or one that is still open. Other
             // sites, and what agents had open, are not brought back.
             "browser" => {
@@ -351,6 +385,13 @@ impl Workspace {
         let Ok(layout) = serde_json::from_value::<DockAreaState>(dock) else {
             return;
         };
+        // These are followed already.
+        let waited: Vec<PanelId> = self
+            .returning
+            .borrow()
+            .iter()
+            .map(|tab| tab.view.panel_id(cx))
+            .collect();
         let loaded = crate::perf::span(
             || "restore layout".into(),
             || {
@@ -365,6 +406,7 @@ impl Workspace {
             .panes(cx)
             .into_iter()
             .flat_map(|pane| pane.panels)
+            .filter(|panel| !waited.contains(panel))
             .collect();
         for panel in panels {
             self.track_panel(panel, window, cx);
@@ -416,6 +458,8 @@ impl Workspace {
             self.watch_terminal(&terminal, window, cx);
         } else if let Some(page) = any.downcast_ref::<Entity<BrowserPanel>>().cloned() {
             self.watch_page(&page, window, cx);
+        } else if let Some(worktrees) = any.downcast_ref::<Entity<WorktreesPanel>>().cloned() {
+            self.watch_worktrees(&worktrees, window, cx);
         } else if let Some(gallery) = any.downcast_ref::<Entity<Gallery>>().cloned() {
             self.watch_panel(&gallery, cx);
         }
@@ -461,6 +505,11 @@ impl Workspace {
                     wrap: self.diff_prefs.wrap,
                 },
                 inline_blame: self.inline_blame,
+                checkout: self
+                    .checkout
+                    .as_ref()
+                    .filter(|checkout| !checkout.is_main)
+                    .map(|checkout| checkout.id),
             },
             layout: CheckoutLayout { dock, expanded },
         }

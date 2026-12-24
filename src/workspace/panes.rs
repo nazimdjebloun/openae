@@ -23,15 +23,6 @@ use crate::terminals::{self, TerminalPanel};
 
 use super::{Pane, Workspace};
 
-/// Why every tab is about to go.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Leaving {
-    /// They close, and what they hold ends.
-    Closing,
-    /// Another project takes the window. Terminals carry on without it.
-    Switching,
-}
-
 impl Workspace {
     // Panes and tabs ---------------------------------------------------------
 
@@ -408,46 +399,29 @@ impl Workspace {
 
     /// The open tabs that hold something unsaved.
     pub(super) fn unsaved_tabs(&self, cx: &App) -> usize {
+        self.unsaved(cx).count()
+    }
+
+    /// Those without the terminals a program runs in.
+    pub(super) fn unfinished_tabs(&self, cx: &App) -> usize {
+        self.unsaved(cx)
+            .filter(|panel| !panel.as_any().is::<Entity<TerminalPanel>>())
+            .count()
+    }
+
+    fn unsaved<'a>(&'a self, cx: &'a App) -> impl Iterator<Item = Arc<dyn BasePanelView>> + 'a {
         self.panes(cx)
             .into_iter()
             .flat_map(|pane| pane.panels)
             .filter_map(|panel| self.panel(panel, cx))
             .filter(|panel| tab::unsaved(panel, cx).is_some())
-            .count()
     }
 
-    /// The open terminals with a program running.
-    fn busy_terminals(&self, cx: &App) -> usize {
-        self.panes(cx)
-            .into_iter()
-            .flat_map(|pane| pane.panels)
-            .filter_map(|panel| self.panel(panel, cx))
-            .filter(|panel| panel.as_any().is::<Entity<TerminalPanel>>())
-            .filter(|panel| tab::unsaved(panel, cx).is_some())
-            .count()
-    }
-
-    /// Runs `then`, which takes every tab away, once the user has agreed to
-    /// lose what the tabs hold. Runs it at once when they hold nothing.
-    pub(super) fn leaving_tabs(
-        &mut self,
-        leaving: Leaving,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-        then: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
-    ) {
-        let (title, unsaved) = match leaving {
-            Leaving::Closing => ("Close all tabs?", self.unsaved_tabs(cx)),
-            Leaving::Switching => (
-                "Switch project?",
-                self.unsaved_tabs(cx) - self.busy_terminals(cx),
-            ),
-        };
-        let lost = match unsaved {
-            0 => {
-                then(self, window, cx);
-                return;
-            }
+    /// Closes every tab in every pane, asking first when some hold something
+    /// unsaved.
+    pub(super) fn close_all_tabs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let lost = match self.unsaved_tabs(cx) {
+            0 => return self.close_all_now(window, cx),
             1 => "One tab holds something unsent, unsaved or still running. It will be lost."
                 .to_owned(),
             count => format!(
@@ -458,32 +432,29 @@ impl Workspace {
         crate::ui::confirm(
             window,
             cx,
-            title,
+            "Close all tabs?",
             lost,
             "Discard",
             true,
             move |window, cx| {
-                this.update(cx, |this, cx| then(this, window, cx)).ok();
+                this.update(cx, |this, cx| this.close_all_now(window, cx))
+                    .ok();
             },
         );
     }
 
-    /// Closes every tab in every pane, asking first when some hold something
-    /// unsaved.
-    pub(super) fn close_all_tabs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.leaving_tabs(Leaving::Closing, window, cx, |this, window, cx| {
-            let panels: Vec<PanelId> = this
-                .panes(cx)
-                .into_iter()
-                .flat_map(|pane| pane.panels)
-                .collect();
-            for panel in panels {
-                this.remove_panel(panel, window, cx);
-            }
-            this.active_panel = None;
-            this.focus_active(window, cx);
-            cx.notify();
-        });
+    fn close_all_now(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let panels: Vec<PanelId> = self
+            .panes(cx)
+            .into_iter()
+            .flat_map(|pane| pane.panels)
+            .collect();
+        for panel in panels {
+            self.remove_panel(panel, window, cx);
+        }
+        self.active_panel = None;
+        self.focus_active(window, cx);
+        cx.notify();
     }
 
     /// Moves to the tab `step` places away in the active pane, wrapping

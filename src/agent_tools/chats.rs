@@ -60,6 +60,13 @@ pub(super) fn specs() -> Vec<ToolSpec> {
                     "title": {
                         "type": "string",
                         "description": "A short name for the chat, in the user's language."
+                    },
+                    "worktree": {
+                        "type": "boolean",
+                        "description": "Give it a new Git worktree of its own, on a new branch \
+                            from the project's last commit, so that its changes stay apart from \
+                            yours. It doesn't see what isn't committed. Only when the user wants \
+                            that, or when both of you would change the same files."
                     }
                 }),
                 &["message", "title"],
@@ -142,6 +149,15 @@ fn agent(store: &ChatStore, caller: &Caller, arguments: &Value) -> Result<Harnes
     }
 }
 
+/// Whether the chat gets a worktree, once it is sure that it can.
+fn new_worktree(store: &ChatStore, arguments: &Value) -> Result<bool, String> {
+    let wanted = arguments.get("worktree").and_then(Value::as_bool) == Some(true);
+    if wanted && !store.can_have_worktrees() {
+        return Err("The project's folder is no Git repo, so it can't have worktrees.".to_owned());
+    }
+    Ok(wanted)
+}
+
 /// Which chat a call means, as the store looks it up, and the message its link
 /// points at.
 pub(super) fn which(arguments: &Value) -> Result<(String, Option<i64>), String> {
@@ -206,9 +222,14 @@ pub(super) fn consent(
             let asks = || {
                 let kind = agent(store, caller, arguments)?;
                 store.may_start(&caller.conversation, kind)?;
+                let place = if new_worktree(store, arguments)? {
+                    " in a new worktree"
+                } else {
+                    ""
+                };
                 Ok(Consent::Ask {
                     title: format!(
-                        "Start a chat with {} called \u{201c}{}\u{201d}?",
+                        "Start a chat with {} called \u{201c}{}\u{201d}{place}?",
                         kind.label(),
                         title(arguments)?
                     ),
@@ -225,7 +246,7 @@ pub(super) fn consent(
                 Err(why) => return Task::ready(Consent::Refused(why)),
             };
             let looked = store.chat_for_agent(&caller.conversation, &chat);
-            let (own, root) = (caller.conversation.clone(), caller.root.clone());
+            let (own, root) = (caller.conversation.clone(), caller.project.clone());
             cx.background_executor().spawn(async move {
                 let record = match found(looked, &own).await {
                     Ok(record) => record,
@@ -284,6 +305,7 @@ fn start(
 ) -> Result<Task<ToolAnswer>, String> {
     let kind = agent(store, caller, arguments)?;
     let (title, message) = (title(arguments)?, message(arguments)?);
+    let worktree = new_worktree(store, arguments)?;
     let mut to = Placing::read(arguments)?;
     if to.of.is_none() {
         to.place.get_or_insert(Place::Tab);
@@ -296,7 +318,7 @@ fn start(
             return ToolAnswer::failed(why);
         }
         let begun = this.update(cx, |store, cx| {
-            let started = store.start_for_agent(&by, kind, title, &message, cx)?;
+            let started = store.start_for_agent(&by, kind, title, &message, worktree, cx)?;
             let target = Target::Chat {
                 conversation: started.conversation.clone(),
                 title: started.title.clone(),
@@ -312,8 +334,13 @@ fn start(
                     conversation: started.conversation,
                     message: None,
                 };
+                let place = if worktree {
+                    ", in a worktree of its own"
+                } else {
+                    ""
+                };
                 ToolAnswer::text(format!(
-                    "{link} \"{}\"\n{} is at work in this new chat.\n{PLAINLY}\nYou call it {}. \
+                    "{link} \"{}\"\n{} is at work in this new chat{place}.\n{PLAINLY}\nYou call it {}. \
                      chat_wait gives its answer.",
                     sessions::short_title(&started.title),
                     kind.label(),
@@ -351,7 +378,7 @@ fn look(
     let (chat, pointed_at) = which(arguments)?;
     let looked = store.chat_for_agent(&caller.conversation, &chat);
     let db = store.database();
-    let (own, root) = (caller.conversation.clone(), caller.root.clone());
+    let (own, root) = (caller.conversation.clone(), caller.project.clone());
     Ok(cx.spawn(async move |this, cx| {
         let record = match found(looked, &own).await {
             Ok(record) => record,
@@ -426,7 +453,7 @@ fn send(
     let (chat, _) = which(arguments)?;
     let message = message(arguments)?;
     let looked = store.chat_for_agent(&caller.conversation, &chat);
-    let (own, root) = (caller.conversation.clone(), caller.root.clone());
+    let (own, root) = (caller.conversation.clone(), caller.project.clone());
     Ok(cx.spawn(async move |this, cx| {
         let sent = async {
             let record = found(looked, &own).await?;
@@ -480,7 +507,7 @@ fn wait(
         .clamp(1, MOST_WAIT);
     let looked = store.chat_for_agent(&caller.conversation, &chat);
     let db = store.database();
-    let (own, root) = (caller.conversation.clone(), caller.root.clone());
+    let (own, root) = (caller.conversation.clone(), caller.project.clone());
     Ok(cx.spawn(async move |this, cx| {
         let record = match found(looked, &own).await {
             Ok(record) => record,

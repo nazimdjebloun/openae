@@ -117,16 +117,29 @@ impl PullRequestPanel {
             branch: (!fork).then(|| read.pull.head_branch.clone()),
             worktree: None,
         };
-        if worktree {
-            checkout.worktree = Some(git::default_worktree_path(
-                &workdir,
-                &checkout.local_branch(),
-            ));
-        }
-        let repo_store = store.repo_store().clone();
-        repo_store.update(cx, |repo, cx| {
-            repo.write(GitWrite::CheckoutPull(checkout), cx)
+        let folder = worktree.then(|| {
+            // Named after the repo's main folder, also from one of its
+            // worktrees.
+            let main = store
+                .repo_store()
+                .read(cx)
+                .worktrees()
+                .iter()
+                .find(|worktree| worktree.is_main)
+                .and_then(|worktree| worktree.path.clone())
+                .unwrap_or(workdir);
+            crate::worktrees::folder_for(&main, &checkout.local_branch(), cx)
         });
+        let repo_store = store.repo_store().clone();
+        cx.spawn(async move |_, cx| {
+            if let Some(folder) = folder {
+                checkout.worktree = Some(folder.await);
+            }
+            repo_store.update(cx, |repo, cx| {
+                repo.write(GitWrite::CheckoutPull(checkout), cx)
+            });
+        })
+        .detach();
         self.writes
             .set_done(format!("Checking out #{}…", self.number));
         cx.notify();

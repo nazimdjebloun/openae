@@ -181,7 +181,11 @@ impl ChatPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let root = self.store.read(cx).root().to_path_buf();
+        let root = self
+            .store
+            .read(cx)
+            .folder_of(&self.conversation_id)
+            .to_path_buf();
         let find = cx.background_spawn(async move { listed_file(&root, &named) });
         cx.spawn_in(window, async move |this, cx| {
             let found = find.await;

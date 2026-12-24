@@ -4,8 +4,9 @@
 //! A change reaches memory at once and the database after that, through the
 //! queue the chats use too: a project is stored before a chat in it.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 use gpui_kit::prelude::*;
@@ -13,10 +14,15 @@ use gpui_kit::{AppContext, SharedString, Task};
 use host::log::LogErr as _;
 use projects::state::{CheckoutLayout, ProjectView, WindowBoundsState, WorkspaceState};
 use projects::{Project, ProjectId, Registry, folder_name_problem};
-use sessions::{SavedProjects, SessionError, SessionStore};
+use sessions::{SavedProjects, SessionError, SessionStore, Worktree, WorktreeSetup};
 
 use crate::chat::Database;
 use crate::when::unix_now_ms;
+
+mod setup;
+mod worktrees;
+pub use setup::SetupEnd;
+pub use worktrees::{Checkout, NewCheckout};
 
 /// How long opening a project waits for its folder to answer. A folder on
 /// this computer takes microseconds; Windows needs 20 seconds to give up on a
@@ -52,6 +58,16 @@ pub struct ProjectStore {
     views: HashMap<ProjectId, ProjectView>,
     /// The tabs of each checkout, by its id.
     layouts: HashMap<i64, CheckoutLayout>,
+    /// The worktrees of every project, those that are gone too, oldest first.
+    worktrees: Vec<Worktree>,
+    /// What each project's new worktrees need, where the user chose.
+    setups: HashMap<ProjectId, WorktreeSetup>,
+    /// The commands that run in new worktrees, by their checkout.
+    setting_up: HashMap<i64, setup::SetupRun>,
+    /// The worktrees that are being deleted, by [`path_key`].
+    removing: HashSet<String>,
+    /// Held while a worktree is being made.
+    making: Arc<smol::lock::Mutex<()>>,
     /// What each project's folder was when last looked at. Drawing only reads
     /// this: asking the disk there would stop the window for as long as a
     /// lost network drive takes.
@@ -72,6 +88,8 @@ impl ProjectStore {
             registry,
             views,
             layouts,
+            worktrees,
+            setups,
         } = saved;
         Self {
             db,
@@ -79,6 +97,11 @@ impl ProjectStore {
             registry,
             views,
             layouts,
+            worktrees,
+            setups,
+            setting_up: HashMap::new(),
+            removing: HashSet::new(),
+            making: Arc::default(),
             folders: HashMap::new(),
             looking: HashMap::new(),
             icons: HashMap::new(),
@@ -213,11 +236,7 @@ impl ProjectStore {
             return self.folder(id);
         }
         let mut look = smol::unblock(move || path.is_dir());
-        let answer = smol::block_on(smol::future::or(async { Some((&mut look).await) }, async {
-            smol::Timer::after(FOLDER_WAIT).await;
-            None
-        }));
-        match answer {
+        match wait_a_moment(&mut look) {
             Some(there) => self.folder_answered(id, &project.path, there, cx),
             None => {
                 self.folders.insert(id.clone(), Folder::Silent);
@@ -287,10 +306,27 @@ impl ProjectStore {
 
     /// Adds the folder at `path` to the registry unless it is already there,
     /// marks it opened and saves. A project that was removed comes back as it
-    /// was. Fails when the folder doesn't exist.
+    /// was. The folder of a worktree belongs to a project already, which is
+    /// the one returned then. Fails when the folder doesn't exist.
     pub fn add_path(&mut self, path: &Path, cx: &mut Context<Self>) -> Result<ProjectId, String> {
         if !path.is_dir() {
             return Err(format!("{} is not a folder.", path.display()));
+        }
+        if let Some(worktree) = self.worktree_at(path) {
+            let main = self
+                .registry
+                .projects
+                .iter()
+                .chain(&self.registry.removed)
+                .find(|project| project.id == worktree.project)
+                .map(|project| project.path.clone());
+            if path.join(".git").is_file()
+                && let Some(main) = main
+            {
+                return self.add_path(&main, cx);
+            }
+            // Something else is in the folder by now.
+            self.forget_worktree(worktree.id, cx);
         }
         let db = &self.db;
         let id = self.registry.add(path, unix_now_ms(), || db.new_id());
@@ -344,6 +380,10 @@ impl ProjectStore {
         };
         self.views.remove(id);
         self.layouts.remove(&project.main_checkout);
+        self.setups.remove(id);
+        for worktree in self.worktrees.extract_if(.., |tree| &tree.project == id) {
+            self.layouts.remove(&worktree.id);
+        }
         self.forget_folder(id);
         self.store(cx, move |db| db.give_up_project(&project.id));
         self.db.clear_away();
@@ -418,6 +458,12 @@ impl ProjectStore {
                 removed.name
             ));
         }
+        if let Some(worktree) = self.worktree_at(path) {
+            return Err(format!(
+                "{} is a worktree, not a project's own folder.",
+                worktree.path.display()
+            ));
+        }
         self.registry.relink(id, path);
         self.folders.remove(id);
         self.looking.remove(id);
@@ -449,18 +495,14 @@ impl ProjectStore {
         self.store(cx, move |db| db.save_last_window(&bounds));
     }
 
-    /// How `id`'s window was left, unless it never had one.
+    /// How `id`'s window was left, with the checkout it showed, unless it
+    /// never had one.
     pub fn load_state(&self, id: &ProjectId) -> Option<WorkspaceState> {
-        let project = self.registry.get(id)?;
-        let view = self.views.get(id);
-        let layout = self.layouts.get(&project.main_checkout);
-        (view.is_some() || layout.is_some()).then(|| WorkspaceState {
-            view: view.cloned().unwrap_or_default(),
-            layout: layout.cloned().unwrap_or_default(),
-        })
+        self.load_checkout(&self.last_checkout(id)?)
     }
 
-    /// Keeps how `id`'s window is left, what changed of it.
+    /// Keeps how `id`'s window is left, what changed of it. The tabs are
+    /// those of the checkout it shows.
     pub fn save_state(&mut self, id: &ProjectId, state: WorkspaceState, cx: &mut Context<Self>) {
         // A project removed meanwhile (its window saving as it rebuilds) keeps
         // what it had.
@@ -468,6 +510,7 @@ impl ProjectStore {
             return;
         };
         let WorkspaceState { view, layout } = state;
+        let checkout = view.checkout.unwrap_or(checkout);
         if self.views.get(id) != Some(&view) {
             self.views.insert(id.clone(), view.clone());
             let id = id.clone();
@@ -545,6 +588,21 @@ impl ProjectStore {
             cx.notify();
         }
     }
+}
+
+/// What `look` says, unless it needs longer than [`FOLDER_WAIT`].
+fn answers_in_time(look: impl FnOnce() -> bool + Send + 'static) -> Option<bool> {
+    if cfg!(test) {
+        return Some(look());
+    }
+    wait_a_moment(smol::unblock(look))
+}
+
+fn wait_a_moment(look: impl Future<Output = bool>) -> Option<bool> {
+    smol::block_on(smol::future::or(async { Some(look.await) }, async {
+        smol::Timer::after(FOLDER_WAIT).await;
+        None
+    }))
 }
 
 /// Every project with its place in the list, by its id.

@@ -19,7 +19,7 @@ use gpui_kit::{
 };
 
 use crate::chat::at_work::AgentsAtWork;
-use crate::chat::{ChatEvent, ChatStore, SessionList, pool};
+use crate::chat::{ChatEvent, ChatStore, Folders, SessionList, pool};
 use crate::editor::status_bar::{self};
 use crate::files::documents::Documents;
 use crate::files::file_tree::{FileTree, FileTreeEvent};
@@ -29,7 +29,7 @@ use crate::git::diff_panel::{DiffPrefs, DiffSource, DiffTarget};
 use crate::git::repo_store::RepoStore;
 use crate::git::source_control::SourceControl;
 use crate::perf;
-use crate::project_store::{Folder, ProjectStore};
+use crate::project_store::{Checkout, Folder, ProjectStore};
 use crate::provider_updates::ProviderUpdates;
 use crate::settings_store::SettingsStore;
 use crate::tab::{self};
@@ -43,6 +43,7 @@ mod command_handlers;
 mod file_tabs;
 mod github_tabs;
 mod history_tabs;
+mod kept;
 mod new_tab;
 mod panes;
 mod persist;
@@ -55,6 +56,7 @@ mod tab_menu;
 mod terminal_tabs;
 #[cfg(test)]
 mod tests;
+mod worktree_tabs;
 
 pub(crate) use file_tabs::changed_since;
 use project_switching::Ahead;
@@ -110,18 +112,31 @@ pub(super) fn placeholder_root() -> PathBuf {
     dir
 }
 
+/// What a workspace leaves to the one that takes its window.
+#[derive(Default)]
+struct Handed {
+    /// What was read of the folder shown next.
+    ahead: Ahead,
+    /// The chats and their list, when the project stays the same.
+    chats: Option<(Entity<ChatStore>, Entity<SessionList>)>,
+    /// The unfinished tabs of the folders that aren't on show.
+    kept: kept::Kept,
+}
+
 pub struct Workspace {
-    /// The folder being shown; the placeholder while there is no project or
-    /// the project's folder is missing.
+    /// The folder being shown: the project's own or that of a worktree; the
+    /// placeholder while there is no project or its folder is missing.
     root: PathBuf,
+    /// Which of the project's folders that is.
+    checkout: Option<Checkout>,
     /// The project on show, if any.
     project_id: Option<ProjectId>,
-    /// The project's registered folder, even when it is missing.
+    /// The project's own registered folder, even when it is missing.
     project_path: Option<PathBuf>,
     /// The project's folder, if it wasn't found or doesn't answer.
     missing: Option<PathBuf>,
-    /// The project this window shows next, once its chats are read.
-    switching_to: Option<ProjectId>,
+    /// The checkout this window shows next, once its chats are read.
+    switching_to: Option<i64>,
     /// What was read of it meanwhile.
     ahead: Option<Ahead>,
     /// App-wide settings, observed for live changes.
@@ -174,6 +189,10 @@ pub struct Workspace {
     last_chat: Option<PanelId>,
     /// The chat to open once the project it is in is on show.
     chat_to_open: Option<(ProjectId, String)>,
+    /// The unfinished tabs of folders that aren't on show.
+    kept: kept::Kept,
+    /// Those of this folder, until they are back in their panes.
+    returning: kept::Returning,
     /// The open menu of a tab.
     tab_menu: Option<tab_menu::TabMenu>,
     /// What agents call the tabs, and which they opened.
@@ -204,8 +223,8 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let ahead = Ahead::default();
-        Self::build(settings, projects, project_id, saved, ahead, window, cx)
+        let handed = Handed::default();
+        Self::build(settings, projects, project_id, saved, handed, window, cx)
     }
 
     fn build(
@@ -213,10 +232,15 @@ impl Workspace {
         projects: Entity<ProjectStore>,
         project_id: Option<ProjectId>,
         saved: Option<WorkspaceState>,
-        ahead: Ahead,
+        handed: Handed,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let Handed {
+            ahead,
+            chats: same_chats,
+            mut kept,
+        } = handed;
         let project = project_id
             .as_ref()
             .and_then(|id| projects.read(cx).project(id));
@@ -227,10 +251,20 @@ impl Workspace {
             projects.update(cx, |store, cx| store.look_before_opening(id, cx)) == Folder::There
         });
         let missing = project_path.clone().filter(|_| !there);
-        let root = match &project_path {
-            Some(path) if missing.is_none() => path.clone(),
-            _ => placeholder_root(),
-        };
+        let checkout = project_id
+            .as_ref()
+            .filter(|_| missing.is_none())
+            .and_then(|id| {
+                let store = projects.read(cx);
+                saved
+                    .as_ref()
+                    .and_then(|saved| store.checkout(saved.view.checkout?))
+                    .filter(|checkout| &checkout.project == id && !checkout.removed)
+                    .or_else(|| store.main_checkout(id))
+            });
+        let root = checkout
+            .as_ref()
+            .map_or_else(placeholder_root, |checkout| checkout.path.clone());
 
         let settings_snapshot = settings.read(cx).settings().clone();
         // A window that only turns to another project looks as it should
@@ -238,7 +272,7 @@ impl Workspace {
         if !crate::windows::is_known(window.window_handle().window_id(), cx) {
             crate::ui::theme::apply_live(&settings_snapshot, window, cx);
         }
-        window.set_window_title(&window_title(project.as_ref()));
+        window.set_window_title(&window_title(project.as_ref(), checkout.as_ref()));
 
         let restore = project_id.is_some() && missing.is_none() && settings_snapshot.restore_tabs;
         // How the sidebar and the diffs look comes back either way.
@@ -250,6 +284,8 @@ impl Workspace {
             },
             ..saved
         });
+
+        crate::worktrees::set_home(settings_snapshot.chosen_worktree_folder(), cx);
 
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
@@ -315,7 +351,14 @@ impl Workspace {
                 FileTreeEvent::ExpandedChanged => this.schedule_save(cx),
             });
         let watcher = cx.new(|cx| Watcher::new(root.clone(), cx));
-        let repos = repos::discover(&root, saved.as_ref(), window, cx);
+        let kept::KeptFolder {
+            repos: kept_repos,
+            tabs: returning,
+        } = kept.remove(&root).unwrap_or_else(|| kept::KeptFolder {
+            repos: Vec::new(),
+            tabs: Vec::new(),
+        });
+        let repos = repos::discover(&root, saved.as_ref(), kept_repos, window, cx);
         let selected_repo = repos::first_selected(&root, &repos);
         let repo = repos[0].store.clone();
         let source_control = repos[selected_repo].panel.clone();
@@ -324,15 +367,25 @@ impl Workspace {
                 panel.set_confirm_discard(settings_snapshot.confirm_discard)
             });
         }
+        // The chats are the whole project's, whichever folder is on show.
+        let main_root = match &project_path {
+            Some(path) if missing.is_none() => path.clone(),
+            _ => root.clone(),
+        };
+        let (same_chats, same_list) = same_chats.unzip();
+        let chats_stay = same_chats.is_some();
         // A store whose agents kept working while this project was away.
-        let chats = pool::take(&root, cx).unwrap_or_else(|| {
-            let db = projects.read(cx).database();
-            cx.new(|_| match project_id.clone().filter(|_| missing.is_none()) {
-                Some(project) => ChatStore::with_store(project, root.clone(), db),
-                // No chats can be made without a project.
-                None => ChatStore::new(root.clone()),
-            })
-        });
+        let chats = same_chats
+            .or_else(|| pool::take(&main_root, cx))
+            .unwrap_or_else(|| {
+                let db = projects.read(cx).database();
+                cx.new(|_| match project_id.clone().filter(|_| missing.is_none()) {
+                    Some(project) => ChatStore::with_store(project, main_root.clone(), db),
+                    // No chats can be made without a project.
+                    None => ChatStore::new(main_root.clone()),
+                })
+            });
+        let folders = Folders::new(projects.clone(), settings.clone());
         let updates = ProviderUpdates::shared(&settings, cx);
         updates.update(cx, |updates, cx| updates.track(&chats, cx));
         let agents_at_work = AgentsAtWork::shared(cx);
@@ -353,10 +406,15 @@ impl Workspace {
             store.set_steering(steering);
             store.set_summaries(summaries);
             store.set_session_filter(filter, cx);
-            store.load_drafts(cx);
-            store.start_ticker(cx);
+            store.set_folders(folders, cx);
+            store.show_checkout(checkout.as_ref());
+            if !chats_stay {
+                store.load_drafts(cx);
+                store.start_ticker(cx);
+            }
         });
-        let chats_list = cx.new(|cx| SessionList::new(chats.clone(), window, cx));
+        let chats_list =
+            same_list.unwrap_or_else(|| cx.new(|cx| SessionList::new(chats.clone(), window, cx)));
         // Chats open their tabs when the store says a conversation exists.
         let chats_events = cx.subscribe_in(
             &chats,
@@ -366,7 +424,10 @@ impl Workspace {
                     conversation_id,
                     title,
                 } => {
-                    this.open_chat_tab(conversation_id.clone(), title.clone(), window, cx);
+                    this.chat_opened(conversation_id, title, window, cx);
+                }
+                ChatEvent::Moved { conversation_id } => {
+                    this.chat_moved(conversation_id, window, cx);
                 }
                 ChatEvent::OpenFile {
                     conversation_id,
@@ -456,6 +517,7 @@ impl Workspace {
             crate::ui::theme::apply_live(&settings, window, cx);
             crate::terminals::list::apply(&settings, cx);
             crate::browser::list::apply(&settings, cx);
+            crate::worktrees::set_home(settings.chosen_worktree_folder(), cx);
             this.chats.update(cx, |store, cx| {
                 store.set_provider_prefs(settings.providers.clone(), cx);
                 store.set_default_chat(settings.default_chat.clone());
@@ -484,6 +546,7 @@ impl Workspace {
             if window.is_window_active() {
                 this.projects
                     .update(cx, |store, cx| store.look_at_folders(cx));
+                this.look_at_worktree(window, cx);
             }
         });
         // Following the system appearance flips the palette with the OS.
@@ -497,8 +560,10 @@ impl Workspace {
             })
         };
 
+        let chats_waiting = chats.read(cx).waiting_on_user();
         let mut this = Self {
             root,
+            checkout,
             project_id,
             project_path,
             missing,
@@ -517,7 +582,7 @@ impl Workspace {
             source_control,
             chats,
             chats_list,
-            chats_waiting: 0,
+            chats_waiting,
             agents_at_work,
             updates,
             repos,
@@ -535,6 +600,8 @@ impl Workspace {
             active_panel: None,
             last_chat: None,
             chat_to_open: None,
+            kept,
+            returning: kept::Returning::new(returning.into()),
             tab_menu: None,
             agent_tabs: agent_tabs::AgentTabs::default(),
             focus,
@@ -568,6 +635,7 @@ impl Workspace {
             Some(saved) => this.restore(saved, window, cx),
             None => this.register_panel_builders(cx),
         }
+        this.bring_back_kept(window, cx);
         // What a repo was last known to hold shows in the tree at once.
         this.update_marks(cx);
         // Nothing reads for a GitHub panel that doesn't know it shows.
@@ -579,8 +647,11 @@ impl Workspace {
         this.open_kept_tabs(window, cx);
         crate::windows::register(
             window.window_handle().window_id(),
-            this.project_id.clone(),
-            this.root.clone(),
+            crate::windows::Shown {
+                project: this.project_id.clone(),
+                root: main_root,
+                workspace: cx.weak_entity(),
+            },
             cx,
         );
         perf::watch_frames(window, cx);
@@ -595,13 +666,18 @@ impl Workspace {
 
     /// Updates the window's title to the project on show.
     pub(super) fn update_window_title(&self, window: &mut Window, cx: &App) {
-        window.set_window_title(&window_title(self.project(cx).as_ref()));
+        window.set_window_title(&window_title(
+            self.project(cx).as_ref(),
+            self.checkout.as_ref(),
+        ));
     }
 
     /// Reacts to a change in the project registry: a removed current project
     /// moves to the last remaining one (or the empty prompt), and a relinked
     /// or newly missing folder rebuilds the workspace around its new path.
     fn sync_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.kept
+            .retain(|root, _| self.projects.read(cx).works_in(root));
         let Some(id) = self.project_id.clone() else {
             self.update_window_title(window, cx);
             cx.notify();
@@ -609,8 +685,10 @@ impl Workspace {
         };
         let project = self.projects.read(cx).project(&id);
         let Some(project) = project else {
-            crate::terminals::list::close_of(&self.root, cx);
-            crate::browser::list::close_of(&self.root, cx);
+            let mut folders = self.projects.read(cx).folders_of(&id);
+            folders.push(self.root.clone());
+            crate::terminals::list::close_of(&folders, cx);
+            crate::browser::list::close_of(&folders, cx);
             // The current project was removed from the list: move to the
             // most recent one no other window shows, or the project prompt.
             let here = window.window_handle().window_id();
@@ -633,6 +711,8 @@ impl Workspace {
             }
             let saved = self.projects.read(cx).load_state(&id);
             self.rebuild_with(Some(id), saved, window, cx);
+        } else if self.worktree_is_gone(cx) {
+            self.show_project_folder(window, cx);
         } else {
             self.update_window_title(window, cx);
             cx.notify();
@@ -661,7 +741,18 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         self.persist.save_task = None;
-        pool::park(self.chats.clone(), cx);
+        // Another folder of the same project goes on with the same chats.
+        let stays = project_id.is_some()
+            && project_id == self.project_id
+            && self.missing.is_none()
+            && project_id.as_ref().is_some_and(|id| {
+                let project = self.projects.read(cx).project(id);
+                project.map(|project| project.path) == self.project_path
+            });
+        let chats = stays.then(|| (self.chats.clone(), self.chats_list.clone()));
+        if !stays {
+            pool::park(self.chats.clone(), cx);
+        }
         let settings = self.settings.clone();
         let projects = self.projects.clone();
         let label = match &project_id {
@@ -673,15 +764,22 @@ impl Workspace {
         let sidebar_toggles = self.sidebar_toggles;
         let chat_to_open = self.chat_to_open.take();
         let chat_sections = self.chats_list.read(cx).sections();
-        let ahead = self.ahead.take().unwrap_or_default();
+        self.keep_unfinished(cx);
+        let handed = Handed {
+            ahead: self.ahead.take().unwrap_or_default(),
+            chats,
+            kept: std::mem::take(&mut self.kept),
+        };
         *self = perf::span(
             || label,
-            || Workspace::build(settings, projects, project_id, saved, ahead, window, cx),
+            || Workspace::build(settings, projects, project_id, saved, handed, window, cx),
         );
         ui::glyph::arrive();
         self.sidebar_toggles = sidebar_toggles;
-        self.chats_list
-            .update(cx, |list, _| list.stand_like(chat_sections));
+        if !stays {
+            self.chats_list
+                .update(cx, |list, _| list.stand_like(chat_sections));
+        }
         if let Some((project, chat)) = chat_to_open
             && self.project_id.as_ref() == Some(&project)
         {
@@ -692,9 +790,15 @@ impl Workspace {
     }
 }
 
-/// The OS window title: the project's name and openAE, or just openAE.
-pub(super) fn window_title(project: Option<&Project>) -> String {
+/// The OS window title: the project's name, the worktree on show and openAE,
+/// or just openAE.
+pub(super) fn window_title(project: Option<&Project>, checkout: Option<&Checkout>) -> String {
+    let worktree = checkout.filter(|checkout| !checkout.is_main);
     match project {
+        Some(project) if worktree.is_some() => {
+            let worktree = worktree.map(Checkout::name).unwrap_or_default();
+            format!("{} · {worktree} — openAE", project.name)
+        }
         Some(project) => format!("{} — openAE", project.name),
         None => "openAE".to_owned(),
     }

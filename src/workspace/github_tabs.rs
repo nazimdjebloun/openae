@@ -261,6 +261,10 @@ impl Workspace {
             &panel,
             window,
             move |this, form, event: &ComposeEvent, window, cx| {
+                // Sent from another folder than the one on show by now.
+                if this.let_go_of_kept(form.entity_id().into(), cx) {
+                    return;
+                }
                 match event {
                     ComposeEvent::CreatedIssue(number) => {
                         this.open_issue(&store, *number, window, cx);

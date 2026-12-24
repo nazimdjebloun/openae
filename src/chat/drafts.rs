@@ -192,6 +192,14 @@ pub(super) fn let_go(conversation_id: &str, db: &Database, cx: &mut App) {
     }
 }
 
+/// The message that waits in `conversation_id`, if one does.
+pub(super) fn waiting(conversation_id: &str, cx: &App) -> Option<String> {
+    cx.try_global::<Drafts>()?
+        .waiting
+        .get(conversation_id)
+        .cloned()
+}
+
 /// Nobody is left to send what waits in `conversation_id`: it goes back to
 /// the composer.
 pub(super) fn give_up_waiting(conversation_id: &str, db: &Database, cx: &mut App) {

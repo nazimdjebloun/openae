@@ -66,6 +66,10 @@ pub enum SourceControlEvent {
     FileHistory(PathBuf),
     /// Open another folder (a worktree) in this window.
     OpenFolder(PathBuf),
+    /// Delete a worktree, after asking.
+    RemoveWorktree(PathBuf),
+    /// Show all the project's worktrees in a tab.
+    ShowWorktrees,
     /// Open a conflicted file in the merge editor.
     OpenMerge(PathBuf),
 }

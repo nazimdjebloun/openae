@@ -25,6 +25,15 @@ pub(super) struct Chat {
     pub(super) loading_older: bool,
     /// What happened in it while it was not loaded, until it is.
     pub(super) missed: Vec<(HarnessKind, SessionUpdate)>,
+    /// Its first message has a worktree made for it.
+    pub(super) new_worktree: bool,
+    /// That worktree is being made, with a message or without.
+    pub(super) making: Option<super::folders::Making>,
+    /// What to say once its message went out, which clears what was said
+    /// before.
+    pub(super) to_tell: Vec<String>,
+    /// The folder it is moving to, as its own is gone.
+    pub(super) going_to: Option<super::handoff::Destination>,
     /// It was loaded for a tab nobody has looked at yet: its provider
     /// session is left alone until then.
     pub(super) dormant: bool,
@@ -60,6 +69,8 @@ impl Chat {
             || self.attaching
             || self.syncing.running()
             || self.staged.is_some()
+            || self.new_worktree
+            || self.going_to.is_some()
             || self.watched.strong_count() > 0
     }
 }

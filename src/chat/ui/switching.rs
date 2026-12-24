@@ -1,4 +1,4 @@
-//! A chat moving to another agent: what the composer's drawer says while it
+//! A chat moving to another agent, or with its agent to another folder: what the composer's drawer says while it
 //! happens, and the line it leaves in the conversation. They only draw; a
 //! click comes back as a [`SwitchAction`].
 
@@ -94,7 +94,11 @@ pub fn card(
     expanded: bool,
     on: &OnSwitch,
 ) -> Option<AnyElement> {
-    let to = label(&switch.to_provider);
+    let to = if same_agent(switch) {
+        "its new folder".to_owned()
+    } else {
+        label(&switch.to_provider)
+    };
     Some(match switch.state {
         HandoffState::Preparing => preparing(switch, writer, &to, on),
         HandoffState::Failed => failed(switch, expanded, &to, on),
@@ -107,7 +111,11 @@ pub fn card(
                 div()
                     .text_color(color::text())
                     .child(format!("Ready for {to}")),
-                "It gets what it missed with your next message.",
+                if same_agent(switch) {
+                    "It gets what was said so far with your next message."
+                } else {
+                    "It gets what it missed with your next message."
+                },
             ))
             .into_any_element(),
         _ => return None,
@@ -173,7 +181,11 @@ fn preparing(
 
 fn failed(switch: &HandoffRecord, expanded: bool, to: &str, on: &OnSwitch) -> AnyElement {
     let raw = switch.error.clone().unwrap_or_else(|| {
-        "The provider switch failed. The previous provider is still active.".to_owned()
+        if same_agent(switch) {
+            "The chat couldn't move to the other folder.".to_owned()
+        } else {
+            "The provider switch failed. The previous provider is still active.".to_owned()
+        }
     });
     let category = agent::events::classify_error(&raw, None);
     let (_, explanation) = transcript::error_copy(category);
@@ -205,7 +217,11 @@ fn failed(switch: &HandoffRecord, expanded: bool, to: &str, on: &OnSwitch) -> An
                                 .text_size(text::sm())
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(color::danger())
-                                .child(format!("Couldn't switch to {to}")),
+                                .child(if same_agent(switch) {
+                                    "Couldn't go on in the other folder".to_owned()
+                                } else {
+                                    format!("Couldn't switch to {to}")
+                                }),
                         )
                         .child(
                             div()
@@ -273,6 +289,17 @@ pub fn line(
             .bg(color::separator())
     };
     let has_text = !switch.summary.is_empty();
+    let stays = same_agent(switch);
+    let said = if stays {
+        "Went on in another folder".to_owned()
+    } else {
+        format!("Switched to {to}")
+    };
+    let spoken = if stays {
+        format!("{said}, {given}")
+    } else {
+        format!("Switched from {from} to {to}, {given}")
+    };
     let words = h_flex()
         .id(id("row"))
         .min_w_0()
@@ -282,18 +309,19 @@ pub fn line(
         .items_center()
         .rounded(radius::MD)
         .text_size(text::sm())
-        .children(logo(&switch.from_provider))
-        .child(
-            Icon::new(IconName::ArrowRight)
-                .size(size::icon_xs())
-                .text_color(color::text_tertiary()),
-        )
+        .when(!stays, |row| {
+            row.children(logo(&switch.from_provider)).child(
+                Icon::new(IconName::ArrowRight)
+                    .size(size::icon_xs())
+                    .text_color(color::text_tertiary()),
+            )
+        })
         .children(logo(&switch.to_provider))
         .child(
             div()
                 .flex_shrink_0()
                 .text_color(color::text_secondary())
-                .child(format!("Switched to {to}")),
+                .child(said),
         )
         .child(
             div()
@@ -304,7 +332,7 @@ pub fn line(
         )
         .when(has_text, |row| {
             row.role(Role::Button)
-                .aria_label(format!("Switched from {from} to {to}, {given}"))
+                .aria_label(spoken)
                 .aria_expanded(open)
                 .cursor_pointer()
                 .hover(|row| row.bg(color::hover()))
@@ -329,6 +357,11 @@ pub fn line(
         )
         .children(body)
         .into_any_element()
+}
+
+/// Whether the agent stays and only the chat's folder changes.
+fn same_agent(switch: &HandoffRecord) -> bool {
+    switch.from_provider == switch.to_provider
 }
 
 /// What the next agent got, in a few words.

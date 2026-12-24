@@ -97,7 +97,8 @@ pub(super) fn conversation_row(
 /// The newest session chats have on each of their providers. Conditions
 /// follow, about `s`.
 pub(super) const PARTICIPATIONS: &str = "SELECT s.chat_id, s.provider, s.native_id, s.mode,
-        s.effort, s.model_provider, s.model_id, s.model_name, s.created_at, s.used_at
+        s.effort, s.model_provider, s.model_id, s.model_name, s.created_at, s.used_at,
+        s.left_behind
      FROM chat_sessions s
      WHERE s.native_id IS NOT NULL
        AND NOT EXISTS (
@@ -116,6 +117,7 @@ pub(super) fn participation_from_row(row: &Row<'_>) -> rusqlite::Result<Provider
         model: model_at(row, 5)?,
         first_used_at: seconds(row.get(8)?),
         last_used_at: seconds(row.get(9)?),
+        left_behind: row.get(10)?,
     })
 }
 
