@@ -14,6 +14,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{App, Result, SharedString};
 
 use super::lines::folded;
+use super::pictures::Pictures;
 use super::{DiffPanel, Shown, layout};
 use crate::ui::DiffChange;
 
@@ -24,6 +25,9 @@ pub(super) type GitText = Result<Option<Arc<str>>, SharedString>;
 impl DiffPanel {
     /// Reads the git sides of the diff, then rebuilds the patch.
     pub(super) fn read_git(&mut self, cx: &mut Context<Self>) {
+        if self.pictured {
+            return self.read_pictures(cx);
+        }
         let (path, source) = (self.path.clone(), self.source);
         let old_path = self.old_path.clone().unwrap_or_else(|| path.clone());
         let read = cx.background_spawn(async move {
@@ -69,6 +73,9 @@ impl DiffPanel {
 
     /// Builds the patch from the two sides, once both are there.
     pub(super) fn rebuild(&mut self, cx: &mut Context<Self>) {
+        if self.pictured {
+            return;
+        }
         let (old, new) = match (self.old.clone(), self.new_side(cx)) {
             (_, Some(Err(message))) | (Some(Err(message)), _) => {
                 return self.show(Shown::Note(message), None, cx);
@@ -146,10 +153,13 @@ impl DiffPanel {
         }));
     }
 
-    fn show(&mut self, shown: Shown, patch: Option<String>, cx: &mut Context<Self>) {
+    pub(super) fn show(&mut self, shown: Shown, patch: Option<String>, cx: &mut Context<Self>) {
         if shown != Shown::Diff {
             self.lines = Arc::from([]);
             self.changes = Rc::from([]);
+        }
+        if shown != Shown::Pictures {
+            self.pictures = Pictures::default();
         }
         self.shown = shown;
         self.patch = patch;

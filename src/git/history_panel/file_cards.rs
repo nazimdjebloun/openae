@@ -19,6 +19,7 @@ use gpui_kit::{AnyElement, SharedString, WeakEntity};
 use super::file_list::change_mark;
 use super::{Detail, HistoryPanel};
 use crate::git::diff_panel::DiffSource;
+use crate::ui::pictures::is_picture;
 use crate::ui::{self, DiffBody, DiffCard, MAX_EXPANDED, PatchRead};
 
 impl HistoryPanel {
@@ -81,8 +82,12 @@ impl HistoryPanel {
             return;
         }
         if file.binary {
-            let note = DiffBody::Note("Binary file: no lines to show.".into());
-            self.cards.set(&file.path, note);
+            let note = if is_picture(Path::new(&file.path)) {
+                "A picture. Open it in a diff tab to see it."
+            } else {
+                "Binary file: no lines to show."
+            };
+            self.cards.set(&file.path, DiffBody::Note(note.into()));
             return;
         }
         let on_disk = |path: &str| {

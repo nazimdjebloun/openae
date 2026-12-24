@@ -60,7 +60,7 @@ pub use commit::{CommitOptions, commit};
 pub use conflict::{
     Chunk, ConflictFile, ConflictHunk, parse_conflicts, resolve_by_file, restore_conflict,
 };
-pub use content::{FileVersion, read_file_text};
+pub use content::{FileVersion, read_file_bytes, read_file_text};
 pub use diff::{head_text, unified_patch};
 pub use discover::{find_repos, in_repo, repo_inside};
 pub use error::GitError;

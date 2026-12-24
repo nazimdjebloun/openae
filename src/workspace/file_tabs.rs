@@ -3,8 +3,8 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use files_core::file_content::MAX_PREVIEW_BYTES;
-use git::{FileVersion, read_file_text};
+use files_core::file_content::{MAX_PREVIEW_BYTES, load_bytes};
+use git::{FileVersion, read_file_bytes, read_file_text};
 use gpui_kit::component::Placement;
 use gpui_kit::component::dock::{
     BasePanelView, DockPlacement, InsertTarget, NodeId, PaneRef, PanelId,
@@ -14,9 +14,11 @@ use gpui_kit::{App, Axis, Entity, Window};
 
 use crate::agent_tools::{Place, TabLink};
 use crate::chat::ChatPanel;
+use crate::editor::preview::Kind;
 use crate::git::diff_panel::{DiffSource, DiffTarget};
 use crate::perf;
 use crate::tab::{self, TabKind};
+use crate::ui::pictures::MAX_FILE;
 
 use super::{Pane, Workspace};
 
@@ -497,6 +499,9 @@ impl Workspace {
 /// a change at all. While nothing of it is staged that is the unstaged one,
 /// whose changes can be staged and discarded. Blocking.
 pub(crate) fn changed_since(path: &Path) -> Option<DiffSource> {
+    if Kind::of(path) == Some(Kind::Picture) {
+        return picture_changed_since(path);
+    }
     let text = |version| read_file_text(path, version, MAX_PREVIEW_BYTES).ok();
     let head = text(FileVersion::Head)?;
     let same = |other: Option<&str>| match (head.as_deref(), other) {
@@ -511,6 +516,20 @@ pub(crate) fn changed_since(path: &Path) -> Option<DiffSource> {
     }
     let staged = text(FileVersion::Index)?;
     Some(if same(staged.as_deref()) {
+        DiffSource::Unstaged
+    } else {
+        DiffSource::Head
+    })
+}
+
+/// [`changed_since`] for a picture, which has no lines to compare.
+fn picture_changed_since(path: &Path) -> Option<DiffSource> {
+    let kept = |version| read_file_bytes(path, version, MAX_FILE).ok();
+    let head = kept(FileVersion::Head)?;
+    if load_bytes(path, MAX_FILE).ok() == head {
+        return None;
+    }
+    Some(if kept(FileVersion::Index)? == head {
         DiffSource::Unstaged
     } else {
         DiffSource::Head

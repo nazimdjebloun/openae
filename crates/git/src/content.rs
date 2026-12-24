@@ -1,6 +1,6 @@
-//! A file's text as git stores it: in the `HEAD` commit, in the index, or
-//! in any commit. The diff tab compares these with each other and with the
-//! file on disk.
+//! A file as git stores it: in the `HEAD` commit, in the index, or in any
+//! commit, as text or, for pictures, as its bytes. The diff tab compares
+//! these with each other and with the file on disk.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -36,6 +36,56 @@ pub fn read_file_text(
     version: FileVersion,
     max_bytes: u64,
 ) -> Result<Option<String>, LoadError> {
+    let Some((_, bytes)) = read_blob(path, version, max_bytes)? else {
+        return Ok(None);
+    };
+    file_content::decode_text(bytes).map(|decoded| Some(decoded.text))
+}
+
+/// Like [`read_file_text`], for a file that isn't text: its bytes. Of a file
+/// Git LFS keeps, the file itself rather than the pointer git stores, or
+/// [`LoadError::NotDownloaded`] when it isn't here. Blocking.
+pub fn read_file_bytes(
+    path: &Path,
+    version: FileVersion,
+    max_bytes: u64,
+) -> Result<Option<Vec<u8>>, LoadError> {
+    let Some((repo, bytes)) = read_blob(path, version, max_bytes)? else {
+        return Ok(None);
+    };
+    let Some(id) = lfs_id(&bytes) else {
+        return Ok(Some(bytes));
+    };
+    let objects = repo.common_dir().join("lfs").join("objects");
+    let object = objects.join(&id[..2]).join(&id[2..4]).join(id);
+    match file_content::load_bytes(&object, max_bytes) {
+        Err(LoadError::Deleted) => Err(LoadError::NotDownloaded),
+        read => read.map(Some),
+    }
+}
+
+/// The id of the file a Git LFS pointer stands for, if `bytes` is one.
+fn lfs_id(bytes: &[u8]) -> Option<&str> {
+    // Pointers are smaller than this by definition.
+    if bytes.len() >= 1024 || !bytes.starts_with(b"version https://git-lfs.github.com/spec/") {
+        return None;
+    }
+    let id = std::str::from_utf8(bytes)
+        .ok()?
+        .lines()
+        .find_map(|line| line.strip_prefix("oid sha256:"))?
+        .trim_end();
+    // It names a file: nothing but an id may.
+    (id.len() == 64 && id.bytes().all(|byte| byte.is_ascii_hexdigit())).then_some(id)
+}
+
+/// The blob of `path` at `version`, and the repo it is in. `None` as in
+/// [`read_file_text`].
+fn read_blob(
+    path: &Path,
+    version: FileVersion,
+    max_bytes: u64,
+) -> Result<Option<(gix::Repository, Vec<u8>)>, LoadError> {
     let Some(dir) = path.parent() else {
         return Ok(None);
     };
@@ -100,8 +150,8 @@ pub fn read_file_text(
     if bytes > max_bytes {
         return Err(LoadError::TooLarge { bytes });
     }
-    let blob = repo.find_blob(id).map_err(io_error)?;
-    file_content::decode_text(blob.data.clone()).map(|decoded| Some(decoded.text))
+    let bytes = repo.find_blob(id).map_err(io_error)?.take_data();
+    Ok(Some((repo, bytes)))
 }
 
 fn io_error(err: impl std::fmt::Display) -> LoadError {

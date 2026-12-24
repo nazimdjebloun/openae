@@ -19,7 +19,7 @@ use image::{
 use super::svg::Drawing;
 
 /// The largest file read.
-const MAX_FILE: u64 = 64 * 1024 * 1024;
+pub const MAX_FILE: u64 = 64 * 1024 * 1024;
 /// How many previews are kept decoded.
 const KEPT: usize = 120;
 /// The most memory they take. A screen full of them is far below it.

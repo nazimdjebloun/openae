@@ -32,6 +32,9 @@ pub enum LoadError {
     /// The file is gone: deleted, or renamed away.
     #[error("File deleted")]
     Deleted,
+    /// Git LFS keeps this version, and it isn't on this computer.
+    #[error("Kept in Git LFS, and not downloaded")]
+    NotDownloaded,
     /// The file couldn't be read.
     #[error("{0}")]
     Io(#[from] io::Error),
@@ -78,6 +81,11 @@ pub struct Decoded {
 
 /// Reads `path` as text for the viewer, refusing files over `max_bytes`.
 pub fn load_text(path: &Path, max_bytes: u64) -> Result<Decoded, LoadError> {
+    decode_text(load_bytes(path, max_bytes)?)
+}
+
+/// Reads `path` as it is, refusing files over `max_bytes`.
+pub fn load_bytes(path: &Path, max_bytes: u64) -> Result<Vec<u8>, LoadError> {
     let gone = |err: io::Error| match err.kind() {
         io::ErrorKind::NotFound => LoadError::Deleted,
         _ => LoadError::Io(err),
@@ -86,7 +94,7 @@ pub fn load_text(path: &Path, max_bytes: u64) -> Result<Decoded, LoadError> {
     if bytes > max_bytes {
         return Err(LoadError::TooLarge { bytes });
     }
-    decode_text(fs::read(path).map_err(gone)?)
+    fs::read(path).map_err(gone)
 }
 
 /// Turns file contents into display text.

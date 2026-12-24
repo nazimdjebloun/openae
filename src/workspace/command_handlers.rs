@@ -139,6 +139,8 @@ impl Workspace {
         .on_action(cx.listener(|this, _: &TogglePreview, window, cx| {
             if let Some(file) = this.active_file(cx) {
                 file.update(cx, |file, cx| file.toggle_preview(window, cx));
+            } else if let Some(diff) = this.active_diff(cx) {
+                diff.update(cx, |diff, cx| diff.toggle_pictures(window, cx));
             }
         }))
         .on_action(cx.listener(|this, _: &ToggleInlineBlame, _, cx| {

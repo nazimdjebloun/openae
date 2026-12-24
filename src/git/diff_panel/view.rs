@@ -12,6 +12,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnimationExt as _, AnyElement, App, Window, div, ease_out_quint, relative};
 
 use super::{DiffPanel, DiffSource, Shown};
+use crate::commands::TogglePreview;
 use crate::ui::glyph::once;
 use crate::ui::{self, DiffSteps};
 
@@ -22,6 +23,7 @@ impl Render for DiffPanel {
             Shown::Loading => ui::note("Loading…").into_any_element(),
             Shown::Note(message) => ui::note_error(message.clone()).into_any_element(),
             Shown::NoChanges => ui::note("No changes").into_any_element(),
+            Shown::Pictures => self.picture_body(cx),
             Shown::Diff => {
                 let markers = self.block_markers(cx);
                 let panel = cx.weak_entity();
@@ -73,6 +75,27 @@ impl Render for DiffPanel {
                     .into_any_element(),
             );
         }
+        if self.shown == Shown::Pictures {
+            controls.extend(self.picture_controls(window, cx));
+        }
+        if self.has_two_faces() {
+            // Another id each way, or a press leaves the old tooltip up.
+            let (id, icon, words) = if self.is_pictured() {
+                ("diff-lines", assets::IconName::CodeXml, "Compare the text")
+            } else {
+                (
+                    "diff-pictures",
+                    assets::IconName::Eye,
+                    "Compare the pictures",
+                )
+            };
+            controls.push(
+                ui::icon_button(id, icon, words)
+                    .action(Box::new(TogglePreview))
+                    .on_click(cx.listener(|this, _, window, cx| this.toggle_pictures(window, cx)))
+                    .into_any_element(),
+            );
+        }
         let side_by_side = ui::toggle_button(
             "diff-side-by-side",
             assets::IconName::Columns2,
@@ -92,7 +115,10 @@ impl Render for DiffPanel {
             Some(old) => format!("{} → {}", patch_path(&self.root, old), self.patch_path),
             None => self.patch_path.clone(),
         };
-        controls.extend([side_by_side.into_any_element(), wrap.into_any_element()]);
+        // Pictures always stand side by side.
+        if !self.is_pictured() {
+            controls.extend([side_by_side.into_any_element(), wrap.into_any_element()]);
+        }
         let error = self.line_error.clone().map(|message| {
             h_flex()
                 .flex_shrink_0()
@@ -218,6 +244,7 @@ impl DiffPanel {
             Shown::Loading => "[Loading…]".into(),
             Shown::Note(message) => format!("[{message}]"),
             Shown::NoChanges => "[No changes]".into(),
+            Shown::Pictures => "[Pictures]".into(),
             Shown::Diff => self.patch.clone().unwrap_or_default(),
         }
     }

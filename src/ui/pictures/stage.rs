@@ -1,16 +1,18 @@
 //! One picture with the room to itself, as a file tab shows it: fitted at
-//! first, zoomed with the wheel or the buttons and moved with the mouse.
+//! first, zoomed with the wheel or the buttons and moved with the mouse. A
+//! diff tab shows two, and each follows how the other is moved.
 
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Bounds, Context, CursorStyle, Entity, ImageSource, IntoElement, MouseButton,
-    MouseDownEvent, MouseMoveEvent, ObjectFit, PinchEvent, Pixels, Point, Render, ScrollEvent,
-    Size, Task, Window, canvas, checkerboard, div, img, point, px, size,
+    AnyElement, App, Bounds, Context, CursorStyle, Entity, EventEmitter, ImageSource, IntoElement,
+    MouseButton, MouseDownEvent, MouseMoveEvent, ObjectFit, PinchEvent, Pixels, Point, Render,
+    ScrollEvent, Size, Task, Window, canvas, checkerboard, div, img, point, px, size,
 };
 
 use super::load::{self, Loaded, Wanted};
@@ -36,9 +38,35 @@ const LONGEST: f32 = 8192.;
 /// still.
 const MOST_MOVING: usize = 192 * 1024 * 1024;
 
+/// Where a picture comes from.
+enum Source {
+    File(PathBuf),
+    /// Read already, such as a version of it that git keeps.
+    Bytes(Arc<Vec<u8>>),
+}
+
+/// The user zoomed or moved a picture. Another version of it beside it can
+/// [`PictureStage::follow`].
+#[derive(Clone, Copy)]
+pub struct Moved {
+    zoom: Zoomed,
+    /// Its offset, as a part of the size it is drawn at.
+    offset: Point<f32>,
+    scale: f32,
+}
+
+#[derive(Clone, Copy)]
+enum Zoomed {
+    No,
+    /// This many times larger than it was.
+    By(f32),
+    /// See [`PictureStage::zoom`].
+    To(Option<f32>),
+}
+
 /// See the module's docs.
 pub struct PictureStage {
-    path: PathBuf,
+    source: Source,
     shown: Option<Loaded>,
     /// It can't be read.
     missing: bool,
@@ -54,8 +82,19 @@ pub struct PictureStage {
     drag: Option<(Point<Pixels>, Point<Pixels>)>,
 }
 
+impl EventEmitter<Moved> for PictureStage {}
+
 impl PictureStage {
     pub fn new(path: PathBuf, cx: &mut Context<Self>) -> Self {
+        Self::of(Source::File(path), cx)
+    }
+
+    /// One whose file is read already.
+    pub fn of_bytes(bytes: Arc<Vec<u8>>, cx: &mut Context<Self>) -> Self {
+        Self::of(Source::Bytes(bytes), cx)
+    }
+
+    fn of(source: Source, cx: &mut Context<Self>) -> Self {
         cx.on_release(|this, cx| {
             if let Some(old) = this.shown.take() {
                 cx.drop_image(old.image, None);
@@ -63,7 +102,7 @@ impl PictureStage {
         })
         .detach();
         Self {
-            path,
+            source,
             shown: None,
             missing: false,
             asked: None,
@@ -81,6 +120,13 @@ impl PictureStage {
         self.asked = None;
         self.reading = None;
         cx.notify();
+    }
+
+    /// Shows another version in place of the one there is, as
+    /// [`Self::reload`] does.
+    pub fn set_bytes(&mut self, bytes: Arc<Vec<u8>>, cx: &mut Context<Self>) {
+        self.source = Source::Bytes(bytes);
+        self.reload(cx);
     }
 
     /// `1280 × 720 · 240 KB`, once it is read.
@@ -131,8 +177,12 @@ impl PictureStage {
             return;
         }
         let first = self.asked.replace(wanted).is_none();
+        let (path, bytes) = match &self.source {
+            Source::File(path) => (path.clone(), None),
+            Source::Bytes(bytes) => (PathBuf::new(), Some(bytes.clone())),
+        };
         let wanted = Wanted {
-            path: self.path.clone(),
+            path,
             instead: None,
             width: wanted.0,
             height: wanted.1,
@@ -143,7 +193,10 @@ impl PictureStage {
                 cx.background_executor().timer(SETTLE).await;
             }
             let read = cx.background_spawn(async move {
-                let bytes = load::read(&wanted.path)?;
+                let bytes = match bytes {
+                    Some(bytes) => bytes,
+                    None => Arc::new(load::read(&wanted.path)?),
+                };
                 load::decode_moving(&bytes, &wanted, MOST_MOVING)
                     .or_else(|| load::decode(&bytes, &wanted))
             });
@@ -189,25 +242,66 @@ impl PictureStage {
             .map(|side| px((f32::from(side) * zoom * scale).round().max(1.) / scale))
     }
 
-    /// Shows it at `zoom`, with what is at `about` staying there.
+    /// A zoom within what is allowed for a picture that fits at `fit`.
+    fn allowed(zoom: f32, fit: f32) -> f32 {
+        zoom.clamp((fit * SMALLEST).min(SMALLEST), LARGEST.max(fit))
+    }
+
+    /// Shows it at `zoom`, with what is at `about` staying there. Returns how
+    /// many times larger that made it.
     fn zoom_to(
         &mut self,
         zoom: Option<f32>,
         about: Option<Point<Pixels>>,
         window: &Window,
         cx: &mut Context<Self>,
-    ) {
+    ) -> f32 {
         let Some(shown) = self.shown.clone() else {
-            return;
+            return 1.;
         };
         let scale = window.scale_factor();
         let fit = self.fit(&shown, scale);
         let before = self.zoom.unwrap_or(fit);
-        self.zoom = zoom.map(|zoom| zoom.clamp((fit * SMALLEST).min(SMALLEST), LARGEST.max(fit)));
+        self.zoom = zoom.map(|zoom| Self::allowed(zoom, fit));
         let grown = self.zoom.unwrap_or(fit) / before;
         let from = about.map_or(Point::default(), |about| about - self.room.center());
         self.offset = from - (from - self.offset) * grown;
         self.hold(scale);
+        cx.notify();
+        grown
+    }
+
+    /// Tells those that follow it how it was moved.
+    fn moved(&self, zoom: Zoomed, window: &Window, cx: &mut Context<Self>) {
+        let Some(shown) = &self.shown else {
+            return;
+        };
+        let scale = window.scale_factor();
+        let drawn = self.drawn(shown, scale);
+        cx.emit(Moved {
+            zoom,
+            offset: point(self.offset.x / drawn.width, self.offset.y / drawn.height),
+            scale,
+        });
+    }
+
+    /// Moves it as another version of it was, so that both show the same
+    /// part, also when one is larger than the other.
+    pub fn follow(&mut self, moved: Moved, cx: &mut Context<Self>) {
+        let Some(shown) = self.shown.clone() else {
+            return;
+        };
+        let fit = self.fit(&shown, moved.scale);
+        match moved.zoom {
+            Zoomed::No => {}
+            Zoomed::By(times) => {
+                self.zoom = Some(Self::allowed(self.zoom.unwrap_or(fit) * times, fit));
+            }
+            Zoomed::To(zoom) => self.zoom = zoom.map(|zoom| Self::allowed(zoom, fit)),
+        }
+        let drawn = self.drawn(&shown, moved.scale);
+        self.offset = point(drawn.width * moved.offset.x, drawn.height * moved.offset.y);
+        self.hold(moved.scale);
         cx.notify();
     }
 
@@ -222,7 +316,8 @@ impl PictureStage {
             let now = self
                 .zoom
                 .unwrap_or_else(|| self.fit(shown, window.scale_factor()));
-            self.zoom_to(Some(now * times), about, window, cx);
+            let grown = self.zoom_to(Some(now * times), about, window, cx);
+            self.moved(Zoomed::By(grown), window, cx);
         }
     }
 
@@ -230,6 +325,7 @@ impl PictureStage {
     fn turn(&mut self, about: Option<Point<Pixels>>, window: &Window, cx: &mut Context<Self>) {
         let zoom = if self.zoom.is_none() { Some(1.) } else { None };
         self.zoom_to(zoom, about, window, cx);
+        self.moved(Zoomed::To(zoom), window, cx);
     }
 
     /// Keeps it from leaving the room.
@@ -256,6 +352,7 @@ impl PictureStage {
         } else {
             self.offset += turned;
             self.hold(window.scale_factor());
+            self.moved(Zoomed::No, window, cx);
             cx.notify();
         }
         cx.stop_propagation();
@@ -421,6 +518,7 @@ impl Render for PictureStage {
                 if event.pressed_button == Some(MouseButton::Left) {
                     this.offset = offset + (event.position - from);
                     this.hold(window.scale_factor());
+                    this.moved(Zoomed::No, window, cx);
                 } else {
                     this.drag = None;
                 }

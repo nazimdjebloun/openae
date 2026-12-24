@@ -1,6 +1,6 @@
 //! Pictures from the disk: small previews to show among other things, the
 //! viewer that opens over the window at a click and steps through many, the
-//! one a file tab shows, those in Markdown, and the icons of projects.
+//! one a file or diff tab shows, those in Markdown, and the icons of projects.
 //!
 //! Files are read, decoded and shrunk off the UI thread, each to about the
 //! size it is shown at, and only the ones shown lately are kept. A
@@ -30,7 +30,8 @@ use crate::ui::tokens::{color, radius, space, text};
 
 pub use icon::icon;
 pub use inline::{Linked, in_text, linked};
-pub use stage::PictureStage;
+pub use load::MAX_FILE;
+pub use stage::{Moved, PictureStage};
 pub use viewer::open;
 
 /// Tiles shown before the rest fold into a "+N" one, which opens the viewer.

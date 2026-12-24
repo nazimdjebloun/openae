@@ -15,6 +15,9 @@
 //! stages it (unstages it, staged), and lines selected by their numbers can
 //! be staged, unstaged or discarded from the bar. A bar under the diff steps
 //! from change to change and does the same to the one on show.
+//!
+//! A picture has no lines: both versions of it are shown beside each other
+//! instead. An SVG has both faces, and a button that turns between them.
 
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -33,8 +36,10 @@ use gpui_kit::{
 };
 
 use crate::editor::highlight::color_diff;
+use crate::editor::preview::Kind;
 use crate::files::documents::{DocumentEvent, Documents};
 use crate::git::diff_panel::patch::GitText;
+use crate::git::diff_panel::pictures::Pictures;
 use crate::git::repo_store::{RepoChanged, RepoStore, WriteFinished};
 use crate::tab::TabActivated;
 use crate::ui::DiffChange;
@@ -44,6 +49,7 @@ pub use source::{DiffPrefs, DiffSource, DiffTarget};
 
 mod lines;
 mod patch;
+mod pictures;
 mod view;
 
 /// Unchanged lines kept around each change inline.
@@ -65,6 +71,8 @@ enum Shown {
     Note(SharedString),
     NoChanges,
     Diff,
+    /// Both versions of a picture, or the only one.
+    Pictures,
 }
 
 pub struct DiffPanel {
@@ -91,6 +99,10 @@ pub struct DiffPanel {
     /// alone (some other file edited) doesn't read it again.
     read_at: Option<Option<CommitId>>,
     shown: Shown,
+    /// It compares pictures rather than lines.
+    pictured: bool,
+    /// The pictures on show.
+    pictures: Pictures,
     /// Lines added and removed in the patch on show.
     counts: Option<(usize, usize)>,
     /// The patch's lines by number, to pick lines from.
@@ -149,6 +161,12 @@ impl DiffPanel {
                 if matches!(event, DocumentEvent::Changed(changed) if *changed == document) {
                     this.rebuild(cx);
                 }
+                if this.pictured
+                    && this.source.new_version().is_none()
+                    && event.on_disk(|file| file == this.path)
+                {
+                    this.read_git(cx);
+                }
             }),
             cx.subscribe(repo, |this, repo, changed: &RepoChanged, cx| {
                 if !changed.status || this.source.is_fixed() {
@@ -171,7 +189,7 @@ impl DiffPanel {
                 }
             }),
             cx.on_focus(&focus, window, |this, window, cx| {
-                if this.shown == Shown::Diff {
+                if this.shown == Shown::Diff && !this.pictured {
                     let inner = this.state.focus_handle(cx);
                     window.focus(&inner, cx);
                 }
@@ -184,6 +202,8 @@ impl DiffPanel {
             documents,
             repo: repo.clone(),
             patch_path: patch_path(root, &path),
+            pictured: Kind::of(&path) == Some(Kind::Picture),
+            pictures: Pictures::default(),
             path,
             root: root.to_path_buf(),
             old_path,
@@ -318,6 +338,9 @@ impl BasePanel for DiffPanel {
             info.insert("old_path".into(), patch_path(&self.root, old).into());
         }
         self.source.save(&mut info);
+        if self.pictured && self.has_two_faces() {
+            info.insert("face".into(), "picture".into());
+        }
         state.info = PanelInfo::panel(info.into());
         state
     }

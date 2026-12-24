@@ -181,7 +181,12 @@ impl Workspace {
                 )
             });
             let confirm = settings.read(cx).settings().confirm_discard;
-            entity.update(cx, |diff, _| diff.set_confirm_discard(confirm));
+            entity.update(cx, |diff, cx| {
+                diff.set_confirm_discard(confirm);
+                if info["face"] == "picture" {
+                    diff.show_pictures(true, cx);
+                }
+            });
             let panel: Arc<dyn BasePanelView> = Arc::new(entity);
             panel
         });
