@@ -358,15 +358,6 @@ impl ProjectStore {
         }
     }
 
-    /// Also shows `note` about how the app started.
-    pub fn add_note(&mut self, note: &str, cx: &mut Context<Self>) {
-        self.launch_note = Some(match self.launch_note.take() {
-            Some(first) => format!("{first}\n{note}").into(),
-            None => note.to_owned().into(),
-        });
-        cx.notify();
-    }
-
     fn note_state_problem(
         &mut self,
         id: &ProjectId,

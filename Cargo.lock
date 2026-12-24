@@ -8321,6 +8321,7 @@ dependencies = [
 name = "sessions"
 version = "0.1.0"
 dependencies = [
+ "assert_fs",
  "host",
  "parking_lot 0.12.5",
  "rusqlite",

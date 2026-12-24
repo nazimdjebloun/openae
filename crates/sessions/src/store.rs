@@ -2,9 +2,8 @@
 //!
 //! One database holds canonical conversations, provider participations,
 //! canonical messages, executions, versioned handoffs, discovered external
-//! provider sessions and small preferences. Schema changes go through the
-//! versioned list in [`schema`] and are recorded in `schema_migrations`;
-//! migrations only ever add to the schema.
+//! provider sessions and small preferences. How it is laid out is in
+//! `migrations/`; [`opening`] brings an older file up to date.
 
 mod conversations;
 mod discovery;
@@ -13,6 +12,7 @@ mod executions;
 mod handoffs;
 mod links;
 mod messages;
+mod opening;
 mod participations;
 mod preferences;
 mod rows;
@@ -30,7 +30,7 @@ use host::owner::Claim;
 use parking_lot::Mutex;
 use rusqlite::Connection;
 
-use self::schema::apply_migrations;
+pub use self::opening::{Backup, OpenStep, backups, restore_backup};
 
 /// The preference key holding the session list filter.
 const SESSION_FILTER_KEY: &str = "session_filter";
@@ -39,8 +39,39 @@ const SESSION_FILTER_KEY: &str = "session_filter";
 #[derive(Debug, thiserror::Error)]
 pub enum SessionError {
     /// SQLite reported an error.
-    #[error("session database error: {0}")]
+    #[error("SQLite reported: {0}")]
     Sqlite(#[from] rusqlite::Error),
+    /// A file of it couldn't be read, written or moved.
+    #[error("{0}")]
+    File(#[from] std::io::Error),
+    /// A newer openAE has written it.
+    #[error("a newer openAE saved it (version {found}; this one knows {newest})")]
+    TooNew {
+        /// Its version.
+        found: i64,
+        /// The newest one this openAE knows.
+        newest: i64,
+    },
+    /// An unreleased build made it that this one has no update for.
+    #[error("an unreleased openAE made it (version {found}; this one starts at {oldest})")]
+    TooOld {
+        /// Its version.
+        found: i64,
+        /// The oldest one this openAE can update.
+        oldest: i64,
+    },
+    /// The file is something else.
+    #[error("the file isn't a database of openAE")]
+    NotOurs,
+    /// Another openAE works with it, which an update would get in the way of.
+    #[error("another openAE is open; close it first")]
+    InUse,
+    /// An update left rows whose other half is missing, and was undone.
+    #[error("the update lost track of something in {tables}, so it was undone")]
+    Astray {
+        /// The tables those rows are in.
+        tables: String,
+    },
     /// A requested row does not exist.
     #[error("not found: {0}")]
     NotFound(String),
@@ -82,27 +113,23 @@ pub struct SessionStore {
 }
 
 impl SessionStore {
-    /// Opens (or creates) the SQLite file at `path`, applies pending
-    /// migrations and enables WAL plus foreign keys.
+    /// Opens the database at `path`, making it if there is none, and brings an
+    /// older one up to date.
     pub fn open(path: impl AsRef<Path>) -> Result<Self, SessionError> {
-        if let Some(parent) = path.as_ref().parent()
-            && !parent.as_os_str().is_empty()
-        {
-            let _ = std::fs::create_dir_all(parent);
-        }
-        let path = path.as_ref();
+        Self::open_telling(path, |_| ())
+    }
+
+    /// [`Self::open`], saying what it is busy with when an update makes that
+    /// take a while.
+    pub fn open_telling(
+        path: impl AsRef<Path>,
+        tell: impl Fn(OpenStep),
+    ) -> Result<Self, SessionError> {
+        let opened = opening::open(path.as_ref(), &tell)?;
         // A second openAE on the same database must leave the first one's
         // running turns alone.
-        let claim = Claim::take(&path.with_extension("lock"));
-        if let Err(err) = &claim {
-            host::log::warn(
-                "sessions",
-                format_args!("couldn't claim the database: {err}"),
-            );
-        }
-        let first = claim.as_ref().map_or(true, Claim::is_first);
-        let mut store = Self::from_connection(Connection::open(path)?, true)?;
-        store._claim = claim.ok().map(Arc::new);
+        let first = opened.claim.as_ref().is_none_or(Claim::is_first);
+        let store = Self::over(opened.connection, opened.claim)?;
         if !first {
             return Ok(store);
         }
@@ -125,20 +152,10 @@ impl SessionStore {
 
     /// Opens a fresh in-memory database, for tests and previews.
     pub fn open_in_memory() -> Result<Self, SessionError> {
-        let connection = Connection::open_in_memory()?;
-        Self::from_connection(connection, false)
+        Self::over(opening::open_in_memory()?, None)
     }
 
-    fn from_connection(mut connection: Connection, wal: bool) -> Result<Self, SessionError> {
-        if wal {
-            let _ = connection.pragma_update(None, "journal_mode", "WAL");
-            // WAL with NORMAL keeps commits durable across app crashes and
-            // skips the per-commit fsync that FULL forces on every message.
-            let _ = connection.pragma_update(None, "synchronous", "NORMAL");
-        }
-        connection.pragma_update(None, "foreign_keys", "ON")?;
-        let _ = connection.busy_timeout(std::time::Duration::from_secs(5));
-        apply_migrations(&mut connection)?;
+    fn over(connection: Connection, claim: Option<Claim>) -> Result<Self, SessionError> {
         let newest_id = connection.query_row(
             "SELECT COALESCE(MAX(seq), 0) FROM sqlite_sequence",
             [],
@@ -147,7 +164,7 @@ impl SessionStore {
         Ok(Self {
             connection: Arc::new(Mutex::new(connection)),
             newest_id: Arc::new(AtomicI64::new(newest_id)),
-            _claim: None,
+            _claim: claim.map(Arc::new),
         })
     }
 
@@ -167,16 +184,6 @@ impl SessionStore {
             self.newest_id
                 .update(Ordering::Relaxed, Ordering::Relaxed, next),
         )
-    }
-
-    /// The highest applied schema migration version.
-    pub fn schema_version(&self) -> Result<i64, SessionError> {
-        let connection = self.connection.lock();
-        let version: Option<i64> =
-            connection.query_row("SELECT MAX(version) FROM schema_migrations", [], |row| {
-                row.get(0)
-            })?;
-        Ok(version.unwrap_or(0))
     }
 }
 

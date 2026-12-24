@@ -15,5 +15,5 @@
 .env
 .env.*
 *.pem
-sessions.db*
+openae.db*
 openae.log*

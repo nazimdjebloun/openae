@@ -22,7 +22,7 @@ openAE is open source, private and secure. Every change must keep these true:
 
 ## How it behaves
 
-- openAE is early. Breaking changes to internal APIs, architecture and UI are fine when they move the product forward; prefer clear, cohesive designs over accidental compatibility. User data is the exception: `sessions.db`, settings and layouts must keep opening (migrate; an older build may share the same `sessions.db`).
+- openAE is early. Breaking changes to internal APIs, architecture and UI are fine when they move the product forward; prefer clear, cohesive designs over accidental compatibility. User data is the exception: `openae.db`, settings and layouts must keep opening. Change the database with the next file in `crates/sessions/migrations/`, never by editing one that is committed. An older openAE refuses a database from a newer one; there is no second, in-memory one to fall back on.
 - Files open read-only; there is no editor yet, apart from resolving merge conflicts. Pictures and Markdown files also have a preview in the same tab.
 - A file's contents are never trusted to name another file. Draw every SVG with `ui/pictures/svg.rs`, never with GPUI's own renderer, which reads any path an SVG names; give every `TextView` an `image_source` (`pictures::in_text`).
 - Each provider has its own permission modes, read from the provider and never assumed. A conversation keeps one per provider, and switching provider switches the mode with it. Several requests can wait at once; every one must get an answer or the turn hangs.

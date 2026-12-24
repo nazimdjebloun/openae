@@ -213,7 +213,7 @@ before starting openAE.
 ## Settings and data
 
 Everything openAE remembers is in `%APPDATA%\openAE`: `settings.json`, your
-projects and their layouts, conversations in `sessions.db`, and the log
+projects and their layouts, conversations in `openae.db`, and the log
 `openae.log`. Delete the folder to start over.
 
 | Variable | Meaning |

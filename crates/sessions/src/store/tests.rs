@@ -23,30 +23,113 @@ fn model(provider: &str, id: &str) -> ModelSpec {
     }
 }
 
+const FIRST: schema::Migration = schema::Migration {
+    version: 1,
+    sql: "CREATE TABLE a (id INTEGER PRIMARY KEY);
+          CREATE TABLE b (a INTEGER NOT NULL REFERENCES a(id) ON DELETE CASCADE);
+          INSERT INTO a VALUES (1);
+          INSERT INTO b VALUES (1);",
+};
+/// Rebuilds the table the other one refers to.
+const REBUILD: schema::Migration = schema::Migration {
+    version: 2,
+    sql: "CREATE TABLE a2 (id INTEGER PRIMARY KEY, name TEXT);
+          INSERT INTO a2 (id) SELECT id FROM a;
+          DROP TABLE a;
+          ALTER TABLE a2 RENAME TO a;",
+};
+const LOSES_ROWS: schema::Migration = schema::Migration {
+    version: 2,
+    sql: "DELETE FROM a;",
+};
+
 #[test]
-fn migrations_are_versioned_and_open_again_without_losing_data() {
+fn an_older_database_is_copied_then_brought_up_to_date_or_left_as_it_was() {
+    let dir = assert_fs::TempDir::new().expect("temp dir");
+    let path = dir.path().join("openae.db");
+    let steps = std::cell::RefCell::new(Vec::new());
+    let open = |migrations: &[schema::Migration]| {
+        steps.borrow_mut().clear();
+        opening::open_with(&path, migrations, &|step| steps.borrow_mut().push(step))
+    };
+    let rows = |opened: &opening::Opened| -> i64 {
+        opened
+            .connection
+            .query_row("SELECT COUNT(*) FROM b JOIN a ON a.id = b.a", [], |row| {
+                row.get(0)
+            })
+            .expect("count")
+    };
+    let first = open(&[FIRST]).expect("a new one");
+    assert!(steps.borrow().is_empty(), "nothing to tell about a new one");
+    let shrinks: i64 = first
+        .connection
+        .pragma_query_value(None, "auto_vacuum", |row| row.get(0))
+        .expect("auto_vacuum");
+    assert_eq!(shrinks, 2);
+    // It is in use.
+    assert!(matches!(open(&[FIRST, REBUILD]), Err(SessionError::InUse)));
+    drop(first);
+
+    // An update that loses something is undone, and its copy stays.
+    assert!(matches!(
+        open(&[FIRST, LOSES_ROWS]),
+        Err(SessionError::Astray { tables }) if tables == "b"
+    ));
+    assert_eq!(rows(&open(&[FIRST]).expect("still at 1")), 1);
+    let backup = backups(&path).pop().expect("a copy");
+
+    let updated = open(&[FIRST, REBUILD]).expect("update");
+    assert_eq!(
+        rows(&updated),
+        1,
+        "rebuilding a table deletes no rows of others"
+    );
+    assert_eq!(
+        *steps.borrow(),
+        [OpenStep::BackingUp, OpenStep::Updating, OpenStep::Checking]
+    );
+    assert!(restore_backup(&path, &backup).is_err(), "it is in use");
+    drop(updated);
+
+    assert!(matches!(
+        open(&[FIRST]),
+        Err(SessionError::TooNew {
+            found: 2,
+            newest: 1
+        })
+    ));
+    let aside = restore_backup(&path, &backup).expect("restore");
+    assert!(aside.is_file());
+    assert_eq!(rows(&open(&[FIRST]).expect("the copy")), 1);
+    assert!(matches!(
+        open(&[REBUILD]),
+        Err(SessionError::TooOld {
+            found: 1,
+            oldest: 2
+        })
+    ));
+    std::fs::write(&path, "not a database, but long enough to be looked at").expect("write");
+    assert!(open(&[FIRST]).is_err());
+}
+
+#[test]
+fn done_is_a_state_of_its_own_and_undoable() {
     let store = SessionStore::open_in_memory().expect("open");
-    assert_eq!(store.schema_version().expect("version"), 9);
     store
         .create_conversation(new_conversation("c1", "claude", Some("native-1"), 10))
         .expect("create");
-    // Done is its own undoable state, separate from archive/trash.
-    assert!(store.set_done("c1", true, 20).expect("done"));
-    let done = store.conversation("c1").expect("read").expect("row");
-    assert_eq!(done.done_at, Some(20));
-    assert!(store.set_done("c1", false, 21).expect("undone"));
-    assert_eq!(
+    let done_at = || {
         store
             .conversation("c1")
             .expect("read")
             .expect("row")
-            .done_at,
-        None
-    );
-    // Re-applying migrations on the same connection is a no-op.
-    apply_migrations(&mut store.connection.lock()).expect("reapply");
-    assert!(store.conversation("c1").expect("read").is_some());
-    assert_eq!(store.schema_version().expect("version"), 9);
+            .done_at
+    };
+    assert!(store.set_done("c1", true, 20).expect("done"));
+    assert_eq!(done_at(), Some(20));
+    assert!(store.set_done("c1", false, 21).expect("undone"));
+    assert_eq!(done_at(), None);
 }
 
 fn activity(id: &str, status: &str, updated_at: i64) -> ActivityRecord {

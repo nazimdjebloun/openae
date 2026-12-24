@@ -14,4 +14,7 @@ host.workspace = true
 thiserror.workspace = true
 parking_lot.workspace = true
 # The app's own SQLite file for canonical conversations, executions and handoffs.
-rusqlite = { version = "0.37", features = ["bundled"] }
+rusqlite = { version = "0.37", features = ["bundled", "backup"] }
+
+[dev-dependencies]
+assert_fs.workspace = true

@@ -51,8 +51,10 @@ The relay is its own workspace: `cargo test --manifest-path relay/Cargo.toml`.
 2. **No built-in credentials.** No GitHub App, client ID or key, not even for
    convenience.
 3. **Tokens only in the system keychain**, never in a file, log or error text.
-4. **Keep people's data opening.** `sessions.db`, settings and layouts from
-   older builds must still load.
+4. **Keep people's data opening.** `openae.db`, settings and layouts from
+   older builds must still load. How the database changes from one version to
+   the next is in `crates/sessions/migrations/`; never edit a file there that
+   others already have, add the next one.
 5. **Nothing slow on the UI thread.**
 6. **Looks come from tokens.** Colors, sizes and spacing live in
    `src/ui/tokens.rs`.

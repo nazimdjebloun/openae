@@ -53,7 +53,8 @@ impl TileMenu {
                         sessions.clone(),
                         Some(id.clone()),
                         cx,
-                    );
+                    )
+                    .detach_and_log_err(cx);
                 })
         };
         let pin = {

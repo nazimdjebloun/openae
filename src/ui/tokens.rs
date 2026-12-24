@@ -21,6 +21,7 @@ pub mod browser;
 pub mod chat;
 pub mod git;
 pub mod github;
+pub mod opening;
 pub mod picture;
 pub mod settings;
 pub mod terminal;

@@ -1364,7 +1364,7 @@ fn provider_sessions_filter_discovery_and_unsupported_providers(cx: &mut TestApp
 fn conversations_restore_from_disk_after_restart(cx: &mut TestAppContext) {
     cx.dispatcher.allow_parking();
     let dir = assert_fs::TempDir::new().expect("temp dir");
-    let path = dir.path().join("sessions.db");
+    let path = dir.path().join("openae.db");
     let store = cx.new(|_| {
         let db = SessionStore::open(&path).expect("open session database");
         ChatStore::with_store(PathBuf::from("/project"), Database::new(db))
@@ -1398,15 +1398,6 @@ fn conversations_restore_from_disk_after_restart(cx: &mut TestAppContext) {
         store.archive_conversation(&id, true, cx);
         id
     });
-    let version = cx.update(|cx| {
-        store
-            .read(cx)
-            .db
-            .direct()
-            .schema_version()
-            .expect("schema version")
-    });
-    assert_eq!(version, 9);
     drop(store);
 
     // Reopen the same SQLite file in a fresh store.

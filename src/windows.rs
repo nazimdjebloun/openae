@@ -41,6 +41,12 @@ pub(crate) fn closed(window: WindowId, cx: &mut App) -> Option<PathBuf> {
     shown.map(|(_, root)| root)
 }
 
+/// Whether no window shows a project, as when openAE starts.
+pub(crate) fn none(cx: &App) -> bool {
+    cx.try_global::<WindowProjects>()
+        .is_none_or(|shown| shown.by_window.is_empty())
+}
+
 /// Whether at most one window shows a project. Settings and usage don't.
 pub(crate) fn only_one(cx: &App) -> bool {
     cx.try_global::<WindowProjects>()

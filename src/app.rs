@@ -8,21 +8,27 @@ use std::time::Duration;
 use gpui_kit::component::TitleBar;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, Bounds, DisplayId, Pixels, QuitMode, WindowBounds, WindowOptions, point, px, size,
+    AnyWindowHandle, App, Bounds, DisplayId, Pixels, QuitMode, Task, WindowBounds, WindowOptions,
+    point, px, size,
 };
+use host::log::LogErr as _;
 use projects::migrate_legacy_state;
 use projects::state::{self, WindowBoundsState};
-use sessions::{SessionError, SessionStore};
+use sessions::{OpenStep, SessionError, SessionStore};
 use settings::SETTINGS_FILE;
 
 use crate::chat::Database;
+use crate::opening_window::{self, Choice, Failure, Showing};
 use crate::project_store::ProjectStore;
 use crate::settings_store::SettingsStore;
 use crate::ui::{size, window_effects};
 
-/// The app's SQLite file for openAE-owned conversations, executions, handoffs
-/// and session discovery, beside `state.json`.
-pub const SESSIONS_FILE: &str = "sessions.db";
+/// The app's SQLite file, in the state folder.
+pub const DATABASE_FILE: &str = "openae.db";
+
+/// How long the database may take to be brought up to date before a window
+/// says so.
+const UNSEEN_UPDATE: Duration = Duration::from_millis(330);
 
 /// How long agents get to stop before openAE quits anyway.
 const LONGEST_END: Duration = Duration::from_secs(5);
@@ -71,8 +77,8 @@ pub fn run() {
         let last = projects.last_or_recent()?;
         settings.settings().reopen_last.then_some(last.path)
     });
-    let database_file = state_dir.as_ref().map(|dir| dir.join(SESSIONS_FILE));
-    let opening = std::thread::spawn(move || open_database(database_file, first_project));
+    let opening = Opening::new(state_dir, first_project);
+    let progress = opening.start();
 
     gpui_kit::application()
         .with_assets(crate::assets::Assets)
@@ -105,108 +111,225 @@ pub fn run() {
             // no window, even one a pending open is about to fill.
             cx.set_quit_mode(QuitMode::Explicit);
 
-            let Ok(opened) = opening.join() else {
-                // Why is in the log.
-                return cx.quit();
-            };
-            let sessions = match opened {
-                Ok((sessions, problem)) => {
-                    if let Some(problem) = problem {
-                        projects.update(cx, |store, cx| store.add_note(&problem, cx));
-                    }
-                    sessions
-                }
-                Err(error) => {
-                    host::log::error("sessions", format_args!("no database at all: {error}"));
-                    return cx.quit();
-                }
-            };
-
-            let settings_exit = settings.clone();
-            let projects_exit = projects.clone();
-            let sessions_exit = sessions.clone();
-            cx.on_window_closed(move |cx, window_id| {
-                if let Some(root) = crate::windows::closed(window_id, cx) {
-                    crate::terminals::list::close_of(&root, cx);
-                    crate::browser::list::close_of(&root, cx);
-                    crate::chat::at_work::end_of(&root, cx);
-                }
-                if cx.windows().is_empty() {
-                    crate::chat::at_work::end_all(cx);
-                    crate::chat::pool::clear(cx);
-                    crate::terminals::list::clear(cx);
-                    crate::browser::list::clear(cx);
-                    crate::chat::drafts::save_now(cx);
-                    sessions_exit.finish();
-                    settings_exit.update(cx, |store, _| store.flush_blocking());
-                    projects_exit.update(cx, |store, _| store.flush_blocking());
-                    quit_when_ended(sessions_exit.clone(), cx);
-                }
-            })
-            .detach();
-
             let launch = Launch {
                 settings,
                 projects,
-                sessions,
+                cli_folder,
                 reopen_last: snapshot.reopen_last,
             };
-            let project_id = match cli_folder {
-                Some(folder) => match launch
-                    .projects
-                    .update(cx, |store, cx| store.add_path(&folder, cx))
-                {
-                    Ok(id) => Some(id),
-                    Err(err) => {
-                        host::log::error(
-                            "projects",
-                            format_args!("couldn't open {}: {err}", folder.display()),
-                        );
-                        launch.last_project(cx)
-                    }
-                },
-                None => launch.last_project(cx),
-            };
-            launch.open(project_id, cx);
-            cx.activate(true);
+            match wait_unseen(&progress) {
+                Progress::Done(Ok(sessions)) => {
+                    let window = launch.open(sessions, cx);
+                    cx.spawn(async move |cx| {
+                        if window
+                            .await
+                            .log_err("app", "open the first window")
+                            .is_none()
+                        {
+                            cx.update(|cx| cx.quit());
+                        }
+                    })
+                    .detach();
+                }
+                slow => open_in_sight(launch, opening, progress, slow, snapshot, cx),
+            }
         });
 }
 
-/// Opens the session database, and reads the chats of `first_project` ahead.
-/// When the file can't be opened the database is only in memory, and comes
-/// with what to tell the user.
-fn open_database(
+/// The database file, and how to open it.
+struct Opening {
+    /// None when this system has no place for it.
     file: Option<PathBuf>,
+    /// The project whose chats are read right away.
     first_project: Option<PathBuf>,
-) -> Result<(Database, Option<String>), SessionError> {
-    crate::perf::span(
-        || "load sessions".into(),
-        || {
-            let opened = match file {
-                Some(file) => SessionStore::open(file),
-                None => SessionStore::open_in_memory(),
-            };
-            let (store, problem) = match opened {
-                Ok(store) => (store, None),
-                Err(error) => {
-                    host::log::error(
-                        "sessions",
-                        format_args!("couldn't open the database: {error}"),
-                    );
-                    let problem = format!(
-                        "openAE couldn't open its session database, so your chats aren't shown and \
-                         new ones won't be kept: {error}"
-                    );
-                    (SessionStore::open_in_memory()?, Some(problem))
-                }
-            };
-            let database = Database::new(store);
-            if let Some(root) = first_project {
-                let _ = database.read_ahead(&root, Vec::new()).recv_blocking();
+}
+
+/// How opening the database goes.
+enum Progress {
+    Step(OpenStep),
+    Done(Result<Database, SessionError>),
+}
+
+impl Opening {
+    fn new(folder: Option<PathBuf>, first_project: Option<PathBuf>) -> Self {
+        Self {
+            file: folder.map(|folder| folder.join(DATABASE_FILE)),
+            first_project,
+        }
+    }
+
+    /// Opens the database on a thread of its own.
+    fn start(&self) -> smol::channel::Receiver<Progress> {
+        let (tell, progress) = smol::channel::unbounded();
+        let (file, first_project) = (self.file.clone(), self.first_project.clone());
+        std::thread::spawn(move || {
+            let opened = crate::perf::span(
+                || "open database".into(),
+                || {
+                    let file = file.ok_or_else(|| {
+                        std::io::Error::other("this system names no folder to keep them in")
+                    })?;
+                    let store = SessionStore::open_telling(file, |step| {
+                        let _ = tell.try_send(Progress::Step(step));
+                    })?;
+                    let database = Database::new(store);
+                    if let Some(root) = first_project {
+                        let _ = database.read_ahead(&root, Vec::new()).recv_blocking();
+                    }
+                    Ok(database)
+                },
+            );
+            let _ = tell.try_send(Progress::Done(opened));
+        });
+        progress
+    }
+
+    fn failure(&self, error: &SessionError) -> Showing {
+        Showing::Failed(Failure {
+            problem: format!("The reason: {error}.").into(),
+            backup: self
+                .file
+                .as_ref()
+                .and_then(|file| sessions::backups(file).into_iter().next()),
+            folder: self
+                .file
+                .as_ref()
+                .and_then(|file| Some(file.parent()?.to_owned())),
+        })
+    }
+}
+
+fn log_failure(error: &SessionError) {
+    host::log::error(
+        "sessions",
+        format_args!("couldn't open the database: {error}"),
+    );
+}
+
+/// Waits for the database, unless it is being updated and that takes long
+/// enough to say so.
+fn wait_unseen(progress: &smol::channel::Receiver<Progress>) -> Progress {
+    smol::block_on(async {
+        let mut last = match progress.recv().await {
+            Ok(Progress::Step(step)) => step,
+            Ok(done) => return done,
+            Err(_) => return stopped(),
+        };
+        let mut patience = smol::Timer::after(UNSEEN_UPDATE);
+        loop {
+            let next = smol::future::or(async { Some(progress.recv().await) }, async {
+                (&mut patience).await;
+                None
+            });
+            match next.await {
+                Some(Ok(Progress::Step(step))) => last = step,
+                Some(Ok(done)) => return done,
+                Some(Err(_)) => return stopped(),
+                None => return Progress::Step(last),
             }
-            Ok((database, problem))
-        },
+        }
+    })
+}
+
+/// The thread that opens the database is gone without a word. The panic is in
+/// the log.
+fn stopped() -> Progress {
+    Progress::Done(Err(std::io::Error::other(
+        "opening them ran into a mistake in openAE",
     )
+    .into()))
+}
+
+/// Goes on opening the database behind a small window, up to the first
+/// project window.
+fn open_in_sight(
+    launch: Launch,
+    opening: Opening,
+    mut progress: smol::channel::Receiver<Progress>,
+    first: Progress,
+    settings: settings::Settings,
+    cx: &mut App,
+) {
+    let showing = match &first {
+        Progress::Step(step) => Showing::Working(Some(*step)),
+        Progress::Done(Ok(_)) => Showing::Working(None),
+        Progress::Done(Err(error)) => opening.failure(error),
+    };
+    let window = opening_window::open(showing, settings, cx);
+    cx.spawn(async move |cx| {
+        let Some((window, view)) = window.await.log_err("app", "open the first window") else {
+            return cx.update(|cx| cx.quit());
+        };
+        let (choose, choices) = smol::channel::unbounded();
+        cx.update(|cx| {
+            cx.subscribe(&view, move |_, choice: &Choice, _| {
+                let _ = choose.try_send(choice.clone());
+            })
+            .detach();
+            cx.activate(true);
+        });
+        let show = |showing: Showing, cx: &mut gpui_kit::AsyncApp| {
+            window
+                .update(cx, |_, window, cx| {
+                    view.update(cx, |view, cx| view.show(showing, window, cx));
+                })
+                .log_err("app", "show how opening the database goes");
+        };
+        let mut next = match first {
+            Progress::Step(_) => None,
+            done => Some(done),
+        };
+        loop {
+            let done = match next.take() {
+                Some(done) => done,
+                None => progress.recv().await.unwrap_or_else(|_| stopped()),
+            };
+            let error = match done {
+                Progress::Step(step) => {
+                    show(Showing::Working(Some(step)), cx);
+                    continue;
+                }
+                Progress::Done(Ok(database)) => {
+                    let opened = cx.update(|cx| launch.open(database, cx)).await;
+                    if opened.log_err("app", "open the first window").is_none() {
+                        return cx.update(|cx| cx.quit());
+                    }
+                    let _ = window.update(cx, |_, window, _| window.remove_window());
+                    return;
+                }
+                Progress::Done(Err(error)) => error,
+            };
+            log_failure(&error);
+            show(opening.failure(&error), cx);
+            // One that fails too is said in its place.
+            loop {
+                let Ok(choice) = choices.recv().await else {
+                    return;
+                };
+                show(Showing::Working(None), cx);
+                let (Choice::Restore(backup), Some(file)) = (choice, opening.file.clone()) else {
+                    break;
+                };
+                let restored =
+                    smol::unblock(move || sessions::restore_backup(&file, &backup)).await;
+                match restored {
+                    Ok(aside) => {
+                        host::log::info(
+                            "sessions",
+                            format_args!("restored a backup; the old one is {}", aside.display()),
+                        );
+                        break;
+                    }
+                    Err(error) => {
+                        log_failure(&error);
+                        show(opening.failure(&error), cx);
+                    }
+                }
+            }
+            progress = opening.start();
+        }
+    })
+    .detach();
 }
 
 /// Quits once the agents have stopped, or when that takes too long.
@@ -234,19 +357,68 @@ fn log_panics() {
     }));
 }
 
-/// What the first window opens with: the shared stores.
+/// What the first window opens with, but for the database.
 struct Launch {
     /// App-wide settings, shared with the settings window.
     settings: gpui_kit::Entity<SettingsStore>,
     /// App-wide projects and their saved layouts.
     projects: gpui_kit::Entity<ProjectStore>,
-    /// App-wide conversation session database.
-    sessions: Database,
+    /// The folder openAE was started with.
+    cli_folder: Option<PathBuf>,
     /// Whether to reopen the last project when no folder is given.
     reopen_last: bool,
 }
 
 impl Launch {
+    /// Opens the first project window.
+    fn open(self, sessions: Database, cx: &mut App) -> WindowTask {
+        self.end_with_last_window(&sessions, cx);
+        let project_id = match &self.cli_folder {
+            Some(folder) => match self
+                .projects
+                .update(cx, |store, cx| store.add_path(folder, cx))
+            {
+                Ok(id) => Some(id),
+                Err(err) => {
+                    host::log::error(
+                        "projects",
+                        format_args!("couldn't open {}: {err}", folder.display()),
+                    );
+                    self.last_project(cx)
+                }
+            },
+            None => self.last_project(cx),
+        };
+        let window = open_project_window(self.settings, self.projects, sessions, project_id, cx);
+        cx.activate(true);
+        window
+    }
+
+    /// Saves and quits once the last window is closed.
+    fn end_with_last_window(&self, sessions: &Database, cx: &mut App) {
+        let (settings, projects) = (self.settings.clone(), self.projects.clone());
+        let sessions = sessions.clone();
+        cx.on_window_closed(move |cx, window_id| {
+            if let Some(root) = crate::windows::closed(window_id, cx) {
+                crate::terminals::list::close_of(&root, cx);
+                crate::browser::list::close_of(&root, cx);
+                crate::chat::at_work::end_of(&root, cx);
+            }
+            if cx.windows().is_empty() {
+                crate::chat::at_work::end_all(cx);
+                crate::chat::pool::clear(cx);
+                crate::terminals::list::clear(cx);
+                crate::browser::list::clear(cx);
+                crate::chat::drafts::save_now(cx);
+                sessions.finish();
+                settings.update(cx, |store, _| store.flush_blocking());
+                projects.update(cx, |store, _| store.flush_blocking());
+                quit_when_ended(sessions.clone(), cx);
+            }
+        })
+        .detach();
+    }
+
     /// The project to open on launch, if any: the last one when reopening is
     /// on. A missing folder still counts, so the window can offer to relink
     /// or remove it.
@@ -265,18 +437,15 @@ impl Launch {
         }
         id
     }
-
-    /// Opens a window on `project_id` (or the empty project prompt).
-    fn open(&self, project_id: Option<projects::ProjectId>, cx: &mut App) {
-        open_project_window(
-            self.settings.clone(),
-            self.projects.clone(),
-            self.sessions.clone(),
-            project_id,
-            cx,
-        );
-    }
 }
+
+/// A project window on its way.
+pub(crate) type WindowTask = Task<
+    gpui_kit::Result<(
+        AnyWindowHandle,
+        gpui_kit::Entity<crate::workspace::Workspace>,
+    )>,
+>;
 
 /// Opens a window on `project_id` (or the empty project prompt), restoring
 /// its saved layout and window bounds when there are some.
@@ -286,7 +455,7 @@ pub(crate) fn open_project_window(
     sessions: Database,
     project_id: Option<projects::ProjectId>,
     cx: &mut App,
-) {
+) -> WindowTask {
     let saved = project_id
         .as_ref()
         .and_then(|id| projects.update(cx, |store, cx| store.load_state(id, cx)));
@@ -295,7 +464,7 @@ pub(crate) fn open_project_window(
     let last = projects
         .read(cx)
         .last_window()
-        .filter(|_| cx.windows().is_empty());
+        .filter(|_| crate::windows::none(cx));
     let place = last
         .or_else(|| saved.as_ref().and_then(|saved| saved.window_bounds))
         .and_then(|bounds| Place::of(bounds, cx));
@@ -326,7 +495,6 @@ pub(crate) fn open_project_window(
             )
         })
     })
-    .detach_and_log_err(cx);
 }
 
 /// Where a window opens again.

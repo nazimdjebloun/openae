@@ -594,7 +594,7 @@ mod tests {
                 let mut tool = message(
                     4,
                     MessageKind::Tool,
-                    "permission denied while writing sessions.db",
+                    "permission denied while writing openae.db",
                 );
                 tool.tool_name = Some("write_file".to_owned());
                 tool.tool_ok = Some(false);

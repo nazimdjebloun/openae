@@ -16,17 +16,18 @@ the same change, and its history is public.
 
 | What | Where |
 | ---- | ----- |
-| Conversations: your messages, the agents' answers, records of the tools they used, titles, models and times | `sessions.db` |
-| Messages you typed and haven't sent, with the paths of the files attached to them, until you send or discard them | `sessions.db` |
-| For each project you open, a list of the sessions its agents already had there: title, model, tokens and cost | `sessions.db` |
+| Conversations: your messages, the agents' answers, records of the tools they used, titles, models and times | `openae.db` |
+| Messages you typed and haven't sent, with the paths of the files attached to them, until you send or discard them | `openae.db` |
+| For each project you open, a list of the sessions its agents already had there: title, model, tokens and cost | `openae.db` |
 | Your projects' names and folders, open tabs and window layout. For a terminal, only the folder it was opened in. For a browser tab, its address only when it is on your own computer, such as `localhost:3000` | `projects.json`, `projects/` |
 | Your settings and themes | `settings.json` |
+| Copies of `openae.db`, made before an update changes how it is laid out; the three newest are kept. They still hold what you deleted since. If you ever restore one, the file it takes the place of is kept too, as `replaced-…db` | `backups/`, and beside `openae.db` |
 | Errors and warnings. They can contain file paths, messages printed by the agents or by Git, and which GitHub address (repository and number, never your token) could not be read or was slow | `openae.log`, and one older copy |
 | Pictures shown in conversations, up to about 512 MB | The cache folder |
 | The browser, Chromium, once you download it: about 300 MB, and nothing about the pages you visit | The cache folder |
 | Your GitHub token and the account name it belongs to | The system keychain, never a file |
 
-On Windows the first six are in `%APPDATA%\openAE` and the pictures
+On Windows the first seven are in `%APPDATA%\openAE` and the pictures
 and the browser in `%LOCALAPPDATA%\openAE`.
 
 These files are **not encrypted** by openAE. Anyone who can use your computer
@@ -140,9 +141,9 @@ whoever runs that relay can then see which repositories you follow in openAE.
 
 - **An unsent message:** discard the draft, or clear what you typed.
 - **One conversation:** move it to the trash, then delete it there. Its
-  messages are removed from `sessions.db`, though traces can remain in the file
-  until the space is used again. The agent keeps its own copy, which you delete
-  with the agent.
+  messages are removed from `openae.db` and overwritten there, though a copy in
+  `backups/` can still hold them until three newer ones have taken its place.
+  The agent keeps its own copy, which you delete with the agent.
 - **The GitHub token:** Settings → GitHub → **Sign out** removes it from this
   computer. To make it useless everywhere, delete it at
   [github.com/settings/tokens](https://github.com/settings/tokens).
