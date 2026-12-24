@@ -1,7 +1,8 @@
 //! openAE's entry point: everything else is in the library (`lib.rs`).
 
-// Release builds are GUI apps: no console window behind them.
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+// A GUI app in every build: Windows opens a console window, or a terminal
+// tab, beside any other. What is logged is in openAE's log file.
+#![windows_subsystem = "windows"]
 
 fn main() {
     app::run();
