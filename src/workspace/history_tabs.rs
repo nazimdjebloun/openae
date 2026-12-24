@@ -139,10 +139,14 @@ impl Workspace {
 
     /// The active pane's file tab's view, if it shows one.
     pub(super) fn active_file_view(&self, cx: &App) -> Option<Entity<FileView>> {
+        Some(self.active_file(cx)?.read(cx).view().clone())
+    }
+
+    /// The file tab the active pane shows, if it shows one.
+    pub(super) fn active_file(&self, cx: &App) -> Option<Entity<FilePanel>> {
         let shown = self.active_pane(cx)?.displayed()?;
         let panel = self.panel(shown, cx)?;
-        let file = panel.as_any().downcast_ref::<Entity<FilePanel>>()?;
-        Some(file.read(cx).view().clone())
+        panel.as_any().downcast_ref::<Entity<FilePanel>>().cloned()
     }
 
     /// Opens a diff tab for the active file tab's file and focuses it.

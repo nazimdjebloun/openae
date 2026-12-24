@@ -446,9 +446,8 @@ impl Workspace {
             .as_any()
             .downcast_ref::<Entity<crate::editor::file_panel::FilePanel>>()
         {
-            let view = file.read(cx).view().clone();
-            view.update(cx, |view, cx| {
-                view.go_to_line(line.saturating_sub(1), window, cx)
+            file.clone().update(cx, |file, cx| {
+                file.go_to_line(line.saturating_sub(1), window, cx);
             });
         }
     }

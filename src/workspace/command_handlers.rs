@@ -11,7 +11,7 @@ use crate::commands::{
     OpenFolder, OpenLatestRun, OpenRepositoryOverview, OpenSettings, OpenUsage, PreviousTab,
     RefreshSourceControl, ShowChats, ShowExplorer, ShowFileHistory, ShowGitHub, ShowGitHubCi,
     ShowHistory, ShowLineCommit, ShowSourceControl, SplitDown, SplitRight, StageAll,
-    ToggleDiffMode, ToggleDiffWrap, ToggleInlineBlame, ToggleSidebar, UnstageAll,
+    ToggleDiffMode, ToggleDiffWrap, ToggleInlineBlame, TogglePreview, ToggleSidebar, UnstageAll,
 };
 use crate::git::repo_store::GitWrite;
 use crate::github::panel::GitHubTab;
@@ -132,6 +132,11 @@ impl Workspace {
                 }
             })
             .detach();
+        }))
+        .on_action(cx.listener(|this, _: &TogglePreview, window, cx| {
+            if let Some(file) = this.active_file(cx) {
+                file.update(cx, |file, cx| file.toggle_preview(window, cx));
+            }
         }))
         .on_action(cx.listener(|this, _: &ToggleInlineBlame, _, cx| {
             this.toggle_inline_blame(cx);

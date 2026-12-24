@@ -49,6 +49,8 @@ actions!(
         ShowLineCommit,
         /// Turn the caret line's blame on or off in every file tab.
         ToggleInlineBlame,
+        /// Turn the active file between its text and its preview.
+        TogglePreview,
         /// Stage every change in the repo.
         StageAll,
         /// Unstage everything that is staged.
@@ -323,6 +325,12 @@ pub const COMMANDS: &[CommandSpec] = &[
         label: "Toggle inline blame",
         group: "Git",
         default_keys: &[],
+    },
+    CommandSpec {
+        action: boxed::<TogglePreview>,
+        label: "Toggle file preview",
+        group: "View",
+        default_keys: &["ctrl-shift-v"],
     },
     CommandSpec {
         action: boxed::<StageAll>,

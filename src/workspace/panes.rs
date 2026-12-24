@@ -15,7 +15,7 @@ use gpui_kit::{App, Entity, EventEmitter, Window};
 
 use crate::browser::{self, BrowserPanel, WebPage};
 use crate::chat::ChatPanel;
-use crate::editor::file_panel::FilePanel;
+use crate::editor::file_panel::{FileAsks, FilePanel};
 use crate::gallery::Gallery;
 use crate::git::diff_panel::{DiffPanel, DiffTarget};
 use crate::tab::{self, TabActivated, TabKind};
@@ -234,8 +234,25 @@ impl Workspace {
         );
         let blame = self.inline_blame;
         let panel = cx.new(|cx| FilePanel::new(id, documents, repo, root, blame, window, cx));
-        self.watch_panel(&panel, cx);
+        self.watch_file(&panel, window, cx);
         Arc::new(panel)
+    }
+
+    /// Follows a file tab: the links in it open here.
+    pub(super) fn watch_file(
+        &mut self,
+        panel: &Entity<FilePanel>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.watch_panel(panel, cx);
+        cx.subscribe_in(panel, window, |this, _, asks, window, cx| {
+            let FileAsks::Open(path, line) = asks;
+            this.open_file_at(path, *line, window, cx);
+            // The tab the link was in had the keyboard.
+            this.focus_active(window, cx);
+        })
+        .detach();
     }
 
     /// A new diff tab for `target`, opening its document once more.

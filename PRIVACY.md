@@ -1,6 +1,6 @@
 # Privacy policy
 
-*Last updated: 23 December 2026. Applies to the openAE pre-release.*
+*Last updated: 24 December 2026. Applies to the openAE pre-release.*
 
 openAE is a program that runs on your computer. The openAE project does not
 collect, receive or sell any data about you. There is no openAE account, no
@@ -108,6 +108,11 @@ and don't see yours. They can use your tabs only if you share one, send it to a
 chat, or turn that on in Settings → Browser. In a tab of yours an agent has your
 sign-ins. What an agent reads on a page, and the pictures it
 takes, go to its AI provider.
+
+**Previews.** Pictures and Markdown files can be shown in their tab as they
+look. The pictures in a Markdown file are read from its project only: nothing
+in a Markdown file or an SVG is loaded from the web, or from elsewhere on your
+computer. A link to a website opens in your own browser when you click it.
 
 **The agents are separate programs.** What you write to them, and the files
 and command output they read, goes to the AI provider behind them. They can

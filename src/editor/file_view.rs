@@ -98,8 +98,7 @@ impl FileView {
             this.update_note(cx);
         });
         let changes = cx.subscribe_in(&documents, window, move |this, _, event, window, cx| {
-            let DocumentEvent::Changed(changed) = event;
-            if *changed == id {
+            if matches!(event, DocumentEvent::Changed(changed) if *changed == id) {
                 this.sync(window, cx);
             }
         });

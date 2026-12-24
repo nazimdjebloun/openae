@@ -283,6 +283,8 @@ pub fn apply(cx: &mut App) {
         k.table_row_border = c(color::border_subtle());
         k.table_head = c(color::block_surface_header());
         k.table_head_foreground = c(color::text());
+        k.description_list_label = c(color::block_surface_header());
+        k.description_list_label_foreground = c(color::text_secondary());
 
         // Buttons.
         k.button = c(color::raised());

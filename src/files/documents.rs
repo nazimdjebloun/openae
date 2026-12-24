@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use files_core::documents::{Document, DocumentId, DocumentStore};
 use files_core::file_content::{self, MAX_PREVIEW_BYTES};
@@ -15,6 +16,20 @@ use crate::perf;
 pub enum DocumentEvent {
     /// A load finished, so the state or text is new.
     Changed(DocumentId),
+    /// These files changed on disk, open or not: a preview may show more than
+    /// its own. `None` when any may have.
+    OnDisk(Option<Arc<[PathBuf]>>),
+}
+
+impl DocumentEvent {
+    /// Whether a file for which `shown` is true may have changed on disk.
+    pub fn on_disk(&self, shown: impl Fn(&Path) -> bool) -> bool {
+        match self {
+            Self::Changed(_) => false,
+            Self::OnDisk(None) => true,
+            Self::OnDisk(Some(paths)) => paths.iter().any(|path| shown(path)),
+        }
+    }
 }
 
 /// Every open document, shared by all tabs.
@@ -64,6 +79,7 @@ impl Documents {
         for id in self.store.ids_for_paths(paths) {
             self.load(id, cx);
         }
+        cx.emit(DocumentEvent::OnDisk(Some(paths.into())));
     }
 
     /// Reloads every open document.
@@ -72,6 +88,7 @@ impl Documents {
         for id in ids {
             self.load(id, cx);
         }
+        cx.emit(DocumentEvent::OnDisk(None));
     }
 
     fn load(&mut self, id: DocumentId, cx: &mut Context<Self>) {

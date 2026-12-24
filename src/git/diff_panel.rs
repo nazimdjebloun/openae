@@ -146,8 +146,7 @@ impl DiffPanel {
         let focus = cx.focus_handle();
         let subscriptions = vec![
             cx.subscribe(&documents, move |this, _, event, cx| {
-                let DocumentEvent::Changed(changed) = event;
-                if *changed == document {
+                if matches!(event, DocumentEvent::Changed(changed) if *changed == document) {
                     this.rebuild(cx);
                 }
             }),

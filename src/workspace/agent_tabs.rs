@@ -506,8 +506,7 @@ impl Workspace {
                     if !notes.is_empty() {
                         file.set_notes(notes.clone(), cx);
                     } else if let Some((from, to)) = *lines {
-                        file.view()
-                            .update(cx, |view, cx| view.show_lines(from, to, cx));
+                        file.show_lines(from, to, cx);
                     }
                 });
             }
@@ -605,7 +604,7 @@ impl Workspace {
         };
         let selected = self
             .as_panel::<FilePanel>(panel, cx)
-            .and_then(|file| file.read(cx).view().read(cx).selected_lines(cx));
+            .and_then(|file| file.read(cx).selected_lines(cx));
         match selected {
             Some((from, to)) if from == to => format!("{name} {what}, line {from} selected"),
             Some((from, to)) => format!("{name} {what}, lines {from} to {to} selected"),

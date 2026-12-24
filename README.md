@@ -83,7 +83,8 @@ a tab like any other, so you arrange your work the way you need it:
 - **GitHub.** Pull requests with reviews and checks, issues, CI runs with
   their logs, and your notifications. Agents can read these, prepare a pull
   request for you to create, and ask to reply or to run CI again.
-- **Files.** A fast, syntax-highlighted viewer. Files open read-only for now.
+- **Files.** A fast, syntax-highlighted viewer. Pictures and
+  Markdown files show as they look, too. Files open read-only for now.
 - **Your look.** Dark, light and custom themes, and a command palette.
 
 ## Privacy and security

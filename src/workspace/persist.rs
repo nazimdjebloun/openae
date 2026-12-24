@@ -143,9 +143,14 @@ impl Workspace {
             let id = documents.update(cx, |documents, cx| documents.open(&path, cx));
             let (repo, repo_root) = files.for_path(&path);
             let documents = documents.clone();
-            let panel: Arc<dyn BasePanelView> = Arc::new(
-                cx.new(|cx| FilePanel::new(id, documents, repo, repo_root, blame, window, cx)),
-            );
+            let text = panel_info(context.info())["face"] == "text";
+            let panel: Arc<dyn BasePanelView> = Arc::new(cx.new(|cx| {
+                let mut file = FilePanel::new(id, documents, repo, repo_root, blame, window, cx);
+                if text {
+                    file.show_preview(false, cx);
+                }
+                file
+            }));
             panel
         });
         let (documents, root) = (self.documents.clone(), self.root.clone());
@@ -390,7 +395,7 @@ impl Workspace {
         };
         let any = view.as_any();
         if let Some(file) = any.downcast_ref::<Entity<FilePanel>>().cloned() {
-            self.watch_panel(&file, cx);
+            self.watch_file(&file, window, cx);
         } else if let Some(diff) = any.downcast_ref::<Entity<DiffPanel>>().cloned() {
             self.watch_diff(&diff, cx);
         } else if let Some(history) = any.downcast_ref::<Entity<HistoryPanel>>().cloned() {

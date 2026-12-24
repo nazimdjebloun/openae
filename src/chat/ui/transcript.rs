@@ -271,6 +271,14 @@ pub fn agent_reply(
     message(view.on_link_click(move |link, _, _, cx| follow(link, cx)))
 }
 
+/// A whole Markdown document in the reply's style, for a file's preview.
+pub fn document(view: TextView) -> TextView {
+    charts::drawn(dressed(view, CODE_LINE))
+        .text_size(text::base())
+        .line_height(relative(1.7))
+        .text_color(color::text())
+}
+
 fn message(view: TextView) -> AnyElement {
     div()
         .w_full()

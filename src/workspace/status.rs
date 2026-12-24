@@ -17,7 +17,7 @@ impl Workspace {
     /// file, the language for a diff, nothing for the rest.
     pub(super) fn active_status(&self, cx: &App) -> Option<TabStatus> {
         match self.active_kind(cx)? {
-            TabKind::File(_) => Some(self.active_file_view(cx)?.read(cx).status(cx)),
+            TabKind::File(_) => Some(self.active_file(cx)?.read(cx).status(cx)),
             TabKind::Diff(id, _) => {
                 let path = self.document_path(id, cx)?;
                 let file_name = path
