@@ -26,7 +26,7 @@ fn model(provider: &str, id: &str) -> ModelSpec {
 #[test]
 fn migrations_are_versioned_and_open_again_without_losing_data() {
     let store = SessionStore::open_in_memory().expect("open");
-    assert_eq!(store.schema_version().expect("version"), 8);
+    assert_eq!(store.schema_version().expect("version"), 9);
     store
         .create_conversation(new_conversation("c1", "claude", Some("native-1"), 10))
         .expect("create");
@@ -46,7 +46,7 @@ fn migrations_are_versioned_and_open_again_without_losing_data() {
     // Re-applying migrations on the same connection is a no-op.
     apply_migrations(&mut store.connection.lock()).expect("reapply");
     assert!(store.conversation("c1").expect("read").is_some());
-    assert_eq!(store.schema_version().expect("version"), 8);
+    assert_eq!(store.schema_version().expect("version"), 9);
 }
 
 fn activity(id: &str, status: &str, updated_at: i64) -> ActivityRecord {
@@ -700,4 +700,39 @@ fn new_ids_only_go_up_and_stay_above_the_stored_ones() {
     assert!(reopened.new_id() > ahead);
     drop(reopened);
     let _ = std::fs::remove_file(&path);
+}
+
+/// What runs at launch and on every project switch must not read more as the
+/// other projects' history grows.
+#[test]
+fn launching_and_switching_scan_no_table() {
+    let store = SessionStore::open_in_memory().expect("open");
+    let connection = store.connection.lock();
+    let queries = [
+        "UPDATE executions SET state = 'interrupted'
+         WHERE state IN ('queued', 'running', 'waiting_input')",
+        "UPDATE handoffs SET state = 'failed' WHERE state = 'preparing'",
+        "UPDATE activities SET status = 'interrupted'
+         WHERE status IN ('queued', 'starting', 'running', 'waiting')",
+        "DELETE FROM canonical_messages WHERE execution_id = 1",
+        super::conversations::LATEST_EXECUTIONS,
+        super::conversations::LATEST_HANDOFFS,
+    ];
+    for query in queries {
+        let mut statement = connection
+            .prepare(&format!("EXPLAIN QUERY PLAN {query}"))
+            .expect("prepare");
+        let given = vec![rusqlite::types::Null; statement.parameter_count()];
+        let steps: Vec<String> = statement
+            .query_map(rusqlite::params_from_iter(given), |row| row.get(3))
+            .expect("explain")
+            .collect::<Result<_, _>>()
+            .expect("steps");
+        for step in steps {
+            assert!(
+                !step.starts_with("SCAN") || step.contains("_unfinished"),
+                "{query}\nreads a whole table: {step}"
+            );
+        }
+    }
 }

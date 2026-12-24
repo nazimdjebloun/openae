@@ -1406,7 +1406,7 @@ fn conversations_restore_from_disk_after_restart(cx: &mut TestAppContext) {
             .schema_version()
             .expect("schema version")
     });
-    assert_eq!(version, 8);
+    assert_eq!(version, 9);
     drop(store);
 
     // Reopen the same SQLite file in a fresh store.

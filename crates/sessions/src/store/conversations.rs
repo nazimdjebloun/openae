@@ -12,6 +12,28 @@ use crate::model::{
     ProviderParticipation,
 };
 
+/// The newest execution of every conversation of a project. Each is looked up
+/// on its own: grouping the table would read every project's.
+pub(super) const LATEST_EXECUTIONS: &str =
+    "SELECT e.id, e.conversation_id, e.provider_id, e.native_session_id, e.state,
+            e.started_at, e.finished_at, e.error, e.created_at, e.updated_at
+     FROM conversations c
+     JOIN executions e ON e.id =
+         (SELECT MAX(id) FROM executions WHERE conversation_id = c.id)
+     WHERE c.project_root = ?1";
+
+/// The newest handoff of every conversation of a project, looked up the same
+/// way.
+pub(super) const LATEST_HANDOFFS: &str =
+    "SELECT h.id, h.conversation_id, h.from_provider, h.to_provider, h.state, h.summary,
+            h.summary_version, h.context_from_seq, h.context_to_seq, h.destination_limit,
+            h.from_native_session_id, h.to_native_session_id, h.error, h.delivered_at,
+            h.created_at, h.completed_at
+     FROM conversations c
+     JOIN handoffs h ON h.id =
+         (SELECT MAX(id) FROM handoffs WHERE conversation_id = c.id)
+     WHERE c.project_root = ?1";
+
 impl SessionStore {
     /// Creates one openAE conversation and, when a native session is already
     /// known, its first provider participation.
@@ -130,16 +152,7 @@ impl SessionStore {
         project_root: &str,
     ) -> Result<Vec<ExecutionRecord>, SessionError> {
         let connection = self.connection.lock();
-        let mut statement = connection.prepare_cached(
-            "SELECT e.id, e.conversation_id, e.provider_id, e.native_session_id, e.state,
-                    e.started_at, e.finished_at, e.error, e.created_at, e.updated_at
-             FROM executions e
-             JOIN (
-                 SELECT conversation_id, MAX(id) AS id FROM executions GROUP BY conversation_id
-             ) latest ON latest.id = e.id
-             JOIN conversations c ON c.id = e.conversation_id
-             WHERE c.project_root = ?1",
-        )?;
+        let mut statement = connection.prepare_cached(LATEST_EXECUTIONS)?;
         let rows = statement.query_map(params![project_root], execution_from_row)?;
         let mut out = Vec::new();
         for row in rows {
@@ -154,18 +167,7 @@ impl SessionStore {
         project_root: &str,
     ) -> Result<Vec<HandoffRecord>, SessionError> {
         let connection = self.connection.lock();
-        let mut statement = connection.prepare_cached(
-            "SELECT h.id, h.conversation_id, h.from_provider, h.to_provider, h.state, h.summary,
-                    h.summary_version, h.context_from_seq, h.context_to_seq, h.destination_limit,
-                    h.from_native_session_id, h.to_native_session_id, h.error, h.delivered_at,
-                    h.created_at, h.completed_at
-             FROM handoffs h
-             JOIN (
-                 SELECT conversation_id, MAX(id) AS id FROM handoffs GROUP BY conversation_id
-             ) latest ON latest.id = h.id
-             JOIN conversations c ON c.id = h.conversation_id
-             WHERE c.project_root = ?1",
-        )?;
+        let mut statement = connection.prepare_cached(LATEST_HANDOFFS)?;
         let rows = statement.query_map(params![project_root], handoff_from_row)?;
         let mut out = Vec::new();
         for row in rows {

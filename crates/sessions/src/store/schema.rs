@@ -239,6 +239,28 @@ pub(super) const MIGRATIONS: &[Migration] = &[
             );
         ",
     },
+    // What the clean-up at launch looks for is nearly always nothing. These
+    // hold only the rows it is about, so finding them doesn't take longer as
+    // the history grows. Their conditions are those of the queries, word for
+    // word: SQLite uses them only then.
+    //
+    // The other two are for deleting a conversation, which looks for the
+    // messages of each of its turns and switches.
+    Migration {
+        version: 9,
+        sql: "
+            CREATE INDEX IF NOT EXISTS executions_unfinished ON executions (state)
+                WHERE state IN ('queued', 'running', 'waiting_input');
+            CREATE INDEX IF NOT EXISTS handoffs_unfinished ON handoffs (state)
+                WHERE state = 'preparing';
+            CREATE INDEX IF NOT EXISTS activities_unfinished ON activities (status)
+                WHERE status IN ('queued', 'starting', 'running', 'waiting');
+            CREATE INDEX IF NOT EXISTS messages_execution
+                ON canonical_messages (execution_id);
+            CREATE INDEX IF NOT EXISTS messages_handoff
+                ON canonical_messages (handoff_id);
+        ",
+    },
 ];
 
 pub(super) fn apply_migrations(connection: &mut Connection) -> Result<(), SessionError> {
