@@ -125,6 +125,9 @@ impl ChatStore {
         kind: HarnessKind,
         cx: &mut Context<Self>,
     ) {
+        if self.ended {
+            return;
+        }
         let mut changed = false;
         let mut transcript_ids: Vec<String> = Vec::new();
         let mut sync_ids: Vec<String> = Vec::new();
@@ -500,16 +503,8 @@ impl ChatStore {
 /// it went.
 fn end_turn(db: &Database, live: &mut LiveSession, outcome: TurnOutcome, now: i64) {
     // Some providers end a turn without closing the open text or reasoning
-    // block (notably an interrupted stream). Keep what was shown by moving
-    // it into the transcript.
-    if !live.streaming_text.is_empty() {
-        let text = std::mem::take(&mut live.streaming_text);
-        push_live_entry(live, TranscriptEntry::AssistantText { text });
-    }
-    if !live.streaming_thinking.is_empty() {
-        let text = std::mem::take(&mut live.streaming_thinking);
-        push_live_entry(live, TranscriptEntry::Reasoning { text });
-    }
+    // block (notably an interrupted stream).
+    keep_streamed(live);
     live.held.clear();
     live.status = SessionLiveStatus::Idle;
     let (state, error) = match outcome {
@@ -539,6 +534,36 @@ fn end_turn(db: &Database, live: &mut LiveSession, outcome: TurnOutcome, now: i6
     );
     place_steered(db, live, now);
     touch(db, &conversation_id, now);
+}
+
+/// Stores what a running turn said and did so far: openAE stops following it.
+/// The turn itself stays open in the database, which the next start takes for
+/// one that was cut off.
+pub(super) fn keep_unfinished(db: &Database, live: &mut LiveSession, now: i64) {
+    let Some(turn) = live
+        .execution
+        .as_ref()
+        .filter(|turn| turn.state.is_active())
+    else {
+        return;
+    };
+    let turn_id = turn.id;
+    keep_streamed(live);
+    let (id, provider) = (live.conversation_id.clone(), live.harness.id());
+    flush_live_entries(db, &id, live, provider, Some(turn_id), None, now);
+    place_steered(db, live, now);
+}
+
+/// Moves what was being written into the transcript.
+fn keep_streamed(live: &mut LiveSession) {
+    if !live.streaming_text.is_empty() {
+        let text = std::mem::take(&mut live.streaming_text);
+        push_live_entry(live, TranscriptEntry::AssistantText { text });
+    }
+    if !live.streaming_thinking.is_empty() {
+        let text = std::mem::take(&mut live.streaming_thinking);
+        push_live_entry(live, TranscriptEntry::Reasoning { text });
+    }
 }
 
 /// Notes that something happened in the conversation just now.

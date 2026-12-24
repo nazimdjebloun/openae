@@ -360,6 +360,28 @@ fn plan_provider_sync(
         }
     }
 
+    // 3. A reply that was cut off here, as openAE closed in the middle of it:
+    // the provider may have kept a little more or less of it.
+    for (item_index, item) in entries.iter().enumerate() {
+        let TranscriptEntry::AssistantText { text } = &item.entry else {
+            continue;
+        };
+        if matches[item_index].is_some() {
+            continue;
+        }
+        let cut_off = eligible.iter().copied().find(|&row| {
+            let message = &messages[row];
+            !used[row]
+                && message.kind == MessageKind::Assistant
+                && message.provider_key.is_none()
+                && is_start_of_other(&message.text, text)
+        });
+        if let Some(row) = cut_off {
+            used[row] = true;
+            matches[item_index] = Some(SyncMatch { row, refresh: true });
+        }
+    }
+
     // Where does the current segment start? Provider items matched to rows
     // before the segment belong to earlier history of this provider session
     // (for example a session reused after a round-trip handoff).
@@ -478,6 +500,12 @@ fn plan_provider_sync(
     }
 
     Some(ProviderSyncPlan { ordered, changed })
+}
+
+/// Whether one of two texts goes on where the other stops.
+fn is_start_of_other(one: &str, other: &str) -> bool {
+    let (one, other) = (one.trim(), other.trim());
+    !one.is_empty() && !other.is_empty() && (one.starts_with(other) || other.starts_with(one))
 }
 
 pub(super) fn new_message_for_entry(

@@ -31,4 +31,6 @@ pub use model::{
 };
 pub use overview::{Overview, overview, short_title};
 pub use reading::{Passage, TOOL as READ_TOOL, read_passage};
-pub use store::{CLOSED_DURING_TURN, SessionError, SessionStore, new_conversation_id};
+pub use store::{
+    CLOSED_DURING_SWITCH, CLOSED_DURING_TURN, SessionError, SessionStore, new_conversation_id,
+};

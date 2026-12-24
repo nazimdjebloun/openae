@@ -597,6 +597,17 @@ impl ChatStore {
     }
 }
 
+/// Closes the switch that is being prepared for a chat nobody goes on with:
+/// its window closed. The provider stays the one it was.
+pub(super) fn abandon(db: &Database, live: &mut LiveSession, now: i64) {
+    let preparing = |handoff: &mut HandoffRecord| handoff.state == HandoffState::Preparing;
+    if let Some(handoff) = live.handoff.take_if(preparing) {
+        db.write("close the unfinished switch", move |db| {
+            db.fail_handoff(handoff.id, sessions::CLOSED_DURING_SWITCH, now)
+        });
+    }
+}
+
 /// A summary that is being written, by whom, and how to stop it.
 pub(super) struct Writer {
     handoff_id: i64,

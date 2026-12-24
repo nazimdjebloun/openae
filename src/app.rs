@@ -132,6 +132,7 @@ pub fn run() {
                 if let Some(root) = crate::windows::closed(window_id, cx) {
                     crate::terminals::list::close_of(&root, cx);
                     crate::browser::list::close_of(&root, cx);
+                    crate::chat::at_work::end_of(&root, cx);
                 }
                 if cx.windows().is_empty() {
                     crate::chat::at_work::end_all(cx);
@@ -142,7 +143,7 @@ pub fn run() {
                     sessions_exit.finish();
                     settings_exit.update(cx, |store, _| store.flush_blocking());
                     projects_exit.update(cx, |store, _| store.flush_blocking());
-                    quit_when_ended(cx);
+                    quit_when_ended(sessions_exit.clone(), cx);
                 }
             })
             .detach();
@@ -175,13 +176,16 @@ pub fn run() {
 }
 
 /// Quits once the agents have stopped, or when that takes too long.
-fn quit_when_ended(cx: &mut App) {
+fn quit_when_ended(sessions: Database, cx: &mut App) {
     let ended = cx
         .background_executor()
         .spawn(async { crate::chat::store::wait_for_ends() });
     let too_long = cx.background_executor().timer(LONGEST_END);
     cx.spawn(async move |cx| {
         smol::future::or(ended, too_long).await;
+        // The last chats go only after their window, and store what their
+        // agents were in the middle of.
+        sessions.finish();
         cx.update(|cx| cx.quit());
     })
     .detach();

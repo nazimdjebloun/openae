@@ -561,6 +561,9 @@ pub struct ChatStore {
     /// timer loop behind (important for short-lived test contexts).
     ticker_task: Option<Task<()>>,
     refresh_count: usize,
+    /// Its agents were let go of for good: what they still say is left out, as
+    /// what they said before is stored already.
+    ended: bool,
 }
 
 /// Kept by a tab for as long as it shows a conversation.
@@ -645,6 +648,7 @@ impl ChatStore {
             kept_tabs: Vec::new(),
             ticker_task: None,
             refresh_count: 0,
+            ended: false,
         };
         // The one read the window waits for: it says which tabs come back.
         this.read_lists_now();
@@ -707,8 +711,22 @@ impl ChatStore {
             .collect()
     }
 
-    /// Lets go of every provider, and ends what its agents are on.
-    pub(in crate::chat) fn end_agents(&mut self) {
+    /// Ends everything here for good: the window closed. A message that still
+    /// waited is a draft again.
+    pub(in crate::chat) fn end(&mut self, cx: &mut Context<Self>) {
+        self.end_agents();
+        self.give_up_waiting(cx);
+    }
+
+    /// Lets go of every provider, and ends what its agents are on. What they
+    /// said so far is kept.
+    fn end_agents(&mut self) {
+        self.ended = true;
+        let now = when::unix_now();
+        for live in self.chats.lives_mut() {
+            events::keep_unfinished(&self.db, live, now);
+            handoff::abandon(&self.db, live, now);
+        }
         for kind in HarnessKind::ALL {
             if let Some(harness) = self.providers[kind].harness.take() {
                 connect::end(harness, self.work_of(kind));

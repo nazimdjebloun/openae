@@ -104,14 +104,30 @@ pub(crate) fn store_of(root: &Path, cx: &App) -> Option<Entity<ChatStore>> {
 /// Ends the agents of every project: openAE is closing. They have when
 /// [`wait_for_ends`](super::store::wait_for_ends) returns.
 pub(crate) fn end_all(cx: &mut App) {
-    let stores: Vec<_> = AgentsAtWork::shared(cx)
-        .read(cx)
-        .0
-        .values()
-        .filter_map(|tracked| tracked.store.upgrade())
-        .collect();
-    for store in stores {
-        store.update(cx, |store, _| store.end_agents());
+    end_where(|_| true, cx);
+}
+
+/// Ends the agents of the project at `root`: its window closed. Its store
+/// goes too, but only once the last frame that drew it does, which may take
+/// until something else is drawn.
+pub(crate) fn end_of(root: &Path, cx: &mut App) {
+    end_where(|other| other == root, cx);
+}
+
+/// Ends the agents of the projects that are `meant`, and forgets them.
+fn end_where(meant: impl Fn(&Path) -> bool, cx: &mut App) {
+    let stores = AgentsAtWork::shared(cx).update(cx, |agents, cx| {
+        let ending: Vec<_> = agents
+            .0
+            .extract_if(|_, tracked| meant(&tracked.root))
+            .collect();
+        cx.notify();
+        ending
+    });
+    for (_, tracked) in stores {
+        if let Some(store) = tracked.store.upgrade() {
+            store.update(cx, |store, cx| store.end(cx));
+        }
     }
 }
 

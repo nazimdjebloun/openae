@@ -100,6 +100,10 @@ impl Chats {
         self.0.values().filter_map(|chat| chat.live.as_ref())
     }
 
+    pub(super) fn lives_mut(&mut self) -> impl Iterator<Item = &mut LiveSession> {
+        self.0.values_mut().filter_map(|chat| chat.live.as_mut())
+    }
+
     /// The loaded chats nothing happened in for `long`. For one that is at
     /// work it starts over.
     pub(super) fn idle_for(&mut self, long: Duration) -> Vec<String> {
