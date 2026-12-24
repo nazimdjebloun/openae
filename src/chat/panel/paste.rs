@@ -55,12 +55,10 @@ impl ChatPanel {
         window: &mut gpui_kit::Window,
         cx: &mut Context<Self>,
     ) {
-        let name = format!(
-            "{:016x}{:x}.{}",
-            picture.id(),
-            picture.bytes().len(),
-            ending(picture.format())
-        );
+        let ending = ending(picture.format());
+        // Its file is named after its bytes, which takes a moment. Until then
+        // the card goes by this, where nothing is.
+        let name = format!("{:016x}{:x}.{ending}", picture.id(), picture.bytes().len(),);
         let Some(path) = host::pictures::place(&name) else {
             not_attached(window, cx);
             return;
@@ -80,17 +78,23 @@ impl ChatPanel {
         self.keep_draft(cx);
         cx.notify();
         let saved = cx.background_spawn(async move {
-            host::pictures::keep(&name, || as_file(picture))
+            agent::images::keep_bytes(as_file(picture)?, ending)
                 .log_err("chat", "keep a pasted picture")
                 .flatten()
                 .map(Attached::read)
         });
+        let id = self.conversation_id.clone();
+        let db = self.store.read(cx).database();
         cx.spawn_in(window, async move |this, cx| {
             let saved = saved.await;
-            this.update_in(cx, |this, window, cx| {
-                this.picture_saved(&path, saved, window, cx);
-            })
-            .ok();
+            let tab = this.update_in(cx, |this, window, cx| {
+                this.picture_saved(&path, saved.clone(), window, cx);
+            });
+            // The tab was closed meanwhile, and its draft still has the card.
+            if tab.is_err() {
+                cx.update(|_, cx| drafts::picture_saved(&id, &path, saved, &db, cx))
+                    .ok();
+            }
         })
         .detach();
     }
@@ -103,15 +107,11 @@ impl ChatPanel {
         cx: &mut Context<Self>,
     ) {
         // It may have been taken out meanwhile.
-        if let Some(at) = self.attachments.iter().position(|a| a.chip.path == path) {
-            match saved {
-                Some(saved) => self.attachments[at] = saved,
-                None => {
-                    self.attachments.remove(at);
-                    // Not without the picture.
-                    self.send_when_saved = false;
-                    not_attached(window, cx);
-                }
+        if settle(&mut self.attachments, path, saved.as_ref()) {
+            if saved.is_none() {
+                // Not without the picture.
+                self.send_when_saved = false;
+                not_attached(window, cx);
             }
             self.keep_draft(cx);
             cx.notify();
@@ -127,6 +127,35 @@ impl ChatPanel {
     pub(super) fn saving(&self) -> bool {
         self.attachments.iter().any(|attached| attached.saving)
     }
+}
+
+/// Puts the picture that was `saved` in place of its card, which went by
+/// `path`, or takes that out when it couldn't be, or is attached already.
+/// Whether the card was still there.
+pub(in crate::chat) fn settle(
+    attachments: &mut Vec<Attached>,
+    path: &std::path::Path,
+    saved: Option<&Attached>,
+) -> bool {
+    let Some(at) = attachments
+        .iter()
+        .position(|a| a.saving && a.chip.path == path)
+    else {
+        return false;
+    };
+    match saved {
+        Some(saved)
+            if !attachments
+                .iter()
+                .any(|a| !a.saving && a.chip.path == saved.chip.path) =>
+        {
+            attachments[at] = saved.clone();
+        }
+        _ => {
+            attachments.remove(at);
+        }
+    }
+    true
 }
 
 fn not_attached(window: &mut gpui_kit::Window, cx: &mut App) {

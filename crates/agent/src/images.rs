@@ -6,6 +6,7 @@
 //! names it with a mark at its end; see [`host::pictures`].
 
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::io;
 use std::path::PathBuf;
 
 use base64::Engine as _;
@@ -88,13 +89,28 @@ fn save(mime: &str, data: &str) -> Option<PathBuf> {
         "image/svg+xml" => "svg",
         _ => return None,
     };
-    let mut hasher = DefaultHasher::new();
-    data.hash(&mut hasher);
-    let name = format!("{:016x}{:x}.{ending}", hasher.finish(), data.len());
-    host::pictures::keep(&name, || {
+    host::pictures::keep(&name(data, ending), || {
         base64::engine::general_purpose::STANDARD.decode(data).ok()
     })
     .log_err("agent", "keep a picture")?
+}
+
+/// Keeps the picture `bytes`, a file that ends with `ending`. An agent that
+/// reads that file sends the same bytes back, and they are not kept twice.
+///
+/// # Errors
+///
+/// When the file can't be written.
+pub fn keep_bytes(bytes: Vec<u8>, ending: &str) -> io::Result<Option<PathBuf>> {
+    let encoded = base64::engine::general_purpose::STANDARD.encode(&bytes);
+    host::pictures::keep(&name(&encoded, ending), || Some(bytes))
+}
+
+/// What the file of the picture with this base64 text is called.
+fn name(data: &str, ending: &str) -> String {
+    let mut hasher = DefaultHasher::new();
+    data.hash(&mut hasher);
+    format!("{:016x}{:x}.{ending}", hasher.finish(), data.len())
 }
 
 /// What a tool's row says once it is done: its result, or what it was asked

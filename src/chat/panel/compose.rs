@@ -42,6 +42,11 @@ impl Attached {
         &self.chip.name
     }
 
+    /// Whether it is a pasted picture whose file is still being written.
+    pub(crate) fn is_saving(&self) -> bool {
+        self.saving
+    }
+
     /// The file or folder it is, unless it is an open tab or a chat.
     pub(crate) fn file(&self) -> Option<&std::path::Path> {
         self.tab.is_none().then_some(&*self.chip.path)

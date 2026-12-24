@@ -59,6 +59,7 @@ mod waiting;
 use activity::ActivityPanel;
 use answer::question_card;
 pub(super) use compose::Attached;
+pub(super) use paste::settle;
 use compose::destination_label;
 use drawer::Drawer;
 use held::{Answered, card_answers, card_heading, held};

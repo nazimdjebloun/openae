@@ -7,14 +7,14 @@
 //! or a page is gone by then. Linked chats are, by their links.
 
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use gpui_kit::{App, Global, Task};
 use host::log::LogErr as _;
 use sessions::DraftRecord;
 
-use super::panel::Attached;
+use super::panel::{Attached, settle};
 use super::store::Database;
 use crate::agent_tools::TabLink;
 use crate::when;
@@ -65,6 +65,8 @@ impl Draft {
         let files: Vec<_> = self
             .attachments
             .iter()
+            // One that is still being written has no file to name yet.
+            .filter(|attached| !attached.is_saving())
             .filter_map(|attached| {
                 let chat = attached.chat_link().map(ToString::to_string);
                 let file = || Some(attached.file()?.to_string_lossy().into_owned());
@@ -147,6 +149,23 @@ pub(super) fn keep(conversation_id: &str, draft: Draft, db: &Database, cx: &mut 
     }
     save_soon(conversation_id, db, cx);
     before.map(|before| before.label()) != label
+}
+
+/// A picture pasted into the draft of a closed tab is a file now, or
+/// couldn't become one. See [`settle`].
+pub(super) fn picture_saved(
+    conversation_id: &str,
+    path: &Path,
+    saved: Option<Attached>,
+    db: &Database,
+    cx: &mut App,
+) {
+    let Some(mut draft) = get(conversation_id, cx).cloned() else {
+        return;
+    };
+    if settle(&mut draft.attachments, path, saved.as_ref()) {
+        keep(conversation_id, draft, db, cx);
+    }
 }
 
 /// Takes a draft out, with its conversation: nothing of it is stored any
