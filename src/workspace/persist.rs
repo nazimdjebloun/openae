@@ -46,6 +46,8 @@ const SAVE_DELAY: Duration = Duration::from_secs(1);
 pub(super) struct Persistence {
     /// The window's place on screen, kept current for saving.
     pub(super) bounds: Option<WindowBoundsState>,
+    /// The window moved or changed size since the last save.
+    pub(super) moved: bool,
     /// The pending debounced save.
     pub(super) save_task: Option<Task<()>>,
 }
@@ -98,10 +100,13 @@ fn saved_number(info: &Value) -> Option<u64> {
     info.get("number")?.as_u64()
 }
 
-/// A window's bounds as the state file keeps them.
-pub(super) fn bounds_state(bounds: WindowBounds) -> WindowBoundsState {
-    let (rect, maximized) = match bounds {
-        WindowBounds::Windowed(rect) => (rect, false),
+/// `window`'s bounds as the state file keeps them. A minimized window counts
+/// as what it goes back to.
+pub(super) fn bounds_state(window: &Window) -> WindowBoundsState {
+    let (rect, maximized) = match window.window_bounds() {
+        WindowBounds::Windowed(rect) => {
+            (rect, crate::ui::window_effects::returns_maximized(window))
+        }
         WindowBounds::Maximized(rect) | WindowBounds::Fullscreen(rect) => (rect, true),
     };
     WindowBoundsState {
@@ -467,6 +472,16 @@ impl Workspace {
         self.project_id.is_some() && self.missing.is_none()
     }
 
+    /// Keeps where the window is now, to be saved.
+    pub(super) fn note_bounds(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let bounds = Some(bounds_state(window));
+        if self.persist.bounds != bounds {
+            self.persist.bounds = bounds;
+            self.persist.moved = true;
+            self.schedule_save(cx);
+        }
+    }
+
     /// Saves about a second from now, unless something else changes first.
     pub(super) fn schedule_save(&mut self, cx: &mut Context<Self>) {
         if !self.can_save() {
@@ -483,6 +498,9 @@ impl Workspace {
     /// rebuilding this workspace.
     pub(super) fn save(&mut self, cx: &mut Context<Self>) {
         self.persist.save_task = None;
+        if std::mem::take(&mut self.persist.moved) {
+            self.keep_window(cx);
+        }
         if !self.can_save() {
             return;
         }
@@ -498,17 +516,23 @@ impl Workspace {
     /// quit before a background write would run.
     pub(super) fn save_now(&mut self, cx: &mut App) {
         self.persist.save_task = None;
-        if !self.can_save() {
-            return;
-        }
-        let Some(id) = self.project_id.clone() else {
-            return;
-        };
-        let saved = self.saved_state(cx);
+        self.keep_window(cx);
+        let id = self.project_id.clone().filter(|_| self.can_save());
+        let saved = id.map(|id| (id, self.saved_state(cx)));
         self.projects.update(cx, |store, cx| {
-            store.save_state(&id, saved, cx);
+            if let Some((id, saved)) = saved {
+                store.save_state(&id, saved, cx);
+            }
             store.flush_blocking();
         });
+    }
+
+    /// The next launch opens where this window is.
+    fn keep_window(&self, cx: &mut App) {
+        if let Some(bounds) = self.persist.bounds {
+            self.projects
+                .update(cx, |store, cx| store.keep_window(bounds, cx));
+        }
     }
 }
 

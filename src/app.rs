@@ -7,7 +7,9 @@ use std::time::Duration;
 
 use gpui_kit::component::TitleBar;
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Bounds, QuitMode, WindowBounds, WindowOptions, point, px, size};
+use gpui_kit::{
+    App, Bounds, DisplayId, Pixels, QuitMode, WindowBounds, WindowOptions, point, px, size,
+};
 use projects::migrate_legacy_state;
 use projects::state::{self, WindowBoundsState};
 use sessions::{SessionError, SessionStore};
@@ -16,7 +18,7 @@ use settings::SETTINGS_FILE;
 use crate::chat::Database;
 use crate::project_store::ProjectStore;
 use crate::settings_store::SettingsStore;
-use crate::ui::size;
+use crate::ui::{size, window_effects};
 
 /// The app's SQLite file for openAE-owned conversations, executions, handoffs
 /// and session discovery, beside `state.json`.
@@ -288,19 +290,31 @@ pub(crate) fn open_project_window(
     let saved = project_id
         .as_ref()
         .and_then(|id| projects.update(cx, |store, cx| store.load_state(id, cx)));
-    let bounds = saved
-        .as_ref()
-        .and_then(|saved| saved.window_bounds)
-        .and_then(|bounds| on_screen(bounds, cx))
-        .unwrap_or_else(|| WindowBounds::Windowed(Bounds::centered(None, size::app_window(), cx)));
+    // openAE starts where it was closed, whichever project it opens. One more
+    // window goes where its project was.
+    let last = projects
+        .read(cx)
+        .last_window()
+        .filter(|_| cx.windows().is_empty());
+    let place = last
+        .or_else(|| saved.as_ref().and_then(|saved| saved.window_bounds))
+        .and_then(|bounds| Place::of(bounds, cx));
+    let over = place.as_ref().and_then(|place| place.over);
     let options = WindowOptions {
-        window_bounds: Some(bounds),
+        window_bounds: Some(place.as_ref().map_or_else(
+            || WindowBounds::Windowed(Bounds::centered(None, size::app_window(), cx)),
+            |place| place.bounds,
+        )),
+        display_id: place.map(|place| place.display),
         window_min_size: Some(size::app_window_least()),
         window_background: crate::ui::theme::backdrop(),
         ..TitleBar::window_options()
     };
     gpui_kit::open_window(options, cx, move |window, cx| {
         window.set_window_title("openAE");
+        if let Some(over) = over {
+            window_effects::maximize_over(window, over, cx);
+        }
         cx.new(|cx| {
             crate::perf::span(
                 || "workspace new".into(),
@@ -315,20 +329,47 @@ pub(crate) fn open_project_window(
     .detach_and_log_err(cx);
 }
 
-/// Saved bounds as window bounds, if their title bar is still on a screen
-/// (a monitor may have been unplugged since).
-fn on_screen(saved: WindowBoundsState, cx: &App) -> Option<WindowBounds> {
-    let rect = Bounds::new(
-        point(px(saved.x), px(saved.y)),
-        size(px(saved.width), px(saved.height)),
-    );
-    let title_bar = Bounds::new(rect.origin, size(rect.size.width, size::toolbar()));
-    cx.displays()
-        .iter()
-        .any(|display| display.bounds().intersects(&title_bar))
-        .then_some(if saved.maximized {
-            WindowBounds::Maximized(rect)
+/// Where a window opens again.
+struct Place {
+    bounds: WindowBounds,
+    display: DisplayId,
+    /// The bounds it goes back to from maximized, where `bounds` can't say.
+    over: Option<Bounds<Pixels>>,
+}
+
+impl Place {
+    /// The place `saved` is, if that is still on a screen (a monitor may have
+    /// been unplugged since).
+    fn of(saved: WindowBoundsState, cx: &App) -> Option<Self> {
+        let rect = Bounds::new(
+            point(px(saved.x), px(saved.y)),
+            size(px(saved.width), px(saved.height)),
+        );
+        let title_bar = Bounds::new(rect.origin, size(rect.size.width, size::toolbar()));
+        let displays = cx.displays();
+        if !displays
+            .iter()
+            .any(|display| display.bounds().intersects(&title_bar))
+        {
+            return None;
+        }
+        let display = displays
+            .iter()
+            .find(|display| display.bounds().contains(&rect.center()))?;
+        let (bounds, over) = if !saved.maximized {
+            (WindowBounds::Windowed(rect), None)
+        } else if cfg!(target_os = "windows") {
+            // GPUI shows a window at the bounds it goes back to first, and
+            // maximizes it after that, for all to see. So it opens as large
+            // as it will be.
+            (WindowBounds::Windowed(display.visible_bounds()), Some(rect))
         } else {
-            WindowBounds::Windowed(rect)
+            (WindowBounds::Maximized(rect), None)
+        };
+        Some(Self {
+            bounds,
+            display: display.id(),
+            over,
         })
+    }
 }

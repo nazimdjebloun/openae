@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 
 use persist::{LoadProblem, store};
 
-use crate::state::{STATE_FILE, STATE_VERSION, WorkspaceState};
+use crate::state::{STATE_FILE, STATE_VERSION, WindowBoundsState, WorkspaceState};
 
 /// The version written into [`ProjectsFile`].
 pub const PROJECTS_VERSION: u32 = 1;
@@ -168,6 +168,8 @@ pub struct ProjectsFile {
     pub version: u32,
     /// The project to reopen on launch.
     pub last_project: Option<ProjectId>,
+    /// Where the window used last was, for the next launch.
+    pub last_window: Option<WindowBoundsState>,
     /// Every added project, in the order the user put them.
     pub projects: Vec<Project>,
 }
@@ -177,6 +179,7 @@ impl Default for ProjectsFile {
         Self {
             version: PROJECTS_VERSION,
             last_project: None,
+            last_window: None,
             projects: Vec::new(),
         }
     }

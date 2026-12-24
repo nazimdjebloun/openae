@@ -15,7 +15,7 @@ use std::time::Duration;
 use gpui_kit::prelude::*;
 use gpui_kit::{AppContext, SharedString, Task};
 use persist::{LoadProblem, unix_now};
-use projects::state::WorkspaceState;
+use projects::state::{WindowBoundsState, WorkspaceState};
 use projects::{
     PROJECTS_FILE, Project, ProjectId, ProjectsFile, folder_name_problem, load_project_state,
     load_projects, project_state_path, save_project_state, save_projects,
@@ -522,6 +522,22 @@ impl ProjectStore {
         }
         self.registry.touch_opened(id, unix_now());
         self.registry_changed(cx);
+    }
+
+    /// Where the window used last was.
+    pub fn last_window(&self) -> Option<WindowBoundsState> {
+        self.registry.last_window
+    }
+
+    /// Keeps where a window is now, for the next launch.
+    pub fn keep_window(&mut self, bounds: WindowBoundsState, cx: &mut Context<Self>) {
+        if self.registry.last_window == Some(bounds) {
+            return;
+        }
+        self.registry.last_window = Some(bounds);
+        if self.dir.is_some() && !self.locked {
+            self.queue_op(Op::Registry(self.registry.clone()), cx);
+        }
     }
 
     /// `id`'s saved layout: from memory if seen this run, otherwise read from

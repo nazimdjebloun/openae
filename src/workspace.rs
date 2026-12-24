@@ -450,8 +450,10 @@ impl Workspace {
             });
 
         let bounds_changed = cx.observe_window_bounds(window, |this, window, cx| {
-            this.persist.bounds = Some(persist::bounds_state(window.window_bounds()));
-            this.schedule_save(cx);
+            this.note_bounds(window, cx);
+            // As a window opens maximized, the bounds it goes back to are only
+            // set after its size.
+            cx.on_next_frame(window, |this, window, cx| this.note_bounds(window, cx));
         });
         // The last save, as the window closes.
         let closing = cx.on_release(|this, cx| this.save_now(cx));
@@ -549,7 +551,8 @@ impl Workspace {
             focus,
             palette: None,
             persist: persist::Persistence {
-                bounds: Some(persist::bounds_state(window.window_bounds())),
+                bounds: Some(persist::bounds_state(window)),
+                moved: false,
                 save_task: None,
             },
             closing: false,

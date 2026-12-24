@@ -1,8 +1,8 @@
 //! Window-level effects the OS draws, outside GPUI's frames: the open and
-//! close animation, the frame's shadow, and how active a window looks. All
-//! of them do nothing off Windows.
+//! close animation, the frame's shadow, how active a window looks, and
+//! opening it maximized. All of them do nothing off Windows.
 
-use gpui_kit::{Window, WindowBackgroundAppearance};
+use gpui_kit::{App, Bounds, Pixels, Window, WindowBackgroundAppearance};
 
 /// Puts `window`'s backdrop right after GPUI changed it.
 ///
@@ -47,6 +47,28 @@ pub fn set_system_transitions(window: &Window, enabled: bool) {
     let _ = (window, enabled);
 }
 
+/// Maximizes `window`, which opened as large as the screen, without the
+/// animation. `normal` are the bounds it goes back to. Call it in the
+/// `open_window` builder.
+pub fn maximize_over(window: &Window, normal: Bounds<Pixels>, cx: &App) {
+    #[cfg(target_os = "windows")]
+    imp::maximize_over(window, normal, cx);
+    #[cfg(not(target_os = "windows"))]
+    let _ = (window, normal, cx);
+}
+
+/// Whether `window` is minimized and will be maximized again after that.
+/// GPUI takes it for a window of its normal size meanwhile.
+pub fn returns_maximized(window: &Window) -> bool {
+    #[cfg(target_os = "windows")]
+    return imp::returns_maximized(window);
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = window;
+        false
+    }
+}
+
 /// Drops the OS frame around `window`, and with it the drop shadow Windows
 /// draws for framed windows, keeping the rounded corners. For a window that
 /// draws its own title bar and floats over the app, where that shadow reads
@@ -73,9 +95,9 @@ pub fn mirror_activation_to_owner(window: &Window, active: bool) {
 
 #[cfg(target_os = "windows")]
 mod imp {
-    use gpui_kit::{Window, WindowBackgroundAppearance};
+    use gpui_kit::{App, Bounds, Pixels, Window, WindowBackgroundAppearance};
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-    use windows::Win32::Foundation::{FALSE, HWND, LPARAM, TRUE, WPARAM};
+    use windows::Win32::Foundation::{FALSE, HWND, LPARAM, RECT, TRUE, WPARAM};
     use windows::Win32::Graphics::Dwm::{
         DWM_SYSTEMBACKDROP_TYPE, DWM_WINDOW_CORNER_PREFERENCE, DWMSBT_AUTO, DWMSBT_MAINWINDOW,
         DWMSBT_TABBEDWINDOW, DWMSBT_TRANSIENTWINDOW, DWMWA_SYSTEMBACKDROP_TYPE,
@@ -84,9 +106,11 @@ mod imp {
     };
     use windows::Win32::Graphics::Gdi::{RDW_ALLCHILDREN, RDW_FRAME, RDW_INVALIDATE, RedrawWindow};
     use windows::Win32::UI::WindowsAndMessaging::{
-        GW_OWNER, GWL_EXSTYLE, GWL_STYLE, GetWindow, GetWindowLongPtrW, PostMessageW,
+        GW_OWNER, GWL_EXSTYLE, GWL_STYLE, GetClientRect, GetWindow, GetWindowLongPtrW,
+        GetWindowPlacement, GetWindowRect, PostMessageW, SW_SHOWMAXIMIZED, SW_SHOWMINIMIZED,
         SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetWindowLongPtrW,
-        SetWindowPos, WM_NCACTIVATE, WS_CAPTION, WS_EX_DLGMODALFRAME, WS_EX_WINDOWEDGE, WS_SYSMENU,
+        SetWindowPlacement, SetWindowPos, ShowWindow, WINDOWPLACEMENT, WM_NCACTIVATE,
+        WPF_RESTORETOMAXIMIZED, WS_CAPTION, WS_EX_DLGMODALFRAME, WS_EX_WINDOWEDGE, WS_SYSMENU,
     };
     use windows::core::BOOL;
 
@@ -223,9 +247,12 @@ mod imp {
     }
 
     pub(super) fn set_transitions(window: &Window, enabled: bool) {
-        let Some(hwnd) = hwnd(window) else {
-            return;
-        };
+        if let Some(hwnd) = hwnd(window) {
+            allow_transitions(hwnd, enabled);
+        }
+    }
+
+    fn allow_transitions(hwnd: HWND, enabled: bool) {
         let disabled: BOOL = if enabled { FALSE } else { TRUE };
         set_attribute(
             hwnd,
@@ -233,6 +260,75 @@ mod imp {
             &disabled,
             "animation",
         );
+    }
+
+    fn placement(hwnd: HWND) -> Option<WINDOWPLACEMENT> {
+        let mut placement = WINDOWPLACEMENT {
+            length: size_of::<WINDOWPLACEMENT>() as u32,
+            ..Default::default()
+        };
+        // SAFETY: `hwnd` is our own live window, and `placement` a value that
+        // names its size, written for the call.
+        unsafe { GetWindowPlacement(hwnd, &mut placement) }.ok()?;
+        Some(placement)
+    }
+
+    pub(super) fn returns_maximized(window: &Window) -> bool {
+        hwnd(window).and_then(placement).is_some_and(|placement| {
+            placement.showCmd == SW_SHOWMINIMIZED.0 as u32
+                && placement.flags.contains(WPF_RESTORETOMAXIMIZED)
+        })
+    }
+
+    pub(super) fn maximize_over(window: &Window, normal: Bounds<Pixels>, cx: &App) {
+        let Some(hwnd) = hwnd(window) else {
+            return;
+        };
+        let scale = window.scale_factor();
+        set_transitions(window, false);
+        // Windows calls the window back meanwhile, which needs the app that
+        // is borrowed for opening it now.
+        cx.spawn(async move |_| {
+            if let Err(err) = show_maximized(hwnd, normal, scale) {
+                host::log::warn("ui", format_args!("couldn't maximize the window: {err}"));
+            }
+            allow_transitions(hwnd, true);
+        })
+        .detach();
+    }
+
+    /// GPUI measures a window without its frame, and Windows with it.
+    fn show_maximized(hwnd: HWND, normal: Bounds<Pixels>, scale: f32) -> windows::core::Result<()> {
+        let (mut outer, mut inner) = (RECT::default(), RECT::default());
+        // SAFETY: `hwnd` is our own window. When it closed meanwhile the calls
+        // fail. The rectangles are written for the calls.
+        unsafe {
+            GetWindowRect(hwnd, &mut outer)?;
+            GetClientRect(hwnd, &mut inner)?;
+        }
+        let frame_width = outer.right - outer.left - inner.right;
+        let frame_height = outer.bottom - outer.top - inner.bottom;
+        let pixels = |length: Pixels| (f32::from(length) * scale).round() as i32;
+        let left = pixels(normal.origin.x) - frame_width / 2;
+        let top = pixels(normal.origin.y) - frame_height / 2;
+        let placement = WINDOWPLACEMENT {
+            length: size_of::<WINDOWPLACEMENT>() as u32,
+            showCmd: SW_SHOWMAXIMIZED.0 as u32,
+            rcNormalPosition: RECT {
+                left,
+                top,
+                right: left + pixels(normal.size.width) + frame_width,
+                bottom: top + pixels(normal.size.height) + frame_height,
+            },
+            ..Default::default()
+        };
+        // Maximized first: from any other state Windows moves the window to its
+        // normal bounds on the way.
+        // SAFETY: as above, and `placement` names its size.
+        unsafe {
+            let _ = ShowWindow(hwnd, SW_SHOWMAXIMIZED);
+            SetWindowPlacement(hwnd, &placement)
+        }
     }
 
     pub(super) fn remove_frame_shadow(window: &Window) {
