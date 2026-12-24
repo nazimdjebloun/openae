@@ -89,6 +89,7 @@ fn copied_conversation_omits_private_reasoning() {
         conversation_id: "test".to_owned(),
         harness: HarnessKind::OpenCode,
         native_session_id: None,
+        folder: Default::default(),
         title: "Test".to_owned(),
         status: SessionLiveStatus::Idle,
         usage: Usage {

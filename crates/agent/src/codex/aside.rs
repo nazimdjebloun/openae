@@ -1,6 +1,8 @@
 //! Asking a Codex thread something on the side: a copy of it that is never
 //! stored answers, read only and without a machine to run anything on.
 
+use std::path::Path;
+
 use serde_json::{Map, Value, json};
 
 use super::wire::text_of;
@@ -61,12 +63,14 @@ fn read(method: &str, params: &Value) -> Option<Heard> {
 pub(super) fn ask(
     codex: &CodexHarness,
     session: &SessionRef,
+    directory: &Path,
     setup: &SessionSetup,
     prompt: &str,
     give_up: &GiveUp,
 ) -> Result<String, HarnessError> {
     let mut params = Map::new();
     params.insert("threadId".to_string(), json!(session.provider_session_id));
+    params.insert("cwd".to_string(), json!(directory.to_string_lossy()));
     params.insert("ephemeral".to_string(), json!(true));
     params.insert("excludeTurns".to_string(), json!(true));
     params.insert("sandbox".to_string(), json!("read-only"));

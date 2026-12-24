@@ -210,8 +210,9 @@ impl ChatStore {
     }
 
     /// A store for another project, with the settings of this one.
-    pub(crate) fn for_project(&self, root: &Path) -> Self {
-        let mut other = Self::with_store(root.to_path_buf(), self.db.clone());
+    pub(crate) fn for_project(&self, project: ProjectId, root: &Path) -> Self {
+        let mut other = Self::with_store(project, root.to_path_buf(), self.db.clone());
+        other.filter = self.filter;
         other.default_chat = self.default_chat.clone();
         other.steering = self.steering;
         other.summaries = self.summaries;
@@ -256,7 +257,7 @@ impl ChatStore {
                     .filter(|record| record.deleted_at.is_none())
             },
             move |this, record, cx| match record {
-                Some(record) if Path::new(&record.project_root) != this.root => {
+                Some(record) if record.project_id != this.project.as_str() => {
                     cx.emit(ChatEvent::OpenElsewhere {
                         root: record.project_root.into(),
                         conversation_id: record.id,

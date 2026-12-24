@@ -84,7 +84,7 @@ impl ChatStore {
 
     /// Reads what was typed in this project's chats before a restart.
     pub(crate) fn load_drafts(&self, cx: &mut Context<Self>) {
-        drafts::load(&self.project_root_string(), &self.db, cx);
+        drafts::load(self.project.as_str(), &self.db, cx);
         // What still waited goes with the store, but its text must not.
         cx.on_release(|this, cx| this.give_up_waiting(cx)).detach();
     }
@@ -135,7 +135,7 @@ impl ChatStore {
                     if let Some(draft) = draft {
                         drafts::keep(&id, draft, &this.db, cx);
                     }
-                    this.reload_lists(cx);
+                    this.reload_row(&id, cx);
                     return;
                 };
                 let how = if draft.is_some() || record.title_locked {
@@ -145,7 +145,7 @@ impl ChatStore {
                 };
                 this.drop_row(&id);
                 this.put_away(&id, how, cx);
-                this.reload_lists(cx);
+                this.reload_row(&id, cx);
                 this.changed(cx);
             },
             cx,
@@ -169,7 +169,7 @@ impl ChatStore {
                 if let Some(draft) = draft {
                     drafts::keep(&id, draft, &this.db, cx);
                 }
-                this.reload_lists(cx);
+                this.reload_row(&id, cx);
                 if reopen {
                     this.open_conversation(&id, cx);
                 }

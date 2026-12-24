@@ -1,56 +1,104 @@
-//! Which providers a conversation ran on, and with which session.
+//! Which providers a conversation ran on, and with which sessions.
 
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, params};
 
-use super::rows::{PARTICIPATION_COLUMNS, participation_from_row, participation_row};
+use super::conversations::model_columns;
+use super::rows::{PARTICIPATIONS, all, ms, participation_from_row};
 use super::{SessionError, SessionStore};
 use crate::model::{ModelSpec, ProviderParticipation};
 
-impl SessionStore {
-    /// Records the provider-native session a conversation is now running on,
-    /// creating the participation when needed. Used when a new conversation
-    /// is opened before its provider session exists.
-    pub fn set_active_native_session(
-        &self,
-        conversation_id: &str,
-        provider_id: &str,
-        native_session_id: &str,
-        now: i64,
-    ) -> Result<bool, SessionError> {
-        let mut connection = self.connection.lock();
-        let tx = connection.transaction()?;
-        let changed = tx.execute(
-            "UPDATE conversations SET active_native_session_id = ?1, updated_at = ?2
-             WHERE id = ?3",
-            params![native_session_id, now, conversation_id],
-        )?;
-        if changed == 0 {
-            return Ok(false);
-        }
-        tx.execute(
-            "INSERT INTO provider_participations (
-                conversation_id, provider_id, native_session_id, agent,
-                model_provider_id, model_id, model_name, first_used_at, last_used_at
-             )
-             SELECT ?1, ?2, ?3, agent, model_provider_id, model_id, model_name, ?4, ?4
-             FROM conversations WHERE id = ?1
-             ON CONFLICT (conversation_id, provider_id) DO UPDATE SET
-                native_session_id = excluded.native_session_id,
-                last_used_at = excluded.last_used_at",
-            params![conversation_id, provider_id, native_session_id, now],
-        )?;
-        tx.commit()?;
-        Ok(true)
+/// The session something said by `provider` in a conversation belongs to: the
+/// one it goes on in, or else the one used last. Makes one when it had none.
+pub(super) fn session_of(
+    connection: &Connection,
+    conversation_id: &str,
+    provider: &str,
+    now: i64,
+    new_id: impl FnOnce() -> i64,
+) -> Result<i64, SessionError> {
+    let found = connection
+        .prepare_cached(
+            "SELECT id FROM chat_sessions WHERE chat_id = ?1 AND provider = ?2
+             ORDER BY id = (SELECT active_session_id FROM chats WHERE id = ?1) DESC,
+                      used_at DESC, id DESC
+             LIMIT 1",
+        )?
+        .query_row(params![conversation_id, provider], |row| row.get(0))
+        .optional()?;
+    match found {
+        Some(session) => Ok(session),
+        None => insert(connection, conversation_id, provider, None, now, new_id()),
     }
+}
 
+/// The session `native` of a conversation, as its provider calls it. That
+/// name goes to the one that had none yet, or else to a new session: one that
+/// was said something in keeps its own.
+pub(super) fn session_named(
+    connection: &Connection,
+    conversation_id: &str,
+    provider: &str,
+    native: &str,
+    now: i64,
+    new_id: impl FnOnce() -> i64,
+) -> Result<i64, SessionError> {
+    let found: Option<(i64, bool)> = connection
+        .prepare_cached(
+            "SELECT id, native_id IS NULL FROM chat_sessions
+             WHERE chat_id = ?1 AND provider = ?2 AND (native_id = ?3 OR native_id IS NULL)
+             ORDER BY native_id IS NULL, used_at DESC, id DESC
+             LIMIT 1",
+        )?
+        .query_row(params![conversation_id, provider, native], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })
+        .optional()?;
+    let (session, nameless) = match found {
+        Some(found) => found,
+        None => {
+            return insert(
+                connection,
+                conversation_id,
+                provider,
+                Some(native),
+                now,
+                new_id(),
+            );
+        }
+    };
+    if nameless {
+        connection
+            .prepare_cached("UPDATE chat_sessions SET native_id = ?1 WHERE id = ?2")?
+            .execute(params![native, session])?;
+    }
+    Ok(session)
+}
+
+fn insert(
+    connection: &Connection,
+    conversation_id: &str,
+    provider: &str,
+    native: Option<&str>,
+    now: i64,
+    id: i64,
+) -> Result<i64, SessionError> {
+    connection
+        .prepare_cached(
+            "INSERT INTO chat_sessions (id, chat_id, provider, native_id, created_at, used_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?5)",
+        )?
+        .execute(params![id, conversation_id, provider, native, ms(now)])?;
+    Ok(id)
+}
+
+impl SessionStore {
     /// Retargets a conversation that has not started yet (no canonical
     /// messages or executions) to a provider and model, optionally binding
     /// the native session created for its first message. With no native
-    /// session this only records the draft destination: the current native
-    /// session is cleared when the provider changes, and other providers'
-    /// participations are dropped when no execution references them (an
-    /// eagerly created empty session from before lazy creation). A mode and
-    /// an effort belong to their provider, so changing it clears them.
+    /// session this only records the draft destination: the sessions on other
+    /// providers are forgotten unless something ran in them (an eagerly
+    /// created empty session from before lazy creation). A mode and an effort
+    /// belong to their provider, so changing it clears them.
     pub fn retarget_conversation(
         &self,
         conversation_id: &str,
@@ -61,102 +109,47 @@ impl SessionStore {
     ) -> Result<bool, SessionError> {
         let mut connection = self.connection.lock();
         let tx = connection.transaction()?;
-        let current: Option<(String, Option<String>)> = tx
+        let current: Option<(i64, String)> = tx
             .query_row(
-                "SELECT active_provider, active_native_session_id FROM conversations
-                 WHERE id = ?1 AND deleted_at IS NULL",
+                "SELECT s.id, s.provider
+                 FROM chats c JOIN chat_sessions s ON s.id = c.active_session_id
+                 WHERE c.id = ?1 AND c.status <> 'trashed'",
                 params![conversation_id],
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .optional()?;
-        let Some((current_provider, current_native)) = current else {
+        let Some((current, current_provider)) = current else {
             return Ok(false);
         };
-        let effective_native = match native_session_id {
-            Some(native) => Some(native.to_owned()),
-            None if current_provider == provider_id => current_native.clone(),
-            None => None,
-        };
-        let changed = tx.execute(
-            "UPDATE conversations SET
-                active_provider = ?1,
-                active_native_session_id = ?2,
-                agent = CASE WHEN active_provider = ?1 THEN agent END,
-                effort = CASE WHEN active_provider = ?1 THEN effort END,
-                model_provider_id = ?3,
-                model_id = ?4,
-                model_name = ?5,
-                updated_at = ?6
-             WHERE id = ?7 AND deleted_at IS NULL",
-            params![
-                provider_id,
-                effective_native.as_deref(),
-                model.map(|model| model.provider_id.as_str()),
-                model.map(|model| model.model_id.as_str()),
-                model.map(|model| model.name.as_str()),
-                now,
-                conversation_id,
-            ],
-        )?;
-        if changed == 0 {
-            return Ok(false);
-        }
-        if let Some(native) = &effective_native {
-            tx.execute(
-                "INSERT INTO provider_participations (
-                    conversation_id, provider_id, native_session_id, agent,
-                    model_provider_id, model_id, model_name, first_used_at, last_used_at
-                 ) VALUES (?1, ?2, ?3, NULL, ?4, ?5, ?6, ?7, ?7)
-                 ON CONFLICT (conversation_id, provider_id) DO UPDATE SET
-                    native_session_id = excluded.native_session_id,
-                    model_provider_id = COALESCE(
-                        excluded.model_provider_id, provider_participations.model_provider_id),
-                    model_id = COALESCE(
-                        excluded.model_id, provider_participations.model_id),
-                    model_name = COALESCE(
-                        excluded.model_name, provider_participations.model_name),
-                    last_used_at = excluded.last_used_at",
-                params![
-                    conversation_id,
-                    provider_id,
-                    native,
-                    model.map(|model| model.provider_id.as_str()),
-                    model.map(|model| model.model_id.as_str()),
-                    model.map(|model| model.name.as_str()),
-                    now,
-                ],
-            )?;
-        }
-        if current_provider != provider_id {
-            let others: Vec<String> = {
-                let mut statement = tx.prepare(
-                    "SELECT provider_id FROM provider_participations
-                     WHERE conversation_id = ?1 AND provider_id != ?2",
-                )?;
-
-                statement
-                    .query_map(params![conversation_id, provider_id], |row| {
-                        row.get::<_, String>(0)
-                    })?
-                    .collect::<Result<Vec<_>, _>>()?
-            };
-            for other in others {
-                let referenced: Option<i64> = tx
-                    .query_row(
-                        "SELECT 1 FROM executions
-                         WHERE conversation_id = ?1 AND provider_id = ?2 LIMIT 1",
-                        params![conversation_id, other],
-                        |row| row.get(0),
-                    )
-                    .optional()?;
-                if referenced.is_none() {
-                    tx.execute(
-                        "DELETE FROM provider_participations
-                         WHERE conversation_id = ?1 AND provider_id = ?2",
-                        params![conversation_id, other],
-                    )?;
-                }
+        let moves = current_provider != provider_id;
+        let session = match native_session_id {
+            Some(native) => {
+                let new_id = || self.new_id();
+                session_named(&tx, conversation_id, provider_id, native, now, new_id)?
             }
+            None if moves => insert(&tx, conversation_id, provider_id, None, now, self.new_id())?,
+            None => current,
+        };
+        let model = model_columns(model);
+        tx.execute(
+            "UPDATE chat_sessions SET
+                mode = CASE WHEN ?1 THEN NULL ELSE mode END,
+                effort = CASE WHEN ?1 THEN NULL ELSE effort END,
+                model_provider = ?2, model_id = ?3, model_name = ?4, used_at = ?5
+             WHERE id = ?6",
+            params![moves, model.0, model.1, model.2, ms(now), session],
+        )?;
+        tx.execute(
+            "UPDATE chats SET active_session_id = ?1, updated_at = ?2 WHERE id = ?3",
+            params![session, ms(now), conversation_id],
+        )?;
+        if moves {
+            tx.execute(
+                "DELETE FROM chat_sessions
+                 WHERE chat_id = ?1 AND provider <> ?2
+                   AND NOT EXISTS (SELECT 1 FROM turns WHERE session_id = chat_sessions.id)",
+                params![conversation_id, provider_id],
+            )?;
         }
         tx.commit()?;
         Ok(true)
@@ -172,110 +165,44 @@ impl SessionStore {
         agent: Option<&str>,
         model: Option<&ModelSpec>,
         now: i64,
-    ) -> Result<ProviderParticipation, SessionError> {
+    ) -> Result<(), SessionError> {
         let mut connection = self.connection.lock();
         let tx = connection.transaction()?;
-        let Some(existing_native) = tx
+        let owner: Option<String> = tx
             .query_row(
-                "SELECT native_session_id FROM provider_participations
-                 WHERE conversation_id = ?1 AND provider_id = ?2",
-                params![conversation_id, provider_id],
-                |row| row.get::<_, String>(0),
+                "SELECT chat_id FROM chat_sessions WHERE provider = ?1 AND native_id = ?2",
+                params![provider_id, native_session_id],
+                |row| row.get(0),
             )
-            .optional()?
-        else {
-            let taken: Option<String> = tx
-                .query_row(
-                    "SELECT conversation_id FROM provider_participations
-                     WHERE provider_id = ?1 AND native_session_id = ?2",
-                    params![provider_id, native_session_id],
-                    |row| row.get(0),
-                )
-                .optional()?;
-            if taken.is_some() {
-                return Err(SessionError::AlreadyLinked {
-                    provider_id: provider_id.to_owned(),
-                    native_session_id: native_session_id.to_owned(),
-                });
-            }
-            tx.execute(
-                "INSERT INTO provider_participations (
-                    conversation_id, provider_id, native_session_id, agent,
-                    model_provider_id, model_id, model_name, first_used_at, last_used_at
-                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8)",
-                params![
-                    conversation_id,
-                    provider_id,
-                    native_session_id,
-                    agent,
-                    model.map(|model| model.provider_id.as_str()),
-                    model.map(|model| model.model_id.as_str()),
-                    model.map(|model| model.name.as_str()),
-                    now
-                ],
-            )?;
-            tx.commit()?;
-            return Ok(ProviderParticipation {
-                conversation_id: conversation_id.to_owned(),
+            .optional()?;
+        if owner.is_some_and(|owner| owner != conversation_id) {
+            return Err(SessionError::AlreadyLinked {
                 provider_id: provider_id.to_owned(),
                 native_session_id: native_session_id.to_owned(),
-                agent: agent.map(str::to_owned),
-                model: model.cloned(),
-                effort: None,
-                first_used_at: now,
-                last_used_at: now,
             });
-        };
-        if existing_native != native_session_id {
-            let taken: Option<String> = tx
-                .query_row(
-                    "SELECT conversation_id FROM provider_participations
-                     WHERE provider_id = ?1 AND native_session_id = ?2",
-                    params![provider_id, native_session_id],
-                    |row| row.get(0),
-                )
-                .optional()?;
-            if taken.is_some() {
-                return Err(SessionError::AlreadyLinked {
-                    provider_id: provider_id.to_owned(),
-                    native_session_id: native_session_id.to_owned(),
-                });
-            }
         }
-        tx.execute(
-            "UPDATE provider_participations SET
-                native_session_id = ?1,
-                agent = COALESCE(?2, agent),
-                model_provider_id = COALESCE(?3, model_provider_id),
-                model_id = COALESCE(?4, model_id),
-                model_name = COALESCE(?5, model_name),
-                last_used_at = ?6
-             WHERE conversation_id = ?7 AND provider_id = ?8",
-            params![
-                native_session_id,
-                agent,
-                model.map(|model| model.provider_id.as_str()),
-                model.map(|model| model.model_id.as_str()),
-                model.map(|model| model.name.as_str()),
-                now,
-                conversation_id,
-                provider_id
-            ],
+        let new_id = || self.new_id();
+        let session = session_named(
+            &tx,
+            conversation_id,
+            provider_id,
+            native_session_id,
+            now,
+            new_id,
         )?;
-        let participation = participation_row(&tx, conversation_id, provider_id)?
-            .ok_or_else(|| SessionError::NotFound(format!("{conversation_id}:{provider_id}")))?;
+        let model = model_columns(model);
+        tx.execute(
+            "UPDATE chat_sessions SET
+                mode = COALESCE(?1, mode),
+                model_provider = COALESCE(?2, model_provider),
+                model_id = COALESCE(?3, model_id),
+                model_name = COALESCE(?4, model_name),
+                used_at = ?5
+             WHERE id = ?6",
+            params![agent, model.0, model.1, model.2, ms(now), session],
+        )?;
         tx.commit()?;
-        Ok(participation)
-    }
-
-    /// One provider's participation in a conversation.
-    pub fn participation(
-        &self,
-        conversation_id: &str,
-        provider_id: &str,
-    ) -> Result<Option<ProviderParticipation>, SessionError> {
-        let connection = self.connection.lock();
-        participation_row(&connection, conversation_id, provider_id)
+        Ok(())
     }
 
     /// Every provider a conversation has run on, in first-use order.
@@ -285,16 +212,9 @@ impl SessionStore {
     ) -> Result<Vec<ProviderParticipation>, SessionError> {
         let connection = self.connection.lock();
         let mut statement = connection.prepare_cached(&format!(
-            "SELECT {PARTICIPATION_COLUMNS} FROM provider_participations
-             WHERE conversation_id = ?1
-             ORDER BY first_used_at ASC, rowid ASC"
+            "{PARTICIPATIONS} AND s.chat_id = ?1 ORDER BY s.created_at, s.id"
         ))?;
-        let rows = statement.query_map(params![conversation_id], participation_from_row)?;
-        let mut out = Vec::new();
-        for row in rows {
-            out.push(row?);
-        }
-        Ok(out)
+        all(statement.query_map(params![conversation_id], participation_from_row)?)
     }
 
     /// Refreshes a provider participation's metadata from a provider session
@@ -308,18 +228,19 @@ impl SessionStore {
         model: Option<&ModelSpec>,
     ) -> Result<bool, SessionError> {
         let connection = self.connection.lock();
+        let model = model_columns(model);
         let changed = connection.execute(
-            "UPDATE provider_participations SET
-                agent = COALESCE(?1, agent),
-                model_provider_id = COALESCE(?2, model_provider_id),
+            "UPDATE chat_sessions SET
+                mode = COALESCE(?1, mode),
+                model_provider = COALESCE(?2, model_provider),
                 model_id = COALESCE(?3, model_id),
                 model_name = COALESCE(?4, model_name)
-             WHERE conversation_id = ?5 AND provider_id = ?6 AND native_session_id = ?7",
+             WHERE chat_id = ?5 AND provider = ?6 AND native_id = ?7",
             params![
                 agent,
-                model.map(|model| model.provider_id.as_str()),
-                model.map(|model| model.model_id.as_str()),
-                model.map(|model| model.name.as_str()),
+                model.0,
+                model.1,
+                model.2,
                 conversation_id,
                 provider_id,
                 native_session_id
@@ -335,14 +256,13 @@ impl SessionStore {
         provider_id: &str,
         native_session_id: &str,
     ) -> Result<Option<String>, SessionError> {
-        let connection = self.connection.lock();
-        let found = connection
+        Ok(self
+            .connection
+            .lock()
             .prepare_cached(
-                "SELECT conversation_id FROM provider_participations
-                 WHERE provider_id = ?1 AND native_session_id = ?2",
+                "SELECT chat_id FROM chat_sessions WHERE provider = ?1 AND native_id = ?2",
             )?
             .query_row(params![provider_id, native_session_id], |row| row.get(0))
-            .optional()?;
-        Ok(found)
+            .optional()?)
     }
 }

@@ -13,6 +13,8 @@ pub(super) struct SendTarget {
     pub(super) kind: HarnessKind,
     pub(super) harness: Arc<dyn Harness>,
     pub(super) session: SessionRef,
+    /// The folder it works in.
+    pub(super) folder: PathBuf,
     pub(super) setup: SessionSetup,
 }
 
@@ -42,6 +44,7 @@ impl ChatStore {
             session: SessionRef {
                 provider_session_id: live.native_session_id.clone()?,
             },
+            folder: live.folder.clone(),
             setup: live.setup(),
         })
     }

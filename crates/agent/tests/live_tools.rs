@@ -175,7 +175,7 @@ fn answers_aside(harness: &dyn Harness, name: &str, model: Option<ModelRef>) {
     );
     let ask = |prompt: &str| {
         let give_up = GiveUp::after(Duration::from_secs(100));
-        harness.ask_aside(&session, &setup, prompt, &give_up)
+        harness.ask_aside(&session, &folder, &setup, prompt, &give_up)
     };
     let answer = ask("What is the code word of this chat? Reply with only the code word.")
         .expect("an answer");

@@ -145,13 +145,14 @@ impl ChatStore {
         {
             let _ = self.db.direct().create_conversation(NewConversation {
                 id: conversation_id.to_owned(),
-                project_root: self.project_root_string(),
+                project_id: self.project.as_str().to_owned(),
+                checkout_id: None,
                 title: "New chat".to_owned(),
                 active_provider: kind.id().to_owned(),
                 active_native_session_id: Some(format!("native-{conversation_id}")),
                 agent: None,
                 model: None,
-                external_origin: None,
+                adopted: false,
                 created_at: now,
             });
         }
@@ -166,6 +167,12 @@ impl ChatStore {
             self.chats.load(live);
             self.read_lists_now();
         }
+    }
+
+    /// The checkout of the project's main folder.
+    pub(crate) fn main_checkout_for_test(&self) -> i64 {
+        let folders = self.db.direct().folders(&self.project);
+        folders.expect("the project's folders")[0].0
     }
 
     /// Re-reads the session list rows from SQLite, for tests that seed the
@@ -187,13 +194,14 @@ impl ChatStore {
         let native = format!("native-{id}");
         let _ = self.db.direct().create_conversation(NewConversation {
             id: id.clone(),
-            project_root: self.project_root_string(),
+            project_id: self.project.as_str().to_owned(),
+            checkout_id: None,
             title: title.to_owned(),
             active_provider: provider.id().to_owned(),
             active_native_session_id: Some(native),
             agent: None,
             model: None,
-            external_origin: None,
+            adopted: false,
             created_at: now,
         });
         for message in messages {

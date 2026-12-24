@@ -546,7 +546,7 @@ impl Harness for CodexHarness {
         self.rx.clone()
     }
 
-    fn catalog(&self, _directory: Option<&Path>) -> Result<Catalog, HarnessError> {
+    fn catalog(&self, directory: Option<&Path>) -> Result<Catalog, HarnessError> {
         let cache = match self.fetch_models() {
             Ok(cache) => cache,
             Err(error) => {
@@ -565,11 +565,11 @@ impl Harness for CodexHarness {
                 .cloned()
         });
         // A Codex too old to be asked offers them all.
-        let directory = std::env::current_dir().unwrap_or_default();
+        let folder = directory.map(|directory| directory.to_string_lossy());
         let profiles = self
             .rpc(
                 "permissionProfile/list",
-                Some(json!({ "cwd": directory.to_string_lossy() })),
+                Some(folder.map_or_else(|| json!({}), |folder| json!({ "cwd": folder }))),
             )
             .ok();
         let requirements = self.rpc("configRequirements/read", None).ok();
@@ -656,7 +656,12 @@ impl Harness for CodexHarness {
         })
     }
 
-    fn attach(&self, session: &SessionRef, setup: &SessionSetup) -> Result<(), HarnessError> {
+    fn attach(
+        &self,
+        session: &SessionRef,
+        directory: &Path,
+        setup: &SessionSetup,
+    ) -> Result<(), HarnessError> {
         let id = session.provider_session_id.clone();
         // Taken before the call, so a second caller doesn't resume it too
         // and events that arrive with the reply aren't dropped.
@@ -666,6 +671,7 @@ impl Harness for CodexHarness {
         let preset = Preset::from_mode(setup.mode.as_deref());
         let mut params = Self::open_params(preset);
         params.insert("threadId".to_string(), json!(id));
+        params.insert("cwd".to_string(), json!(directory.to_string_lossy()));
         params.insert("excludeTurns".to_string(), json!(true));
         match self.rpc("thread/resume", Some(Value::Object(params))) {
             Ok(response) => {
@@ -734,11 +740,12 @@ impl Harness for CodexHarness {
     fn ask_aside(
         &self,
         session: &SessionRef,
+        directory: &Path,
         setup: &SessionSetup,
         prompt: &str,
         give_up: &GiveUp,
     ) -> Result<String, HarnessError> {
-        aside::ask(self, session, setup, prompt, give_up)
+        aside::ask(self, session, directory, setup, prompt, give_up)
     }
 
     fn send(&self, session: &SessionRef, text: &str) -> Result<(), HarnessError> {

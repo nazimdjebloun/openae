@@ -6,15 +6,32 @@ use crate::model::*;
 fn new_conversation(id: &str, provider: &str, native: Option<&str>, now: i64) -> NewConversation {
     NewConversation {
         id: id.to_owned(),
-        project_root: "/repo".to_owned(),
+        project_id: project().id.0,
+        checkout_id: None,
         title: "New chat".to_owned(),
         active_provider: provider.to_owned(),
         active_native_session_id: native.map(str::to_owned),
         agent: None,
         model: None,
-        external_origin: None,
+        adopted: false,
         created_at: now,
     }
+}
+
+/// The project the conversations of these tests are in.
+fn project() -> ::projects::Project {
+    let mut registry = Registry::default();
+    let id = registry.add(Path::new("/repo"), 1, || 1);
+    let mut project = registry.get(&id).expect("project").clone();
+    project.id = ::projects::ProjectId("repo".to_owned());
+    project
+}
+
+/// A database with that project in it.
+fn store() -> SessionStore {
+    let store = SessionStore::open_in_memory().expect("open");
+    store.save_projects(&[(0, project())]).expect("project");
+    store
 }
 
 fn model(provider: &str, id: &str) -> ModelSpec {
@@ -165,7 +182,7 @@ fn a_project_has_one_main_folder_and_worktrees_that_leave_their_row() {
 
 #[test]
 fn done_is_a_state_of_its_own_and_undoable() {
-    let store = SessionStore::open_in_memory().expect("open");
+    let store = store();
     store
         .create_conversation(new_conversation("c1", "claude", Some("native-1"), 10))
         .expect("create");
@@ -219,7 +236,7 @@ fn activity(id: &str, status: &str, updated_at: i64) -> ActivityRecord {
 
 #[test]
 fn activities_upsert_and_stale_running_rows_interrupt() {
-    let store = SessionStore::open_in_memory().expect("open");
+    let store = store();
     store
         .create_conversation(new_conversation("c1", "claude", Some("n1"), 100))
         .expect("create");
@@ -259,7 +276,7 @@ fn activities_upsert_and_stale_running_rows_interrupt() {
 
 #[test]
 fn conversation_lifecycle_and_snooze_expiry() {
-    let store = SessionStore::open_in_memory().expect("open");
+    let store = store();
     store
         .create_conversation(new_conversation("c1", "claude", Some("n1"), 100))
         .expect("create");
@@ -321,8 +338,8 @@ fn conversation_lifecycle_and_snooze_expiry() {
 }
 
 #[test]
-fn handoffs_are_versioned_and_switch_provider_atomically() {
-    let store = SessionStore::open_in_memory().expect("open");
+fn handoffs_are_kept_and_switch_provider_atomically() {
+    let store = store();
     store
         .create_conversation(new_conversation("c1", "claude", Some("claude-1"), 10))
         .expect("create");
@@ -336,13 +353,11 @@ fn handoffs_are_versioned_and_switch_provider_atomically() {
             context_from_seq: 1,
             context_to_seq: 4,
             destination_limit: 12_000,
-            from_native_session_id: Some("claude-1".to_owned()),
             error: None,
             created_at: 20,
             completed_at: None,
         })
         .expect("handoff");
-    assert_eq!(first.summary_version, 1);
     assert!(
         store
             .fail_handoff(first.id, "codex not installed", 21)
@@ -358,13 +373,11 @@ fn handoffs_are_versioned_and_switch_provider_atomically() {
             context_from_seq: 1,
             context_to_seq: 4,
             destination_limit: 12_000,
-            from_native_session_id: Some("claude-1".to_owned()),
             error: None,
             created_at: 22,
             completed_at: None,
         })
         .expect("handoff");
-    assert_eq!(second.summary_version, 2);
     let finalize = HandoffFinalize {
         handoff_id: second.id,
         conversation_id: "c1".to_owned(),
@@ -405,7 +418,7 @@ fn handoffs_are_versioned_and_switch_provider_atomically() {
 
 #[test]
 fn retargeting_an_unstarted_conversation_replaces_provider_and_participation() {
-    let store = SessionStore::open_in_memory().expect("open");
+    let store = store();
     store
         .create_conversation(new_conversation("c1", "opencode", Some("oc-1"), 10))
         .expect("create");
@@ -457,7 +470,7 @@ fn retargeting_an_unstarted_conversation_replaces_provider_and_participation() {
 
 #[test]
 fn cancelling_prevents_finalize_and_keeps_previous_provider() {
-    let store = SessionStore::open_in_memory().expect("open");
+    let store = store();
     store
         .create_conversation(new_conversation("c1", "claude", Some("claude-1"), 10))
         .expect("create");
@@ -471,7 +484,6 @@ fn cancelling_prevents_finalize_and_keeps_previous_provider() {
             context_from_seq: 1,
             context_to_seq: 1,
             destination_limit: 14_000,
-            from_native_session_id: Some("claude-1".to_owned()),
             error: None,
             created_at: 20,
             completed_at: None,
@@ -500,13 +512,12 @@ fn cancelling_prevents_finalize_and_keeps_previous_provider() {
 
 #[test]
 fn executions_track_active_and_terminal_states() {
-    let store = SessionStore::open_in_memory().expect("open");
+    let store = store();
     store
         .create_conversation(new_conversation("c1", "codex", Some("codex-1"), 10))
         .expect("create");
     let mut execution = ExecutionRecord::queued(store.new_id(), "c1", "codex", Some("codex-1"), 11);
     store.save_execution(&execution).expect("save");
-    assert!(store.active_execution("c1").expect("active").is_some());
     assert!(execution.run(Some("codex-1"), 12));
     assert!(!execution.run(Some("codex-1"), 13), "it runs already");
     store.save_execution(&execution).expect("save");
@@ -527,12 +538,11 @@ fn executions_track_active_and_terminal_states() {
     assert_eq!(failed.state, ExecutionState::Failed);
     assert_eq!(failed.finished_at, Some(20));
     assert_eq!(failed.error.as_deref(), Some("boom"));
-    assert!(store.active_execution("c1").expect("active").is_none());
 }
 
 #[test]
 fn discovery_replaces_per_provider_and_hides_linked_sessions() {
-    let store = SessionStore::open_in_memory().expect("open");
+    let store = store();
     store
         .create_conversation(new_conversation("c1", "claude", Some("claude-linked"), 10))
         .expect("create");
@@ -567,11 +577,16 @@ fn discovery_replaces_per_provider_and_hides_linked_sessions() {
         },
     ];
     store
-        .replace_discovered_sessions("/repo", "claude", &sessions, 100)
+        .replace_discovered_sessions(1, "claude", &sessions, 100)
         .expect("discover");
-    assert_eq!(store.discovered_sessions("/repo").expect("all").len(), 2);
+    // Finding the same again writes nothing.
+    let before = store.connection.lock().total_changes();
+    store
+        .replace_discovered_sessions(1, "claude", &sessions, 105)
+        .expect("discover again");
+    assert_eq!(store.connection.lock().total_changes(), before);
     let unlinked = store
-        .unlinked_discovered_sessions("/repo")
+        .unlinked_discovered_sessions("repo")
         .expect("unlinked");
     assert_eq!(unlinked.len(), 1);
     assert_eq!(unlinked[0].native_session_id, "claude-external");
@@ -584,7 +599,7 @@ fn discovery_replaces_per_provider_and_hides_linked_sessions() {
     // Replacing one provider never touches another provider's rows.
     store
         .replace_discovered_sessions(
-            "/repo",
+            1,
             "codex",
             &[DiscoveredSessionInput {
                 provider_id: "codex".to_owned(),
@@ -605,7 +620,7 @@ fn discovery_replaces_per_provider_and_hides_linked_sessions() {
         .expect("discover codex");
     assert_eq!(
         store
-            .unlinked_discovered_sessions("/repo")
+            .unlinked_discovered_sessions("repo")
             .expect("unlinked")
             .len(),
         2
@@ -615,7 +630,7 @@ fn discovery_replaces_per_provider_and_hides_linked_sessions() {
     store.soft_delete_conversation("c1", 102).expect("trash");
     assert!(
         store
-            .unlinked_discovered_sessions("/repo")
+            .unlinked_discovered_sessions("repo")
             .expect("unlinked")
             .iter()
             .all(|session| session.native_session_id != "claude-linked")
@@ -624,7 +639,7 @@ fn discovery_replaces_per_provider_and_hides_linked_sessions() {
     store.purge_conversation("c1").expect("purge");
     assert!(
         store
-            .unlinked_discovered_sessions("/repo")
+            .unlinked_discovered_sessions("repo")
             .expect("unlinked")
             .iter()
             .any(|session| session.native_session_id == "claude-linked")
@@ -632,8 +647,8 @@ fn discovery_replaces_per_provider_and_hides_linked_sessions() {
 }
 
 #[test]
-fn canonical_messages_keep_sequence_and_handoff_link() {
-    let store = SessionStore::open_in_memory().expect("open");
+fn canonical_messages_keep_their_order() {
+    let store = store();
     store
         .create_conversation(new_conversation("c1", "claude", Some("n1"), 10))
         .expect("create");
@@ -649,9 +664,10 @@ fn canonical_messages_keep_sequence_and_handoff_link() {
             NewMessage::assistant("Reply", Some("claude".to_owned()), 12),
         )
         .expect("message");
-    assert_eq!((first.seq, second.seq), (1, 2));
-    assert_eq!(store.max_seq("c1").expect("seq"), 2);
-    assert_eq!(store.messages_after("c1", 1).expect("after").len(), 1);
+    assert!(first.seq < second.seq);
+    assert_eq!(store.max_seq("c1").expect("seq"), second.seq);
+    let after = store.messages_after("c1", first.seq).expect("after");
+    assert_eq!(after, [second]);
     let conversation = store.conversation("c1").expect("read").expect("exists");
     assert_eq!(conversation.last_activity_at, 12);
 }
@@ -660,6 +676,7 @@ fn canonical_messages_keep_sequence_and_handoff_link() {
 fn opening_a_database_file_reconciles_in_flight_work_from_a_previous_run() {
     let path = std::env::temp_dir().join(format!("app-sessions-test-{}.db", new_conversation_id()));
     let store = SessionStore::open(&path).expect("open");
+    store.save_projects(&[(0, project())]).expect("project");
     store
         .create_conversation(new_conversation("c1", "claude", Some("n1"), 100))
         .expect("create");
@@ -676,7 +693,6 @@ fn opening_a_database_file_reconciles_in_flight_work_from_a_previous_run() {
             context_from_seq: 1,
             context_to_seq: 1,
             destination_limit: 12_000,
-            from_native_session_id: Some("n1".to_owned()),
             error: None,
             created_at: 103,
             completed_at: None,
@@ -723,36 +739,10 @@ fn opening_a_database_file_reconciles_in_flight_work_from_a_previous_run() {
 }
 
 #[test]
-fn preferences_round_trip_session_filter() {
-    let store = SessionStore::open_in_memory().expect("open");
-    assert_eq!(
-        store.session_filter().expect("default"),
-        SessionFilter::OpenAeSessions
-    );
+fn ordered_replacement_keeps_ids_and_sets_keys() {
+    let store = store();
     store
-        .set_session_filter(SessionFilter::AllProviderSessions)
-        .expect("set");
-    assert_eq!(
-        store.session_filter().expect("read"),
-        SessionFilter::AllProviderSessions
-    );
-}
-
-#[test]
-fn ordered_replacement_keeps_ids_sets_keys_and_renumbers() {
-    let store = SessionStore::open_in_memory().expect("open");
-    store
-        .create_conversation(NewConversation {
-            id: "c1".to_owned(),
-            project_root: "/repo".to_owned(),
-            title: "T".to_owned(),
-            active_provider: "opencode".to_owned(),
-            active_native_session_id: Some("ses_1".to_owned()),
-            agent: None,
-            model: None,
-            external_origin: None,
-            created_at: 1,
-        })
+        .create_conversation(new_conversation("c1", "opencode", Some("ses_1"), 1))
         .expect("conversation");
     let first = store
         .append_message(
@@ -789,12 +779,12 @@ fn ordered_replacement_keeps_ids_sets_keys_and_renumbers() {
     assert_eq!(
         messages
             .iter()
-            .map(|message| (message.id, message.seq, message.text.as_str()))
+            .map(|message| (message.id, message.text.as_str()))
             .collect::<Vec<_>>(),
         vec![
-            (second.id, 1, "question"),
-            (first.id, 2, "answer"),
-            (messages[2].id, 3, "external"),
+            (second.id, "question"),
+            (first.id, "answer"),
+            (messages[2].id, "external"),
         ]
     );
     assert_eq!(
@@ -817,6 +807,7 @@ fn ordered_replacement_keeps_ids_sets_keys_and_renumbers() {
 fn new_ids_only_go_up_and_stay_above_the_stored_ones() {
     let path = std::env::temp_dir().join(format!("app-sessions-test-{}.db", new_conversation_id()));
     let store = SessionStore::open(&path).expect("open");
+    store.save_projects(&[(0, project())]).expect("project");
     let ids: Vec<i64> = (0..1000).map(|_| store.new_id()).collect();
     assert!(ids.is_sorted_by(|a, b| a < b));
     store
@@ -837,7 +828,7 @@ fn new_ids_only_go_up_and_stay_above_the_stored_ones() {
 
 #[test]
 fn putting_messages_in_order_writes_only_those_that_moved() {
-    let store = SessionStore::open_in_memory().expect("open");
+    let store = store();
     store
         .create_conversation(new_conversation("c1", "opencode", Some("n1"), 100))
         .expect("create");
@@ -884,17 +875,20 @@ fn putting_messages_in_order_writes_only_those_that_moved() {
 /// other projects' history grows.
 #[test]
 fn launching_and_switching_scan_no_table() {
-    let store = SessionStore::open_in_memory().expect("open");
+    let store = store();
     let connection = store.connection.lock();
     let queries = [
-        "UPDATE executions SET state = 'interrupted'
+        "UPDATE turns SET state = 'interrupted'
          WHERE state IN ('queued', 'running', 'waiting_input')",
-        "UPDATE handoffs SET state = 'failed' WHERE state = 'preparing'",
+        "UPDATE switches SET state = 'failed' WHERE state = 'preparing'",
         "UPDATE activities SET status = 'interrupted'
          WHERE status IN ('queued', 'starting', 'running', 'waiting')",
-        "DELETE FROM canonical_messages WHERE execution_id = 1",
-        super::conversations::LATEST_EXECUTIONS,
-        super::conversations::LATEST_HANDOFFS,
+        "DELETE FROM messages WHERE turn_id = 1",
+        "DELETE FROM chats WHERE id = 'c1'",
+        &super::conversations::conversations_of_project(),
+        &super::conversations::participations_of_project(),
+        &super::conversations::latest_executions(),
+        &super::conversations::latest_handoffs(),
     ];
     for query in queries {
         let mut statement = connection
@@ -913,4 +907,56 @@ fn launching_and_switching_scan_no_table() {
             );
         }
     }
+}
+
+#[test]
+fn a_chat_works_in_a_checkout_of_its_own_project() {
+    let store = store();
+    let worktree = |id| Worktree {
+        id,
+        project: project().id,
+        path: format!("/repo-worktrees/{id}").into(),
+        base_branch: None,
+        base_commit: None,
+        ours: true,
+        created_at: 2,
+        removed_at: None,
+    };
+    store.add_worktree(&worktree(2)).expect("worktree");
+    let mut other = project();
+    other.id = ::projects::ProjectId("other".to_owned());
+    (other.path, other.main_checkout) = ("/other".into(), 3);
+    store.save_projects(&[(1, other)]).expect("another");
+
+    let main = store
+        .create_conversation(new_conversation("c1", "claude", None, 10))
+        .expect("in the main folder");
+    let folder = project().path.to_string_lossy().into_owned();
+    assert_eq!((main.checkout_id, &main.folder), (1, &folder));
+    let in_checkout = |id: &str, checkout| {
+        let mut chat = new_conversation(id, "claude", None, 11);
+        chat.checkout_id = Some(checkout);
+        store.create_conversation(chat)
+    };
+    let beside = in_checkout("c2", 2).expect("in the worktree");
+    assert_eq!(beside.folder, "/repo-worktrees/2");
+    assert_eq!(beside.project_root, folder);
+    assert!(in_checkout("c3", 3).is_err(), "that is another project's");
+
+    // The worktree goes, its chat stays.
+    assert!(store.remove_worktree(2, 20).expect("remove"));
+    let listed = store.conversations_for_project("repo").expect("list");
+    let ids: Vec<_> = listed.iter().map(|chat| chat.id.as_str()).collect();
+    assert_eq!(ids, ["c2", "c1"]);
+
+    let connection = store.connection.lock();
+    assert!(
+        connection
+            .execute("DELETE FROM checkouts WHERE id = 2", [])
+            .is_err(),
+        "a chat still names it"
+    );
+    connection
+        .execute("DELETE FROM projects WHERE id = 'repo'", [])
+        .expect("the project with its chats");
 }

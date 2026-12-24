@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 use agent::{Consent, ToolAnswer, ToolSpec};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Entity, Task, WeakEntity};
+use projects::ProjectId;
 use serde_json::{Value, json};
 use sessions::{ConversationRecord, MessageKind, Overview, overview};
 use smol::channel::Receiver;
@@ -370,10 +371,14 @@ fn look(
                 _ => return ToolAnswer::failed("The chat couldn't be read."),
             };
             let home = Path::new(&record.project_root);
-            let branch = git::cli::run_git(home, &["branch", "--show-current"], None)
-                .ok()
-                .map(|out| out.trim().to_owned())
-                .filter(|branch| !branch.is_empty());
+            let branch = git::cli::run_git(
+                Path::new(&record.folder),
+                &["branch", "--show-current"],
+                None,
+            )
+            .ok()
+            .map(|out| out.trim().to_owned())
+            .filter(|branch| !branch.is_empty());
             let ago = when::unix_now() - record.last_activity_at;
             let told = overview(&Overview {
                 record: &record,
@@ -426,13 +431,13 @@ fn send(
         let sent = async {
             let record = found(looked, &own).await?;
             let home = PathBuf::from(&record.project_root);
-            let there = home.clone();
+            let there = PathBuf::from(&record.folder);
             let is_there = cx
                 .background_executor()
                 .spawn(async move { there.is_dir() })
                 .await;
             if !is_there {
-                return Err("The folder of that chat's project isn't there any more.".to_owned());
+                return Err("The folder that chat works in isn't there any more.".to_owned());
             }
             let on_its_way = cx.update(|cx| {
                 let this = this.upgrade()?;
@@ -440,7 +445,7 @@ fn send(
                 let store = if home == root {
                     this
                 } else {
-                    pool::store_for(&home, &this, cx)
+                    pool::store_for(ProjectId(record.project_id.clone()), &home, &this, cx)
                 };
                 Some(store.update(cx, |store, cx| {
                     store.send_from_chat(&record.id, message, cx)

@@ -69,184 +69,211 @@ CREATE TABLE last_window (
   bounds TEXT NOT NULL CHECK (json_valid(bounds))
 ) STRICT;
 
-CREATE TABLE conversations (
-  id                       TEXT PRIMARY KEY,
-  project_root             TEXT NOT NULL,
-  title                    TEXT NOT NULL,
-  title_locked             INTEGER NOT NULL DEFAULT 0,
-  active_provider          TEXT NOT NULL,
-  active_native_session_id TEXT,
-  agent                    TEXT,
-  model_provider_id        TEXT,
-  model_id                 TEXT,
-  model_name               TEXT,
-  effort                   TEXT,
-  seen_execution_id        INTEGER,
-  snoozed_until            INTEGER,
-  archived_at              INTEGER,
-  done_at                  INTEGER,
-  deleted_at               INTEGER,
-  external_origin          TEXT,
-  created_at               INTEGER NOT NULL,
-  updated_at               INTEGER NOT NULL,
-  last_activity_at         INTEGER NOT NULL
-);
-CREATE INDEX conversations_project_activity ON conversations (project_root, last_activity_at DESC);
+-- What chats can be sorted into. Nothing does so yet.
+CREATE TABLE chat_folders (
+  id         INTEGER PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  name       TEXT NOT NULL,
+  position   INTEGER NOT NULL,
+  created_at INTEGER NOT NULL
+) STRICT;
+CREATE INDEX chat_folders_project ON chat_folders(project_id, position);
 
-CREATE TABLE provider_participations (
-  conversation_id   TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
-  provider_id       TEXT NOT NULL,
-  native_session_id TEXT NOT NULL,
-  agent             TEXT,
-  model_provider_id TEXT,
-  model_id          TEXT,
-  model_name        TEXT,
-  effort            TEXT,
-  first_used_at     INTEGER NOT NULL,
-  last_used_at      INTEGER NOT NULL,
-  PRIMARY KEY (conversation_id, provider_id),
-  UNIQUE (provider_id, native_session_id)
-);
+CREATE TABLE tags (
+  id         INTEGER PRIMARY KEY,
+  name       TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  color      INTEGER,
+  created_at INTEGER NOT NULL
+) STRICT;
 
-CREATE TABLE executions (
-  id                INTEGER PRIMARY KEY AUTOINCREMENT,
-  conversation_id   TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
-  provider_id       TEXT NOT NULL,
-  native_session_id TEXT,
-  state             TEXT NOT NULL,
-  started_at        INTEGER,
-  finished_at       INTEGER,
-  error             TEXT,
+CREATE TABLE chats (
+  id                TEXT PRIMARY KEY,
+  project_id        TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  -- Where its agent works: always a checkout of its own project.
+  checkout_id       INTEGER NOT NULL,
+  folder_id         INTEGER REFERENCES chat_folders(id) ON DELETE SET NULL,
+  title             TEXT NOT NULL,
+  -- The user named it, so nothing else does.
+  title_locked      INTEGER NOT NULL DEFAULT 0 CHECK (title_locked IN (0, 1)),
+  active_session_id INTEGER NOT NULL
+                    REFERENCES chat_sessions(id) DEFERRABLE INITIALLY DEFERRED,
+  status            TEXT NOT NULL DEFAULT 'open'
+                    CHECK (status IN ('open', 'snoozed', 'done', 'archived', 'trashed')),
+  -- When it got that status. An open chat has none.
+  status_at         INTEGER,
+  -- NULL while snoozed: until the user brings it back.
+  snoozed_until     INTEGER,
+  -- Started outside openAE, where its history is.
+  adopted           INTEGER NOT NULL DEFAULT 0 CHECK (adopted IN (0, 1)),
+  -- The newest turn the user has seen the end of.
+  seen_turn_id      INTEGER,
   created_at        INTEGER NOT NULL,
-  updated_at        INTEGER NOT NULL
-);
-CREATE INDEX executions_conversation ON executions (conversation_id, id DESC);
+  updated_at        INTEGER NOT NULL,
+  -- When something was last said or done in it.
+  active_at         INTEGER NOT NULL,
+  FOREIGN KEY (checkout_id, project_id) REFERENCES checkouts(id, project_id),
+  CHECK (snoozed_until IS NULL OR status = 'snoozed'),
+  CHECK ((status = 'open') = (status_at IS NULL))
+) STRICT;
+CREATE INDEX chats_project ON chats(project_id, active_at DESC);
+CREATE INDEX chats_checkout ON chats(checkout_id);
+CREATE INDEX chats_active_session ON chats(active_session_id);
+CREATE INDEX chats_folder ON chats(folder_id) WHERE folder_id IS NOT NULL;
 
-CREATE TABLE handoffs (
-  id                     INTEGER PRIMARY KEY AUTOINCREMENT,
-  conversation_id        TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
-  from_provider          TEXT NOT NULL,
-  to_provider            TEXT NOT NULL,
-  state                  TEXT NOT NULL,
-  summary                TEXT NOT NULL DEFAULT '',
-  summary_version        INTEGER NOT NULL,
-  context_from_seq       INTEGER NOT NULL,
-  context_to_seq         INTEGER NOT NULL,
-  destination_limit      INTEGER NOT NULL,
-  from_native_session_id TEXT,
-  to_native_session_id   TEXT,
-  error                  TEXT,
-  delivered_at           INTEGER,
-  created_at             INTEGER NOT NULL,
-  completed_at           INTEGER,
-  UNIQUE (conversation_id, summary_version)
-);
-CREATE INDEX handoffs_conversation ON handoffs (conversation_id, id DESC);
+CREATE TABLE chat_tags (
+  chat_id TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+  tag_id  INTEGER NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
+  PRIMARY KEY (chat_id, tag_id)
+) STRICT, WITHOUT ROWID;
+CREATE INDEX chat_tags_tag ON chat_tags(tag_id);
 
-CREATE TABLE canonical_messages (
-  id              INTEGER PRIMARY KEY AUTOINCREMENT,
-  conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
-  seq             INTEGER NOT NULL,
-  kind            TEXT NOT NULL,
-  text            TEXT NOT NULL,
-  tool_name       TEXT,
-  tool_ok         INTEGER,
-  tool_ref        TEXT,
-  provider_id     TEXT,
-  provider_key    TEXT,
-  execution_id    INTEGER REFERENCES executions(id) ON DELETE SET NULL,
-  handoff_id      INTEGER REFERENCES handoffs(id) ON DELETE SET NULL,
-  created_at      INTEGER NOT NULL,
-  UNIQUE (conversation_id, seq)
-);
-CREATE UNIQUE INDEX messages_provider_key
-  ON canonical_messages (conversation_id, provider_id, provider_key) WHERE provider_key IS NOT NULL;
--- Deleting a conversation looks for the messages of each of its turns and switches.
-CREATE INDEX messages_execution ON canonical_messages (execution_id);
-CREATE INDEX messages_handoff ON canonical_messages (handoff_id);
+-- The sessions a chat has had on its agents, and what each was last set to.
+CREATE TABLE chat_sessions (
+  id             INTEGER PRIMARY KEY,
+  chat_id        TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+  provider       TEXT NOT NULL,
+  -- The agent's own id for it. NULL until the first message makes it.
+  native_id      TEXT,
+  mode           TEXT,
+  effort         TEXT,
+  model_provider TEXT,
+  model_id       TEXT,
+  model_name     TEXT,
+  created_at     INTEGER NOT NULL,
+  used_at        INTEGER NOT NULL,
+  UNIQUE (provider, native_id)
+) STRICT;
+CREATE INDEX chat_sessions_chat ON chat_sessions(chat_id);
 
+CREATE TABLE turns (
+  id         INTEGER PRIMARY KEY,
+  chat_id    TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+  session_id INTEGER NOT NULL REFERENCES chat_sessions(id) ON DELETE CASCADE,
+  state      TEXT NOT NULL CHECK (state IN
+             ('queued', 'running', 'waiting_input', 'completed', 'failed', 'interrupted')),
+  error      TEXT,
+  created_at INTEGER NOT NULL,
+  started_at INTEGER,
+  ended_at   INTEGER
+) STRICT;
+CREATE INDEX turns_chat ON turns(chat_id, id);
+CREATE INDEX turns_session ON turns(session_id);
+
+CREATE TABLE messages (
+  id           INTEGER PRIMARY KEY,
+  chat_id      TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+  -- Only the order counts. There is room in between for what is found later.
+  position     INTEGER NOT NULL,
+  session_id   INTEGER REFERENCES chat_sessions(id) ON DELETE SET NULL,
+  turn_id      INTEGER REFERENCES turns(id) ON DELETE SET NULL,
+  -- Which entry of the session's own history this is.
+  provider_key TEXT,
+  kind         TEXT NOT NULL CHECK (kind IN ('user', 'assistant', 'tool')),
+  text         TEXT NOT NULL,
+  tool_name    TEXT,
+  tool_ok      INTEGER CHECK (tool_ok IN (0, 1)),
+  tool_ref     TEXT,
+  created_at   INTEGER NOT NULL,
+  UNIQUE (chat_id, position),
+  UNIQUE (session_id, provider_key)
+) STRICT;
+CREATE INDEX messages_turn ON messages(turn_id) WHERE turn_id IS NOT NULL;
+
+-- A chat moving from one agent to another.
+CREATE TABLE switches (
+  id                   INTEGER PRIMARY KEY,
+  chat_id              TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+  from_provider        TEXT NOT NULL,
+  to_provider          TEXT NOT NULL,
+  -- The session it went on in.
+  to_session_id        INTEGER REFERENCES chat_sessions(id) ON DELETE SET NULL,
+  state                TEXT NOT NULL CHECK (state IN
+                       ('preparing', 'completed', 'failed', 'cancelled')),
+  error                TEXT,
+  -- What the next agent hadn't seen. NULL for the first: from the start.
+  first_message_id     INTEGER REFERENCES messages(id) ON DELETE SET NULL,
+  last_message_id      INTEGER REFERENCES messages(id) ON DELETE SET NULL,
+  -- What it was given, and the message that went with.
+  summary              TEXT NOT NULL DEFAULT '',
+  summary_limit        INTEGER NOT NULL,
+  delivered_message_id INTEGER REFERENCES messages(id) ON DELETE SET NULL,
+  created_at           INTEGER NOT NULL,
+  ended_at             INTEGER,
+  delivered_at         INTEGER
+) STRICT;
+CREATE INDEX switches_chat ON switches(chat_id, id);
+CREATE INDEX switches_session ON switches(to_session_id) WHERE to_session_id IS NOT NULL;
+-- Deleting a chat looks for each of its messages here.
+CREATE INDEX switches_first ON switches(first_message_id) WHERE first_message_id IS NOT NULL;
+CREATE INDEX switches_last ON switches(last_message_id) WHERE last_message_id IS NOT NULL;
+CREATE INDEX switches_delivered ON switches(delivered_message_id)
+  WHERE delivered_message_id IS NOT NULL;
+
+-- What agents have running beside their turns: subagents, servers, commands.
 CREATE TABLE activities (
-  conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
-  activity_id     TEXT NOT NULL,
-  provider_id     TEXT NOT NULL,
-  kind            TEXT NOT NULL,
-  confidence      TEXT NOT NULL DEFAULT 'reported',
-  scope           TEXT,
-  native_id       TEXT,
-  parent_id       TEXT,
-  title           TEXT NOT NULL DEFAULT '',
-  description     TEXT,
-  prompt          TEXT,
-  agent_type      TEXT,
-  model           TEXT,
-  model_reported  INTEGER NOT NULL DEFAULT 0,
-  status          TEXT NOT NULL,
-  started_at_ms   INTEGER,
-  completed_at_ms INTEGER,
-  progress_json   TEXT,
-  output          TEXT NOT NULL DEFAULT '',
-  tools_json      TEXT NOT NULL DEFAULT '[]',
-  error           TEXT,
-  exit_code       INTEGER,
-  url             TEXT,
-  port            INTEGER,
-  pid             INTEGER,
-  cwd             TEXT,
-  command         TEXT,
-  resources       TEXT NOT NULL DEFAULT '',
-  can_stop        INTEGER NOT NULL DEFAULT 0,
-  stop_handle     TEXT,
-  updated_at      INTEGER NOT NULL,
-  PRIMARY KEY (conversation_id, activity_id)
-);
+  chat_id    TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+  id         TEXT NOT NULL,
+  provider   TEXT NOT NULL,
+  kind       TEXT NOT NULL,
+  status     TEXT NOT NULL,
+  native_id  TEXT,
+  parent_id  TEXT,
+  title      TEXT NOT NULL,
+  started_at INTEGER,
+  ended_at   INTEGER,
+  updated_at INTEGER NOT NULL,
+  output     TEXT NOT NULL,
+  -- Everything else about it that is only ever shown.
+  details    TEXT NOT NULL CHECK (json_valid(details)),
+  PRIMARY KEY (chat_id, id)
+) STRICT;
 
+-- What was typed and not sent.
 CREATE TABLE drafts (
-  conversation_id TEXT PRIMARY KEY REFERENCES conversations(id) ON DELETE CASCADE,
-  text            TEXT NOT NULL,
-  files_json      TEXT NOT NULL DEFAULT '[]',
-  updated_at      INTEGER NOT NULL
-);
+  chat_id    TEXT PRIMARY KEY REFERENCES chats(id) ON DELETE CASCADE,
+  text       TEXT NOT NULL,
+  -- A list of paths.
+  files      TEXT NOT NULL CHECK (json_valid(files)),
+  updated_at INTEGER NOT NULL
+) STRICT;
 
+-- The chats an agent may look at because the user linked to them.
 CREATE TABLE chat_links (
-  conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
-  linked_id       TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
-  created_at      INTEGER NOT NULL,
-  PRIMARY KEY (conversation_id, linked_id)
-);
-CREATE INDEX chat_links_linked ON chat_links (linked_id);
+  chat_id    TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+  linked_id  TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY (chat_id, linked_id),
+  CHECK (chat_id <> linked_id)
+) STRICT, WITHOUT ROWID;
+CREATE INDEX chat_links_linked ON chat_links(linked_id);
 
-CREATE TABLE discovered_provider_sessions (
-  id                 INTEGER PRIMARY KEY AUTOINCREMENT,
-  project_root       TEXT NOT NULL,
-  provider_id        TEXT NOT NULL,
-  native_session_id  TEXT NOT NULL,
+-- Sessions the agents have for a checkout's folder, started here or not.
+CREATE TABLE found_sessions (
+  checkout_id        INTEGER NOT NULL REFERENCES checkouts(id) ON DELETE CASCADE,
+  provider           TEXT NOT NULL,
+  native_id          TEXT NOT NULL,
   title              TEXT NOT NULL,
-  agent              TEXT,
-  model_provider_id  TEXT,
+  mode               TEXT,
+  model_provider     TEXT,
   model_id           TEXT,
   model_name         TEXT,
   cost_usd           REAL,
-  tokens_input       INTEGER NOT NULL DEFAULT 0,
-  tokens_output      INTEGER NOT NULL DEFAULT 0,
-  tokens_cache_read  INTEGER NOT NULL DEFAULT 0,
-  tokens_cache_write INTEGER NOT NULL DEFAULT 0,
-  tokens_reasoning   INTEGER NOT NULL DEFAULT 0,
-  updated_unix       REAL,
-  discovered_at      INTEGER NOT NULL,
-  UNIQUE (project_root, provider_id, native_session_id)
-);
-
-CREATE TABLE preferences (
-  key   TEXT PRIMARY KEY,
-  value TEXT NOT NULL
-);
+  tokens_input       INTEGER NOT NULL,
+  tokens_output      INTEGER NOT NULL,
+  tokens_cache_read  INTEGER NOT NULL,
+  tokens_cache_write INTEGER NOT NULL,
+  tokens_reasoning   INTEGER NOT NULL,
+  updated_at         INTEGER,
+  found_at           INTEGER NOT NULL,
+  PRIMARY KEY (checkout_id, provider, native_id)
+) STRICT, WITHOUT ROWID;
 
 -- What the clean-up at launch looks for is nearly always nothing. These hold
 -- only the rows it is about, so finding them takes no longer as the history
 -- grows. Their conditions are those of the queries, word for word: SQLite uses
 -- them only then.
-CREATE INDEX executions_unfinished ON executions (state)
+CREATE INDEX turns_unfinished ON turns(state)
   WHERE state IN ('queued', 'running', 'waiting_input');
-CREATE INDEX handoffs_unfinished ON handoffs (state) WHERE state = 'preparing';
-CREATE INDEX activities_unfinished ON activities (status)
+CREATE INDEX switches_unfinished ON switches(state) WHERE state = 'preparing';
+CREATE INDEX activities_unfinished ON activities(status)
   WHERE status IN ('queued', 'starting', 'running', 'waiting');

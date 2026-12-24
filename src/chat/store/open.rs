@@ -40,6 +40,7 @@ impl ChatStore {
                 model,
                 effort,
                 mode: None,
+                place: None,
             },
             cx,
         );
@@ -192,8 +193,8 @@ impl ChatStore {
             return then(self, !trashed, cx);
         }
         // Read before the window turned to this project.
-        let root = self.project_root_string();
-        if let Some(live) = self.db.first_shown(&root, conversation_id) {
+        let first = self.db.first_shown(self.project.as_str(), conversation_id);
+        if let Some(live) = first {
             self.load(live);
             self.apply_missed(conversation_id, cx);
             return then(self, true, cx);
@@ -251,10 +252,10 @@ impl ChatStore {
         let Some(kind) = HarnessKind::from_id(&discovered.provider_id) else {
             return;
         };
-        let project_root = self.project_root_string();
+        let project = self.project.as_str().to_owned();
         let session = discovered.clone();
         self.with_database(
-            move |db| adopt(db, project_root, session),
+            move |db| adopt(db, project, session),
             move |this, adopted, cx| match adopted {
                 Ok(Adopted::Known(id)) => {
                     this.reload_lists(cx);
@@ -340,7 +341,7 @@ impl ChatStore {
             .map(|execution| execution.id);
         let wants_transcript = live.takes_transcript();
         let id = conversation_id.to_owned();
-        let setup = live.setup();
+        let (folder, setup) = (live.folder.clone(), live.setup());
         self.chats.entry(conversation_id).attaching = true;
         let session = SessionRef {
             provider_session_id: native.clone(),
@@ -348,7 +349,7 @@ impl ChatStore {
         self.provider_call(
             harness,
             move |harness| {
-                let attached = harness.attach(&session, &setup);
+                let attached = harness.attach(&session, &folder, &setup);
                 let status = harness.live_status(&session);
                 let held = harness.held_requests(&session);
                 let transcript = wants_transcript.then(|| harness.transcript_items(&session));
@@ -378,7 +379,7 @@ impl ChatStore {
                     }
                     None => this.read_time_away(&id, cx),
                 }
-                this.reload_lists(cx);
+                this.reload_row(&id, cx);
                 this.changed(cx);
                 this.transcript_changed(&id, cx);
             },
@@ -448,7 +449,7 @@ enum Adopted {
 /// comes back.
 fn adopt(
     db: &SessionStore,
-    project_root: String,
+    project_id: String,
     session: DiscoveredSessionRecord,
 ) -> Result<Adopted, SessionError> {
     let now = when::unix_now();
@@ -460,16 +461,17 @@ fn adopt(
     }
     let record = db.create_conversation(NewConversation {
         id: new_conversation_id(),
-        project_root,
+        project_id,
+        checkout_id: Some(session.checkout_id),
         title: match session.title.trim() {
             "" => "Untitled".to_owned(),
             _ => session.title,
         },
-        active_provider: session.provider_id.clone(),
+        active_provider: session.provider_id,
         active_native_session_id: Some(session.native_session_id),
         agent: session.agent,
         model: session.model,
-        external_origin: Some(session.provider_id),
+        adopted: true,
         created_at: now,
     })?;
     Ok(Adopted::New(Box::new(read_live(db, &record))))

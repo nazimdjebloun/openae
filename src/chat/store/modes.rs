@@ -201,7 +201,7 @@ impl ChatStore {
         let Some(native) = live.native_session_id.clone() else {
             return;
         };
-        let setup = live.setup();
+        let (folder, setup) = (live.folder.clone(), live.setup());
         let connected = self.connected(live.harness, cx);
         cx.spawn(async move |this, cx| {
             let result = match connected.recv().await {
@@ -210,7 +210,7 @@ impl ChatStore {
                         let session = SessionRef {
                             provider_session_id: native,
                         };
-                        harness.attach(&session, &setup)?;
+                        harness.attach(&session, &folder, &setup)?;
                         apply(harness.as_ref(), &session)
                     })
                     .await

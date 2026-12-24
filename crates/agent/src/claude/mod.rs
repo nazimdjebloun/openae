@@ -36,7 +36,7 @@ use crate::events::{
     AgentKindRef, Catalog, FormValue, HeldRequest, Missed, ModelRef, PermissionDecision,
     SessionLiveStatus, SessionRef, SessionSummary, SessionUpdate, TranscriptEntry,
 };
-use crate::harness::{Capabilities, Harness, HarnessError, SessionSetup};
+use crate::harness::{Capabilities, Harness, HarnessError, SessionSetup, works_there};
 use crate::tools::Toolbox;
 
 mod answers;
@@ -121,8 +121,8 @@ pub struct ClaudeHarness {
     catalog: Mutex<KnownCatalog>,
     /// The permission modes `claude` takes, and which `claude` said so.
     modes: Mutex<Option<(Option<ProgramStamp>, ModeOffer)>>,
+    /// The folder each session works in.
     directories: Mutex<HashMap<String, PathBuf>>,
-    last_directory: Mutex<Option<PathBuf>>,
     tools: Option<Arc<dyn Toolbox>>,
 }
 
@@ -165,7 +165,6 @@ impl ClaudeHarness {
             catalog: Mutex::new(KnownCatalog::default()),
             modes: Mutex::new(None),
             directories: Mutex::new(HashMap::new()),
-            last_directory: Mutex::new(None),
             tools: None,
         })
     }
@@ -343,10 +342,14 @@ impl ClaudeHarness {
                 "Claude session {id} is not attached"
             )));
         };
-        let directory = self.directory_for_session(id);
-        self.directories
-            .lock()
-            .insert(id.to_string(), directory.clone());
+        let Some(directory) = self.directories.lock().get(id).cloned() else {
+            return Err(HarnessError::BadResponse(format!(
+                "Claude session {id} has no folder to work in"
+            )));
+        };
+        if !fresh {
+            keeps_to(id, &directory)?;
+        }
         let started = self.spawn_session(id, &directory, fresh, &setup)?;
         // From here on the process knows its setup best.
         self.waiting.lock().remove(id);
@@ -396,29 +399,11 @@ impl ClaudeHarness {
         alive.then_some(shared)
     }
 
-    fn directory_for_session(&self, session_id: &str) -> PathBuf {
-        if let Some(directory) = self.directories.lock().get(session_id).cloned() {
-            return directory;
-        }
-        if let Some(directory) = directory_from_transcript(session_id) {
-            return directory;
-        }
-        if let Some(directory) = self.last_directory.lock().clone() {
-            return directory;
-        }
-        std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
-    }
-
     fn session_file(&self, session_id: &str) -> Option<PathBuf> {
         let file_name = format!("{session_id}.jsonl");
-        if let Some(directory) = self.directories.lock().get(session_id).cloned()
-            && let Some(projects) = projects_dir()
-        {
-            let project = projects.join(project_dir_name(&directory));
-            let candidate = project.join(&file_name);
-            if candidate.is_file() {
-                return Some(candidate);
-            }
+        let directory = self.directories.lock().get(session_id).cloned();
+        if let Some(file) = directory.and_then(|directory| file_in(session_id, &directory)) {
+            return Some(file);
         }
         let projects = projects_dir()?;
         let entries = fs::read_dir(&projects).ok()?;
@@ -429,6 +414,24 @@ impl ClaudeHarness {
             }
         }
         None
+    }
+}
+
+/// The file of a session among those Claude keeps for `directory`.
+fn file_in(session_id: &str, directory: &Path) -> Option<PathBuf> {
+    let project = projects_dir()?.join(project_dir_name(directory));
+    Some(project.join(format!("{session_id}.jsonl"))).filter(|file| file.is_file())
+}
+
+/// Claude only finds a session in the folder it was started in. Says so before
+/// it is looked for in another one.
+fn keeps_to(session_id: &str, directory: &Path) -> Result<(), HarnessError> {
+    if file_in(session_id, directory).is_some() {
+        return Ok(());
+    }
+    match directory_from_transcript(session_id) {
+        Some(its) => works_there("Claude", &its, directory),
+        None => Ok(()),
     }
 }
 
@@ -459,18 +462,13 @@ impl Harness for ClaudeHarness {
         self.rx.clone()
     }
 
-    fn catalog(&self, _directory: Option<&Path>) -> Result<Catalog, HarnessError> {
+    fn catalog(&self, directory: Option<&Path>) -> Result<Catalog, HarnessError> {
         let program = host::process::program_stamp("claude");
         if let Some(known) = self.catalog.lock().current(program.as_ref()) {
             return Ok(known);
         }
-        let directory = self
-            .last_directory
-            .lock()
-            .clone()
-            .or_else(|| std::env::current_dir().ok());
         let modes = self.mode_offer(program.as_ref()).modes();
-        match catalog::fetch_catalog(directory.as_deref(), modes) {
+        match catalog::fetch_catalog(directory, modes) {
             Ok(catalog) => {
                 *self.catalog.lock() = KnownCatalog::new(catalog.clone(), program);
                 Ok(catalog)
@@ -491,20 +489,10 @@ impl Harness for ClaudeHarness {
     }
 
     fn list_sessions(&self, directory: &Path) -> Result<Vec<SessionSummary>, HarnessError> {
-        let directory = directory.to_path_buf();
-        *self.last_directory.lock() = Some(directory.clone());
         let Some(projects) = projects_dir() else {
             return Ok(Vec::new());
         };
-        let summaries = session_summaries_in(&projects, &directory);
-        let mut directories = self.directories.lock();
-        for summary in &summaries {
-            directories.insert(
-                summary.session.provider_session_id.clone(),
-                directory.clone(),
-            );
-        }
-        Ok(summaries)
+        Ok(session_summaries_in(&projects, directory))
     }
 
     fn create_session(
@@ -512,13 +500,11 @@ impl Harness for ClaudeHarness {
         directory: &Path,
         setup: &SessionSetup,
     ) -> Result<SessionRef, HarnessError> {
-        let directory = directory.to_path_buf();
-        *self.last_directory.lock() = Some(directory.clone());
         let id = new_session_id();
         self.directories
             .lock()
-            .insert(id.clone(), directory.clone());
-        if let Err(error) = self.spawn_session(&id, &directory, true, setup) {
+            .insert(id.clone(), directory.to_path_buf());
+        if let Err(error) = self.spawn_session(&id, directory, true, setup) {
             self.directories.lock().remove(&id);
             return Err(error);
         }
@@ -527,11 +513,19 @@ impl Harness for ClaudeHarness {
         })
     }
 
-    fn attach(&self, session: &SessionRef, setup: &SessionSetup) -> Result<(), HarnessError> {
+    fn attach(
+        &self,
+        session: &SessionRef,
+        directory: &Path,
+        setup: &SessionSetup,
+    ) -> Result<(), HarnessError> {
         let id = &session.provider_session_id;
         let gate = self.gate(id);
         let _starting = gate.lock();
         if self.live_session(session).is_none() {
+            self.directories
+                .lock()
+                .insert(id.clone(), directory.to_path_buf());
             self.waiting.lock().insert(id.clone(), setup.clone());
         }
         Ok(())
@@ -633,12 +627,14 @@ impl Harness for ClaudeHarness {
     fn ask_aside(
         &self,
         session: &SessionRef,
+        directory: &Path,
         setup: &SessionSetup,
         prompt: &str,
         give_up: &GiveUp,
     ) -> Result<String, HarnessError> {
         let id = &session.provider_session_id;
-        aside::ask(&self.directory_for_session(id), id, setup, prompt, give_up)
+        keeps_to(id, directory)?;
+        aside::ask(directory, id, setup, prompt, give_up)
     }
 
     fn interrupt(&self, session: &SessionRef) -> Result<(), HarnessError> {

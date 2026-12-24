@@ -687,3 +687,18 @@ mod restore;
 mod shortcuts;
 mod source_control;
 mod status_bar;
+
+#[gpui_kit::test]
+fn the_picked_session_filter_is_kept_in_the_settings(cx: &mut TestAppContext) {
+    let (workspace, cx, _dir) = open_workspace(cx);
+    let picked = settings::SessionFilter::AllProviderSessions;
+    cx.update(|_, cx| {
+        let chats = workspace.read(cx).chats.clone();
+        chats.update(cx, |store, cx| store.set_session_filter(picked, cx));
+    });
+    cx.run_until_parked();
+    let kept = read(&workspace, cx, |workspace, cx| {
+        workspace.settings.read(cx).settings().session_filter
+    });
+    assert_eq!(kept, picked);
+}

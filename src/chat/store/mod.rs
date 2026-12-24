@@ -33,15 +33,15 @@ use agent::{
 use gpui_kit::prelude::*;
 use gpui_kit::{AsyncApp, EventEmitter, SharedString, Task, WeakEntity};
 use host::log::LogErr as _;
+use projects::ProjectId;
 use sessions::{
     CanonicalMessage, CompactionInput, ConversationRecord, DiscoveredSessionInput,
     DiscoveredSessionRecord, ExecutionRecord, ExecutionState, HandoffFinalize, HandoffRecord,
     HandoffState, ModelSpec, NewConversation, NewHandoff, NewMessage, ProviderParticipation,
-    SessionFilter, SessionStore, build_cut_off_package, build_handoff_package,
-    compact_conversation, fits_whole, handoff_budget, new_conversation_id, summary_request,
-    unseen_by,
+    SessionStore, build_cut_off_package, build_handoff_package, compact_conversation, fits_whole,
+    handoff_budget, new_conversation_id, summary_request, unseen_by,
 };
-use settings::{ProviderModelPreference, ProviderPreferences};
+use settings::{ProviderModelPreference, ProviderPreferences, SessionFilter};
 
 use crate::when;
 
@@ -187,6 +187,8 @@ pub enum ChatEvent {
         conversation_id: String,
         how: PutAway,
     },
+    /// The user picked which sessions the list shows, for the settings.
+    FilterPicked(SessionFilter),
     /// A message that was accepted could not go out after all; the panel
     /// puts the text back in the composer.
     SendFailed {
@@ -265,6 +267,8 @@ pub struct LiveSession {
     pub harness: HarnessKind,
     /// The active provider's native session id, when one exists.
     pub native_session_id: Option<String>,
+    /// The folder its agents work in.
+    pub folder: PathBuf,
     /// The conversation's title.
     pub title: String,
     /// The active provider's live status (used by the transcript's working
@@ -328,11 +332,12 @@ pub struct LiveSession {
 }
 
 impl LiveSession {
-    fn blank(conversation_id: String, harness: HarnessKind) -> Self {
+    fn blank(conversation_id: String, harness: HarnessKind, folder: PathBuf) -> Self {
         Self {
             conversation_id,
             harness,
             native_session_id: None,
+            folder,
             title: "New chat".to_owned(),
             status: SessionLiveStatus::Idle,
             usage: Usage::default(),
@@ -521,7 +526,25 @@ impl ErrorLine {
     }
 }
 
+/// Has `sessions` keep the folder at `root` as a project, for stores that get
+/// theirs from no window.
+pub(crate) fn add_project(sessions: &SessionStore, root: &Path) -> ProjectId {
+    let mut registry = sessions
+        .projects()
+        .log_err("chat", "read the projects")
+        .unwrap_or_default()
+        .registry;
+    let project = registry.add(root, when::unix_now_ms(), || sessions.new_id());
+    let rows: Vec<_> = (0..).zip(registry.projects).collect();
+    sessions
+        .save_projects(&rows)
+        .log_err("chat", "store the project");
+    project
+}
+
 pub struct ChatStore {
+    project: ProjectId,
+    /// The project's main folder.
     root: PathBuf,
     /// The session database. What is stored and read goes through its queue.
     db: Database,
@@ -547,8 +570,8 @@ pub struct ChatStore {
     native_index: HashMap<String, String>,
     /// What the session list shows, as last read.
     lists: Lists,
-    /// That is being read again.
-    reading_lists: Reading,
+    /// What of that is out of date.
+    stale: Stale,
     filter: SessionFilter,
     /// The activity a conversation's tab was asked to show, until it does.
     asked_activity: Option<(String, Option<String>)>,
@@ -600,10 +623,10 @@ mod tests;
 mod unsent;
 
 pub use database::Database;
-use lists::Lists;
+use lists::{Lists, Stale};
 pub use modes::{EffortChoice, ModeChoice};
 pub(crate) use started::{Progress, Started};
-use state::{Chat, Chats, Providers, Reading};
+use state::{Chat, Chats, Providers};
 pub use unsent::{PutAway, Standing};
 
 pub(crate) use connect::wait_for_ends;
@@ -622,13 +645,15 @@ impl ChatStore {
             reason = "an empty in-memory database always opens"
         )]
         let sessions = SessionStore::open_in_memory().expect("open in-memory session store");
-        Self::with_store(root, Database::immediate(sessions))
+        let project = add_project(&sessions, &root);
+        Self::with_store(project, root, Database::immediate(sessions))
     }
 
-    /// A store backed by the shared on-disk session database.
-    pub fn with_store(root: PathBuf, db: Database) -> Self {
-        let filter = db.direct().session_filter().unwrap_or_default();
+    /// The store of a project in the shared on-disk session database, whose
+    /// main folder is `root`.
+    pub fn with_store(project: ProjectId, root: PathBuf, db: Database) -> Self {
         let mut this = Self {
+            project,
             root,
             db,
             harness_kind: HarnessKind::default(),
@@ -641,8 +666,8 @@ impl ChatStore {
             chats: Chats::default(),
             native_index: HashMap::new(),
             lists: Lists::default(),
-            reading_lists: Reading::default(),
-            filter,
+            stale: Stale::default(),
+            filter: SessionFilter::default(),
             asked_activity: None,
             started: Vec::new(),
             agents_started: 0,
@@ -771,10 +796,6 @@ impl ChatStore {
             .unwrap_or_else(|| self.root.to_string_lossy().to_string())
     }
 
-    fn project_root_string(&self) -> String {
-        self.root.to_string_lossy().to_string()
-    }
-
     /// Starts a background ticker that clears expired snoozes and keeps
     /// running-session elapsed times repainting. Safe to call more than once.
     pub fn start_ticker(&mut self, cx: &mut Context<Self>) {
@@ -812,7 +833,11 @@ impl ChatStore {
         if due {
             self.with_database(
                 move |db| db.expire_snoozes(now).log_err("chat", "end the snoozes"),
-                |this, _, cx| this.reload_lists(cx),
+                |this, expired, cx| {
+                    for id in expired.unwrap_or_default() {
+                        this.reload_row(&id, cx);
+                    }
+                },
                 cx,
             );
         }

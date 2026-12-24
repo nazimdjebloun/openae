@@ -216,7 +216,6 @@ fn handoff_refuses_while_running_and_then_switches_in_place(cx: &mut TestAppCont
             store.db.direct().handoffs(&id).expect("history")
         });
         assert_eq!(history.len(), 1);
-        assert_eq!(history[0].summary_version, 1);
         assert_eq!(history[0].state, HandoffState::Failed);
         let retried = store.update(cx, |store, _| {
             store
@@ -228,17 +227,16 @@ fn handoff_refuses_while_running_and_then_switches_in_place(cx: &mut TestAppCont
                     from_provider: "claude".to_owned(),
                     to_provider: "codex".to_owned(),
                     state: HandoffState::Preparing,
-                    context_from_seq: 1,
+                    context_from_seq: 0,
                     context_to_seq: 3,
                     destination_limit: 12_000,
-                    from_native_session_id: None,
                     error: None,
                     created_at: 30,
                     completed_at: None,
                 })
                 .expect("retried handoff")
         });
-        assert_eq!(retried.summary_version, 2);
+        assert_ne!(retried.id, history[0].id);
         store.update(cx, |store, cx| {
             store.live_mut_for_test(&id).handoff = Some(retried.clone());
             store.cancel_handoff(&id, cx);
@@ -349,7 +347,12 @@ impl Harness for TestHarness {
         })
     }
 
-    fn attach(&self, session: &SessionRef, _setup: &SessionSetup) -> Result<(), HarnessError> {
+    fn attach(
+        &self,
+        session: &SessionRef,
+        _directory: &Path,
+        _setup: &SessionSetup,
+    ) -> Result<(), HarnessError> {
         self.handles
             .attached
             .lock()
@@ -380,6 +383,7 @@ impl Harness for TestHarness {
     fn ask_aside(
         &self,
         _session: &SessionRef,
+        _directory: &Path,
         _setup: &SessionSetup,
         _prompt: &str,
         _give_up: &agent::GiveUp,
@@ -455,12 +459,13 @@ fn self_connected_offline_test(
     store.providers[kind].capabilities = Some(capabilities);
     store.providers[kind].error = None;
     if !capabilities.session_discovery {
-        let root = store.project_root_string();
-        let _ =
-            store
-                .db
-                .direct()
-                .replace_discovered_sessions(&root, kind.id(), &[], when::unix_now());
+        let checkout = store.main_checkout_for_test();
+        let _ = store.db.direct().replace_discovered_sessions(
+            checkout,
+            kind.id(),
+            &[],
+            when::unix_now(),
+        );
     }
 }
 
@@ -533,7 +538,6 @@ fn handoff_compacts_switches_in_place_and_next_send_delivers_package(cx: &mut Te
         assert_eq!(record.active_native_session_id.as_deref(), Some("native-1"));
         let handoffs = state.db.direct().handoffs(&id).expect("handoffs");
         assert_eq!(handoffs.len(), 1);
-        assert_eq!(handoffs[0].summary_version, 1);
         assert!(handoffs[0].summary.contains("app-sessions"));
         assert!(handoffs[0].summary.contains("src/chat/store.rs"));
         assert!(handoffs[0].summary.contains("claude → codex"));
@@ -629,8 +633,6 @@ fn handoff_compacts_switches_in_place_and_next_send_delivers_package(cx: &mut Te
         let handoffs = state.db.direct().handoffs(&id).expect("handoffs");
         assert_eq!(handoffs.len(), 2);
         assert_eq!(handoffs[0].state, HandoffState::Completed);
-        assert_eq!(handoffs[0].summary_version, 1);
-        assert_eq!(handoffs[1].summary_version, 2);
         assert!(handoffs[1].summary.contains("claude → codex → opencode"));
         assert!(handoffs[1].summary.contains("Implement the sidebar"));
         assert!(handoffs[1].summary.contains("Sidebar wired."));
@@ -655,7 +657,7 @@ fn handoff_compacts_switches_in_place_and_next_send_delivers_package(cx: &mut Te
             state
                 .db
                 .direct()
-                .conversations_for_project(&state.root().to_string_lossy())
+                .conversations_for_project(state.project.as_str())
                 .expect("conversations")
                 .len(),
             1
@@ -725,7 +727,6 @@ fn handoff_compacts_switches_in_place_and_next_send_delivers_package(cx: &mut Te
         );
         let handoffs = state.db.direct().handoffs(&id).expect("handoffs");
         assert_eq!(handoffs.len(), 3);
-        assert_eq!(handoffs[2].summary_version, 3);
         assert!(
             handoffs[2]
                 .summary
@@ -861,7 +862,6 @@ fn failed_handoff_keeps_previous_provider_and_retry_makes_a_new_version(cx: &mut
         assert_eq!(handoffs.len(), 2);
         assert_eq!(handoffs[0].state, HandoffState::Failed);
         assert_eq!(handoffs[1].state, HandoffState::Completed);
-        assert_eq!(handoffs[1].summary_version, 2);
     });
 }
 
@@ -883,10 +883,9 @@ fn send_is_blocked_while_a_handoff_is_preparing(cx: &mut TestAppContext) {
                 from_provider: "claude".to_owned(),
                 to_provider: "codex".to_owned(),
                 state: HandoffState::Preparing,
-                context_from_seq: 1,
+                context_from_seq: 0,
                 context_to_seq: 1,
                 destination_limit: 12_000,
-                from_native_session_id: None,
                 error: None,
                 created_at: 20,
                 completed_at: None,
@@ -1021,9 +1020,12 @@ fn snooze_expires_archive_and_delete_never_touch_provider_sessions(cx: &mut Test
     });
     // Discovery has a row for the linked session too; it must never show
     // as a duplicate external session.
-    let db = cx.update(|cx| store.read(cx).db.direct().clone());
+    let (db, checkout) = cx.update(|cx| {
+        let store = store.read(cx);
+        (store.db.direct().clone(), store.main_checkout_for_test())
+    });
     db.replace_discovered_sessions(
-        "/project",
+        checkout,
         "claude",
         &[DiscoveredSessionInput {
             provider_id: "claude".to_owned(),
@@ -1169,13 +1171,14 @@ fn provider_sessions_filter_discovery_and_unsupported_providers(cx: &mut TestApp
             .direct()
             .create_conversation(NewConversation {
                 id: id.clone(),
-                project_root: store.root().to_string_lossy().to_string(),
+                project_id: store.project.as_str().to_owned(),
+                checkout_id: None,
                 title: "Linked".to_owned(),
                 active_provider: "claude".to_owned(),
                 active_native_session_id: Some("claude-linked".to_owned()),
                 agent: None,
                 model: None,
-                external_origin: None,
+                adopted: false,
                 created_at: now,
             })
             .expect("conversation");
@@ -1316,7 +1319,7 @@ fn provider_sessions_filter_discovery_and_unsupported_providers(cx: &mut TestApp
         let adopted = state
             .conversations()
             .iter()
-            .find(|row| row.record.external_origin.as_deref() == Some("claude"))
+            .find(|row| row.record.adopted)
             .expect("adopted conversation");
         assert_eq!(adopted.record.title, "Second external");
         let native = external.native_session_id.clone();
@@ -1352,12 +1355,6 @@ fn provider_sessions_filter_discovery_and_unsupported_providers(cx: &mut TestApp
                 .any(|kind| kind == HarnessKind::OpenCode)
         );
     });
-
-    // The filter choice is persisted in the session database and read
-    // back by a new store (the same database, new process).
-    let db = cx.update(|cx| store.read(cx).db.direct().clone());
-    let reloaded = ChatStore::with_store(PathBuf::from("."), Database::new(db));
-    assert_eq!(reloaded.filter(), SessionFilter::AllProviderSessions);
 }
 
 #[gpui_kit::test]
@@ -1367,7 +1364,8 @@ fn conversations_restore_from_disk_after_restart(cx: &mut TestAppContext) {
     let path = dir.path().join("openae.db");
     let store = cx.new(|_| {
         let db = SessionStore::open(&path).expect("open session database");
-        ChatStore::with_store(PathBuf::from("/project"), Database::new(db))
+        let root = PathBuf::from("/project");
+        ChatStore::with_store(add_project(&db, &root), root, Database::new(db))
     });
     let id = store.update(cx, |store, cx| {
         let id = store.seed_conversation_for_test(
@@ -1380,7 +1378,6 @@ fn conversations_restore_from_disk_after_restart(cx: &mut TestAppContext) {
         );
         store.rename_conversation(&id, "Renamed before restart", cx);
         store.snooze_conversation(&id, Some(0), cx);
-        store.set_session_filter(SessionFilter::AllProviderSessions, cx);
         id
     });
     // A second conversation sits in Trash with a real provider
@@ -1403,8 +1400,9 @@ fn conversations_restore_from_disk_after_restart(cx: &mut TestAppContext) {
     // Reopen the same SQLite file in a fresh store.
     let (reopened, _claude_handles) = cx.update(|cx| {
         let db = SessionStore::open(&path).expect("reopen session database");
-        let reopened =
-            cx.new(|_| ChatStore::with_store(PathBuf::from("/project"), Database::new(db)));
+        let root = PathBuf::from("/project");
+        let project = add_project(&db, &root);
+        let reopened = cx.new(|_| ChatStore::with_store(project, root, Database::new(db)));
         let (claude, claude_handles) = TestHarness::new();
         reopened.update(cx, |store, _| {
             store.providers[HarnessKind::Claude].harness = Some(test_arc(claude));
@@ -1414,7 +1412,6 @@ fn conversations_restore_from_disk_after_restart(cx: &mut TestAppContext) {
     });
     cx.update(|cx| {
         let state = reopened.read(cx);
-        assert_eq!(state.filter(), SessionFilter::AllProviderSessions);
         let rows = state.conversations();
         assert_eq!(rows.len(), 2);
         let restored = rows
@@ -2748,7 +2745,9 @@ fn a_turn_goes_through_the_database_queue_in_order(cx: &mut TestAppContext) {
     let db = Database::queued(SessionStore::open_in_memory().expect("open"));
     let (hold, held) = crossbeam_channel::bounded::<()>(0);
     let (store, handles, id) = cx.update(|cx| {
-        let store = cx.new(|_| ChatStore::with_store(PathBuf::from("/project"), db.clone()));
+        let root = PathBuf::from("/project");
+        let project = add_project(db.direct(), &root);
+        let store = cx.new(|_| ChatStore::with_store(project, root, db.clone()));
         store.update(cx, |store, cx| {
             let (harness, handles) = TestHarness::new();
             self_connected_offline_test(store, HarnessKind::Claude, harness, test_caps(true));

@@ -337,7 +337,7 @@ fn given(switch: &HandoffRecord, from: &str) -> String {
         "it had missed nothing".to_owned()
     } else if sessions::has_written_summary(&switch.summary) {
         format!("with a summary by {from}")
-    } else if switch.context_from_seq > 1 {
+    } else if switch.context_from_seq > 0 {
         "with what it had missed".to_owned()
     } else {
         "with the messages so far".to_owned()

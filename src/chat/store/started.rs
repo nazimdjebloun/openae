@@ -3,6 +3,8 @@
 //!
 //! Also the tabs agents asked for while no window showed the project.
 
+use std::path::PathBuf;
+
 use super::helpers::model_spec_from_ref;
 use super::{
     Chat, ChatStore, Context, Duration, ExecutionState, HarnessKind, LiveSession, ModeAccess,
@@ -41,6 +43,9 @@ pub(super) struct Draft {
     pub(super) model: Option<ModelRef>,
     pub(super) effort: Option<String>,
     pub(super) mode: Option<String>,
+    /// The checkout it works in, and its folder. `None` for the project's
+    /// main one.
+    pub(super) place: Option<(i64, PathBuf)>,
 }
 
 impl ChatStore {
@@ -53,11 +58,17 @@ impl ChatStore {
             model,
             effort,
             mode,
+            place,
         } = draft;
+        let (checkout_id, folder) = match place {
+            Some((checkout, folder)) => (Some(checkout), folder),
+            None => (None, self.root.clone()),
+        };
         let id = new_conversation_id();
         let conversation = NewConversation {
             id: id.clone(),
-            project_root: self.project_root_string(),
+            project_id: self.project.as_str().to_owned(),
+            checkout_id,
             title: title.clone(),
             active_provider: kind.id().to_owned(),
             active_native_session_id: None,
@@ -65,7 +76,7 @@ impl ChatStore {
             // Saved with the draft, so the default still holds after a
             // restart.
             model: model.as_ref().map(model_spec_from_ref),
-            external_origin: None,
+            adopted: false,
             created_at: when::unix_now(),
         };
         self.with_database(
@@ -79,7 +90,7 @@ impl ChatStore {
             },
             cx,
         );
-        let mut live = LiveSession::blank(id.clone(), kind);
+        let mut live = LiveSession::blank(id.clone(), kind, folder);
         live.title = title;
         live.agent = mode;
         live.model = model.or_else(|| self.preferred_model(kind));
@@ -87,7 +98,7 @@ impl ChatStore {
         if effort.is_some() {
             self.store_effort(&id, effort.as_deref());
         }
-        self.reload_lists(cx);
+        self.reload_row(&id, cx);
         id
     }
 
@@ -160,6 +171,10 @@ impl ChatStore {
         let same = self.harness_of_conversation(by) == kind;
         let mode = self.mode_no_looser(by, kind)?;
         let model = same.then(|| self.active_model_of(by)).flatten();
+        // It works where the one that starts it does.
+        let place = self
+            .row(by)
+            .map(|row| (row.record.checkout_id, row.record.folder.clone().into()));
         let conversation = self.make_draft(
             Draft {
                 kind,
@@ -167,6 +182,7 @@ impl ChatStore {
                 model,
                 effort: None,
                 mode: Some(mode),
+                place,
             },
             cx,
         );

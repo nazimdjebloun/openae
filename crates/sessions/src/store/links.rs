@@ -6,6 +6,7 @@
 
 use rusqlite::params;
 
+use super::rows::ms;
 use super::{SessionError, SessionStore};
 
 impl SessionStore {
@@ -19,11 +20,11 @@ impl SessionStore {
     ) -> Result<(), SessionError> {
         let connection = self.connection.lock();
         connection.execute(
-            "INSERT OR IGNORE INTO chat_links (conversation_id, linked_id, created_at)
+            "INSERT OR IGNORE INTO chat_links (chat_id, linked_id, created_at)
              SELECT reader.id, linked.id, ?3
-             FROM conversations AS reader, conversations AS linked
+             FROM chats AS reader, chats AS linked
              WHERE reader.id = ?1 AND linked.id = ?2 AND reader.id <> linked.id",
-            params![conversation_id, linked_id, now],
+            params![conversation_id, linked_id, ms(now)],
         )?;
         Ok(())
     }
@@ -32,7 +33,7 @@ impl SessionStore {
     pub fn unlink_chat(&self, conversation_id: &str, linked_id: &str) -> Result<(), SessionError> {
         let connection = self.connection.lock();
         connection.execute(
-            "DELETE FROM chat_links WHERE conversation_id = ?1 AND linked_id = ?2",
+            "DELETE FROM chat_links WHERE chat_id = ?1 AND linked_id = ?2",
             params![conversation_id, linked_id],
         )?;
         Ok(())
@@ -42,7 +43,7 @@ impl SessionStore {
     pub fn linked_chats(&self, conversation_id: &str) -> Result<Vec<String>, SessionError> {
         let connection = self.connection.lock();
         let mut statement = connection.prepare_cached(
-            "SELECT linked_id FROM chat_links WHERE conversation_id = ?1 ORDER BY created_at",
+            "SELECT linked_id FROM chat_links WHERE chat_id = ?1 ORDER BY created_at",
         )?;
         let rows = statement.query_map(params![conversation_id], |row| row.get(0))?;
         Ok(rows.collect::<Result<_, _>>()?)

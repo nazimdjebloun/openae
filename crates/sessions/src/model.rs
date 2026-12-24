@@ -118,35 +118,6 @@ impl MessageKind {
     }
 }
 
-/// Which session list the sidebar shows.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum SessionFilter {
-    /// Only openAE-owned canonical conversations.
-    #[default]
-    OpenAeSessions,
-    /// openAE conversations plus unlinked sessions discovered on providers.
-    AllProviderSessions,
-}
-
-impl SessionFilter {
-    /// Stable preference value.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::OpenAeSessions => "openae",
-            Self::AllProviderSessions => "all",
-        }
-    }
-
-    /// Parses a stored preference value.
-    pub fn parse(value: &str) -> Option<Self> {
-        match value {
-            "openae" => Some(Self::OpenAeSessions),
-            "all" => Some(Self::AllProviderSessions),
-            _ => None,
-        }
-    }
-}
-
 /// A provider's model identity, stored without depending on the `agent` crate.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ModelSpec {
@@ -163,8 +134,14 @@ pub struct ModelSpec {
 pub struct ConversationRecord {
     /// openAE's own conversation id; stable across provider switches.
     pub id: String,
-    /// The project folder this conversation belongs to.
+    /// The project it belongs to.
+    pub project_id: String,
+    /// That project's main folder.
     pub project_root: String,
+    /// The checkout of the project its agent works in.
+    pub checkout_id: i64,
+    /// That checkout's folder: the main one, or that of a worktree.
+    pub folder: String,
     /// The conversation title.
     pub title: String,
     /// Whether the title was set by the user and should not be auto-replaced.
@@ -190,9 +167,8 @@ pub struct ConversationRecord {
     pub done_at: Option<i64>,
     /// When the conversation was soft-deleted (moved to trash).
     pub deleted_at: Option<i64>,
-    /// The provider that discovered this conversation, if it was adopted from
-    /// an external provider session rather than created in openAE.
-    pub external_origin: Option<String>,
+    /// Whether it was started outside openAE and taken over from its provider.
+    pub adopted: bool,
     /// Creation time, Unix seconds.
     pub created_at: i64,
     /// Last metadata update, Unix seconds.
@@ -217,8 +193,11 @@ pub struct DraftRecord {
 pub struct NewConversation {
     /// openAE conversation id.
     pub id: String,
-    /// Project folder.
-    pub project_root: String,
+    /// The project it belongs to.
+    pub project_id: String,
+    /// The checkout of the project its agent works in; `None` for the
+    /// project's main folder.
+    pub checkout_id: Option<i64>,
     /// Initial title.
     pub title: String,
     /// Active provider id.
@@ -229,13 +208,14 @@ pub struct NewConversation {
     pub agent: Option<String>,
     /// Active model.
     pub model: Option<ModelSpec>,
-    /// Provider that discovered the session, when adopted.
-    pub external_origin: Option<String>,
+    /// Whether it was started outside openAE.
+    pub adopted: bool,
     /// Creation and initial activity time.
     pub created_at: i64,
 }
 
-/// One provider's participation in a conversation.
+/// One provider's participation in a conversation: the newest session the
+/// conversation has there.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ProviderParticipation {
     /// openAE conversation id.
@@ -263,7 +243,8 @@ pub struct CanonicalMessage {
     pub id: i64,
     /// openAE conversation id.
     pub conversation_id: String,
-    /// Strictly increasing per-conversation sequence number.
+    /// Its place in the conversation. Later messages have larger ones, with
+    /// numbers left out in between.
     pub seq: i64,
     /// Message kind.
     pub kind: MessageKind,
@@ -423,8 +404,6 @@ pub struct ExecutionRecord {
     pub error: Option<String>,
     /// Creation time.
     pub created_at: i64,
-    /// Last update time.
-    pub updated_at: i64,
 }
 
 impl ExecutionRecord {
@@ -446,7 +425,6 @@ impl ExecutionRecord {
             finished_at: None,
             error: None,
             created_at: now,
-            updated_at: now,
         }
     }
 
@@ -472,7 +450,6 @@ impl ExecutionRecord {
         }
         self.state = state;
         self.started_at.get_or_insert(now);
-        self.updated_at = now;
         true
     }
 
@@ -483,7 +460,6 @@ impl ExecutionRecord {
         }
         self.state = state;
         self.finished_at = Some(now);
-        self.updated_at = now;
         if let Some(error) = error {
             self.error = Some(error.to_owned());
         }
@@ -505,14 +481,12 @@ pub struct NewHandoff {
     pub to_provider: String,
     /// Initial state.
     pub state: HandoffState,
-    /// First canonical sequence covered by the compaction snapshot.
+    /// The first message the destination hasn't seen; 0 for all of them.
     pub context_from_seq: i64,
-    /// Last canonical sequence covered by the snapshot.
+    /// The last message there was.
     pub context_to_seq: i64,
     /// Destination summary character budget.
     pub destination_limit: i64,
-    /// Source provider native session id, when known.
-    pub from_native_session_id: Option<String>,
     /// Error for an immediately failed handoff.
     pub error: Option<String>,
     /// Creation time.
@@ -521,7 +495,7 @@ pub struct NewHandoff {
     pub completed_at: Option<i64>,
 }
 
-/// One versioned handoff row.
+/// One handoff row.
 #[derive(Clone, Debug, PartialEq)]
 pub struct HandoffRecord {
     /// Database id.
@@ -536,18 +510,12 @@ pub struct HandoffRecord {
     pub state: HandoffState,
     /// Prepared summary, empty until compaction finishes.
     pub summary: String,
-    /// Per-conversation handoff version, starting at 1.
-    pub summary_version: i64,
-    /// First canonical sequence covered by the snapshot.
+    /// The first message the destination hadn't seen; 0 for all of them.
     pub context_from_seq: i64,
-    /// Last canonical sequence covered by the snapshot.
+    /// The last message there was then; 0 for none.
     pub context_to_seq: i64,
     /// Summary character budget for the destination.
     pub destination_limit: i64,
-    /// Source native session id.
-    pub from_native_session_id: Option<String>,
-    /// Destination native session id, once set up.
-    pub to_native_session_id: Option<String>,
     /// Failure message, when failed.
     pub error: Option<String>,
     /// When the prepared summary was first delivered with a user message.
@@ -559,8 +527,8 @@ pub struct HandoffRecord {
 }
 
 impl From<&NewHandoff> for HandoffRecord {
-    /// The handoff as it can be shown before it is stored. Its version isn't
-    /// counted yet, nor is its id when none was picked.
+    /// The handoff as it can be shown before it is stored. It has no id when
+    /// none was picked.
     fn from(handoff: &NewHandoff) -> Self {
         let handoff = handoff.clone();
         Self {
@@ -570,12 +538,9 @@ impl From<&NewHandoff> for HandoffRecord {
             to_provider: handoff.to_provider,
             state: handoff.state,
             summary: String::new(),
-            summary_version: 0,
             context_from_seq: handoff.context_from_seq,
             context_to_seq: handoff.context_to_seq,
             destination_limit: handoff.destination_limit,
-            from_native_session_id: handoff.from_native_session_id,
-            to_native_session_id: None,
             error: handoff.error,
             delivered_at: None,
             created_at: handoff.created_at,
@@ -640,8 +605,8 @@ pub struct DiscoveredSessionInput {
 /// One stored external (unlinked) provider session.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DiscoveredSessionRecord {
-    /// Project folder the discovery ran for.
-    pub project_root: String,
+    /// The checkout in whose folder it was found.
+    pub checkout_id: i64,
     /// Provider that owns the session.
     pub provider_id: String,
     /// Provider native session id.
@@ -666,7 +631,7 @@ pub struct DiscoveredSessionRecord {
     pub tokens_reasoning: u64,
     /// Provider last-updated timestamp.
     pub updated_unix: Option<f64>,
-    /// When openAE last discovered this row.
+    /// When openAE first found it as it is.
     pub discovered_at: i64,
 }
 

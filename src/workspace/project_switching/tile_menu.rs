@@ -7,7 +7,6 @@ pub(super) struct TileMenu {
     pub(super) this: WeakEntity<Workspace>,
     pub(super) projects: Entity<ProjectStore>,
     pub(super) settings: Entity<crate::settings_store::SettingsStore>,
-    pub(super) sessions: crate::chat::Database,
     pub(super) project: Project,
     /// Its folder isn't there, or doesn't answer.
     pub(super) missing: bool,
@@ -31,12 +30,8 @@ impl TileMenu {
                 })
         };
         let new_window = {
-            let (settings, projects, sessions, id) = (
-                self.settings.clone(),
-                self.projects.clone(),
-                self.sessions.clone(),
-                id.clone(),
-            );
+            let (settings, projects, id) =
+                (self.settings.clone(), self.projects.clone(), id.clone());
             PopupMenuItem::new("Open in new window")
                 .icon(IconName::ExternalLink)
                 .on_click(move |_, _, cx| {
@@ -50,7 +45,6 @@ impl TileMenu {
                     crate::app::open_project_window(
                         settings.clone(),
                         projects.clone(),
-                        sessions.clone(),
                         Some(id.clone()),
                         cx,
                     )

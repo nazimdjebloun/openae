@@ -2,7 +2,7 @@
 
 use super::activity::load_activities;
 use super::helpers::{
-    entry_from_canonical, model_ref_from_spec, model_spec_from_ref, push_stored,
+    entry_from_canonical, model_ref_from_spec, model_spec_from_ref, newest_page, push_stored,
     remember_when_said, visible_handoff,
 };
 use super::*;
@@ -77,9 +77,7 @@ impl ChatStore {
         // One made just now has no row yet.
         unused
             && self.row(conversation_id).is_none_or(|row| {
-                row.record.deleted_at.is_none()
-                    && row.record.external_origin.is_none()
-                    && row.handoff.is_none()
+                row.record.deleted_at.is_none() && !row.record.adopted && row.handoff.is_none()
             })
     }
 
@@ -119,7 +117,7 @@ impl ChatStore {
             self.store_mode(conversation_id, mode.as_deref());
         }
         self.chats.unstage(conversation_id);
-        self.reload_lists(cx);
+        self.reload_row(conversation_id, cx);
         self.ensure_provider_connected(kind, cx);
         cx.notify();
         cx.emit(ChatEvent::Changed);
@@ -255,7 +253,7 @@ impl ChatStore {
         let conversation = id.clone();
         self.with_database(
             move |db| {
-                db.messages_before(&conversation, oldest_seq, HISTORY_PAGE)
+                db.messages_before(&conversation, oldest_seq, HISTORY_PAGE + 1)
                     .log_err("chat", "read older messages")
                     .unwrap_or_default()
             },
@@ -294,10 +292,12 @@ impl ChatStore {
 pub(super) fn read_live(db: &SessionStore, record: &ConversationRecord) -> LiveSession {
     let harness = HarnessKind::from_id(&record.active_provider).unwrap_or_default();
     let messages = db
-        .messages_tail(&record.id, HISTORY_PAGE)
+        .messages_tail(&record.id, HISTORY_PAGE + 1)
         .log_err("chat", "read the messages")
         .unwrap_or_default();
-    let mut live = LiveSession::blank(record.id.clone(), harness);
+    let (messages, has_older) = newest_page(&messages, HISTORY_PAGE);
+    let folder = PathBuf::from(&record.folder);
+    let mut live = LiveSession::blank(record.id.clone(), harness, folder);
     live.native_session_id = record.active_native_session_id.clone();
     live.title = record.title.clone();
     live.agent = record.agent.clone();
@@ -328,22 +328,23 @@ pub(super) fn read_live(db: &SessionStore, record: &ConversationRecord) -> LiveS
         .into_iter()
         .collect();
     live.oldest_seq = messages.first().map(|message| message.seq);
-    live.has_older =
-        messages.len() == HISTORY_PAGE && messages.first().is_some_and(|message| message.seq > 1);
-    for message in &messages {
+    live.has_older = has_older;
+    for message in messages {
         push_stored(&mut live, message);
     }
     live
 }
 
-/// Puts an older page of history in front of what is loaded.
+/// Puts an older page of history in front of what is loaded. `older` has one
+/// message more than that when there are any left.
 fn add_older(live: &mut LiveSession, older: &[CanonicalMessage]) {
+    let (older, has_older) = newest_page(older, HISTORY_PAGE);
     let Some(first) = older.first() else {
         live.has_older = false;
         return;
     };
     live.oldest_seq = Some(first.seq);
-    live.has_older = older.len() == HISTORY_PAGE && first.seq > 1;
+    live.has_older = has_older;
     let mut entries = Vec::with_capacity(older.len() + live.entries.len());
     let mut persisted = Vec::with_capacity(older.len() + live.persisted.len());
     for message in older {

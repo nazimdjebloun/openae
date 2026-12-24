@@ -53,7 +53,7 @@ impl ChatStore {
             move |this, changed, cx| {
                 if changed {
                     then(this, &id, cx);
-                    this.reload_lists(cx);
+                    this.reload_row(&id, cx);
                     this.changed(cx);
                 }
             },
@@ -171,11 +171,11 @@ impl ChatStore {
             return;
         };
         self.chats.entry(conversation_id).warmed = true;
-        let (session, setup) = (target.session, target.setup);
+        let (session, folder, setup) = (target.session, target.folder, target.setup);
         self.provider_call(
             target.harness,
             move |harness| {
-                harness.attach(&session, &setup)?;
+                harness.attach(&session, &folder, &setup)?;
                 harness.warm(&session)
             },
             // Sending the message runs into the same, and says so then.
@@ -341,6 +341,8 @@ impl ChatStore {
                 crate::chat::drafts::take(id, cx);
                 this.drop_row(id);
                 this.put_away(id, PutAway::Gone, cx);
+                // Its sessions belong to no conversation now.
+                this.reload_lists(cx);
             },
             cx,
         );

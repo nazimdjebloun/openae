@@ -177,9 +177,12 @@ impl ChatStore {
         self.providers[kind].capabilities = Some(capabilities);
         self.providers[kind].error = None;
         if !capabilities.session_discovery {
-            let (root, now) = (self.project_root_string(), when::unix_now());
+            let (project, now) = (self.project.clone(), when::unix_now());
             self.db.write("clear discovered sessions", move |db| {
-                db.replace_discovered_sessions(&root, kind.id(), &[], now)
+                for (checkout, _) in db.folders(&project)? {
+                    db.replace_discovered_sessions(checkout, kind.id(), &[], now)?;
+                }
+                Ok(())
             });
         }
         self.load_catalog(kind, cx);

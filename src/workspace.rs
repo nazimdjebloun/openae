@@ -19,7 +19,7 @@ use gpui_kit::{
 };
 
 use crate::chat::at_work::AgentsAtWork;
-use crate::chat::{ChatEvent, ChatStore, Database, SessionList, pool};
+use crate::chat::{ChatEvent, ChatStore, SessionList, pool};
 use crate::editor::status_bar::{self};
 use crate::files::documents::Documents;
 use crate::files::file_tree::{FileTree, FileTreeEvent};
@@ -195,10 +195,7 @@ pub struct Workspace {
 
 impl Workspace {
     /// Opens the project `project_id` (or the empty prompt when `None`),
-    /// putting back `saved` if given and settings allow it. Uses an in-memory
-    /// session database; the app window passes the shared on-disk one through
-    /// [`Workspace::new_with_sessions`].
-    #[cfg(test)]
+    /// putting back `saved` if given and settings allow it.
     pub fn new(
         settings: Entity<SettingsStore>,
         projects: Entity<ProjectStore>,
@@ -208,41 +205,14 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Self {
         let ahead = Ahead::default();
-        Self::build(
-            settings, projects, project_id, saved, None, ahead, window, cx,
-        )
+        Self::build(settings, projects, project_id, saved, ahead, window, cx)
     }
 
-    /// Opens a workspace backed by the shared on-disk session database, so
-    /// conversations survive quitting and rebuilding the window.
-    pub fn new_with_sessions(
-        settings: Entity<SettingsStore>,
-        projects: Entity<ProjectStore>,
-        project_id: Option<ProjectId>,
-        saved: Option<WorkspaceState>,
-        sessions: Database,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Self {
-        Self::build(
-            settings,
-            projects,
-            project_id,
-            saved,
-            Some(sessions),
-            Ahead::default(),
-            window,
-            cx,
-        )
-    }
-
-    #[expect(clippy::too_many_arguments, reason = "one caller, with all it knows")]
     fn build(
         settings: Entity<SettingsStore>,
         projects: Entity<ProjectStore>,
         project_id: Option<ProjectId>,
         saved: Option<WorkspaceState>,
-        sessions: Option<Database>,
         ahead: Ahead,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -356,8 +326,10 @@ impl Workspace {
         }
         // A store whose agents kept working while this project was away.
         let chats = pool::take(&root, cx).unwrap_or_else(|| {
-            cx.new(|_| match sessions {
-                Some(sessions) => ChatStore::with_store(root.clone(), sessions),
+            let db = projects.read(cx).database();
+            cx.new(|_| match project_id.clone().filter(|_| missing.is_none()) {
+                Some(project) => ChatStore::with_store(project, root.clone(), db),
+                // No chats can be made without a project.
                 None => ChatStore::new(root.clone()),
             })
         });
@@ -374,11 +346,13 @@ impl Workspace {
         let default_chat = settings_snapshot.default_chat.clone();
         let steering = settings_snapshot.steer_agents;
         let summaries = settings_snapshot.summarize_switches;
+        let filter = settings_snapshot.session_filter;
         chats.update(cx, |store, cx| {
             store.set_provider_prefs(provider_prefs, cx);
             store.set_default_chat(default_chat);
             store.set_steering(steering);
             store.set_summaries(summaries);
+            store.set_session_filter(filter, cx);
             store.load_drafts(cx);
             store.start_ticker(cx);
         });
@@ -413,6 +387,9 @@ impl Workspace {
                     conversation_id,
                     how,
                 } => this.chat_put_away(conversation_id, how, window, cx),
+                ChatEvent::FilterPicked(filter) => this.settings.update(cx, |settings, cx| {
+                    settings.update_settings(cx, |settings| settings.session_filter = *filter);
+                }),
                 ChatEvent::TerminalOpened => this.adopt_terminals(window, cx),
                 ChatEvent::PageOpened => this.adopt_pages(window, cx),
                 ChatEvent::TabMoved {
@@ -484,6 +461,7 @@ impl Workspace {
                 store.set_default_chat(settings.default_chat.clone());
                 store.set_steering(settings.steer_agents);
                 store.set_summaries(settings.summarize_switches);
+                store.set_session_filter(settings.session_filter, cx);
             });
             let sort = crate::files::file_tree::sort_order(settings.explorer_sort);
             this.tree.update(cx, |tree, cx| {
@@ -686,7 +664,6 @@ impl Workspace {
         pool::park(self.chats.clone(), cx);
         let settings = self.settings.clone();
         let projects = self.projects.clone();
-        let sessions = self.chats.read(cx).database();
         let label = match &project_id {
             Some(id) => format!("switch to project {id}"),
             None => "show project list".to_owned(),
@@ -699,18 +676,7 @@ impl Workspace {
         let ahead = self.ahead.take().unwrap_or_default();
         *self = perf::span(
             || label,
-            || {
-                Workspace::build(
-                    settings,
-                    projects,
-                    project_id,
-                    saved,
-                    Some(sessions),
-                    ahead,
-                    window,
-                    cx,
-                )
-            },
+            || Workspace::build(settings, projects, project_id, saved, ahead, window, cx),
         );
         ui::glyph::arrive();
         self.sidebar_toggles = sidebar_toggles;

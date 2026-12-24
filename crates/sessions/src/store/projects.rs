@@ -197,6 +197,20 @@ impl SessionStore {
         Ok(changed > 0)
     }
 
+    /// The folders `project` is worked on in, by their checkout: its main
+    /// folder first, then the worktrees that are still there.
+    pub fn folders(&self, project: &ProjectId) -> Result<Vec<(i64, PathBuf)>, SessionError> {
+        let connection = self.connection.lock();
+        let mut query = connection.prepare_cached(
+            "SELECT id, path FROM checkouts WHERE project_id = ?1 AND removed_at IS NULL
+             ORDER BY is_main DESC, id",
+        )?;
+        let found = query.query_map(params![project.as_str()], |row| {
+            Ok((row.get(0)?, PathBuf::from(row.get::<_, String>(1)?)))
+        })?;
+        Ok(found.collect::<Result<_, _>>()?)
+    }
+
     /// The worktrees of `project`, those that are gone too, oldest first.
     pub fn worktrees(&self, project: &ProjectId) -> Result<Vec<Worktree>, SessionError> {
         let connection = self.connection.lock();

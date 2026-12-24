@@ -113,14 +113,13 @@ struct Drafts {
 
 impl Global for Drafts {}
 
-/// Reads what was left unsent in the project at `root`, the first time it
-/// opens.
-pub(super) fn load(root: &str, db: &Database, cx: &mut App) {
+/// Reads what was left unsent in `project`, the first time it opens.
+pub(super) fn load(project: &str, db: &Database, cx: &mut App) {
     let drafts = cx.default_global::<Drafts>();
-    if !drafts.loaded.insert(root.to_owned()) {
+    if !drafts.loaded.insert(project.to_owned()) {
         return;
     }
-    for record in db.first_drafts(root) {
+    for record in db.first_drafts(project) {
         let draft = Draft::from_record(&record);
         if !draft.is_empty() {
             drafts.kept.entry(record.conversation_id).or_insert(draft);

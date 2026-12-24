@@ -54,7 +54,7 @@ impl Workspace {
         if panel == Panel::Chats {
             self.chats.update(cx, |store, cx| {
                 store.ensure_connected(cx);
-                if store.filter() == sessions::SessionFilter::AllProviderSessions {
+                if store.filter() == settings::SessionFilter::AllProviderSessions {
                     store.refresh_discovery(cx);
                 }
             });

@@ -15,7 +15,7 @@ use terminal::Launch;
 use super::{serve, toolbox};
 use crate::agent_tools::{Owner, Place, TabLink};
 use crate::chat::pool;
-use crate::chat::store::{ChatStore, HarnessKind};
+use crate::chat::store::{ChatStore, HarnessKind, add_project};
 use crate::chat::ui::transcript::{ChatRow, build_rows};
 use crate::terminals::list;
 
@@ -514,7 +514,11 @@ async fn another_chat_is_open_to_an_agent_once_the_user_links_it(cx: &mut TestAp
         }
     });
     // A chat of another project, whose store keeps to the same database.
-    let store = cx.update(|cx| pool::store_for(site.path(), &agents.store, cx));
+    let store = cx.update(|cx| {
+        let db = agents.store.read(cx).database();
+        let project = add_project(db.direct(), site.path());
+        pool::store_for(project, site.path(), &agents.store, cx)
+    });
     let linked = store.update(cx, |store, cx| {
         let said = vec![
             NewMessage::user("Build the pricing page.", None, 1),

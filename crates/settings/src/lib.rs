@@ -174,6 +174,9 @@ pub struct Settings {
     /// summary for the next. Off, the next gets the newest messages alone.
     #[serde(default = "yes")]
     pub summarize_switches: bool,
+    /// Which sessions the chat list shows.
+    #[serde(default)]
+    pub session_filter: SessionFilter,
     /// Whether the rail shows the design-system button.
     #[serde(default)]
     pub show_design_system: bool,
@@ -248,6 +251,7 @@ impl Default for Settings {
             default_chat: None,
             steer_agents: true,
             summarize_switches: true,
+            session_filter: SessionFilter::default(),
             show_design_system: false,
             terminal_shell: String::new(),
             terminal_icon_font: String::new(),

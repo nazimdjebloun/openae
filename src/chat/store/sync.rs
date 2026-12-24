@@ -15,7 +15,7 @@ use agent::TranscriptItem;
 use agent::events::TranscriptEntry;
 use sessions::{MessageKind, OrderedMessage, SessionError};
 
-use super::helpers::push_stored;
+use super::helpers::{newest_page, push_stored};
 use super::*;
 
 impl ChatStore {
@@ -132,7 +132,7 @@ impl ChatStore {
                 if let Some(live) = this.chats.live_mut(&id) {
                     show_history(live, &messages, page, newest_id);
                 }
-                this.reload_lists(cx);
+                this.reload_row(&id, cx);
                 this.changed(cx);
                 this.transcript_changed(&id, cx);
             },
@@ -142,7 +142,7 @@ impl ChatStore {
 }
 
 /// Merges a provider's transcript into the stored history. Returns the newest
-/// `page` messages when that changed anything.
+/// `page` messages when that changed anything, and one more if there is one.
 fn merge_provider_history(
     db: &SessionStore,
     conversation_id: &str,
@@ -152,7 +152,9 @@ fn merge_provider_history(
     page: usize,
 ) -> Result<Option<Vec<CanonicalMessage>>, SessionError> {
     let messages = db.messages(conversation_id, None)?;
-    let boundary = provider_segment_boundary(db, conversation_id, kind, native_session_id)?;
+    // What comes before belongs to earlier providers or sessions, and stays as
+    // it is.
+    let boundary = db.moved_in_after(conversation_id, kind.id(), native_session_id)?;
     let now = when::unix_now();
     let Some(plan) =
         plan_provider_sync(&messages, kind.id(), boundary, items, now).filter(|plan| plan.changed)
@@ -160,31 +162,12 @@ fn merge_provider_history(
         return Ok(None);
     };
     let mut messages = db.replace_ordered_messages(conversation_id, &plan.ordered)?;
-    messages.drain(..messages.len().saturating_sub(page));
+    messages.drain(..messages.len().saturating_sub(page + 1));
     Ok(Some(messages))
 }
 
-/// The sequence number after which the active provider session's messages
-/// begin: the last completed handoff into this exact native session, if any.
-/// Earlier rows belong to earlier providers or earlier sessions and stay fixed
-/// in history.
-fn provider_segment_boundary(
-    db: &SessionStore,
-    conversation_id: &str,
-    kind: HarnessKind,
-    native_session_id: &str,
-) -> Result<i64, SessionError> {
-    Ok(db
-        .latest_handoff(conversation_id)?
-        .filter(|handoff| {
-            handoff.state == HandoffState::Completed
-                && handoff.to_provider == kind.id()
-                && handoff.to_native_session_id.as_deref() == Some(native_session_id)
-        })
-        .map_or(0, |handoff| handoff.context_to_seq.max(0)))
-}
-
-/// Replaces the live entries with the newest `page` of the stored history.
+/// Replaces the live entries with the newest `page` of the stored history, of
+/// which `messages` has one message more when there are any left.
 /// What that doesn't have keeps its place: what only the live transcript has,
 /// such as reasoning or a tool still running, and messages stored since, whose
 /// ids are above `newest_id`.
@@ -195,9 +178,9 @@ pub(super) fn show_history(
     newest_id: i64,
 ) {
     let kept = take_unread(live, newest_id);
+    let (messages, has_older) = newest_page(messages, page);
     live.oldest_seq = messages.first().map(|message| message.seq);
-    live.has_older =
-        messages.len() == page && messages.first().is_some_and(|message| message.seq > 1);
+    live.has_older = has_older;
     for message in messages {
         push_stored(live, message);
     }
@@ -890,7 +873,7 @@ mod tests {
     #[test]
     fn what_was_said_since_the_history_was_read_stays_at_its_end() {
         let user = |text: &str| TranscriptEntry::User { text: text.into() };
-        let mut live = LiveSession::blank("conv".to_owned(), HarnessKind::OpenCode);
+        let mut live = LiveSession::blank("conv".to_owned(), HarnessKind::OpenCode, PathBuf::new());
         live.entries = vec![user("one"), user("two"), user("two")];
         live.persisted = vec![Some(1), Some(8), Some(3)];
         // Read when 5 was the newest id. Row 8 was stored by the read itself.

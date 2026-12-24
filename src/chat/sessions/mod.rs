@@ -40,8 +40,8 @@ use gpui_kit::{
 };
 use sessions::{
     DiscoveredSessionRecord, ExecutionRecord, ExecutionState, ModelSpec, ProviderParticipation,
-    SessionFilter,
 };
+use settings::SessionFilter;
 
 use crate::chat::store::{ChatEvent, ChatStore, ConversationRow, HarnessKind, Standing};
 use crate::chat::ui::brand::{Harness, display_model_name};

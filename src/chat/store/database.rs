@@ -22,7 +22,7 @@ type Job = Box<dyn FnOnce(&SessionStore) + Send>;
 
 /// What a project's chats start with, read before its window needs it.
 struct Ahead {
-    root: String,
+    project: ProjectId,
     lists: Option<Lists>,
     drafts: Option<Vec<DraftRecord>>,
     /// The conversations whose tabs are on show.
@@ -30,18 +30,17 @@ struct Ahead {
 }
 
 impl Ahead {
-    fn read(store: &SessionStore, root: &Path, shown: &[String]) -> Self {
-        let root = root.to_string_lossy().into_owned();
+    fn read(store: &SessionStore, project: ProjectId, shown: &[String]) -> Self {
         Self {
             shown: shown
                 .iter()
                 .filter_map(|id| read_conversation(store, id))
                 .collect(),
-            lists: Lists::read(store, &root),
+            lists: Lists::read(store, project.as_str()),
             drafts: store
-                .drafts_for_project(&root)
+                .drafts_for_project(project.as_str())
                 .log_err("chat", "read the drafts"),
-            root,
+            project,
         }
     }
 }
@@ -152,21 +151,21 @@ impl Database {
         let _ = self.ask(|_| ()).recv_blocking();
     }
 
-    /// Reads what the project at `root` starts with, so that opening it
-    /// doesn't wait for the disk: its lists, and the conversations `shown` in
-    /// its tabs. The answer says it is there.
+    /// Reads what `project` starts with, so that opening it doesn't
+    /// wait for the disk: its lists, and the conversations `shown` in its
+    /// tabs. The answer says it is there.
     pub(crate) fn read_ahead(
         &self,
-        root: &Path,
+        project: ProjectId,
         shown: Vec<String>,
     ) -> smol::channel::Receiver<()> {
-        let (root, ahead) = (root.to_path_buf(), self.ahead.clone());
-        self.ask(move |store| *ahead.lock() = Some(Ahead::read(store, &root, &shown)))
+        let ahead = self.ahead.clone();
+        self.ask(move |store| *ahead.lock() = Some(Ahead::read(store, project, &shown)))
     }
 
-    /// The conversation `id` of the project at `root`, if it was read ahead.
-    pub(super) fn first_shown(&self, root: &str, id: &str) -> Option<LiveSession> {
-        self.take_ahead(root, |ahead| {
+    /// The conversation `id` of `project`, if it was read ahead.
+    pub(super) fn first_shown(&self, project: &str, id: &str) -> Option<LiveSession> {
+        self.take_ahead(project, |ahead| {
             let at = ahead
                 .shown
                 .iter()
@@ -175,18 +174,18 @@ impl Database {
         })
     }
 
-    /// The chats of the project at `root`: those read ahead, or else read now.
-    pub(super) fn first_lists(&self, root: &str) -> Option<Lists> {
-        self.take_ahead(root, |ahead| ahead.lists.take())
-            .or_else(|| Lists::read(&self.store, root))
+    /// The chats of `project`: those read ahead, or else read now.
+    pub(super) fn first_lists(&self, project: &str) -> Option<Lists> {
+        self.take_ahead(project, |ahead| ahead.lists.take())
+            .or_else(|| Lists::read(&self.store, project))
     }
 
-    /// What was typed but not sent in the project at `root`, likewise.
-    pub(in crate::chat) fn first_drafts(&self, root: &str) -> Vec<DraftRecord> {
-        self.take_ahead(root, |ahead| ahead.drafts.take())
+    /// What was typed but not sent in `project`, likewise.
+    pub(in crate::chat) fn first_drafts(&self, project: &str) -> Vec<DraftRecord> {
+        self.take_ahead(project, |ahead| ahead.drafts.take())
             .or_else(|| {
                 self.store
-                    .drafts_for_project(root)
+                    .drafts_for_project(project)
                     .log_err("chat", "read the drafts")
             })
             .unwrap_or_default()
@@ -197,9 +196,17 @@ impl Database {
         *self.ahead.lock() = None;
     }
 
-    fn take_ahead<T>(&self, root: &str, take: impl FnOnce(&mut Ahead) -> Option<T>) -> Option<T> {
+    fn take_ahead<T>(
+        &self,
+        project: &str,
+        take: impl FnOnce(&mut Ahead) -> Option<T>,
+    ) -> Option<T> {
         let mut ahead = self.ahead.lock();
-        take(ahead.as_mut().filter(|ahead| ahead.root == root)?)
+        take(
+            ahead
+                .as_mut()
+                .filter(|ahead| ahead.project.as_str() == project)?,
+        )
     }
 
     /// The database itself, past the queue: to read a project's chats before

@@ -71,6 +71,7 @@ impl ChatStore {
             return false;
         };
         let from = live.harness;
+        let live_folder = live.folder.clone();
         // Nothing to hand off for a draft: it is retargeted by its first
         // send, never by compaction.
         if record.deleted_at.is_some()
@@ -90,10 +91,9 @@ impl ChatStore {
             to_provider: to.id().to_owned(),
             state: HandoffState::Preparing,
             // Settled when it is stored.
-            context_from_seq: 1,
+            context_from_seq: 0,
             context_to_seq: 0,
             destination_limit: handoff_budget(None) as i64,
-            from_native_session_id: record.active_native_session_id.clone(),
             error: None,
             created_at: now,
             completed_at: None,
@@ -148,7 +148,7 @@ impl ChatStore {
                 model,
                 effort,
             },
-            root: self.root.clone(),
+            folder: live_folder,
         };
         let chat = self.chats.entry(conversation_id);
         chat.staged_before = Some(staged.unwrap_or_else(|| PendingSwitch {
@@ -161,7 +161,7 @@ impl ChatStore {
         }
 
         let title = record.title;
-        let project_root = record.project_root;
+        let project_root = record.folder;
         let returning = plan.earlier_session.is_some();
         let stored = self
             .db
@@ -169,7 +169,7 @@ impl ChatStore {
         let id = conversation_id.to_owned();
         let connected = self.connected(to, cx);
 
-        self.reload_lists(cx);
+        self.reload_row(conversation_id, cx);
         self.changed(cx);
 
         cx.spawn(async move |this, cx| {
@@ -284,6 +284,7 @@ impl ChatStore {
                 harness
                     .ask_aside(
                         &asked.session,
+                        &asked.folder,
                         &asked.setup,
                         &summary_request(to.label()),
                         &asked.give_up,
@@ -328,7 +329,7 @@ impl ChatStore {
         let session = SessionRef {
             provider_session_id: live.native_session_id.clone()?,
         };
-        let setup = live.setup();
+        let (folder, setup) = (live.folder.clone(), live.setup());
         let give_up = GiveUp::after(WRITING);
         self.chats.entry(conversation_id).writer = Some(Writer {
             handoff_id: plan.handoff_id,
@@ -340,6 +341,7 @@ impl ChatStore {
         Some(AskedSummary {
             harness,
             session,
+            folder,
             setup,
             give_up,
         })
@@ -352,14 +354,15 @@ impl ChatStore {
         switch.error =
             Some("Wait for the current turn to finish before switching providers.".to_owned());
         switch.completed_at = Some(switch.created_at);
-        if let Some(live) = self.chats.live_mut(&switch.conversation_id) {
+        let id = switch.conversation_id.clone();
+        if let Some(live) = self.chats.live_mut(&id) {
             live.handoff = Some(HandoffRecord::from(&switch));
         }
         self.db.write("record the refused switch", move |db| {
             switch.context_to_seq = db.max_seq(&switch.conversation_id)?;
             db.create_handoff(switch)
         });
-        self.reload_lists(cx);
+        self.reload_row(&id, cx);
         self.changed(cx);
     }
 
@@ -413,7 +416,7 @@ impl ChatStore {
                 // provider session, if one was created, is left untouched on
                 // the provider.
                 Ok(None) => {
-                    this.reload_lists(cx);
+                    this.reload_row(&id, cx);
                     this.changed(cx);
                 }
                 Err(error) => {
@@ -456,7 +459,7 @@ impl ChatStore {
                 NoticeLevel::Info,
             );
         }
-        self.reload_lists(cx);
+        self.reload_row(conversation_id, cx);
         self.changed(cx);
         // The message that triggered this switch goes out as soon as the
         // destination provider is ready; the handoff summary travels with it
@@ -504,7 +507,7 @@ impl ChatStore {
                         .log_err("chat", "record the failed switch")
                         .flatten(),
                 );
-                this.reload_lists(cx);
+                this.reload_row(&id, cx);
                 this.changed(cx);
                 this.undo_switch(&id, cx);
             },
@@ -555,7 +558,7 @@ impl ChatStore {
                     return;
                 }
                 this.show_handoff(&id, handoff_id, None);
-                this.reload_lists(cx);
+                this.reload_row(&id, cx);
                 this.changed(cx);
                 this.undo_switch(&id, cx);
             },
@@ -625,6 +628,7 @@ impl Drop for Writer {
 struct AskedSummary {
     harness: smol::channel::Receiver<Result<Arc<dyn Harness>, String>>,
     session: SessionRef,
+    folder: PathBuf,
     setup: SessionSetup,
     give_up: GiveUp,
 }
@@ -649,7 +653,8 @@ struct SwitchPlan {
     /// The session the conversation already has there.
     earlier_session: Option<String>,
     setup: SessionSetup,
-    root: PathBuf,
+    /// The folder the conversation works in.
+    folder: PathBuf,
 }
 
 impl SwitchPlan {
@@ -660,20 +665,20 @@ impl SwitchPlan {
         let mut setup = self.setup;
         if setup.mode.is_none()
             && self.access.is_some()
-            && let Ok(catalog) = harness.catalog(Some(&self.root))
+            && let Ok(catalog) = harness.catalog(Some(&self.folder))
         {
             setup.mode = catalog
                 .mode_for_access(self.access)
                 .map(|mode| mode.id.clone());
         }
         let Some(native) = self.earlier_session else {
-            let session = harness.create_session(&self.root, &setup)?;
+            let session = harness.create_session(&self.folder, &setup)?;
             return Ok((session.provider_session_id, setup));
         };
         let session = SessionRef {
             provider_session_id: native,
         };
-        harness.attach(&session, &setup)?;
+        harness.attach(&session, &self.folder, &setup)?;
         // It may still be attached from before, running with what it had.
         if let Some(mode) = &setup.mode {
             harness.set_agent(
@@ -734,9 +739,12 @@ impl Snapshot {
             0
         };
         messages.drain(..seen);
-        switch.context_from_seq = messages
-            .first()
-            .map_or(switch.context_to_seq + 1, |message| message.seq);
+        // 0 stands for all of it, whatever comes first.
+        if seen > 0 {
+            switch.context_from_seq = messages
+                .first()
+                .map_or(switch.context_to_seq + 1, |message| message.seq);
+        }
         db.create_handoff(switch)?;
         Ok(Self {
             prior_providers: db

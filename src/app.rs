@@ -172,15 +172,14 @@ impl Opening {
                     let projects = store.projects()?;
                     let database = Database::new(store);
                     let first = match first {
-                        FirstProject::At(folder) => Some(folder),
-                        FirstProject::Last => projects
-                            .registry
-                            .last_opened()
-                            .map(|project| project.path.clone()),
+                        FirstProject::At(folder) => projects.registry.find_by_path(&folder),
+                        FirstProject::Last => projects.registry.last_opened(),
                         FirstProject::None => None,
                     };
-                    if let Some(root) = first {
-                        let _ = database.read_ahead(&root, Vec::new()).recv_blocking();
+                    if let Some(project) = first {
+                        let _ = database
+                            .read_ahead(project.id.clone(), Vec::new())
+                            .recv_blocking();
                     }
                     Ok(Box::new(Opened { database, projects }))
                 },
@@ -397,7 +396,7 @@ impl Launch {
             store.touch_opened(&last, cx);
             Some(last)
         });
-        let window = open_project_window(self.settings, projects, database, project_id, cx);
+        let window = open_project_window(self.settings, projects, project_id, cx);
         cx.activate(true);
         window
     }
@@ -440,7 +439,6 @@ pub(crate) type WindowTask = Task<
 pub(crate) fn open_project_window(
     settings: gpui_kit::Entity<SettingsStore>,
     projects: gpui_kit::Entity<ProjectStore>,
-    sessions: Database,
     project_id: Option<projects::ProjectId>,
     cx: &mut App,
 ) -> WindowTask {
@@ -476,8 +474,8 @@ pub(crate) fn open_project_window(
             crate::perf::span(
                 || "workspace new".into(),
                 || {
-                    crate::workspace::Workspace::new_with_sessions(
-                        settings, projects, project_id, saved, sessions, window, cx,
+                    crate::workspace::Workspace::new(
+                        settings, projects, project_id, saved, window, cx,
                     )
                 },
             )

@@ -60,7 +60,13 @@ pub fn overview(chat: &Overview) -> String {
         out.push_str("Nothing was said in it yet.");
         return out;
     };
-    let _ = writeln!(out, "Messages: #{} to #{}", first.seq, last.seq);
+    let _ = writeln!(
+        out,
+        "Messages: {}, numbered from #{} to #{} with numbers left out in between",
+        chat.messages.len(),
+        first.seq,
+        last.seq
+    );
     let files = changed_files(chat.messages, &record.project_root, FILES);
     let _ = writeln!(out, "\nFiles it changed:\n{files}");
 
@@ -112,16 +118,21 @@ mod tests {
     #[test]
     fn a_long_chat_is_told_in_few_words() {
         let db = SessionStore::open_in_memory().expect("open");
+        let mut registry = projects::Registry::default();
+        let id = registry.add(std::path::Path::new("/work/app"), 1, || 1);
+        let project = registry.get(&id).expect("project").clone();
+        db.save_projects(&[(0, project.clone())]).expect("project");
         let record = db
             .create_conversation(NewConversation {
                 id: "conv-1".to_owned(),
-                project_root: "/work/app".to_owned(),
+                project_id: project.id.0.clone(),
+                checkout_id: None,
                 title: "Port the parser".to_owned(),
                 active_provider: "claude".to_owned(),
                 active_native_session_id: None,
                 agent: None,
                 model: None,
-                external_origin: None,
+                adopted: false,
                 created_at: 1,
             })
             .expect("made");
@@ -147,9 +158,12 @@ mod tests {
         });
         assert!(words.len() < 2_000, "{} is too long", words.len());
         assert!(words.contains("another project"));
-        assert!(words.contains("#1 to #204"));
-        assert!(words.contains("points you to (#202):\nWe keep SQLite."));
-        assert!(words.contains("Latest request (#203):\nAnd the lexer?"));
-        assert!(words.contains("Latest answer (#204):\nDone."));
+        assert!(words.contains("Messages: 204, numbered"));
+        assert!(words.contains(&format!(
+            "points you to (#{}):\nWe keep SQLite.",
+            decision.seq
+        )));
+        assert!(words.contains("):\nAnd the lexer?"));
+        assert!(words.contains("):\nDone."));
     }
 }

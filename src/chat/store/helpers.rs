@@ -378,3 +378,13 @@ pub(super) fn turn_ended(
     turn.finish(state, error, now);
     save_turn(db, turn);
 }
+
+/// The newest `page` of `messages`, and whether there are more: one more than
+/// a page is read to know.
+pub(super) fn newest_page(
+    messages: &[CanonicalMessage],
+    page: usize,
+) -> (&[CanonicalMessage], bool) {
+    let over = messages.len().saturating_sub(page);
+    (&messages[over..], over > 0)
+}

@@ -151,10 +151,9 @@ impl ChatStore {
             from_provider: before.id().to_owned(),
             to_provider: after.id().to_owned(),
             state: HandoffState::Preparing,
-            context_from_seq: 1,
+            context_from_seq: 0,
             context_to_seq: db.max_seq(SWITCHING)?,
             destination_limit: handoff_budget(None) as i64,
-            from_native_session_id: Some(native(SWITCHING)),
             error: None,
             created_at: now,
             completed_at: None,
@@ -165,7 +164,7 @@ impl ChatStore {
             to_provider: after.id().to_owned(),
             summary: compact_conversation(&CompactionInput {
                 title: "Rework the settings page".to_owned(),
-                project_root: self.project_root_string(),
+                project_root: self.root.to_string_lossy().into_owned(),
                 from_provider: before.id().to_owned(),
                 to_provider: after.id().to_owned(),
                 prior_providers: vec![before.id().to_owned()],
@@ -208,7 +207,8 @@ impl ChatStore {
             .direct()
             .create_conversation(NewConversation {
                 id: sample.id.to_owned(),
-                project_root: self.project_root_string(),
+                project_id: self.project.as_str().to_owned(),
+                checkout_id: None,
                 title: sample.title.to_owned(),
                 active_provider: sample.kind.id().to_owned(),
                 active_native_session_id: Some(native(sample.id)),
@@ -218,7 +218,7 @@ impl ChatStore {
                     model_id: model.model_id,
                     name: model.name,
                 }),
-                external_origin: None,
+                adopted: false,
                 created_at,
             })
             .log_err("chat", "create a sample conversation");
@@ -303,13 +303,14 @@ impl ChatStore {
             .direct()
             .create_conversation(NewConversation {
                 id: id.to_owned(),
-                project_root: self.project_root_string(),
+                project_id: self.project.as_str().to_owned(),
+                checkout_id: None,
                 title: "New chat".to_owned(),
                 active_provider: HarnessKind::Claude.id().to_owned(),
                 active_native_session_id: None,
                 agent: None,
                 model: None,
-                external_origin: None,
+                adopted: false,
                 created_at: when::unix_now() - 5 * MINUTE,
             })
             .log_err("chat", "add a sample draft");
@@ -961,7 +962,12 @@ impl Harness for Rehearsal {
         })
     }
 
-    fn attach(&self, _session: &SessionRef, _setup: &SessionSetup) -> Result<(), HarnessError> {
+    fn attach(
+        &self,
+        _session: &SessionRef,
+        _directory: &Path,
+        _setup: &SessionSetup,
+    ) -> Result<(), HarnessError> {
         Ok(())
     }
 
@@ -981,6 +987,7 @@ impl Harness for Rehearsal {
     fn ask_aside(
         &self,
         _session: &SessionRef,
+        _directory: &Path,
         _setup: &SessionSetup,
         _prompt: &str,
         give_up: &agent::GiveUp,

@@ -18,7 +18,7 @@
 //! [`data`] reads the session and transcript payloads, [`own_tools`] offers
 //! openAE's own tools, and [`wire`] holds the small JSON helpers they share.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -35,7 +35,7 @@ use crate::events::{
     PermissionDecision, SessionLiveStatus, SessionRef, SessionSummary, SessionUpdate,
     TranscriptEntry, TranscriptItem,
 };
-use crate::harness::{Capabilities, Harness, HarnessError, SessionSetup};
+use crate::harness::{Capabilities, Harness, HarnessError, SessionSetup, works_there};
 use crate::tools::Toolbox;
 
 mod aside;
@@ -73,9 +73,8 @@ pub struct OpenCodeHarness {
     /// The provider session ids this harness observes; the event stream
     /// carries every session's events, so only these pass the filter.
     subscribed: Arc<Mutex<BTreeSet<String>>>,
-    /// The project directory the harness last created sessions for, so
-    /// location-scoped queries (pending permissions) target the project.
-    directory: Mutex<Option<String>>,
+    /// The folder of each session here: what it waits for is asked by folder.
+    directories: Mutex<HashMap<String, String>>,
     /// Which sessions are subagents of which, and who asked what.
     lineage: Arc<Mutex<Lineage>>,
     stop: Arc<AtomicBool>,
@@ -185,7 +184,7 @@ impl OpenCodeHarness {
             tx,
             rx,
             subscribed: Arc::new(Mutex::new(BTreeSet::new())),
-            directory: Mutex::new(None),
+            directories: Mutex::default(),
             lineage: Arc::new(Mutex::new(Lineage::default())),
             stop: Arc::new(AtomicBool::new(false)),
             tools: None,
@@ -366,11 +365,9 @@ impl Harness for OpenCodeHarness {
     }
 
     fn list_sessions(&self, directory: &Path) -> Result<Vec<SessionSummary>, HarnessError> {
-        let directory = directory.to_string_lossy().to_string();
-        *self.directory.lock() = Some(directory.clone());
         let path = format!(
             "/api/session?archived=false&order=desc&directory={}",
-            encode_query(&directory)
+            encode_query(&directory.to_string_lossy())
         );
         let response = self.get_json(&path)?;
         Ok(session_summaries(&response))
@@ -382,7 +379,6 @@ impl Harness for OpenCodeHarness {
         setup: &SessionSetup,
     ) -> Result<SessionRef, HarnessError> {
         let directory = directory.to_string_lossy().to_string();
-        *self.directory.lock() = Some(directory.clone());
         let response = self.post_json(
             "/api/session",
             Some(json!({ "location": { "directory": directory } })),
@@ -396,6 +392,7 @@ impl Harness for OpenCodeHarness {
             .and_then(Value::as_str)
             .ok_or_else(|| HarnessError::BadResponse("session create returned no id".into()))?
             .to_string();
+        self.directories.lock().insert(id.clone(), directory);
         self.subscribed.lock().insert(id.clone());
         let session = SessionRef {
             provider_session_id: id,
@@ -414,20 +411,31 @@ impl Harness for OpenCodeHarness {
         Ok(session)
     }
 
-    /// The server keeps a session's agent and model itself, so there is
-    /// nothing of the setup to repeat here.
-    fn attach(&self, session: &SessionRef, _setup: &SessionSetup) -> Result<(), HarnessError> {
-        self.subscribed
-            .lock()
-            .insert(session.provider_session_id.clone());
-        if let Some(tools) = &self.tools {
-            let path = format!("/api/session/{}", session.provider_session_id);
-            let info = self.get_json(&path).unwrap_or_default();
-            // Without its folder the chat only misses the tools.
-            if let Some(folder) = text_of(info.pointer("/data/location/directory")) {
-                tools.offer(folder);
+    /// The server keeps a session's agent, model and folder itself, so there
+    /// is nothing of the setup to repeat here.
+    fn attach(
+        &self,
+        session: &SessionRef,
+        directory: &Path,
+        _setup: &SessionSetup,
+    ) -> Result<(), HarnessError> {
+        let id = &session.provider_session_id;
+        let info = self
+            .get_json(&format!("/api/session/{id}"))
+            .unwrap_or_default();
+        // As the server spells it.
+        let folder = match text_of(info.pointer("/data/location/directory")) {
+            Some(its) => {
+                works_there("OpenCode", Path::new(its), directory)?;
+                its.to_owned()
             }
+            None => directory.to_string_lossy().into_owned(),
+        };
+        self.subscribed.lock().insert(id.clone());
+        if let Some(tools) = &self.tools {
+            tools.offer(&folder);
         }
+        self.directories.lock().insert(id.clone(), folder);
         // Re-report the jobs this session already has, so a reattached
         // panel (or one reopened after an openAE restart) shows genuinely
         // running work instead of waiting for the next job event. A
@@ -483,7 +491,7 @@ impl Harness for OpenCodeHarness {
 
     fn held_requests(&self, session: &SessionRef) -> Result<Vec<HeldRequest>, HarnessError> {
         let id = session.provider_session_id.as_str();
-        let path = match self.directory.lock().as_deref() {
+        let path = match self.directories.lock().get(id) {
             Some(directory) => format!(
                 "/api/permission/request?location[directory]={}",
                 encode_query(directory)
@@ -549,6 +557,7 @@ impl Harness for OpenCodeHarness {
     fn ask_aside(
         &self,
         session: &SessionRef,
+        _directory: &Path,
         _setup: &SessionSetup,
         prompt: &str,
         give_up: &GiveUp,

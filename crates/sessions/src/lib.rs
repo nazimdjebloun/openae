@@ -10,7 +10,7 @@
 //! Provider-native sessions never transfer. A conversation keeps one openAE
 //! identity and one canonical history; each provider it has run on is a
 //! participation with its own native session id. Switching providers prepares
-//! a versioned handoff summary now and delivers it with the user's next
+//! a handoff summary now and delivers it with the user's next
 //! message, so merely selecting a provider never starts a turn.
 
 pub mod compact;
@@ -28,7 +28,7 @@ pub use model::{
     ActivityRecord, CanonicalMessage, ConversationRecord, DiscoveredSessionInput,
     DiscoveredSessionRecord, DraftRecord, ExecutionRecord, ExecutionState, HandoffFinalize,
     HandoffRecord, HandoffState, MessageKind, ModelSpec, NewConversation, NewHandoff, NewMessage,
-    OrderedMessage, ProviderParticipation, SessionFilter,
+    OrderedMessage, ProviderParticipation,
 };
 pub use overview::{Overview, overview, short_title};
 pub use reading::{Passage, TOOL as READ_TOOL, read_passage};

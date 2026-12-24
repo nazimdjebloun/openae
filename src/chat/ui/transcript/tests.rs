@@ -9,6 +9,7 @@ fn session(entries: Vec<TranscriptEntry>, status: SessionLiveStatus) -> LiveSess
         conversation_id: "transcript-test".to_owned(),
         harness: HarnessKind::OpenCode,
         native_session_id: None,
+        folder: Default::default(),
         title: "Test".to_owned(),
         status,
         usage: Usage {

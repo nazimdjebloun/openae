@@ -94,7 +94,6 @@ impl ProjectStore {
     }
 
     /// The database they are stored in, with the chats.
-    #[cfg(test)]
     pub fn database(&self) -> Database {
         self.db.clone()
     }

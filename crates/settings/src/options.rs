@@ -267,6 +267,18 @@ pub enum TabClose {
     Always,
 }
 
+/// Which session list the sidebar shows.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SessionFilter {
+    /// Only openAE's own chats.
+    #[default]
+    #[serde(rename = "openae")]
+    OpenAeSessions,
+    /// Those, and the sessions providers have that belong to none of them.
+    #[serde(rename = "all")]
+    AllProviderSessions,
+}
+
 /// The spacing between lines of code.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

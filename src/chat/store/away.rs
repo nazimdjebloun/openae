@@ -142,7 +142,7 @@ impl ChatStore {
                 let finished = working_since_ms.is_none()
                     && replied_at.is_some_and(|at| this.finish_cut_off_turn(&id, at));
                 if messages.is_some() || finished {
-                    this.reload_lists(cx);
+                    this.reload_row(&id, cx);
                     this.changed(cx);
                     this.transcript_changed(&id, cx);
                 }
@@ -202,7 +202,6 @@ impl ChatStore {
         turn.state = ExecutionState::Completed;
         turn.error = None;
         turn.finished_at = Some(replied_at);
-        turn.updated_at = replied_at;
         let id = turn.id;
         self.db.write("store that a turn was finished", move |db| {
             db.finish_cut_off_execution(id, replied_at)
@@ -213,7 +212,7 @@ impl ChatStore {
 
 /// Puts what the provider said and did since behind the stored history, and
 /// gives calls that were still running their result. Returns the newest
-/// `page` messages when there was anything.
+/// `page` messages when there was anything, and one more if there is one.
 fn store_missed(
     db: &SessionStore,
     conversation_id: &str,
@@ -261,7 +260,7 @@ fn store_missed(
     if !changed {
         return Ok(None);
     }
-    db.messages_tail(conversation_id, page).map(Some)
+    db.messages_tail(conversation_id, page + 1).map(Some)
 }
 
 /// Whether a stored message is this entry of the provider's history.

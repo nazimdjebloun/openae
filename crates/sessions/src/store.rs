@@ -1,9 +1,11 @@
-//! SQLite persistence for openAE-owned conversations.
+//! SQLite persistence for projects and openAE-owned conversations.
 //!
-//! One database holds canonical conversations, provider participations,
-//! canonical messages, executions, versioned handoffs, discovered external
-//! provider sessions and small preferences. How it is laid out is in
-//! `migrations/`; [`opening`] brings an older file up to date.
+//! One database holds the projects and the folders they are worked on in,
+//! their conversations with the sessions these have on their providers, their
+//! messages, turns and handoffs, and the sessions found on providers. How it
+//! is laid out is in `migrations/`; [`opening`] brings an older file up to
+//! date. Its names are shorter than those of [`crate::model`]: a conversation
+//! is a chat there, an execution a turn and a handoff a switch.
 
 mod conversations;
 mod discovery;
@@ -14,7 +16,6 @@ mod links;
 mod messages;
 mod opening;
 mod participations;
-mod preferences;
 mod projects;
 mod rows;
 mod schema;
@@ -33,9 +34,6 @@ use rusqlite::Connection;
 
 pub use self::opening::{Backup, OpenStep, backups, restore_backup};
 pub use self::projects::{SavedProjects, Worktree};
-
-/// The preference key holding the session list filter.
-const SESSION_FILTER_KEY: &str = "session_filter";
 
 /// Everything the session store can fail at.
 #[derive(Debug, thiserror::Error)]
@@ -159,8 +157,11 @@ impl SessionStore {
 
     fn over(connection: Connection, claim: Option<Claim>) -> Result<Self, SessionError> {
         let newest_id = connection.query_row(
-            "SELECT MAX((SELECT COALESCE(MAX(seq), 0) FROM sqlite_sequence),
-                        (SELECT COALESCE(MAX(id), 0) FROM checkouts))",
+            "SELECT MAX((SELECT COALESCE(MAX(id), 0) FROM checkouts),
+                        (SELECT COALESCE(MAX(id), 0) FROM chat_sessions),
+                        (SELECT COALESCE(MAX(id), 0) FROM turns),
+                        (SELECT COALESCE(MAX(id), 0) FROM messages),
+                        (SELECT COALESCE(MAX(id), 0) FROM switches))",
             [],
             |row| row.get(0),
         )?;
@@ -176,8 +177,7 @@ impl SessionStore {
     /// for can be shown and referred to before it is stored.
     ///
     /// Ids follow the clock, in microseconds. That keeps them apart from
-    /// those of another openAE on the same database, and above the small ones
-    /// SQLite counted itself.
+    /// those of another openAE on the same database.
     pub fn new_id(&self) -> i64 {
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)

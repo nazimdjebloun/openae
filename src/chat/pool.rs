@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Entity, Global, Subscription, Task};
+use projects::ProjectId;
 
 use super::ChatStore;
 use super::at_work::{self, AgentsAtWork};
@@ -42,14 +43,19 @@ pub(crate) fn park(store: Entity<ChatStore>, cx: &mut App) {
     }
 }
 
-/// The store of the project at `root`: the one there is, or a new one here
-/// with the settings of `like`, for an agent of that project to write to one
-/// of this. Not from inside `like`.
-pub(crate) fn store_for(root: &Path, like: &Entity<ChatStore>, cx: &mut App) -> Entity<ChatStore> {
+/// The store of `project`, whose main folder is `root`: the one there is, or
+/// a new one here with the settings of `like`, for an agent of that project
+/// to write to one of this. Not from inside `like`.
+pub(crate) fn store_for(
+    project: ProjectId,
+    root: &Path,
+    like: &Entity<ChatStore>,
+    cx: &mut App,
+) -> Entity<ChatStore> {
     if let Some(store) = at_work::store_of(root, cx) {
         return store;
     }
-    let other = like.read(cx).for_project(root);
+    let other = like.read(cx).for_project(project, root);
     let store = cx.new(|_| other);
     AgentsAtWork::shared(cx).update(cx, |agents, cx| agents.track(&store, cx));
     store.update(cx, |store, cx| store.start_ticker(cx));

@@ -142,10 +142,11 @@ fn sidebar_renders_all_groups_long_titles_three_providers_and_external_sessions(
             let trashed = store.seed_conversation_for_test(HarnessKind::OpenCode, "Trashed work", vec![]);
             store.soft_delete_conversation(&trashed, cx);
             // One discovered external provider session.
+            let checkout = store.main_checkout_for_test();
             store
                 .database().direct().clone()
                 .replace_discovered_sessions(
-                    "/project",
+                    checkout,
                     "claude",
                     &[DiscoveredSessionInput {
                         provider_id: "claude".to_owned(),

@@ -337,7 +337,7 @@ impl ChatStore {
                         this.fail_turn(&id, turn_id, &error.to_string());
                         this.report(&id, "Couldn't save this message", error, cx);
                         this.return_text(&id, text, cx);
-                        this.reload_lists(cx);
+                        this.reload_row(&id, cx);
                         return;
                     }
                 };
@@ -350,6 +350,7 @@ impl ChatStore {
                 let SendTarget {
                     harness,
                     session,
+                    folder,
                     setup,
                     ..
                 } = target;
@@ -357,7 +358,7 @@ impl ChatStore {
                     harness,
                     move |harness| {
                         // A session whose process ended is started again here.
-                        harness.attach(&session, &setup)?;
+                        harness.attach(&session, &folder, &setup)?;
                         harness.send(&session, &prompt)
                     },
                     move |this, sent, cx| match sent {
@@ -365,7 +366,7 @@ impl ChatStore {
                         Err(error) => {
                             this.fail_turn(&id, turn_id, &error.to_string());
                             this.report(&id, "Couldn't send the message", error, cx);
-                            this.reload_lists(cx);
+                            this.reload_row(&id, cx);
                         }
                     },
                     cx,
@@ -378,7 +379,7 @@ impl ChatStore {
         if kind == HarnessKind::OpenCode {
             self.load_catalog(kind, cx);
         }
-        self.reload_lists(cx);
+        self.reload_row(conversation_id, cx);
         self.changed(cx);
         self.transcript_changed(conversation_id, cx);
         true
@@ -431,7 +432,7 @@ impl ChatStore {
                 live.handoff.take_if(|handoff| handoff.id == handoff_id);
             }
         }
-        self.reload_lists(cx);
+        self.reload_row(conversation_id, cx);
         self.changed(cx);
     }
 
@@ -477,6 +478,7 @@ impl ChatStore {
         if setup.model.is_none() {
             setup.model = self.preferred_model(kind);
         }
+        let folder = live.folder.clone();
         let existing = live.native_session_id.clone();
         let Some(harness) = self.harness_for(kind) else {
             return self.queue_until_connected(conversation_id, kind, text, cx);
@@ -492,14 +494,13 @@ impl ChatStore {
         self.chats.entry(conversation_id).creating = true;
         self.hold_message(conversation_id, &text, cx);
         let id = conversation_id.to_owned();
-        let root = self.root.clone();
         let model = setup.model.clone();
         self.provider_call(
             harness,
             move |harness| {
                 if ask_modes
                     && let Some(catalog) = harness
-                        .catalog(Some(&root))
+                        .catalog(Some(&folder))
                         .log_err("chat", "read the provider's permission modes")
                 {
                     setup.mode = new_chat_mode(&catalog, default_mode.as_deref());
@@ -509,13 +510,13 @@ impl ChatStore {
                         let session = SessionRef {
                             provider_session_id: native,
                         };
-                        harness.attach(&session, &setup)?;
+                        harness.attach(&session, &folder, &setup)?;
                         if let Some(model) = &setup.model {
                             harness.set_model(&session, model)?;
                         }
                         session
                     }
-                    None => harness.create_session(&root, &setup)?,
+                    None => harness.create_session(&folder, &setup)?,
                 };
                 Ok((session, setup.mode))
             },
@@ -574,7 +575,7 @@ impl ChatStore {
                     Err(error) => return this.start_failed(&id, error, text, cx),
                 }
                 this.runs_on(&id, kind, model, native);
-                this.reload_lists(cx);
+                this.reload_row(&id, cx);
                 this.changed(cx);
                 if !this.send_started(&id, text.clone(), cx) {
                     this.return_text(&id, text, cx);
@@ -654,13 +655,14 @@ impl ChatStore {
         let SendTarget {
             harness,
             session,
+            folder,
             setup,
             ..
         } = target;
         self.provider_call(
             harness,
             move |harness| {
-                harness.attach(&session, &setup)?;
+                harness.attach(&session, &folder, &setup)?;
                 apply_model(harness, &session, &setup, &applied, level.as_deref())
             },
             move |this, switched, cx| {
@@ -674,7 +676,7 @@ impl ChatStore {
                 }
                 this.store_model(&id, &model);
                 this.store_effort(&id, effort.as_deref());
-                this.reload_lists(cx);
+                this.reload_row(&id, cx);
                 this.changed(cx);
                 if !this.send(&id, text.clone(), cx) {
                     this.return_text(&id, text, cx);

@@ -126,7 +126,10 @@ impl Workspace {
         // Chats still in memory need no reading.
         let chats = (!pool::has(&root, cx)).then(|| {
             let shown = saved.as_ref().map(shown_chats).unwrap_or_default();
-            self.chats.read(cx).database().read_ahead(&root, shown)
+            self.projects
+                .read(cx)
+                .database()
+                .read_ahead(id.clone(), shown)
         });
         let wanted = Wanted {
             settings: self.settings.read(cx).settings().clone(),
@@ -160,7 +163,7 @@ impl Workspace {
                     // Out of date by the time it is shown after all.
                     this.ahead = None;
                 }
-                this.chats.read(cx).database().forget_ahead();
+                this.projects.read(cx).database().forget_ahead();
             })
             .ok();
         })
@@ -433,7 +436,6 @@ impl Workspace {
             this: this.clone(),
             projects: self.projects.clone(),
             settings: self.settings.clone(),
-            sessions: self.chats.read(cx).database(),
             project: project.clone(),
             missing,
         };

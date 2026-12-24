@@ -101,7 +101,15 @@ pub trait Harness: Send + Sync {
     /// started elsewhere). Observing never interrupts the agent, and a
     /// session this harness already observes is left as it is; one it has
     /// to start again gets `setup`, which may wait until it is needed.
-    fn attach(&self, session: &SessionRef, setup: &SessionSetup) -> Result<(), HarnessError>;
+    ///
+    /// Its agent works in `directory`, and nowhere else: a session that can
+    /// only go on in another folder is an error.
+    fn attach(
+        &self,
+        session: &SessionRef,
+        directory: &Path,
+        setup: &SessionSetup,
+    ) -> Result<(), HarnessError>;
 
     /// The session's live state right now, for a list row or a
     /// reattached panel before its first event arrives.
@@ -186,10 +194,11 @@ pub trait Harness: Send + Sync {
     /// Asks the session's agent `prompt` on the side and waits for the
     /// answer. The agent knows what it knows in the session, but the question
     /// and the answer don't become part of it, and it can't use tools or
-    /// change anything. For a session that is idle.
+    /// change anything. For a session that is idle and works in `directory`.
     fn ask_aside(
         &self,
         _session: &SessionRef,
+        _directory: &Path,
         _setup: &SessionSetup,
         _prompt: &str,
         _give_up: &GiveUp,
@@ -251,6 +260,25 @@ pub trait Harness: Send + Sync {
             "this provider cannot stop individual activities".to_string(),
         ))
     }
+}
+
+/// Whether two paths lead to the same folder.
+fn same_folder(a: &Path, b: &Path) -> bool {
+    a == b || matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a == b)
+}
+
+/// Refuses to go on with a session that belongs to the folder `its` in
+/// `directory`, when that is another one.
+pub(crate) fn works_there(agent: &str, its: &Path, directory: &Path) -> Result<(), HarnessError> {
+    if same_folder(its, directory) {
+        return Ok(());
+    }
+    Err(HarnessError::Failed(format!(
+        "{agent} keeps this session for the folder {}, but the chat works in {}. Start a new chat \
+         to go on there.",
+        its.display(),
+        directory.display()
+    )))
 }
 
 /// Everything a [`Harness`] can fail at, one shape for every provider.
