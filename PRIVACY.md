@@ -86,16 +86,18 @@ skipped.
 its own. openAE makes one only when you ask, or when you allow an agent to
 start a chat in one. It goes in a folder named `openAE-worktrees` in your home
 folder, or in the place you choose in Settings → Worktrees, sorted by project.
-Files that Git ignores and whose names begin with `.env` are copied into it, which can include passwords and keys; the
-copies stay on your computer until the worktree is removed. You can change
-which files are copied, and set a command such as `npm install` to run there,
-in the Worktrees tab. That command runs with your account's rights and can
-use the network. While you are signed in to GitHub, the Worktrees tab asks it
-for the pull requests of the branches it lists. If you choose another place,
-`settings.json` remembers the ones before, and the worktrees there stay until you
-remove them. openAE notes in Git's own folder about a worktree that it made it.
-Settings → Worktrees reads the names and sizes of the files in all of them, on your
-computer only.
+Files that Git ignores and whose names begin with `.env` are copied into it,
+which can include passwords and keys; the copies stay on your computer until
+the worktree is removed. You can change which files are copied, and set a
+command such as `npm install` to run there, in the Worktrees tab. That command
+runs with your account's rights and can use the network. While you are signed
+in to GitHub, the Worktrees tab asks it for the pull requests of the branches
+it lists. If you choose another place, `settings.json` remembers the ones
+before, and the worktrees there stay until you remove them. openAE notes in
+Git's own folder about a worktree that it made it. Settings → Worktrees reads
+the names and sizes of the files in all of them, on your computer only. If a
+chat's worktree is gone and you let the chat go on in another folder, its agent
+starts anew there and is sent the messages so far again.
 
 **Terminals.** What a terminal prints is kept in memory while it is open and
 never saved by openAE. Agents can read the terminals they open, and what you
@@ -178,15 +180,17 @@ whoever runs that relay can then see which repositories you follow in openAE.
 - **A project's conversations:** remove the project and tick **Also delete its
   chats**. They are deleted the same way, one after the other in the
   background; if you close openAE meanwhile, it goes on at the next start.
-- **A worktree:** remove it in the Worktrees tab, Settings → Worktrees or the Git
-  panel. openAE never removes one on its own, also not with its project. Its folder is
-  deleted with everything in it, the copied files too. Its branch and its chats
-  stay.
+- **A worktree:** remove it in the Worktrees tab, Settings → Worktrees or the
+  Git panel. openAE never removes one on its own, also not with its project. Its
+  folder is deleted with everything in it, the copied files too. Its branch and
+  its chats stay.
 - **The GitHub token:** Settings → GitHub → **Sign out** removes it from this
   computer. To make it useless everywhere, delete it at
   [github.com/settings/tokens](https://github.com/settings/tokens).
-- **Everything:** sign out of GitHub, close openAE and delete the folders
-  above.
+- **Everything:** remove the worktrees you no longer need, sign out of GitHub,
+  close openAE and delete the folders above. Worktrees you keep stay in their
+  `openAE-worktrees` folder, which is yours: it can hold work you haven't
+  committed.
 
 The project holds no data about you, so there is nothing for it to look up,
 export or delete.
