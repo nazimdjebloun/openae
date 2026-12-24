@@ -675,6 +675,7 @@ impl Workspace {
                 )
             },
         );
+        ui::glyph::arrive();
         self.sidebar_toggles = sidebar_toggles;
         if let Some((project, chat)) = chat_to_open
             && self.project_id.as_ref() == Some(&project)

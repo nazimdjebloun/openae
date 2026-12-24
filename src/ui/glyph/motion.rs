@@ -1,12 +1,14 @@
 //! The springs, one-shots and moving text every component shares.
 
+use std::cell::Cell;
 use std::f32::consts::TAU;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Animation, AnimationExt as _, AnyElement, ElementId, HighlightStyle, Rgba, SharedString,
-    SpringAnimation, SpringConfig, SpringPlayback, StyledText, div, ease_out_quint, px,
+    Animation, AnimationExt as _, AnyElement, App, Div, ElementId, HighlightStyle, IntoElement,
+    Rgba, SharedString, SpringAnimation, SpringConfig, SpringPlayback, StyledText, Window, div,
+    ease_out_quint, px,
 };
 
 use crate::ui::runtime;
@@ -20,6 +22,67 @@ const QUICK: SpringConfig = SpringConfig::new(1500., 78., 1.);
 
 /// Lands fast with a small overshoot: icons and check marks.
 const POP: SpringConfig = SpringConfig::new(520., 31., 1.);
+
+/// How long after a view was turned to what comes up still belongs to it:
+/// what is read in the background a moment later as well.
+const ARRIVING: Duration = Duration::from_millis(600);
+
+thread_local! {
+    /// When a window last turned to another project or panel.
+    static ARRIVED: Cell<Option<Instant>> = const { Cell::new(None) };
+}
+
+/// A window turned to another project or panel. All of it is new to the
+/// screen, but nothing in it just happened: it is there at once, without the
+/// entrances that point out a change.
+pub fn arrive() {
+    ARRIVED.set(Some(Instant::now()));
+}
+
+fn arriving() -> bool {
+    ARRIVED.get().is_some_and(|at| at.elapsed() < ARRIVING)
+}
+
+/// A one-shot that points out something new: `draw` over `slot` from 0 to 1.
+/// What comes up with a whole view (see [`arrive`]) starts at its end.
+#[derive(IntoElement)]
+pub struct Entrance<F: Fn(Div, f32) -> Div + 'static> {
+    id: ElementId,
+    slot: Div,
+    animation: Animation,
+    draw: F,
+}
+
+/// See [`Entrance`]. It plays again when `id` changes.
+pub fn entrance<F: Fn(Div, f32) -> Div + 'static>(
+    id: impl Into<ElementId>,
+    slot: Div,
+    animation: Animation,
+    draw: F,
+) -> Entrance<F> {
+    Entrance {
+        id: id.into(),
+        slot,
+        animation,
+        draw,
+    }
+}
+
+impl<F: Fn(Div, f32) -> Div + 'static> RenderOnce for Entrance<F> {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        // Decided once, or it would start as soon as the view has arrived.
+        let settled = window.use_keyed_state(self.id.clone(), cx, |_, _| Settled(arriving()));
+        if settled.read(cx).0 {
+            return (self.draw)(self.slot, 1.).into_any_element();
+        }
+        self.slot
+            .with_animation(self.id, self.animation, self.draw)
+            .into_any_element()
+    }
+}
+
+/// Whether an [`Entrance`] came up with its view.
+struct Settled(bool);
 
 /// Whether the settings ask for reduced motion.
 pub fn still() -> bool {
@@ -109,16 +172,13 @@ pub fn shimmer(
 /// Content that rises into place whenever `key` changes, for a label or a
 /// number that was just replaced.
 pub fn swap(key: String, content: impl IntoElement) -> AnyElement {
-    div()
-        .relative()
-        .min_w_0()
-        .child(content)
-        .with_animation(
-            SharedString::from(key),
-            once(220).with_easing(ease_out_quint()),
-            |slot, t| slot.top(px(5. * (1. - t))).opacity(t),
-        )
-        .into_any_element()
+    entrance(
+        SharedString::from(key),
+        div().relative().min_w_0().child(content),
+        once(220).with_easing(ease_out_quint()),
+        |slot, t| slot.top(px(5. * (1. - t))).opacity(t),
+    )
+    .into_any_element()
 }
 
 pub fn ease_in_out(t: f32) -> f32 {

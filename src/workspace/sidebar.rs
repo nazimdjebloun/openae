@@ -48,6 +48,7 @@ impl Workspace {
         }
         if self.panel != panel {
             self.panel = panel;
+            ui::glyph::arrive();
             self.schedule_save(cx);
         }
         if panel == Panel::Chats {

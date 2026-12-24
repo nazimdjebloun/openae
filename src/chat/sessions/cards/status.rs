@@ -5,7 +5,7 @@ use gpui_kit::ease_out_quint;
 
 use super::super::data::Face;
 use super::super::*;
-use crate::ui::glyph::{bump, on, once, still, swap};
+use crate::ui::glyph::{bump, entrance, on, once, still, swap};
 
 /// The second line's words: what the thread is doing, or what it needs.
 pub(super) fn state_words(row: &RowData, face: &Face, key: &str) -> AnyElement {
@@ -100,23 +100,22 @@ pub(super) fn wash(face: &Face, key: &str) -> Option<AnyElement> {
         State::Failed => {
             let tint = color::danger();
             Some(
-                layer
-                    .with_animation(
-                        id,
-                        once(700).with_easing(ease_out_quint()),
-                        move |layer, t| layer.bg(tint.opacity(0.24 - 0.17 * t)),
-                    )
-                    .into_any_element(),
+                entrance(
+                    id,
+                    layer,
+                    once(700).with_easing(ease_out_quint()),
+                    move |layer, t| layer.bg(tint.opacity(0.24 - 0.17 * t)),
+                )
+                .into_any_element(),
             )
         }
         State::Done => {
             let tint = color::success();
             Some(
-                layer
-                    .with_animation(id, once(900), move |layer, t| {
-                        layer.bg(tint.opacity(0.18 * (1. - t).powi(2) * on(t < 1.)))
-                    })
-                    .into_any_element(),
+                entrance(id, layer, once(900), move |layer, t| {
+                    layer.bg(tint.opacity(0.18 * (1. - t).powi(2) * on(t < 1.)))
+                })
+                .into_any_element(),
             )
         }
         _ => None,

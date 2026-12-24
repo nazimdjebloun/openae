@@ -23,7 +23,7 @@ mod paint;
 mod pen;
 
 pub use board::{Board, board};
-pub use motion::{bump, on, once, pop, quick, shake, shimmer, snap, still, swap};
+pub use motion::{arrive, bump, entrance, on, once, pop, quick, shake, shimmer, snap, still, swap};
 pub use pen::{check, drawing};
 
 use paint::paint;
@@ -178,15 +178,12 @@ pub fn glyph(id: impl Into<ElementId>, kind: Glyph, size: f32, tint: Rgba) -> An
             .into_any_element();
     }
     let animation = Animation::new(kind.period());
-    let animation = if kind.once() {
-        animation
-    } else {
-        animation.repeat_synced()
-    };
-    slot.with_animation(id, animation, move |slot, t| {
-        slot.child(drawing(tint, move |pen| paint(kind, t, pen)))
-    })
-    .into_any_element()
+    let draw = move |slot: Div, t| slot.child(drawing(tint, move |pen| paint(kind, t, pen)));
+    if kind.once() {
+        return entrance(id, slot, animation, draw).into_any_element();
+    }
+    slot.with_animation(id, animation.repeat_synced(), draw)
+        .into_any_element()
 }
 
 /// `kind` drawn once and left alone, for a state nobody has to watch.
