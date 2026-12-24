@@ -560,7 +560,14 @@ fn limit_row(provider: Provider, ix: usize, window: &LimitWindow, invert: bool) 
     let used = window.used_percent.clamp(0., 100.);
     let shown = if invert { 100. - used } else { used };
     let percent = shown.round() as i32;
-    let suffix = if invert { "left" } else { "used" };
+    // The other side of the same limit, taken from the rounded number so
+    // that the two always add up to 100.
+    let (suffix, other) = if invert {
+        ("left", "used")
+    } else {
+        ("used", "left")
+    };
+    let rest = 100 - percent;
     let tint = level_tint(used);
     let reset = window.resets_at.map(reset_text);
     let caption = if used >= 100. {
@@ -595,28 +602,37 @@ fn limit_row(provider: Provider, ix: usize, window: &LimitWindow, invert: bool) 
             .rounded_full()
             .bg(tint.unwrap_or_else(color::accent)),
     );
-    let value = h_flex()
-        .justify_end()
-        .items_baseline()
-        .gap(space::s1())
+    let value = v_flex()
+        .items_end()
         .child(
-            div()
-                .text_size(text::base())
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(tint.unwrap_or_else(color::text))
-                .child(format!("{percent}%")),
+            h_flex()
+                .items_baseline()
+                .gap(space::s1())
+                .child(
+                    div()
+                        .text_size(text::base())
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(tint.unwrap_or_else(color::text))
+                        .child(format!("{percent}%")),
+                )
+                .child(
+                    div()
+                        .text_size(text::xs())
+                        .text_color(color::text_tertiary())
+                        .child(suffix),
+                ),
         )
         .child(
             div()
                 .text_size(text::xs())
                 .text_color(color::text_tertiary())
-                .child(suffix),
+                .child(format!("{rest}% {other}")),
         );
     row_columns(label, meter, value)
         .id((provider.id(), ix))
         .role(Role::ProgressIndicator)
         .aria_label(format!("{} {}", provider.name(), window.label))
-        .aria_value(format!("{percent}% {suffix}"))
+        .aria_value(format!("{percent}% {suffix}, {rest}% {other}"))
         .into_any_element()
 }
 
