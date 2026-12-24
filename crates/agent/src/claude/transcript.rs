@@ -199,7 +199,7 @@ pub(super) fn session_summary_from_lite(
         .or_else(|| json_string_field(&lite.tail, "lastPrompt", true))
         .or_else(|| json_string_field(&lite.tail, "summary", true))
         .or(first_prompt)?;
-    let title = truncate(summary.trim(), 80);
+    let title = crate::titles::short(&summary);
     if title.is_empty() {
         return None;
     }

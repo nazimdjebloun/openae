@@ -801,4 +801,17 @@ impl Harness for ClaudeHarness {
         shared.state.lock().setup.effort = effort.map(str::to_string);
         Ok(())
     }
+
+    /// Only its process can: nothing else may write in the session's file.
+    fn set_title(&self, session: &SessionRef, title: &str) -> Result<(), HarnessError> {
+        let shared = self.live_session(session).ok_or_else(|| {
+            HarnessError::Unreachable("Claude Code session is not running".to_string())
+        })?;
+        control_request(
+            &shared,
+            json!({ "subtype": "rename_session", "title": title }),
+            CONTROL_TIMEOUT,
+        )?;
+        Ok(())
+    }
 }

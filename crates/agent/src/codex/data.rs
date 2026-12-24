@@ -3,7 +3,7 @@
 use serde_json::Value;
 
 use super::events::{subagent_end, tool_identity, tool_result_summary};
-use super::wire::{text_of, truncate};
+use super::wire::text_of;
 use crate::events::{
     ModelEfforts, ModelRef, SessionRef, SessionSummary, TokenCounts, TranscriptEntry,
 };
@@ -27,14 +27,14 @@ fn thread_summary(thread: &Value) -> Option<SessionSummary> {
         .map(str::trim)
         .filter(|preview| !preview.is_empty());
     let title = match name {
-        Some(name) => truncate(name, 80),
+        Some(name) => crate::titles::short(name),
         None => match preview {
             Some(preview) => {
                 let first_line = preview
                     .lines()
                     .find(|line| !line.trim().is_empty())
                     .unwrap_or(preview);
-                truncate(first_line.trim(), 80)
+                crate::titles::short(first_line)
             }
             None => "Untitled".to_string(),
         },

@@ -146,7 +146,7 @@ impl SessionStore {
         if changed > 0 {
             // A session its agent made already belongs to the other folder.
             tx.execute(
-                "UPDATE chat_sessions SET native_id = NULL WHERE chat_id = ?1",
+                "UPDATE chat_sessions SET native_id = NULL, given_title = NULL WHERE chat_id = ?1",
                 params![id],
             )?;
         }

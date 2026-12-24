@@ -22,6 +22,7 @@ mod rows;
 mod schema;
 #[cfg(test)]
 mod tests;
+mod titles;
 mod usage;
 
 use std::path::Path;

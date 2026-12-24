@@ -168,10 +168,19 @@ pub(super) fn is_meaningful_title(title: &str) -> bool {
     let lower = title.trim().to_lowercase();
     !lower.is_empty()
         && !sessions::is_handoff_package(title)
+        && !is_dated_placeholder(&lower)
         && !matches!(
             lower.as_str(),
             "new chat" | "new session" | "untitled" | "untitled session" | "new conversation"
         )
+}
+
+/// What OpenCode calls a session until it has read the first message:
+/// "New session - 2026-12-24T21:08:00.000Z".
+fn is_dated_placeholder(lower: &str) -> bool {
+    lower
+        .strip_prefix("new session - ")
+        .is_some_and(|when| when.len() == 24 && when.ends_with('z') && when.contains('t'))
 }
 
 /// The handoff states the chat panel shows: preparing, failed, or completed

@@ -66,6 +66,23 @@ pub struct Tokens {
     pub reasoning: u64,
 }
 
+/// What a chat is called here and in its agent's own list.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChatTitles {
+    /// The provider it goes on with.
+    pub provider_id: String,
+    /// That provider's id of the session.
+    pub native_session_id: String,
+    /// Its title in openAE.
+    pub title: String,
+    /// The user gave it that title.
+    pub locked: bool,
+    /// What openAE last told the agent to call it.
+    pub given: Option<String>,
+    /// What the agent last said it is called.
+    pub found: Option<String>,
+}
+
 /// What a session has used so far, as its agent reports it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct SessionUsage {

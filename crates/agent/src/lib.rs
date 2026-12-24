@@ -21,6 +21,7 @@ pub mod events;
 pub mod harness;
 pub mod images;
 pub mod opencode;
+pub mod titles;
 pub mod tools;
 
 pub use account::ProviderAccount;

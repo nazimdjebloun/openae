@@ -241,6 +241,14 @@ pub trait Harness: Send + Sync {
         ))
     }
 
+    /// Names the session in the provider's own list, in place of the title it
+    /// gave it. It may only work while the session is attached.
+    fn set_title(&self, _session: &SessionRef, _title: &str) -> Result<(), HarnessError> {
+        Err(HarnessError::BadResponse(
+            "this provider cannot rename sessions".to_string(),
+        ))
+    }
+
     /// Stops one long-running activity (a subagent job, a background
     /// shell, a dev server) through the provider's own protocol.
     ///

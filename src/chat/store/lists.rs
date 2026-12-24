@@ -2,6 +2,7 @@
 
 use std::collections::BTreeSet;
 
+use agent::titles;
 use sessions::SessionError;
 
 use super::helpers::{
@@ -126,6 +127,11 @@ impl ChatStore {
                             this.absorb(summary, kind, now);
                         }
                         this.note_usage(&summaries, kind);
+                        // What was read before the turn ended may be older
+                        // than the title the agent gave in it.
+                        if !again {
+                            this.give_titles(kind, cx);
+                        }
                         this.reload_lists(cx);
                     }
                     Err(error) => {
@@ -166,9 +172,11 @@ impl ChatStore {
         // The list is about one provider's session; another provider's
         // conversation state isn't its to change.
         let active = record.active_provider == kind.id();
-        let title = summary.title.trim();
+        // Its own title may come back shortened.
+        let ours = summary.title == titles::marked(&record.title);
+        let title = titles::unmarked(&summary.title);
         let mut effective_title = record.title.clone();
-        if is_meaningful_title(title) && title != record.title && !record.title_locked {
+        if !ours && is_meaningful_title(title) && title != record.title && !record.title_locked {
             effective_title = title.to_owned();
             let (id, title) = (conversation_id.clone(), effective_title.clone());
             self.db.write("store the conversation's title", move |db| {
@@ -469,7 +477,13 @@ impl Lists {
         let external = db
             .unlinked_discovered_sessions(project)
             .log_err("chat", "read the discovered sessions")
-            .unwrap_or_default();
+            .unwrap_or_default()
+            .into_iter()
+            .map(|mut found| {
+                found.title = titles::unmarked(&found.title).to_owned();
+                found
+            })
+            .collect();
         Some(Self {
             conversations,
             external,

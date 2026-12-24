@@ -217,6 +217,7 @@ impl ChatStore {
         other.default_chat = self.default_chat.clone();
         other.steering = self.steering;
         other.summaries = self.summaries;
+        other.marking = self.marking;
         other.provider_prefs = self.provider_prefs.clone();
         other
     }

@@ -150,7 +150,10 @@ new one the messages it hasn't seen, so they go to the second provider too. In
 a long chat the agent you leave is first asked for a summary, unless you turn
 that off in Settings → General. An agent can also read the earlier messages of
 the chat it works in, of chats it started, and of those you link. What was passed on is kept with the
-chat, where you can read it.
+chat, where you can read it. A chat started in openAE is called “openAE · ” and
+its title in the agent's own list of sessions, and gets a new title there when
+you rename it here. That stays there when you delete the chat in openAE. Turn it
+off in Settings → General.
 
 What these services do with your data is covered by their own policies:
 [GitHub](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement),

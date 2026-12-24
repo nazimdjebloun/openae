@@ -574,6 +574,11 @@ pub struct ChatStore {
     /// Whether a provider that is left sums up a long conversation, from
     /// settings.
     summaries: bool,
+    /// Whether agents get openAE's titles for the chats it started, from
+    /// settings.
+    marking: bool,
+    /// Chats a turn ended in, whose agent may not have the title yet.
+    untold: HashSet<String>,
     /// How many did, which numbers them.
     steered: u64,
     /// Provider switches and default models from the shared settings.
@@ -638,6 +643,7 @@ mod state;
 mod test_support;
 #[cfg(test)]
 mod tests;
+mod titles;
 mod unsent;
 
 pub use database::Database;
@@ -683,6 +689,8 @@ impl ChatStore {
             harness_kind: HarnessKind::default(),
             default_chat: None,
             steering: false,
+            marking: false,
+            untold: HashSet::new(),
             summaries: false,
             steered: 0,
             provider_prefs: ProviderPreferences::default(),

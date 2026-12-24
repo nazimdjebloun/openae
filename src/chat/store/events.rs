@@ -188,6 +188,7 @@ impl ChatStore {
                 }
                 if effect.refresh_sessions.is_some() {
                     refresh = effect.refresh_sessions;
+                    self.untold.insert(conversation_id.clone());
                 }
                 if effect.sync_transcript && !sync_ids.contains(&conversation_id) {
                     sync_ids.push(conversation_id);

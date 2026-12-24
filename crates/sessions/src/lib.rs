@@ -25,7 +25,7 @@ pub use compact::{
     unseen_by,
 };
 pub use model::{
-    ActivityRecord, CanonicalMessage, ConversationRecord, DiscoveredSessionInput,
+    ActivityRecord, CanonicalMessage, ChatTitles, ConversationRecord, DiscoveredSessionInput,
     DiscoveredSessionRecord, DraftRecord, ExecutionRecord, ExecutionState, HandoffFinalize,
     HandoffRecord, HandoffState, MessageKind, ModelSpec, NewConversation, NewHandoff, NewMessage,
     OrderedMessage, ProviderParticipation, SessionUsage, Tokens,

@@ -982,6 +982,14 @@ impl Harness for CodexHarness {
         self.edit_thread(session, |thread| thread.effort = effort.map(str::to_string));
         Ok(())
     }
+
+    fn set_title(&self, session: &SessionRef, title: &str) -> Result<(), HarnessError> {
+        self.rpc(
+            "thread/name/set",
+            Some(json!({ "threadId": session.provider_session_id, "name": title })),
+        )?;
+        Ok(())
+    }
 }
 
 impl CodexHarness {

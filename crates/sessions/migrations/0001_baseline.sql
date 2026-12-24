@@ -134,6 +134,9 @@ CREATE TABLE chat_sessions (
   -- The chat has moved to another folder since. A session belongs to the
   -- folder it was started in, so the chat never goes on in this one.
   left_behind    INTEGER NOT NULL DEFAULT 0 CHECK (left_behind IN (0, 1)),
+  -- What openAE last called it in the agent's own list. NULL when it never
+  -- did. When the agent has another title since, somebody renamed it there.
+  given_title    TEXT,
   UNIQUE (provider, native_id)
 ) STRICT;
 CREATE INDEX chat_sessions_chat ON chat_sessions(chat_id);

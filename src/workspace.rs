@@ -399,12 +399,14 @@ impl Workspace {
         let default_chat = settings_snapshot.default_chat.clone();
         let steering = settings_snapshot.steer_agents;
         let summaries = settings_snapshot.summarize_switches;
+        let marking = settings_snapshot.mark_chats;
         let filter = settings_snapshot.session_filter;
         chats.update(cx, |store, cx| {
             store.set_provider_prefs(provider_prefs, cx);
             store.set_default_chat(default_chat);
             store.set_steering(steering);
             store.set_summaries(summaries);
+            store.set_marking(marking);
             store.set_session_filter(filter, cx);
             store.set_folders(folders, cx);
             store.show_checkout(checkout.as_ref());
@@ -523,6 +525,7 @@ impl Workspace {
                 store.set_default_chat(settings.default_chat.clone());
                 store.set_steering(settings.steer_agents);
                 store.set_summaries(settings.summarize_switches);
+                store.set_marking(settings.mark_chats);
                 store.set_session_filter(settings.session_filter, cx);
             });
             let sort = crate::files::file_tree::sort_order(settings.explorer_sort);

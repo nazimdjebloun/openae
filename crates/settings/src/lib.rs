@@ -174,6 +174,10 @@ pub struct Settings {
     /// summary for the next. Off, the next gets the newest messages alone.
     #[serde(default = "yes")]
     pub summarize_switches: bool,
+    /// The titles of openAE's chats start with its name in the agents' own
+    /// lists. Off, openAE names nothing there.
+    #[serde(default = "yes")]
+    pub mark_chats: bool,
     /// Where the `openAE-worktrees` folder is that new worktrees go in. Empty
     /// for the user's home folder.
     #[serde(default)]
@@ -258,6 +262,7 @@ impl Default for Settings {
             default_chat: None,
             steer_agents: true,
             summarize_switches: true,
+            mark_chats: true,
             worktree_folder: String::new(),
             former_worktree_folders: Vec::new(),
             session_filter: SessionFilter::default(),

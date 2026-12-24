@@ -257,6 +257,17 @@ impl OpenCodeHarness {
         parse_json(&text)
     }
 
+    /// Changes what `body` names and leaves the rest; the answer is discarded.
+    fn patch_json(&self, path: &str, body: Value) -> Result<(), HarnessError> {
+        let url = format!("{}{}", self.base, path);
+        let mut request = self.http.patch(&url);
+        if let Some(auth) = &self.auth {
+            request = request.header("Authorization", auth);
+        }
+        self.status_checked(request.send_json(body))?;
+        Ok(())
+    }
+
     /// Sends a DELETE (used to stop a shell); the body is discarded.
     fn delete_json(&self, path: &str) -> Result<Value, HarnessError> {
         let url = format!("{}{}", self.base, path);
@@ -649,6 +660,12 @@ impl Harness for OpenCodeHarness {
             };
         };
         self.choose_model(session, provider, id, effort)
+    }
+
+    fn set_title(&self, session: &SessionRef, title: &str) -> Result<(), HarnessError> {
+        let path = format!("/api/session/{}", session.provider_session_id);
+        self.patch_json(&path, json!({ "title": title }))?;
+        Ok(())
     }
 
     /// Stops an activity through its real provider handle: a job cancel

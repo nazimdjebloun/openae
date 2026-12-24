@@ -23,10 +23,11 @@ impl ChatStore {
             conversation_id,
             "rename the conversation",
             move |db, id, now| db.rename_conversation(id, &title, now),
-            move |this, id, _| {
+            move |this, id, cx| {
                 if let Some(live) = this.chats.live_mut(id) {
                     live.title = shown;
                 }
+                this.give_title(id, true, cx);
             },
             cx,
         );
