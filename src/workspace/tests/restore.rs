@@ -1,6 +1,7 @@
 //! What comes back after a restart, and switching projects in one window.
 
 use std::path::Path;
+use std::time::Duration;
 
 use assert_fs::TempDir;
 use assert_fs::prelude::*;
@@ -46,6 +47,10 @@ fn a_restart_puts_the_workspace_back(cx: &mut TestAppContext) {
         .expect("write file");
     two_panes(&workspace, cx, dir.path());
     run(&workspace, cx, "ctrl-b");
+    // The panes have their size once the sidebar is all the way shut.
+    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
     let mut state = saved(&workspace, cx);
     assert!(!state.sidebar_open);
     state.expanded = vec!["src".into(), "src/deep".into()];

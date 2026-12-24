@@ -365,7 +365,7 @@ impl Workspace {
                 runtime.sidebar_side == SidebarSide::Right,
             )
         });
-        ui::card()
+        let card = ui::card()
             .h_full()
             .min_w_0()
             .flex_shrink_0()
@@ -411,18 +411,23 @@ impl Workspace {
                             }),
                         ),
                 )
-            })
-            .with_animation(
-                ("sidebar", self.sidebar_toggles),
-                Animation::new(motion::fast()),
-                move |panel, delta| {
-                    let shown = if open { delta } else { 1. - delta };
-                    // Drop the hairline border too once fully closed.
-                    panel
-                        .w(width * shown)
-                        .when(shown == 0., |panel| panel.border_0())
-                },
-            )
+            });
+        let at = move |card: Div, shown: f32| {
+            card.w(width * shown)
+                // Drop the hairline border too once fully closed.
+                .when(shown == 0., |card| card.border_0())
+        };
+        // Until it is toggled it stands as it was left: a window that opens
+        // has nothing to animate.
+        if self.sidebar_toggles == 0 {
+            return at(card, ui::glyph::on(open)).into_any_element();
+        }
+        card.with_animation(
+            ("sidebar", self.sidebar_toggles),
+            Animation::new(motion::fast()),
+            move |card, delta| at(card, if open { delta } else { 1. - delta }),
+        )
+        .into_any_element()
     }
 }
 
