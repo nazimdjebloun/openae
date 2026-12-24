@@ -18,7 +18,7 @@ use crate::chat::ui::transcript::ChatRow;
 use crate::ui::glyph::{on, once, snap};
 use crate::ui::runtime::mix;
 use crate::ui::tokens;
-use crate::ui::{color, motion, radius, size, space, text};
+use crate::ui::{color, motion, radius, size, space, text, tight};
 
 /// More messages than this share ticks.
 const TICKS: usize = 24;
@@ -289,6 +289,8 @@ impl TranscriptView {
             .overflow_y_scroll()
             .track_scroll(&self.rail.scroll)
             .p(space::s1())
+            // So that the current line and a hovered one stay two.
+            .gap(tight::XXS)
             .rounded(radius::LG)
             .border_1()
             .border_color(color::border())

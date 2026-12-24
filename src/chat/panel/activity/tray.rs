@@ -253,7 +253,9 @@ impl Page {
             });
         let toggle = self.on_view(ChatPanel::toggle_tray);
         let beside = self.on_view(|view, cx| view.open_activity_panel(None, cx));
-        h_flex()
+        // As tall and as far from the card's border as the lines above it, so
+        // that they light up alike.
+        let bar = h_flex()
             .id("activity-tray-toggle")
             .test_support()
             .role(Role::Button)
@@ -262,13 +264,13 @@ impl Page {
             .tab_index(0)
             .w_full()
             .min_w_0()
-            .h(size::control_xl())
+            .h(LINE)
             .flex_shrink_0()
-            .pl(space::s3())
-            .pr(space::s2())
+            .pl(space::s2())
+            .pr(tight::XS)
             .gap(space::s2())
             .items_center()
-            .rounded(radius::XL)
+            .rounded(radius::LG)
             .cursor_pointer()
             .hover(|bar| bar.bg(color::hover()))
             .active(|bar| bar.bg(color::pressed()))
@@ -303,7 +305,13 @@ impl Page {
                     beside(cx);
                 }),
             )
-            .child(end_chevron("tray-chevron".into(), open))
+            .child(end_chevron("tray-chevron".into(), open));
+        div()
+            .w_full()
+            .min_w_0()
+            .flex_shrink_0()
+            .p(space::s1())
+            .child(bar)
             .into_any_element()
     }
 
