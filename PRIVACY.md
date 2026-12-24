@@ -152,7 +152,10 @@ new one the messages it hasn't seen, so they go to the second provider too. In
 a long chat the agent you leave is first asked for a summary, unless you turn
 that off in Settings → General. An agent can also read the earlier messages of
 the chat it works in, of chats it started, and of those you link. What was passed on is kept with the
-chat, where you can read it. A chat started in openAE is called “openAE · ” and
+chat, where you can read it. When you start a chat with Claude or Codex, the
+beginning of your first message goes to that same provider a second time, in a
+small request that writes the chat's title; it counts toward your usage there.
+OpenCode writes titles itself. A chat started in openAE is called “openAE · ” and
 its title in the agent's own list of sessions, and gets a new title there when
 you rename it here. That stays there when you delete the chat in openAE. Turn it
 off in Settings → General.

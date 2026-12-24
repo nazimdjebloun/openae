@@ -945,6 +945,7 @@ impl Harness for Rehearsal {
                 provider_session_id: "sample-outside".to_owned(),
             },
             title: "Started in a terminal".to_owned(),
+            named: true,
             agent: None,
             model: None,
             cost_usd: None,

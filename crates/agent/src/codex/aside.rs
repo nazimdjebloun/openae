@@ -1,5 +1,6 @@
 //! Asking a Codex thread something on the side: a copy of it that is never
-//! stored answers, read only and without a machine to run anything on.
+//! stored answers, read only and without a machine to run anything on. A new
+//! thread like that writes titles.
 
 use std::path::Path;
 
@@ -10,6 +11,7 @@ use super::{CodexHarness, Shared};
 use crate::aside::{self, GiveUp, LOOK};
 use crate::events::SessionRef;
 use crate::harness::{HarnessError, SessionSetup};
+use crate::titles;
 
 /// What happened in a copy that was asked something.
 pub(super) enum Heard {
@@ -93,12 +95,53 @@ pub(super) fn ask(
         params.insert("model".to_string(), json!(model));
     }
     let copy = codex.rpc("thread/fork", Some(Value::Object(params)))?;
-    let id = text_of(copy.pointer("/thread/id"))
-        .filter(|id| !id.is_empty() && *id != session.provider_session_id)
-        .ok_or_else(|| HarnessError::BadResponse("thread/fork returned no copy".to_string()))?
+    if text_of(copy.pointer("/thread/id")) == Some(session.provider_session_id.as_str()) {
+        return Err(HarnessError::BadResponse(
+            "thread/fork returned no copy".to_string(),
+        ));
+    }
+    ask_unstored(codex, &copy, model.as_deref(), prompt, give_up)
+}
+
+/// Has Codex write a title for a session that began with `message`, in a
+/// thread of its own that is never stored.
+pub(super) fn write_title(
+    codex: &CodexHarness,
+    directory: &Path,
+    message: &str,
+    give_up: &GiveUp,
+) -> Result<Option<String>, HarnessError> {
+    let model = codex.ensure_models()?.small().map(str::to_string);
+    let mut params = json!({
+        "cwd": directory.to_string_lossy(),
+        "ephemeral": true,
+        "sandbox": "read-only",
+        "approvalPolicy": "never",
+        "baseInstructions": titles::RULES,
+    });
+    if let Some(model) = &model {
+        params["model"] = json!(model);
+    }
+    let thread = codex.rpc("thread/start", Some(params))?;
+    let prompt = titles::request(message);
+    let answer = ask_unstored(codex, &thread, model.as_deref(), &prompt, give_up)?;
+    Ok(titles::cleaned(&answer))
+}
+
+/// Asks the thread that was just `opened`, and lets go of it.
+fn ask_unstored(
+    codex: &CodexHarness,
+    opened: &Value,
+    model: Option<&str>,
+    prompt: &str,
+    give_up: &GiveUp,
+) -> Result<String, HarnessError> {
+    let id = text_of(opened.pointer("/thread/id"))
+        .filter(|id| !id.is_empty())
+        .ok_or_else(|| HarnessError::BadResponse("Codex opened no thread".to_string()))?
         .to_string();
-    // A Codex that doesn't know such copies would have stored this one.
-    if copy.pointer("/thread/ephemeral").and_then(Value::as_bool) != Some(true) {
+    // A Codex that doesn't know such threads would have stored this one.
+    if opened.pointer("/thread/ephemeral").and_then(Value::as_bool) != Some(true) {
         let _ = codex.rpc("thread/archive", Some(json!({ "threadId": id })));
         return Err(HarnessError::Failed(
             "this version of Codex cannot be asked on the side".to_string(),
@@ -106,7 +149,7 @@ pub(super) fn ask(
     }
     let (tx, rx) = crossbeam_channel::unbounded();
     codex.shared.state.lock().asides.insert(id.clone(), tx);
-    let answered = answer(codex, &id, model.as_deref(), prompt, give_up, &rx);
+    let answered = answer(codex, &id, model, prompt, give_up, &rx);
     codex.shared.state.lock().asides.remove(&id);
     // It is only in memory: nobody listening is the end of it.
     let _ = codex.rpc("thread/unsubscribe", Some(json!({ "threadId": id })));

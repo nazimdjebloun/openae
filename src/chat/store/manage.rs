@@ -35,7 +35,7 @@ impl ChatStore {
 
     /// Does something to a conversation as a whole, then shows the list as it
     /// is after that. `then` runs in between, unless nothing came of it.
-    fn change_conversation(
+    pub(super) fn change_conversation(
         &mut self,
         conversation_id: &str,
         what: &'static str,

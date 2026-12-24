@@ -241,6 +241,19 @@ pub trait Harness: Send + Sync {
         ))
     }
 
+    /// Has the provider write a title for a session that began with `message`,
+    /// also while it works on it. `None` from one that names its sessions by
+    /// itself. It costs the user a short request.
+    fn write_title(
+        &self,
+        _session: &SessionRef,
+        _directory: &Path,
+        _message: &str,
+        _give_up: &GiveUp,
+    ) -> Result<Option<String>, HarnessError> {
+        Ok(None)
+    }
+
     /// Names the session in the provider's own list, in place of the title it
     /// gave it. It may only work while the session is attached.
     fn set_title(&self, _session: &SessionRef, _title: &str) -> Result<(), HarnessError> {

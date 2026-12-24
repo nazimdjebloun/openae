@@ -58,6 +58,7 @@ fn thread_summary(thread: &Value) -> Option<SessionSummary> {
             provider_session_id: id,
         },
         title,
+        named: name.is_some(),
         agent: None,
         model,
         cost_usd: None,

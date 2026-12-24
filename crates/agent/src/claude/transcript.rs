@@ -194,6 +194,7 @@ pub(super) fn session_summary_from_lite(
         .or_else(|| json_string_field(&lite.head, "customTitle", true))
         .or_else(|| json_string_field(&lite.tail, "aiTitle", true))
         .or_else(|| json_string_field(&lite.head, "aiTitle", true));
+    let named = custom_title.is_some();
     let first_prompt = first_prompt_from_head(&lite.head);
     let summary = custom_title
         .or_else(|| json_string_field(&lite.tail, "lastPrompt", true))
@@ -208,6 +209,7 @@ pub(super) fn session_summary_from_lite(
             provider_session_id: session_id.to_string(),
         },
         title,
+        named,
         agent: None,
         model: None,
         cost_usd: None,

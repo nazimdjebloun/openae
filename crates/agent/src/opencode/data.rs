@@ -36,6 +36,7 @@ pub fn session_summaries(response: &Value) -> Vec<SessionSummary> {
                             .filter(|title| !title.is_empty())
                             .unwrap_or("Untitled")
                             .to_string(),
+                        named: true,
                         agent: text_of(session.get("agent")).map(str::to_string),
                         model: model.filter(|model| {
                             !model.provider_id.is_empty() && !model.model_id.is_empty()

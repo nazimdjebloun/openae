@@ -1,15 +1,22 @@
-//! Has the agents call openAE's chats by their titles here, marked as
-//! openAE's, so the user can tell them apart in the agents' own lists.
+//! What chats are called, here and in the agents' own lists.
 //!
-//! An agent gets a title once it has found one itself: a session that has a
-//! name is never given another. From then on only the user's renames here
-//! follow. Whoever renames the session over there has the last word.
+//! A new chat goes by its first message until its agent has written a title
+//! for it. OpenCode does that by itself, the others when they are asked.
+//!
+//! The agents get the titles too, marked as openAE's, so the user can tell
+//! those chats apart over there. Once an agent has one, only the user's
+//! renames here follow. Whoever renames the session over there has the last
+//! word.
 
+use agent::GiveUp;
 use agent::titles::{is_marked, marked, short};
 use sessions::ChatTitles;
 
-use super::helpers::is_meaningful_title;
+use super::helpers::{is_meaningful_title, is_placeholder};
 use super::*;
+
+/// How long an agent may take to write a title.
+const WRITING: Duration = Duration::from_secs(60);
 
 impl ChatStore {
     /// Takes the settings' choice of whether agents get marked titles.
@@ -26,6 +33,7 @@ impl ChatStore {
         let chats: Vec<String> = self
             .untold
             .iter()
+            .filter(|id| !self.naming.contains(*id))
             .filter(|id| self.chats.live(id).is_none_or(|live| live.harness == kind))
             .cloned()
             .collect();
@@ -35,12 +43,71 @@ impl ChatStore {
         }
     }
 
-    /// Gives the chat's agent its title, if that is due. `renamed` when the
-    /// user has just changed it.
+    /// Has the agent of a chat that has just begun with `message` write its
+    /// title. It goes by `provisional` until then, and when nothing comes of
+    /// it.
+    pub(super) fn have_titled(
+        &mut self,
+        conversation_id: &str,
+        provisional: String,
+        message: String,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(target) = self.send_target(conversation_id) else {
+            return;
+        };
+        self.naming.insert(conversation_id.to_owned());
+        let id = conversation_id.to_owned();
+        self.provider_call(
+            target.harness,
+            move |harness| {
+                let give_up = GiveUp::after(WRITING);
+                harness.write_title(&target.session, &target.folder, &message, &give_up)
+            },
+            move |this, written, cx| {
+                this.naming.remove(&id);
+                let written = written
+                    .log_err("chat", "have an agent write a title")
+                    .flatten();
+                let now = this.title_of(&id).unwrap_or_default();
+                match written {
+                    // The user may have named it meanwhile.
+                    Some(title) if now == provisional && now != title => {
+                        this.take_title(&id, title, cx);
+                    }
+                    written => {
+                        let taken = written.is_some_and(|title| now == title);
+                        this.give_title(&id, taken, cx);
+                    }
+                }
+            },
+            cx,
+        );
+    }
+
+    /// Calls the chat what its agent did.
+    fn take_title(&mut self, conversation_id: &str, title: String, cx: &mut Context<Self>) {
+        let shown = title.clone();
+        self.change_conversation(
+            conversation_id,
+            "store the title an agent wrote",
+            move |db, id, now| db.auto_title_conversation(id, &title, now),
+            move |this, id, cx| {
+                if let Some(live) = this.chats.live_mut(id) {
+                    live.title = shown;
+                }
+                this.give_title(id, true, cx);
+            },
+            cx,
+        );
+    }
+
+    /// Gives the chat's agent its title, if that is due. `changed` when it has
+    /// just got a new one here.
     pub(super) fn give_title(
         &mut self,
         conversation_id: &str,
-        renamed: bool,
+        changed: bool,
         cx: &mut Context<Self>,
     ) {
         if !self.marking {
@@ -57,7 +124,7 @@ impl ChatStore {
                 let Some(titles) = titles else {
                     return;
                 };
-                let Some(title) = title_due(&titles, renamed) else {
+                let Some(title) = title_due(&titles, changed) else {
                     return;
                 };
                 let harness = HarnessKind::from_id(&titles.provider_id)
@@ -92,14 +159,14 @@ impl ChatStore {
 }
 
 /// What the agent should call the session from now on, if it has to be told.
-fn title_due(titles: &ChatTitles, renamed: bool) -> Option<String> {
+fn title_due(titles: &ChatTitles, changed: bool) -> Option<String> {
     if !is_meaningful_title(&titles.title) {
         return None;
     }
     let found = titles.found.as_deref().map(str::trim);
     let Some(given) = titles.given.as_deref() else {
-        let named = titles.locked || found.is_some_and(is_meaningful_title);
-        return named.then(|| marked(&titles.title));
+        let named = found.is_some_and(|found| !is_placeholder(found));
+        return (changed || titles.locked || named).then(|| marked(&titles.title));
     };
     // Taken off over there, the mark stays off.
     let title = if found.is_none_or(is_marked) {
@@ -108,5 +175,5 @@ fn title_due(titles: &ChatTitles, renamed: bool) -> Option<String> {
         short(&titles.title)
     };
     let untouched = found.is_none_or(|found| found == given);
-    (titles.locked && title != given && (renamed || untouched)).then_some(title)
+    (title != given && (changed || titles.locked && untouched)).then_some(title)
 }

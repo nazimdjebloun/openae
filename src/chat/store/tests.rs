@@ -1192,6 +1192,7 @@ fn provider_sessions_filter_discovery_and_unsupported_providers(cx: &mut TestApp
             provider_session_id: "claude-linked".to_owned(),
         },
         title: "Linked title from provider".to_owned(),
+        named: true,
         agent: Some("plan".to_owned()),
         model: Some(ModelRef {
             provider_id: "anthropic".to_owned(),
@@ -1207,6 +1208,7 @@ fn provider_sessions_filter_discovery_and_unsupported_providers(cx: &mut TestApp
             provider_session_id: "claude-external".to_owned(),
         },
         title: "External Claude work".to_owned(),
+        named: true,
         agent: None,
         model: None,
         cost_usd: None,
@@ -1271,6 +1273,7 @@ fn provider_sessions_filter_discovery_and_unsupported_providers(cx: &mut TestApp
             provider_session_id: "claude-external-2".to_owned(),
         },
         title: "Second external".to_owned(),
+        named: true,
         agent: None,
         model: None,
         cost_usd: None,

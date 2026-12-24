@@ -346,7 +346,7 @@ impl ChatStore {
         live.streaming_text.clear();
         live.streaming_thinking.clear();
         live.execution = Some(turn.clone());
-        self.title_from_first_message(conversation_id, &text, now);
+        let provisional = self.title_from_first_message(conversation_id, &text, now);
 
         let mut message = NewMessage::user(text.clone(), Some(kind.id().to_owned()), now);
         message.id = Some(message_id);
@@ -392,7 +392,12 @@ impl ChatStore {
                         harness.send(&session, &prompt)
                     },
                     move |this, sent, cx| match sent {
-                        Ok(()) => this.handoff_delivered(&id, handoff_id, cx),
+                        Ok(()) => {
+                            this.handoff_delivered(&id, handoff_id, cx);
+                            if let Some(provisional) = provisional {
+                                this.have_titled(&id, provisional, text, cx);
+                            }
+                        }
                         Err(error) => {
                             this.fail_turn(&id, turn_id, &error.to_string());
                             this.report(&id, "Couldn't send the message", error, cx);
@@ -426,24 +431,29 @@ impl ChatStore {
         }
     }
 
-    /// Gives an untitled conversation a readable title straight away.
-    fn title_from_first_message(&mut self, conversation_id: &str, text: &str, now: i64) {
+    /// Gives an untitled conversation a readable title straight away, which
+    /// is returned. It has to do until there is a better one.
+    fn title_from_first_message(
+        &mut self,
+        conversation_id: &str,
+        text: &str,
+        now: i64,
+    ) -> Option<String> {
         let locked = self
             .row(conversation_id)
             .is_some_and(|row| row.record.title_locked);
-        let Some(live) = self.chats.live_mut(conversation_id) else {
-            return;
-        };
+        let live = self.chats.live_mut(conversation_id)?;
         let first_line = crate::chat::ui::sent::headline(text);
         if is_meaningful_title(&live.title) || locked || first_line.is_empty() {
-            return;
+            return None;
         }
         let title: String = first_line.chars().take(48).collect();
         live.title.clone_from(&title);
-        let id = conversation_id.to_owned();
+        let (id, stored) = (conversation_id.to_owned(), title.clone());
         self.db.write("store the conversation's title", move |db| {
-            db.auto_title_conversation(&id, &title, now)
+            db.auto_title_conversation(&id, &stored, now)
         });
+        Some(title)
     }
 
     fn handoff_delivered(

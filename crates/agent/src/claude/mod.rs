@@ -37,6 +37,7 @@ use crate::events::{
     SessionLiveStatus, SessionRef, SessionSummary, SessionUpdate, TranscriptEntry,
 };
 use crate::harness::{Capabilities, Harness, HarnessError, SessionSetup, works_there};
+use crate::titles;
 use crate::tools::Toolbox;
 
 mod answers;
@@ -800,6 +801,30 @@ impl Harness for ClaudeHarness {
         )?;
         shared.state.lock().setup.effort = effort.map(str::to_string);
         Ok(())
+    }
+
+    /// Claude Code names the sessions of its own apps, and those of others
+    /// when asked. It keeps the title with the session too.
+    fn write_title(
+        &self,
+        session: &SessionRef,
+        _directory: &Path,
+        message: &str,
+        give_up: &GiveUp,
+    ) -> Result<Option<String>, HarnessError> {
+        let Some(shared) = self.live_session(session) else {
+            return Ok(None);
+        };
+        let written = control_request(
+            &shared,
+            json!({
+                "subtype": "generate_session_title",
+                "description": titles::beginning(message),
+                "persist": true
+            }),
+            give_up.left(),
+        )?;
+        Ok(text_of(written.get("title")).and_then(titles::cleaned))
     }
 
     /// Only its process can: nothing else may write in the session's file.

@@ -590,6 +590,8 @@ pub struct ChatStore {
     hidden_limits: Vec<settings::HiddenLimit>,
     /// Chats a turn ended in, whose agent may not have the title yet.
     untold: HashSet<String>,
+    /// Chats an agent writes the title of right now.
+    naming: HashSet<String>,
     /// How many did, which numbers them.
     steered: u64,
     /// Provider switches and default models from the shared settings.
@@ -706,6 +708,7 @@ impl ChatStore {
             warn_limits: true,
             hidden_limits: Vec::new(),
             untold: HashSet::new(),
+            naming: HashSet::new(),
             summaries: false,
             steered: 0,
             provider_prefs: ProviderPreferences::default(),

@@ -176,7 +176,14 @@ impl ChatStore {
         let ours = summary.title == titles::marked(&record.title);
         let title = titles::unmarked(&summary.title);
         let mut effective_title = record.title.clone();
-        if !ours && is_meaningful_title(title) && title != record.title && !record.title_locked {
+        // What was only said in it is no better than the title it has.
+        let better = summary.named || !is_meaningful_title(&record.title);
+        if better
+            && !ours
+            && is_meaningful_title(title)
+            && title != record.title
+            && !record.title_locked
+        {
             effective_title = title.to_owned();
             let (id, title) = (conversation_id.clone(), effective_title.clone());
             self.db.write("store the conversation's title", move |db| {

@@ -633,6 +633,9 @@ pub struct SessionSummary {
     /// The session's name (the provider's title; "New session" and
     /// friends when the provider has not named it yet).
     pub title: String,
+    /// Whether somebody gave it that title. Otherwise it is only what was
+    /// said in it.
+    pub named: bool,
     /// The agent mode the session runs (build/plan/...), when known.
     pub agent: Option<String>,
     /// The model the session uses, when known.

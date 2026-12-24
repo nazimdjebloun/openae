@@ -107,6 +107,17 @@ impl ModelCatalogCache {
             .then_some("low")
     }
 
+    /// The model for something small: a cheap one when there is one.
+    fn small(&self) -> Option<&str> {
+        /// How Codex calls those.
+        const SMALL: [&str; 2] = ["luna", "mini"];
+        self.models
+            .iter()
+            .map(|model| model.model_id.as_str())
+            .find(|id| SMALL.iter().any(|small| id.ends_with(small)))
+            .or(self.default.as_deref())
+    }
+
     fn has(&self, model_id: &str) -> bool {
         self.models.iter().any(|model| model.model_id == model_id)
     }
@@ -981,6 +992,16 @@ impl Harness for CodexHarness {
     fn set_effort(&self, session: &SessionRef, effort: Option<&str>) -> Result<(), HarnessError> {
         self.edit_thread(session, |thread| thread.effort = effort.map(str::to_string));
         Ok(())
+    }
+
+    fn write_title(
+        &self,
+        _session: &SessionRef,
+        directory: &Path,
+        message: &str,
+        give_up: &GiveUp,
+    ) -> Result<Option<String>, HarnessError> {
+        aside::write_title(self, directory, message, give_up)
     }
 
     fn set_title(&self, session: &SessionRef, title: &str) -> Result<(), HarnessError> {
