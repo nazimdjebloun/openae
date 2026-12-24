@@ -197,21 +197,34 @@ fn about(input: &CompactionInput) -> String {
 /// characters.
 pub(crate) fn changed_files(messages: &[CanonicalMessage], root: &str, max: usize) -> String {
     let mut files: Vec<String> = Vec::new();
+    // Whether a path was left out, for only its start is known.
+    let mut shortened = false;
+    let folder = root.replace('\\', "/");
     let edits = messages.iter().rev().filter(|message| {
         message.kind == MessageKind::Tool
             && message.tool_ok == Some(true)
             && is_edit_tool(tool_name(message))
     });
     for edit in edits {
-        for path in path_tokens(&edit.text) {
-            let path = inside(&path, root);
-            if !files.contains(&path) {
+        let (paths, cut) = path_tokens(&without_root(&edit.text, root));
+        shortened |= cut;
+        for path in paths {
+            // The folder itself, or where it broke off, is no file.
+            let known = folder
+                .get(..path.len())
+                .is_some_and(|start| start.eq_ignore_ascii_case(&path));
+            if !known && !files.contains(&path) {
                 files.push(path);
             }
         }
     }
     if files.is_empty() {
-        return "No edits were recorded; commands may still have changed files.".to_owned();
+        return if shortened {
+            "Files were edited, but their paths are too long to have been kept."
+        } else {
+            "No edits were recorded; commands may still have changed files."
+        }
+        .to_owned();
     }
     let mut out = String::new();
     for (index, file) in files.iter().enumerate() {
@@ -222,20 +235,36 @@ pub(crate) fn changed_files(messages: &[CanonicalMessage], root: &str, max: usiz
         }
         out.push_str(&line);
     }
+    if shortened {
+        out.push_str("- and at least one more, whose path is too long to have been kept\n");
+    }
     out.trim_end().to_owned()
 }
 
-/// `path` as seen from the project folder, when it lies inside it.
-fn inside(path: &str, root: &str) -> String {
-    let path = path.replace('\\', "/");
+/// `text` with the paths in it as seen from the project folder.
+fn without_root(text: &str, root: &str) -> String {
+    let text = text.replace('\\', "/");
     let root = root.replace('\\', "/");
     let root = root.trim_end_matches('/');
-    match path.get(..root.len()) {
-        Some(start) if !root.is_empty() && start.eq_ignore_ascii_case(root) => path[root.len()..]
-            .strip_prefix('/')
-            .map_or_else(|| path.clone(), str::to_owned),
-        _ => path,
+    if root.is_empty() {
+        return text;
     }
+    // Lowering only ASCII letters keeps every position.
+    let (lower, root) = (text.to_ascii_lowercase(), root.to_ascii_lowercase());
+    let mut out = String::with_capacity(text.len());
+    let mut done = 0;
+    for (at, found) in lower.match_indices(&root) {
+        let end = at + found.len();
+        let starts = !text[..at].ends_with(|ch: char| {
+            ch.is_alphanumeric() || matches!(ch, '/' | '.' | '_' | '-' | '~')
+        });
+        if starts && text[end..].starts_with('/') {
+            out.push_str(&text[done..at]);
+            done = end + 1;
+        }
+    }
+    out.push_str(&text[done..]);
+    out
 }
 
 /// The end of a conversation, as much of it as fits.
@@ -428,7 +457,18 @@ fn is_edit_tool(name: &str) -> bool {
     )
 }
 
-fn path_tokens(text: &str) -> Vec<String> {
+/// The paths in what is stored of a step, and whether that breaks off in one.
+/// Providers' texts are shortened with dots at the end, and what is before
+/// them is then only the start of a path.
+fn path_tokens(text: &str) -> (Vec<String>, bool) {
+    let text = text.trim_end();
+    let whole = text.trim_end_matches('…').trim_end_matches("...");
+    let (text, broken) = if whole.len() == text.len() {
+        (text, "")
+    } else {
+        whole.split_at(whole.rfind(char::is_whitespace).unwrap_or(0))
+    };
+    let cut = broken.contains('/');
     let extensions = [
         ".rs", ".ts", ".tsx", ".js", ".jsx", ".json", ".toml", ".md", ".css", ".html", ".sql",
         ".py", ".yml", ".yaml", ".txt", ".sh", ".ps1",
@@ -465,7 +505,7 @@ fn path_tokens(text: &str) -> Vec<String> {
             paths.push(token.to_owned());
         }
     }
-    paths
+    (paths, cut)
 }
 
 #[cfg(test)]
