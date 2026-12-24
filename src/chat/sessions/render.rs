@@ -285,10 +285,16 @@ impl SessionList {
         let external = std::mem::take(&mut contents.external);
         sections.extend(self.pinned_external_section(external, &contents.project, context));
         (!sections.is_empty()).then(|| {
+            // Their headers keep the same distance to the card's edge on the
+            // left, on the right and below, where the fill under the pointer
+            // shows it.
             v_flex()
                 .w_full()
                 .min_w_0()
                 .flex_shrink_0()
+                .gap(size::row_gap())
+                .pt(space::s2())
+                .pb(size::panel_inset())
                 .children(sections)
         })
     }

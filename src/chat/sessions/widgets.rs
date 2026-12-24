@@ -142,9 +142,10 @@ pub(super) fn pinned_section_shell(
 ) -> AnyElement {
     let section = fold.section;
     let most = f32::from(size::chat_thread_row() + row_gap()) * 4.;
-    let header_height = f32::from(space::s2() + size::control() + space::s1());
+    // Shut, a section is its header and nothing around it.
+    let header_height = f32::from(size::control());
     let height = if fold.open {
-        header_height + fold.rows_height.min(most) + f32::from(space::s2())
+        header_height + f32::from(space::s1()) + fold.rows_height.min(most)
     } else {
         header_height
     };
@@ -158,8 +159,6 @@ pub(super) fn pinned_section_shell(
             div()
                 .flex_shrink_0()
                 .px(size::panel_inset())
-                .pt(space::s2())
-                .pb(space::s1())
                 .child(section_header(
                     list,
                     section,
@@ -175,7 +174,7 @@ pub(super) fn pinned_section_shell(
                     .size_full()
                     .min_w_0()
                     .min_h_0()
-                    .pb(space::s2())
+                    .pt(space::s1())
                     .child(rows.size_full())
                     .vertical_scrollbar(&list_state),
             )
