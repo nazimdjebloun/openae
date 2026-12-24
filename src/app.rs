@@ -29,6 +29,13 @@ pub const DATABASE_FILE: &str = "openae.db";
 /// says so.
 const UNSEEN_UPDATE: Duration = Duration::from_millis(330);
 
+/// How long after the start the database is put in order, when nothing waits
+/// for the first chats anymore.
+const TIDY_AFTER: Duration = Duration::from_secs(20);
+
+/// The folder of the pictures agents looked at, beside the database.
+const PICTURES: &str = "images";
+
 /// How long agents get to stop before openAE quits anyway.
 const LONGEST_END: Duration = Duration::from_secs(5);
 
@@ -39,6 +46,7 @@ pub fn run() {
     let state_dir = state::state_dir();
     if let Some(dir) = &state_dir {
         host::log::init(dir);
+        host::pictures::keep_in(dir.join(PICTURES));
     }
     log_panics();
     let cli_folder = std::env::args_os()
@@ -396,6 +404,14 @@ impl Launch {
             store.touch_opened(&last, cx);
             Some(last)
         });
+        cx.background_spawn({
+            let wait = cx.background_executor().timer(TIDY_AFTER);
+            async move {
+                wait.await;
+                database.tidy();
+            }
+        })
+        .detach();
         let window = open_project_window(self.settings, projects, project_id, cx);
         cx.activate(true);
         window

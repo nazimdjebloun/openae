@@ -2,8 +2,8 @@
 
 use super::helpers::{
     EventEffect, coalesce_updates, flush_live_entries, hold_request, native_key, place_all_steered,
-    place_steered, push_agent_error, push_live_entry, push_notice, turn_ended, turn_resumes,
-    turn_runs,
+    place_steered, push_agent_error, push_live_entry, push_notice, store_usage, turn_ended,
+    turn_resumes, turn_runs,
 };
 use super::*;
 
@@ -429,7 +429,10 @@ impl ChatStore {
                     db.set_conversation_agent(&id, Some(&mode), now)
                 });
             }
-            AgentEvent::UsageUpdated(usage) => live.usage = usage,
+            AgentEvent::UsageUpdated(usage) => {
+                live.usage = usage;
+                store_usage(&db, &live, kind);
+            }
             AgentEvent::TurnCompleted(outcome) => {
                 end_turn(&db, &mut live, outcome, now);
                 transcript = true;

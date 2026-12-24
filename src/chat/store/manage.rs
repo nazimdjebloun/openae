@@ -343,6 +343,7 @@ impl ChatStore {
                 this.put_away(id, PutAway::Gone, cx);
                 // Its sessions belong to no conversation now.
                 this.reload_lists(cx);
+                this.db.clear_away();
             },
             cx,
         );

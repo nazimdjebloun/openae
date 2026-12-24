@@ -38,8 +38,9 @@ use sessions::{
     CanonicalMessage, CompactionInput, ConversationRecord, DiscoveredSessionInput,
     DiscoveredSessionRecord, ExecutionRecord, ExecutionState, HandoffFinalize, HandoffRecord,
     HandoffState, ModelSpec, NewConversation, NewHandoff, NewMessage, ProviderParticipation,
-    SessionStore, build_cut_off_package, build_handoff_package, compact_conversation, fits_whole,
-    handoff_budget, new_conversation_id, summary_request, unseen_by,
+    SessionStore, SessionUsage, Tokens, build_cut_off_package, build_handoff_package,
+    compact_conversation, fits_whole, handoff_budget, new_conversation_id, summary_request,
+    unseen_by,
 };
 use settings::{ProviderModelPreference, ProviderPreferences, SessionFilter};
 
@@ -728,6 +729,11 @@ impl ChatStore {
     pub fn busy(&self) -> bool {
         self.chats.iter().any(|(_, chat)| chat.sending())
             || self.chats.lives().any(LiveSession::working)
+    }
+
+    /// Whether everything here was ended for good.
+    pub(crate) fn ended(&self) -> bool {
+        self.ended
     }
 
     /// The agents at work, or with a message on its way to them.

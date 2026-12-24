@@ -3,6 +3,7 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
+use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::InputState;
 use gpui_kit::component::{WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
@@ -202,12 +203,70 @@ pub fn confirm(
     danger: bool,
     on_ok: impl Fn(&mut Window, &mut App) + 'static,
 ) {
-    let (title, body, ok): (SharedString, SharedString, SharedString) =
-        (title.into(), body.into(), ok.into());
+    let body = body.into();
+    let question = Question {
+        title: title.into(),
+        body: Rc::new(move |_| body.clone()),
+        choice: None,
+        ok: ok.into(),
+        danger,
+    };
+    ask(window, cx, question, move |_, window, cx| on_ok(window, cx));
+}
+
+/// Like [`confirm`] in red, with a checkbox to go further. It starts unticked;
+/// `body` and `on_ok` get whether it is ticked.
+pub fn confirm_with_choice(
+    window: &mut Window,
+    cx: &mut App,
+    title: impl Into<SharedString>,
+    body: impl Fn(bool) -> SharedString + 'static,
+    choice: impl Into<SharedString>,
+    ok: impl Into<SharedString>,
+    on_ok: impl Fn(bool, &mut Window, &mut App) + 'static,
+) {
+    let question = Question {
+        title: title.into(),
+        body: Rc::new(body),
+        choice: Some(choice.into()),
+        ok: ok.into(),
+        danger: true,
+    };
+    ask(window, cx, question, on_ok);
+}
+
+struct Question {
+    title: SharedString,
+    /// What it says while its choice is ticked or not.
+    body: Rc<dyn Fn(bool) -> SharedString>,
+    choice: Option<SharedString>,
+    ok: SharedString,
+    danger: bool,
+}
+
+fn ask(
+    window: &mut Window,
+    cx: &mut App,
+    question: Question,
+    on_ok: impl Fn(bool, &mut Window, &mut App) + 'static,
+) {
     let on_ok = Rc::new(on_ok);
+    let ticked = Rc::new(Cell::new(false));
     window.open_dialog(cx, move |dialog, _, _| {
-        let on_ok = on_ok.clone();
-        let on_enter = on_ok.clone();
+        let danger = question.danger;
+        let (on_enter, on_ok) = (on_ok.clone(), on_ok.clone());
+        let (enter_ticked, ok_ticked) = (ticked.clone(), ticked.clone());
+        let choice = question.choice.clone().map(|label| {
+            let ticked = ticked.clone();
+            Checkbox::new("confirmation-choice")
+                .label(label)
+                .checked(ticked.get())
+                .on_click(move |checked, window, _| {
+                    ticked.set(*checked);
+                    window.refresh();
+                })
+                .into_any_element()
+        });
         styled_dialog(dialog, CONFIRM_WIDTH)
             .on_ok(move |_, window, cx| {
                 // Enter must never fire a destructive confirm; on a danger
@@ -215,23 +274,24 @@ pub fn confirm(
                 if danger {
                     window.close_dialog(cx);
                 } else {
-                    on_enter(window, cx);
+                    on_enter(enter_ticked.get(), window, cx);
                 }
                 true
             })
             .child(confirmation_card(
-                title.clone(),
-                body.clone(),
-                Some("Cancel".into()),
-                ok.clone(),
-                danger,
-                Some(
+                question.title.clone(),
+                (question.body)(ticked.get()),
+                choice,
+                Some((
+                    "Cancel".into(),
                     |_: &gpui_kit::ClickEvent, window: &mut Window, cx: &mut App| {
                         window.close_dialog(cx)
                     },
-                ),
+                )),
+                question.ok.clone(),
+                danger,
                 move |_, window, cx| {
-                    on_ok(window, cx);
+                    on_ok(ok_ticked.get(), window, cx);
                     window.close_dialog(cx);
                 },
             ))
@@ -278,9 +338,12 @@ fn alert_inner(
                 title.clone(),
                 body.clone(),
                 None,
+                None::<(
+                    SharedString,
+                    fn(&gpui_kit::ClickEvent, &mut Window, &mut App),
+                )>,
                 ok.clone(),
                 danger,
-                None::<fn(&gpui_kit::ClickEvent, &mut Window, &mut App)>,
                 |_, window, cx| window.close_dialog(cx),
             ))
     });

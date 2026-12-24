@@ -217,6 +217,12 @@ impl Registry {
         true
     }
 
+    /// Takes `id` out of the list for good. `None` when it isn't in it.
+    pub fn forget(&mut self, id: &ProjectId) -> Option<Project> {
+        let ix = self.projects.iter().position(|project| &project.id == id)?;
+        Some(self.projects.remove(ix))
+    }
+
     /// Marks `id` opened now, after every other.
     pub fn touch_opened(&mut self, id: &ProjectId, now: i64) {
         let newest = self.last_opened().map_or(0, |project| project.opened_at);

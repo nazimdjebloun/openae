@@ -10,8 +10,9 @@ use crate::agent_tools::FileNote;
 use crate::editor::notes::{Notes, notes_bar};
 use crate::ui::{
     self, Button, CONFIRM_WIDTH, DIALOG_WIDTH, PromptField, alert, card, chip, color, confirm,
-    confirmation_card, dialog_frame, dialog_primary_button, dialog_secondary_button, list_item,
-    note, note_line, radius, size, space, text, text_prompt, two_line_row,
+    confirm_with_choice, confirmation_card, dialog_frame, dialog_primary_button,
+    dialog_secondary_button, list_item, note, note_line, radius, size, space, text, text_prompt,
+    two_line_row,
 };
 
 /// A small panel for a note to sit in the middle of.
@@ -192,6 +193,32 @@ impl Gallery {
                 );
             })
         };
+        let open_choice = cx.listener(|_, _, window, cx| {
+            confirm_with_choice(
+                window,
+                cx,
+                "Remove the demo project?",
+                |ticked| {
+                    if ticked {
+                        "Its 3 chats are deleted for good.".into()
+                    } else {
+                        "Its chats come back when you add it again.".into()
+                    }
+                },
+                "Also delete its 3 chats",
+                "Remove",
+                |ticked, window, cx| {
+                    let said = if ticked { "ticked" } else { "not ticked" };
+                    alert(
+                        window,
+                        cx,
+                        "Confirmed",
+                        format!("The box was {said}."),
+                        "OK",
+                    );
+                },
+            );
+        });
         let real = h_flex()
             .flex_wrap()
             .gap(space::s3())
@@ -213,6 +240,12 @@ impl Gallery {
                     .label("Confirm (danger)")
                     .secondary()
                     .on_click(open_confirm(true)),
+            )
+            .child(
+                Button::new("gallery-dialog-choice")
+                    .label("Confirm (with a choice)")
+                    .secondary()
+                    .on_click(open_choice),
             )
             .child(
                 Button::new("gallery-dialog-alert")
@@ -253,10 +286,10 @@ impl Gallery {
             .child(confirmation_card(
                 "Delete the branch?".into(),
                 "It has 2 commits that are nowhere else.".into(),
-                Some("Cancel".into()),
+                None,
+                Some(("Cancel".into(), noop)),
                 "Delete".into(),
                 true,
-                Some(noop),
                 noop,
             ));
         v_flex()

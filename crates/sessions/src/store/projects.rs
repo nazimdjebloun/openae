@@ -53,6 +53,7 @@ impl SessionStore {
             "SELECT p.id, p.name, c.path, c.id AS checkout_id, p.color, p.icon_path, p.pinned,
                     p.added_at, p.opened_at, p.removed_at
              FROM projects p JOIN checkouts c ON c.project_id = p.id AND c.is_main = 1
+             WHERE p.deleting = 0
              ORDER BY p.position, p.added_at",
         )?;
         for project in query.query_map([], project_from_row)? {

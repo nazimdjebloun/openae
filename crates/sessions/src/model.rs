@@ -1,5 +1,7 @@
 //! Plain data shapes shared by the store, compaction and the UI layer.
 
+use serde::{Deserialize, Serialize};
+
 /// The lifecycle of one execution (one user turn or attempted turn).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ExecutionState {
@@ -47,6 +49,30 @@ impl ExecutionState {
     pub fn is_active(self) -> bool {
         matches!(self, Self::Queued | Self::Running | Self::WaitingForInput)
     }
+}
+
+/// Tokens an agent used.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Tokens {
+    /// What it was given, from its provider's cache or not.
+    pub input: u64,
+    /// What it said.
+    pub output: u64,
+    /// How much of the input came from the cache.
+    pub cache_read: u64,
+    /// How much of the input was put into the cache.
+    pub cache_write: u64,
+    /// Those it thought with, when its provider counts them apart.
+    pub reasoning: u64,
+}
+
+/// What a session has used so far, as its agent reports it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct SessionUsage {
+    /// The agent's own estimate in US dollars, when it makes one.
+    pub cost_usd: Option<f64>,
+    /// Zero from an agent that only tells what each turn used.
+    pub tokens: Tokens,
 }
 
 /// The lifecycle of a provider handoff.

@@ -14,8 +14,9 @@ use crate::model::{ActivityRecord, ExecutionRecord};
 const KEPT_ACTIVITIES: i64 = 250;
 
 impl SessionStore {
-    /// Stores a turn as it is now, whether or not it was stored before. A
-    /// stored turn that has ended stays as it ended.
+    /// Stores a turn as it is now, whether or not it was stored before, and
+    /// what it runs with when it wasn't. A stored turn that has ended stays as
+    /// it ended.
     pub fn save_execution(&self, execution: &ExecutionRecord) -> Result<(), SessionError> {
         let mut connection = self.connection.lock();
         let tx = connection.transaction()?;
@@ -27,8 +28,10 @@ impl SessionStore {
         };
         tx.prepare_cached(
             "INSERT INTO turns
-                (id, chat_id, session_id, state, error, created_at, started_at, ended_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+                (id, chat_id, session_id, state, error, created_at, started_at, ended_at,
+                 mode, effort, model_provider, model_id)
+             SELECT ?1, ?2, id, ?4, ?5, ?6, ?7, ?8, mode, effort, model_provider, model_id
+             FROM chat_sessions WHERE id = ?3
              ON CONFLICT (id) DO UPDATE SET
                 session_id = excluded.session_id,
                 state = excluded.state,

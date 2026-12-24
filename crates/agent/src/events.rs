@@ -560,14 +560,17 @@ pub enum FormValue {
     Choices(Vec<String>),
 }
 
-/// Token and cost totals for a session, as the provider last reported
-/// them. All three target providers report the same shape.
+/// What a session cost in all, and the tokens it took, as the provider last
+/// reported them.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Usage {
     /// The provider's own cost estimate in US dollars, when it gives one.
     pub cost_usd: Option<f64>,
-    /// The token totals.
+    /// The tokens.
     pub tokens: TokenCounts,
+    /// Whether these are only the last turn's, and not the session's. The cost
+    /// is always the session's.
+    pub tokens_of_turn: bool,
 }
 
 /// Token counts.

@@ -338,15 +338,22 @@ pub(super) fn usage(data: Option<&Value>) -> Usage {
     let data = data.unwrap_or(&Value::Null);
     let tokens = data.get("tokens");
     let cache = tokens.and_then(|tokens| tokens.get("cache"));
+    let cache_read = num_of(cache.and_then(|cache| cache.get("read")));
+    let cache_write = num_of(cache.and_then(|cache| cache.get("write")));
+    // OpenCode counts the cached ones apart.
+    let input = num_of(tokens.and_then(|tokens| tokens.get("input")))
+        .saturating_add(cache_read)
+        .saturating_add(cache_write);
     Usage {
         cost_usd: data.get("cost").and_then(Value::as_f64),
         tokens: TokenCounts {
-            input: num_of(tokens.and_then(|tokens| tokens.get("input"))),
+            input,
             output: num_of(tokens.and_then(|tokens| tokens.get("output"))),
-            cache_read: num_of(cache.and_then(|cache| cache.get("read"))),
-            cache_write: num_of(cache.and_then(|cache| cache.get("write"))),
+            cache_read,
+            cache_write,
             reasoning: num_of(tokens.and_then(|tokens| tokens.get("reasoning"))),
         },
+        tokens_of_turn: false,
     }
 }
 

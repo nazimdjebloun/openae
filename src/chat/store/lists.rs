@@ -6,7 +6,7 @@ use sessions::SessionError;
 
 use super::helpers::{
     discovered_input_from_summary, is_meaningful_title, model_ref_from_spec, model_spec_from_ref,
-    native_key,
+    native_key, tokens_to_store,
 };
 use super::*;
 
@@ -125,6 +125,7 @@ impl ChatStore {
                         for summary in &summaries {
                             this.absorb(summary, kind, now);
                         }
+                        this.note_usage(&summaries, kind);
                         this.reload_lists(cx);
                     }
                     Err(error) => {
@@ -220,7 +221,36 @@ impl ChatStore {
             live.usage = Usage {
                 cost_usd: summary.cost_usd,
                 tokens: summary.tokens,
+                tokens_of_turn: false,
             };
+        }
+    }
+
+    /// Keeps what a provider says its sessions used in all, for those openAE
+    /// has a conversation in that no turn runs in.
+    fn note_usage(&self, summaries: &[SessionSummary], kind: HarnessKind) {
+        let totals: Vec<_> = summaries
+            .iter()
+            // Without a cost it tells nothing about usage.
+            .filter(|summary| summary.cost_usd.is_some())
+            .filter(|summary| {
+                let native = &summary.session.provider_session_id;
+                self.native_index
+                    .get(&native_key(Some(kind), native))
+                    .is_some_and(|id| !self.turn_active(id))
+            })
+            .map(|summary| {
+                let total = SessionUsage {
+                    cost_usd: summary.cost_usd,
+                    tokens: tokens_to_store(&summary.tokens),
+                };
+                (summary.session.provider_session_id.clone(), total)
+            })
+            .collect();
+        if !totals.is_empty() {
+            self.db.write("store what sessions used", move |db| {
+                db.note_usage(kind.id(), &totals)
+            });
         }
     }
 

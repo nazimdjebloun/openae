@@ -222,7 +222,8 @@ fn usage_totals_carry_cost_and_token_counts() {
     match usage {
         AgentEvent::UsageUpdated(usage) => {
             assert_eq!(usage.cost_usd, Some(0.42));
-            assert_eq!(usage.tokens.input, 100);
+            // With those from the cache, which OpenCode counts apart.
+            assert_eq!(usage.tokens.input, 190);
             assert_eq!(usage.tokens.output, 20);
             assert_eq!(usage.tokens.reasoning, 5);
             assert_eq!(usage.tokens.cache_read, 80);

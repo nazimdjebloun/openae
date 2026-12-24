@@ -685,6 +685,7 @@ fn usage_of_token_usage(token_usage: &Value) -> Usage {
             cache_write: num_of(total.get("cacheWriteInputTokens")),
             reasoning: num_of(total.get("reasoningOutputTokens")),
         },
+        tokens_of_turn: false,
     }
 }
 

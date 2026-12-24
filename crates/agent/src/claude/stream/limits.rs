@@ -205,6 +205,7 @@ pub(super) fn usage_from_result(message: &Value) -> Usage {
             cache_write,
             reasoning,
         },
+        tokens_of_turn: true,
     }
 }
 

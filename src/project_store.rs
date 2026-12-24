@@ -10,6 +10,7 @@ use std::time::Duration;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AppContext, SharedString, Task};
+use host::log::LogErr as _;
 use projects::state::{CheckoutLayout, ProjectView, WindowBoundsState, WorkspaceState};
 use projects::{Project, ProjectId, Registry, folder_name_problem};
 use sessions::{SavedProjects, SessionError, SessionStore};
@@ -330,10 +331,36 @@ impl ProjectStore {
         if !self.registry.remove(id, unix_now_ms()) {
             return;
         }
+        self.forget_folder(id);
+        self.registry_changed(cx);
+    }
+
+    /// Takes `id` off the list and deletes its chats. Its agents must have
+    /// ended. The chats go one after the other in the background; the project
+    /// itself is gone right away, and its folder can be added as a new one.
+    pub fn remove_with_chats(&mut self, id: &ProjectId, cx: &mut Context<Self>) {
+        let Some(project) = self.registry.forget(id) else {
+            return;
+        };
+        self.views.remove(id);
+        self.layouts.remove(&project.main_checkout);
+        self.forget_folder(id);
+        self.store(cx, move |db| db.give_up_project(&project.id));
+        self.db.clear_away();
+        self.registry_changed(cx);
+    }
+
+    /// How many chats `id` has, once the database has counted them.
+    pub fn count_chats(&self, id: &ProjectId) -> smol::channel::Receiver<Option<usize>> {
+        let id = id.clone();
+        self.db
+            .ask(move |db| db.count_chats(&id).log_err("projects", "count the chats"))
+    }
+
+    fn forget_folder(&mut self, id: &ProjectId) {
         self.folders.remove(id);
         self.looking.remove(id);
         self.icons.remove(id);
-        self.registry_changed(cx);
     }
 
     /// Changes one project's name, color, icon or pin.

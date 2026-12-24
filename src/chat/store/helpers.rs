@@ -122,6 +122,46 @@ pub(super) fn discovered_input_from_summary(summary: &SessionSummary) -> Discove
     }
 }
 
+pub(super) fn tokens_to_store(tokens: &TokenCounts) -> Tokens {
+    Tokens {
+        input: tokens.input,
+        output: tokens.output,
+        cache_read: tokens.cache_read,
+        cache_write: tokens.cache_write,
+        reasoning: tokens.reasoning,
+    }
+}
+
+/// Stores what the turn that runs has used, or, when none does, what the
+/// session has.
+pub(super) fn store_usage(db: &Database, live: &LiveSession, kind: HarnessKind) {
+    let usage = &live.usage;
+    let tokens = tokens_to_store(&usage.tokens);
+    let of_turn = usage.tokens_of_turn.then_some(tokens);
+    let total = SessionUsage {
+        cost_usd: usage.cost_usd,
+        tokens: if usage.tokens_of_turn {
+            Tokens::default()
+        } else {
+            tokens
+        },
+    };
+    let turn = live
+        .execution
+        .as_ref()
+        .filter(|execution| execution.state.is_active())
+        .map(|execution| execution.id);
+    if let Some(turn) = turn {
+        db.write("store what a turn used", move |db| {
+            db.record_usage(turn, &total, of_turn.as_ref())
+        });
+    } else if let Some(native) = live.native_session_id.clone() {
+        db.write("store what a session used", move |db| {
+            db.note_usage(kind.id(), &[(native, total)])
+        });
+    }
+}
+
 /// Provider placeholder names never replace a conversation's title. Nor does
 /// the text a switch brings: Codex names a session after its first message.
 pub(super) fn is_meaningful_title(title: &str) -> bool {

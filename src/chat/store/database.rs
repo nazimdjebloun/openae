@@ -146,6 +146,29 @@ impl Database {
         self.store.new_id()
     }
 
+    /// Deletes what was given up, one piece after the other. What others ask
+    /// for in between comes first, and what openAE closing cuts short goes on
+    /// at the next start.
+    pub(crate) fn clear_away(&self) {
+        let queue = self.clone();
+        self.write("delete what was given up", move |db| {
+            if db.clear_away()? {
+                queue.clear_away();
+            }
+            Ok(())
+        });
+    }
+
+    /// Puts the database in order, some time after openAE has started. It
+    /// looks through a folder first, so not from the UI thread.
+    pub(crate) fn tidy(&self) {
+        let old = host::pictures::kept_long_ago();
+        self.write("delete unused pictures", move |db| {
+            db.delete_unused_pictures(&old)
+        });
+        self.clear_away();
+    }
+
     /// Waits until everything asked for so far is done: openAE is closing.
     pub fn finish(&self) {
         let _ = self.ask(|_| ()).recv_blocking();

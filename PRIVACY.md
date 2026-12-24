@@ -16,19 +16,19 @@ the same change, and its history is public.
 
 | What | Where |
 | ---- | ----- |
-| Conversations: your messages, the agents' answers, records of the tools they used, titles, models and times | `openae.db` |
+| Conversations: your messages, the agents' answers, records of the tools they used, titles, models and times, and for each turn the tokens it used and the cost its agent reported | `openae.db` |
 | Messages you typed and haven't sent, with the paths of the files attached to them, until you send or discard them | `openae.db` |
 | For each project you open, a list of the sessions its agents already had there: title, model, tokens and cost | `openae.db` |
-| Your projects' names and folders, open tabs and window layout. For a terminal, only the folder it was opened in. For a browser tab, its address only when it is on your own computer, such as `localhost:3000`. A project you remove keeps its row, so it comes back as it was when you add its folder again | `openae.db` |
+| Your projects' names and folders, open tabs and window layout. For a terminal, only the folder it was opened in. For a browser tab, its address only when it is on your own computer, such as `localhost:3000`. A project you remove is only hidden, with its chats, and comes back as it was when you add its folder again, unless you tick the box to delete its chats too | `openae.db` |
 | Your settings and themes | `settings.json` |
 | Copies of `openae.db`, made before an update changes how it is laid out; the three newest are kept. They still hold what you deleted since. If you ever restore one, the file it takes the place of is kept too, as `replaced-…db` | `backups/`, and beside `openae.db` |
 | Errors and warnings. They can contain file paths, messages printed by the agents or by Git, and which GitHub address (repository and number, never your token) could not be read or was slow | `openae.log`, and one older copy |
-| Pictures shown in conversations, up to about 512 MB | The cache folder |
+| Pictures your agents looked at, for as long as a conversation shows them | `images/` |
 | The browser, Chromium, once you download it: about 300 MB, and nothing about the pages you visit | The cache folder |
 | Your GitHub token and the account name it belongs to | The system keychain, never a file |
 
-On Windows the first seven are in `%APPDATA%\openAE` and the pictures
-and the browser in `%LOCALAPPDATA%\openAE`.
+On Windows these are in `%APPDATA%\openAE`, and the browser is in
+`%LOCALAPPDATA%\openAE`.
 
 These files are **not encrypted** by openAE. Anyone who can use your computer
 account can read them. The token is protected by the system keychain; see
@@ -141,9 +141,14 @@ whoever runs that relay can then see which repositories you follow in openAE.
 
 - **An unsent message:** discard the draft, or clear what you typed.
 - **One conversation:** move it to the trash, then delete it there. Its
-  messages are removed from `openae.db` and overwritten there, though a copy in
-  `backups/` can still hold them until three newer ones have taken its place.
+  messages are removed from `openae.db` and overwritten there, and so are the
+  pictures no other conversation shows. One kept less than a minute before
+  goes at the first start after a day. A copy in `backups/` can hold the
+  messages until three newer ones have taken its place.
   The agent keeps its own copy, which you delete with the agent.
+- **A project's conversations:** remove the project and tick **Also delete its
+  chats**. They are deleted the same way, one after the other in the
+  background; if you close openAE meanwhile, it goes on at the next start.
 - **The GitHub token:** Settings → GitHub → **Sign out** removes it from this
   computer. To make it useless everywhere, delete it at
   [github.com/settings/tokens](https://github.com/settings/tokens).

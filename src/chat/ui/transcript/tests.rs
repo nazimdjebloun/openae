@@ -15,6 +15,7 @@ fn session(entries: Vec<TranscriptEntry>, status: SessionLiveStatus) -> LiveSess
         usage: Usage {
             cost_usd: None,
             tokens: TokenCounts::default(),
+            tokens_of_turn: false,
         },
         entries,
         persisted,

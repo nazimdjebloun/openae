@@ -407,13 +407,6 @@ impl SessionStore {
         self.bring_back(id, "trashed", now)
     }
 
-    /// Permanently removes an openAE conversation and its rows. This never
-    /// deletes anything on a provider: native sessions remain on the
-    /// provider and may reappear through discovery.
-    pub fn purge_conversation(&self, id: &str) -> Result<bool, SessionError> {
-        self.change("DELETE FROM chats WHERE id = ?1", params![id])
-    }
-
     /// Clears every timed snooze at or before `now` and returns the
     /// conversations that came back.
     pub fn expire_snoozes(&self, now: i64) -> Result<Vec<String>, SessionError> {

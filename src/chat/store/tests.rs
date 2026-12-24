@@ -51,7 +51,8 @@ fn interrupted_turn_keeps_partial_reply_and_notes_the_stop(cx: &mut TestAppConte
             live.usage,
             Usage {
                 cost_usd: None,
-                tokens: TokenCounts::default()
+                tokens: TokenCounts::default(),
+                tokens_of_turn: false,
             }
         );
         let execution = live.execution.as_ref().expect("execution recorded");

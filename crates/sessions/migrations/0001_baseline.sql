@@ -11,8 +11,11 @@ CREATE TABLE projects (
   added_at   INTEGER NOT NULL,
   opened_at  INTEGER NOT NULL,
   -- Taken off the list, and back as it was once its folder is added again.
-  removed_at INTEGER
+  removed_at INTEGER,
+  -- Its chats are being deleted, one after the other, and it goes after them.
+  deleting   INTEGER NOT NULL DEFAULT 0 CHECK (deleting IN (0, 1))
 ) STRICT;
+CREATE INDEX projects_deleting ON projects(id) WHERE deleting = 1;
 
 -- The folders a project is worked on in: its main one, and the Git worktrees
 -- made for it. Which branch one is on is Git's to say, not kept here.
@@ -141,6 +144,9 @@ CREATE TABLE chat_sessions (
   model_name     TEXT,
   created_at     INTEGER NOT NULL,
   used_at        INTEGER NOT NULL,
+  -- What it had used in all when last heard of. The agents tell that and not
+  -- always what one turn took, which is the difference.
+  usage_total    TEXT CHECK (json_valid(usage_total)),
   UNIQUE (provider, native_id)
 ) STRICT;
 CREATE INDEX chat_sessions_chat ON chat_sessions(chat_id);
@@ -154,7 +160,20 @@ CREATE TABLE turns (
   error      TEXT,
   created_at INTEGER NOT NULL,
   started_at INTEGER,
-  ended_at   INTEGER
+  ended_at   INTEGER,
+  -- What it ran with. NULL for the agent's own choice.
+  mode           TEXT,
+  effort         TEXT,
+  model_provider TEXT,
+  model_id       TEXT,
+  -- What it used. NULL when the agent doesn't tell, or not what was used
+  -- before. The input counts what came from the agent's cache too.
+  tokens_input       INTEGER,
+  tokens_output      INTEGER,
+  tokens_cache_read  INTEGER,
+  tokens_cache_write INTEGER,
+  tokens_reasoning   INTEGER,
+  cost_usd           REAL
 ) STRICT;
 CREATE INDEX turns_chat ON turns(chat_id, id);
 CREATE INDEX turns_session ON turns(session_id);
@@ -178,6 +197,15 @@ CREATE TABLE messages (
   UNIQUE (session_id, provider_key)
 ) STRICT;
 CREATE INDEX messages_turn ON messages(turn_id) WHERE turn_id IS NOT NULL;
+
+-- The pictures messages show, by their names in the folder openAE keeps them
+-- in. One that no message shows anymore is deleted.
+CREATE TABLE message_files (
+  message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+  name       TEXT NOT NULL,
+  PRIMARY KEY (message_id, name)
+) STRICT, WITHOUT ROWID;
+CREATE INDEX message_files_name ON message_files(name);
 
 -- A chat moving from one agent to another.
 CREATE TABLE switches (

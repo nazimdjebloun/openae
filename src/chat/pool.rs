@@ -38,6 +38,9 @@ impl Global for Pool {}
 /// has nothing to keep is left to go.
 pub(crate) fn park(store: Entity<ChatStore>, cx: &mut App) {
     let chats = store.read(cx);
+    if chats.ended() {
+        return;
+    }
     if chats.busy() || chats.has_connections() {
         keep(store, cx);
     }
@@ -140,6 +143,11 @@ pub(crate) fn take(root: &Path, cx: &mut App) -> Option<Entity<ChatStore>> {
     let parked = cx.default_global::<Pool>().0.remove(root)?;
     parked.store.update(cx, |store, cx| store.come_back(cx));
     Some(parked.store)
+}
+
+/// Lets go of the store parked for the project at `root`, which is gone.
+pub(crate) fn forget(root: &Path, cx: &mut App) {
+    cx.default_global::<Pool>().0.remove(root);
 }
 
 /// Stops every parked store: openAE is closing.

@@ -4,7 +4,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::dialog::{Dialog, DialogEntrance};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{App, ClickEvent, Div, FontWeight, SharedString, Window, div, px};
+use gpui_kit::{AnyElement, App, ClickEvent, Div, FontWeight, SharedString, Window, div, px};
 
 use crate::ui::tokens::{color, radius, space, text};
 
@@ -119,25 +119,26 @@ pub fn dialog_frame(
 }
 
 /// Builds the compact card used by confirmation and alert dialogs: what is
-/// being asked on the left, the answers on the right of the footer band.
+/// being asked, with a `choice` to make about it if there is one, and the
+/// answers on the right of the footer band. A notice has no `cancel`.
 pub fn confirmation_card(
     title: SharedString,
     description: SharedString,
-    cancel_label: Option<SharedString>,
+    choice: Option<AnyElement>,
+    cancel: Option<(
+        SharedString,
+        impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    )>,
     confirm_label: SharedString,
     danger: bool,
-    on_cancel: Option<impl Fn(&ClickEvent, &mut Window, &mut App) + 'static>,
     on_confirm: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Div {
-    let cancel = cancel_label.map(|label| {
-        let cancel = Button::new("confirmation-cancel")
+    let cancel = cancel.map(|(label, on_cancel)| {
+        Button::new("confirmation-cancel")
             .label(label)
             .secondary()
-            .dialog();
-        match on_cancel {
-            Some(handler) => cancel.on_click(handler),
-            None => cancel,
-        }
+            .dialog()
+            .on_click(on_cancel)
     });
     let confirm = Button::new("confirmation-confirm")
         .label(confirm_label)
@@ -159,7 +160,8 @@ pub fn confirmation_card(
                 .child(title_line(title))
                 .when(!description.is_empty(), |card| {
                     card.child(description_line(description))
-                }),
+                })
+                .children(choice.map(|choice| div().pt(space::s2()).child(choice))),
         )
         .child(
             footer_band()

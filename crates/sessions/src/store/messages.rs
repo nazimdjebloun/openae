@@ -10,7 +10,7 @@ use rusqlite::{Connection, OptionalExtension as _, params};
 use super::participations::session_of;
 use super::rows::{MESSAGES, all, message_from_row, ms};
 use super::{SessionError, SessionStore};
-use crate::model::{CanonicalMessage, NewMessage, OrderedMessage};
+use crate::model::{CanonicalMessage, MessageKind, NewMessage, OrderedMessage};
 
 /// How far apart messages are that were added one after the other.
 const STEP: i64 = 1000;
@@ -75,6 +75,9 @@ impl SessionStore {
                 message.tool_ref,
                 ms(message.created_at),
             ])?;
+        if message.kind == MessageKind::Tool {
+            name_pictures(connection, id, &message.text)?;
+        }
         if let Some(handoff) = message.handoff_id {
             connection
                 .prepare_cached("UPDATE switches SET delivered_message_id = ?1 WHERE id = ?2")?
@@ -105,10 +108,16 @@ impl SessionStore {
 
     /// Records how a tool call ended that was stored while it still ran.
     pub fn finish_tool_message(&self, id: i64, ok: bool, text: &str) -> Result<(), SessionError> {
-        self.connection
-            .lock()
+        let mut connection = self.connection.lock();
+        let tx = connection.transaction()?;
+        let known = tx
             .prepare_cached("UPDATE messages SET tool_ok = ?1, text = ?2 WHERE id = ?3")?
             .execute(params![ok, text, id])?;
+        if known > 0 {
+            forget_pictures(&tx, id)?;
+            name_pictures(&tx, id, text)?;
+        }
+        tx.commit()?;
         Ok(())
     }
 
@@ -284,6 +293,10 @@ impl SessionStore {
                         session,
                         id,
                     ])?;
+                    forget_pictures(&tx, *id)?;
+                    if content.kind == MessageKind::Tool {
+                        name_pictures(&tx, *id, &content.text)?;
+                    }
                 }
                 OrderedMessage::New(message) => {
                     newest = newest.max(Some(message.created_at));
@@ -308,6 +321,25 @@ impl SessionStore {
         tx.commit()?;
         Ok(messages)
     }
+}
+
+/// Remembers which of the pictures openAE keeps a message shows.
+fn name_pictures(connection: &Connection, message: i64, text: &str) -> Result<(), SessionError> {
+    for name in host::pictures::kept_in(text) {
+        connection
+            .prepare_cached(
+                "INSERT OR IGNORE INTO message_files (message_id, name) VALUES (?1, ?2)",
+            )?
+            .execute(params![message, name])?;
+    }
+    Ok(())
+}
+
+fn forget_pictures(connection: &Connection, message: i64) -> Result<(), SessionError> {
+    connection
+        .prepare_cached("DELETE FROM message_files WHERE message_id = ?1")?
+        .execute(params![message])?;
+    Ok(())
 }
 
 fn last_position(connection: &Connection, conversation_id: &str) -> Result<i64, SessionError> {

@@ -271,6 +271,7 @@ impl ChatStore {
                             cache_write: discovered.tokens_cache_write,
                             reasoning: discovered.tokens_reasoning,
                         },
+                        tokens_of_turn: false,
                     };
                     let id = live.conversation_id.clone();
                     this.load(*live);

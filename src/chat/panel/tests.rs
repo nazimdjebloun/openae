@@ -95,6 +95,7 @@ fn copied_conversation_omits_private_reasoning() {
         usage: Usage {
             cost_usd: None,
             tokens: TokenCounts::default(),
+            tokens_of_turn: false,
         },
         entries: vec![
             TranscriptEntry::User {
@@ -155,6 +156,7 @@ fn usage_formatting_is_compact_and_exact_on_hover() {
             cache_write: 0,
             reasoning: 12,
         },
+        tokens_of_turn: false,
     };
     assert_eq!(
         format_usage(&usage).as_deref(),

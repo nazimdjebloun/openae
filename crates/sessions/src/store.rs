@@ -17,10 +17,12 @@ mod messages;
 mod opening;
 mod participations;
 mod projects;
+mod removal;
 mod rows;
 mod schema;
 #[cfg(test)]
 mod tests;
+mod usage;
 
 use std::path::Path;
 use std::sync::Arc;

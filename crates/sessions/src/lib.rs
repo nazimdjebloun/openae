@@ -28,7 +28,7 @@ pub use model::{
     ActivityRecord, CanonicalMessage, ConversationRecord, DiscoveredSessionInput,
     DiscoveredSessionRecord, DraftRecord, ExecutionRecord, ExecutionState, HandoffFinalize,
     HandoffRecord, HandoffState, MessageKind, ModelSpec, NewConversation, NewHandoff, NewMessage,
-    OrderedMessage, ProviderParticipation,
+    OrderedMessage, ProviderParticipation, SessionUsage, Tokens,
 };
 pub use overview::{Overview, overview, short_title};
 pub use reading::{Passage, TOOL as READ_TOOL, read_passage};
