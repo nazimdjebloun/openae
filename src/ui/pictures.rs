@@ -1,13 +1,15 @@
 //! Pictures from the disk: small previews to show among other things, the
-//! viewer that opens over the window at a click and steps through many, and
-//! the icons of projects.
+//! viewer that opens over the window at a click and steps through many, those
+//! in Markdown, and the icons of projects.
 //!
 //! Files are read, decoded and shrunk off the UI thread, each to about the
 //! size it is shown at, and only the ones shown lately are kept. A
 //! conversation can hold hundreds of screenshots.
 
 mod icon;
+mod inline;
 mod load;
+mod svg;
 mod viewer;
 
 use std::path::{Path, PathBuf};
@@ -26,6 +28,7 @@ use crate::ui::components::skeleton;
 use crate::ui::tokens::{color, radius, space, text};
 
 pub use icon::icon;
+pub use inline::in_text;
 pub use viewer::open;
 
 /// Tiles shown before the rest fold into a "+N" one, which opens the viewer.

@@ -35,6 +35,7 @@ use gpui_kit::{
 use crate::chat::store::NoticeLine;
 use crate::chat::ui::sent::{ChatChips, sent_files, split_files};
 use crate::ui::glyph::{Glyph, glyph, resting};
+use crate::ui::pictures;
 use crate::ui::runtime;
 use crate::ui::tokens::{color, radius, size, space, text};
 use crate::ui::{CopyButton, copy_button};
@@ -294,8 +295,11 @@ fn markdown_view(
     text: impl Into<SharedString>,
     code_line: f32,
 ) -> TextView {
-    TextView::markdown(id, text)
-        .selectable(true)
+    dressed(TextView::markdown(id, text), code_line).image_source(pictures::in_text)
+}
+
+fn dressed(view: TextView, code_line: f32) -> TextView {
+    view.selectable(true)
         .style(markdown_style(code_line))
         .inline_code_style(inline_code_style())
         .code_block_actions(move |code_block, _, _| {

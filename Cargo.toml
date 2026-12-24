@@ -163,6 +163,12 @@ raw-window-handle = "0.6"
 # Decodes and shrinks the pictures shown in chat (src/ui/pictures.rs); the
 # version and formats gpui-kit already builds.
 image = { version = "0.25", default-features = false, features = ["bmp", "gif", "ico", "jpeg", "png", "webp"] }
+# Draws SVGs that can't reach other files (src/ui/pictures/svg.rs); the
+# version and features gpui-kit already builds.
+resvg = { version = "0.49", default-features = false, features = ["text", "system-fonts", "memmap-fonts", "raster-images"] }
+# Pictures written into Markdown as `data:` addresses.
+base64 = "0.22"
+percent-encoding = "2"
 
 [target.'cfg(target_os = "windows")'.dependencies]
 windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_UI_WindowsAndMessaging"] }

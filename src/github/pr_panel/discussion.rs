@@ -7,6 +7,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Rgba, div};
 
 use crate::ui::glyph::Glyph;
+use crate::ui::pictures;
 use crate::ui::tokens;
 use crate::ui::{color, space, text};
 
@@ -19,7 +20,7 @@ pub(crate) fn markdown(id: impl Into<gpui_kit::ElementId>, body: String) -> AnyE
         .bg(color::sunken())
         .text_size(text::base())
         .text_color(color::text())
-        .child(TextView::markdown(id, body))
+        .child(TextView::markdown(id, body).image_source(pictures::in_text))
         .into_any_element()
 }
 

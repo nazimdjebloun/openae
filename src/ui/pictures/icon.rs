@@ -11,13 +11,14 @@ use std::sync::Arc;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Asset, DevicePixels, ImageSource, IntoElement, ObjectFit, Pixels, RenderImage,
-    Rgba, SvgRenderer, SvgSize, Window, div, img,
+    AnyElement, App, Asset, ImageSource, IntoElement, ObjectFit, Pixels, RenderImage, Rgba, Window,
+    div, img,
 };
 use image::imageops::{self, FilterType};
 use image::{DynamicImage, Frame, Rgba as Pixel, RgbaImage};
 
-use super::load::read;
+use super::load::{blue_first, read};
+use super::svg::Drawing;
 use crate::ui::runtime::{self, Appearance};
 use crate::ui::tokens::color;
 
@@ -28,8 +29,6 @@ const PLATED: f32 = 0.7;
 /// An icon this close to the room it has keeps its own pixels: enlarging it
 /// by a fraction would only smudge it.
 const CLOSE_ENOUGH: f32 = 0.7;
-/// How wide a drawing is made to learn an icon's shape.
-const PROBE: i32 = 64;
 /// An icon is lost on the glass when less than this share of it stands out.
 const STANDS_OUT: f32 = 0.08;
 
@@ -50,51 +49,31 @@ impl Asset for Draw {
     type Source = Wanted;
     type Output = Option<Arc<RenderImage>>;
 
+    // An `async fn` would hold on to the `App`.
+    #[expect(clippy::manual_async_fn)]
     fn load(
         wanted: Self::Source,
-        cx: &mut App,
+        _: &mut App,
     ) -> impl Future<Output = Self::Output> + Send + 'static {
-        let svg = cx.svg_renderer();
         async move {
-            let picture = decode(&read(&wanted.path)?, wanted.side, &svg)?;
+            let picture = decode(&read(&wanted.path)?, wanted.side)?;
             let mut pixels = compose(picture, &wanted)?;
-            swap_red_and_blue(&mut pixels);
+            blue_first(&mut pixels);
             Some(Arc::new(RenderImage::new(vec![Frame::new(pixels)])))
         }
     }
 }
 
-/// The renderer takes and gives blue first.
-fn swap_red_and_blue(pixels: &mut RgbaImage) {
-    for pixel in pixels.pixels_mut() {
-        pixel.0.swap(0, 2);
-    }
-}
-
-fn decode(bytes: &[u8], side: u32, svg: &SvgRenderer) -> Option<RgbaImage> {
+fn decode(bytes: &[u8], side: u32) -> Option<RgbaImage> {
     if image::guess_format(bytes).is_ok() {
         return image::load_from_memory(bytes)
             .ok()
             .map(DynamicImage::into_rgba8);
     }
-    // Its shape, from a small drawing: at its own size, an icon that calls
-    // itself thousands of pixels wide takes long to draw.
-    let parsed = svg.parse_svg(bytes).ok()?;
-    let across = |width: i32| SvgSize::Size(gpui_kit::size(DevicePixels(width), DevicePixels(0)));
-    let small = svg.render_parsed(&parsed, across(PROBE)).ok()?.size(0);
+    let drawing = Drawing::read(bytes)?;
+    let (width, height) = drawing.size();
     // Drawn larger than needed, so trimming its margin leaves enough.
-    let longest = side as f32 * 4.;
-    let taller = (small.height.0 as f32 / small.width.0.max(1) as f32).max(1.);
-    let width = (longest / taller).round().max(1.) as i32;
-    let drawn = svg.render_parsed(&parsed, across(width)).ok()?;
-    let size = drawn.size(0);
-    let mut pixels = RgbaImage::from_raw(
-        size.width.0 as u32,
-        size.height.0 as u32,
-        drawn.as_bytes(0)?.to_vec(),
-    )?;
-    swap_red_and_blue(&mut pixels);
-    Some(pixels)
+    drawing.draw(side as f32 * 4. / width.max(height))
 }
 
 /// `picture` in the middle of a square of `wanted.side` pixels.

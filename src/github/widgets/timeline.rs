@@ -10,7 +10,7 @@ use gpui_kit::{AnyElement, ElementId, FontWeight, Rgba, SharedString, div, px};
 
 use super::framed;
 use crate::ui::glyph::{Glyph, resting};
-use crate::ui::{color, size, space, text, tight};
+use crate::ui::{color, pictures, size, space, text, tight};
 
 /// How wide the rail is: a node, or the avatar in its place.
 const RAIL: f32 = 24.;
@@ -117,6 +117,6 @@ pub(crate) fn prose(id: impl Into<ElementId>, body: String) -> AnyElement {
         .min_w_0()
         .text_size(text::sm())
         .text_color(color::text())
-        .child(TextView::markdown(id, body))
+        .child(TextView::markdown(id, body).image_source(pictures::in_text))
         .into_any_element()
 }
