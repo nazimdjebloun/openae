@@ -667,6 +667,7 @@ impl Workspace {
         // over, a switch is not taken for a toggle and nothing replays.
         let sidebar_toggles = self.sidebar_toggles;
         let chat_to_open = self.chat_to_open.take();
+        let chat_sections = self.chats_list.read(cx).sections();
         *self = perf::span(
             || label,
             || {
@@ -677,6 +678,8 @@ impl Workspace {
         );
         ui::glyph::arrive();
         self.sidebar_toggles = sidebar_toggles;
+        self.chats_list
+            .update(cx, |list, _| list.stand_like(chat_sections));
         if let Some((project, chat)) = chat_to_open
             && self.project_id.as_ref() == Some(&project)
         {

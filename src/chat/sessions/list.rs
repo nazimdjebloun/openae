@@ -57,6 +57,16 @@ impl SessionList {
         }
     }
 
+    /// Opens and folds the sections as in `other`, the list of the project
+    /// this window showed before, so that they stay as the user left them.
+    pub fn stand_like(&mut self, other: OpenSections) {
+        self.open_sections = other.0;
+    }
+
+    pub fn sections(&self) -> OpenSections {
+        OpenSections(self.open_sections.clone())
+    }
+
     /// Whether a section's rows are listed: always while searching (so a
     /// match is never hidden inside a collapsed accordion).
     pub(super) fn section_open(&self, section: Section) -> bool {

@@ -155,6 +155,9 @@ impl Section {
     }
 }
 
+/// Which sections of a list are open.
+pub struct OpenSections(HashSet<Section>);
+
 pub struct SessionList {
     store: Entity<ChatStore>,
     search: Entity<InputState>,
