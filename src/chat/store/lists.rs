@@ -226,10 +226,10 @@ impl ChatStore {
         );
     }
 
-    /// Reads the session list right here, for a store that is only just made
+    /// Shows the session list right away, for a store that is only just made
     /// and those that are only in memory.
     pub(super) fn read_lists_now(&mut self) {
-        if let Some(lists) = Lists::read(self.db.direct(), &self.project_root_string()) {
+        if let Some(lists) = self.db.first_lists(&self.project_root_string()) {
             self.show_lists(lists);
         }
     }

@@ -651,7 +651,8 @@ impl ChatStore {
             refresh_count: 0,
             ended: false,
         };
-        // The one read the window waits for: it says which tabs come back.
+        // It says which tabs come back, so the window waits for it, unless it
+        // was read ahead.
         this.read_lists_now();
         this
     }

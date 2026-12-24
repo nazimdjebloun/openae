@@ -10,6 +10,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{App, Bounds, QuitMode, WindowBounds, WindowOptions, point, px, size};
 use projects::migrate_legacy_state;
 use projects::state::{self, WindowBoundsState};
+use sessions::{SessionError, SessionStore};
 use settings::SETTINGS_FILE;
 
 use crate::chat::Database;
@@ -40,36 +41,7 @@ pub fn run() {
         .filter(|path| path.is_dir());
 
     // Loaded once here; from now on memory holds them, written by their
-    // stores. The session database is opened once and shared by all windows
-    // and project switches.
-    let mut sessions_problem = None;
-    let sessions = crate::perf::span(
-        || "load sessions".into(),
-        || match state_dir.as_ref().map(|dir| dir.join(SESSIONS_FILE)) {
-            Some(path) => sessions::SessionStore::open(path),
-            None => sessions::SessionStore::open_in_memory(),
-        },
-    );
-    let sessions = Database::new(match sessions {
-        Ok(store) => store,
-        Err(error) => {
-            host::log::error(
-                "sessions",
-                format_args!("couldn't open the database: {error}"),
-            );
-            sessions_problem = Some(format!(
-                "openAE couldn't open its session database, so your chats aren't shown and new ones \
-                 won't be kept: {error}"
-            ));
-            match sessions::SessionStore::open_in_memory() {
-                Ok(store) => store,
-                Err(error) => {
-                    host::log::error("sessions", format_args!("no database at all: {error}"));
-                    return;
-                }
-            }
-        }
-    });
+    // stores.
     let settings_file = state_dir.as_ref().map(|dir| dir.join(SETTINGS_FILE));
     let settings = crate::perf::span(
         || "load settings".into(),
@@ -89,10 +61,16 @@ pub fn run() {
             ProjectStore::load(state_dir.clone())
         },
     );
-    let projects = match sessions_problem {
-        Some(problem) => projects.with_note(problem),
-        None => projects,
-    };
+    // The session database is opened once and shared by all windows and
+    // project switches. That goes on beside the rest of the launch, with the
+    // chats of the project about to open: a long history on a disk that has
+    // not read it yet takes longer than everything else together.
+    let first_project = cli_folder.clone().or_else(|| {
+        let last = projects.last_or_recent()?;
+        settings.settings().reopen_last.then_some(last.path)
+    });
+    let database_file = state_dir.as_ref().map(|dir| dir.join(SESSIONS_FILE));
+    let opening = std::thread::spawn(move || open_database(database_file, first_project));
 
     gpui_kit::application()
         .with_assets(crate::assets::Assets)
@@ -124,6 +102,23 @@ pub fn run() {
             // not GPUI's automatic quit: that one fires on any moment with
             // no window, even one a pending open is about to fill.
             cx.set_quit_mode(QuitMode::Explicit);
+
+            let Ok(opened) = opening.join() else {
+                // Why is in the log.
+                return cx.quit();
+            };
+            let sessions = match opened {
+                Ok((sessions, problem)) => {
+                    if let Some(problem) = problem {
+                        projects.update(cx, |store, cx| store.add_note(&problem, cx));
+                    }
+                    sessions
+                }
+                Err(error) => {
+                    host::log::error("sessions", format_args!("no database at all: {error}"));
+                    return cx.quit();
+                }
+            };
 
             let settings_exit = settings.clone();
             let projects_exit = projects.clone();
@@ -173,6 +168,43 @@ pub fn run() {
             launch.open(project_id, cx);
             cx.activate(true);
         });
+}
+
+/// Opens the session database, and reads the chats of `first_project` ahead.
+/// When the file can't be opened the database is only in memory, and comes
+/// with what to tell the user.
+fn open_database(
+    file: Option<PathBuf>,
+    first_project: Option<PathBuf>,
+) -> Result<(Database, Option<String>), SessionError> {
+    crate::perf::span(
+        || "load sessions".into(),
+        || {
+            let opened = match file {
+                Some(file) => SessionStore::open(file),
+                None => SessionStore::open_in_memory(),
+            };
+            let (store, problem) = match opened {
+                Ok(store) => (store, None),
+                Err(error) => {
+                    host::log::error(
+                        "sessions",
+                        format_args!("couldn't open the database: {error}"),
+                    );
+                    let problem = format!(
+                        "openAE couldn't open its session database, so your chats aren't shown and \
+                         new ones won't be kept: {error}"
+                    );
+                    (SessionStore::open_in_memory()?, Some(problem))
+                }
+            };
+            let database = Database::new(store);
+            if let Some(root) = first_project {
+                let _ = database.read_ahead(&root).recv_blocking();
+            }
+            Ok((database, problem))
+        },
+    )
 }
 
 /// Quits once the agents have stopped, or when that takes too long.

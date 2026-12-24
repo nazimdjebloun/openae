@@ -26,6 +26,7 @@ use projects::{
 };
 
 use crate::chat::at_work::AtWork;
+use crate::chat::pool;
 use crate::commands::OpenFolder;
 use crate::project_store::{Folder, ProjectStore};
 use crate::ui::tokens::{color, radius, size, space, text};
@@ -82,6 +83,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         if self.project_id.as_ref() == Some(&id) && self.missing.is_none() {
+            self.switching_to = None;
             return;
         }
         let here = window.window_handle().window_id();
@@ -101,13 +103,41 @@ impl Workspace {
             return;
         }
         self.leaving_tabs(Leaving::Switching, window, cx, move |this, window, cx| {
-            this.save(cx);
-            let saved = this.projects.update(cx, |store, cx| {
-                store.touch_opened(&id, cx);
-                store.load_state(&id, cx)
-            });
-            this.rebuild_with(Some(id.clone()), saved, window, cx);
+            this.read_then_show(id.clone(), window, cx);
         });
+    }
+
+    /// Shows project `id` once its chats are read. That is a moment, but one
+    /// this window needn't stand still for.
+    fn read_then_show(&mut self, id: ProjectId, window: &mut Window, cx: &mut Context<Self>) {
+        let root = self.projects.read(cx).project(&id).map(|it| it.path);
+        let read = root
+            .filter(|root| !cfg!(test) && !pool::has(root, cx))
+            .map(|root| self.chats.read(cx).database().read_ahead(&root));
+        let Some(read) = read else {
+            return self.show_project(&id, window, cx);
+        };
+        self.switching_to = Some(id.clone());
+        cx.spawn_in(window, async move |this, cx| {
+            read.recv().await.ok();
+            this.update_in(cx, |this, window, cx| {
+                // Another was picked meanwhile.
+                if this.switching_to.as_ref() == Some(&id) {
+                    this.show_project(&id, window, cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn show_project(&mut self, id: &ProjectId, window: &mut Window, cx: &mut Context<Self>) {
+        self.save(cx);
+        let saved = self.projects.update(cx, |store, cx| {
+            store.touch_opened(id, cx);
+            store.load_state(id, cx)
+        });
+        self.rebuild_with(Some(id.clone()), saved, window, cx);
     }
 
     /// Adds the folder at `path` to the project list if needed and opens it.

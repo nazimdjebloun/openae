@@ -120,12 +120,7 @@ pub(super) fn load(root: &str, db: &Database, cx: &mut App) {
     if !drafts.loaded.insert(root.to_owned()) {
         return;
     }
-    let stored = db
-        .direct()
-        .drafts_for_project(root)
-        .log_err("chat", "read the drafts")
-        .unwrap_or_default();
-    for record in stored {
+    for record in db.first_drafts(root) {
         let draft = Draft::from_record(&record);
         if !draft.is_empty() {
             drafts.kept.entry(record.conversation_id).or_insert(draft);

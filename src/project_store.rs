@@ -274,13 +274,10 @@ impl ProjectStore {
             return self.folder(id);
         }
         let mut look = smol::unblock(move || path.is_dir());
-        let answer = smol::block_on(smol::future::or(
-            async { Some((&mut look).await) },
-            async {
-                smol::Timer::after(FOLDER_WAIT).await;
-                None
-            },
-        ));
+        let answer = smol::block_on(smol::future::or(async { Some((&mut look).await) }, async {
+            smol::Timer::after(FOLDER_WAIT).await;
+            None
+        }));
         match answer {
             Some(there) => self.folder_answered(id, &project.path, there, cx),
             None => {
@@ -361,13 +358,13 @@ impl ProjectStore {
         }
     }
 
-    /// This store, also showing `note` about how the app started.
-    pub fn with_note(mut self, note: String) -> Self {
+    /// Also shows `note` about how the app started.
+    pub fn add_note(&mut self, note: &str, cx: &mut Context<Self>) {
         self.launch_note = Some(match self.launch_note.take() {
             Some(first) => format!("{first}\n{note}").into(),
-            None => note.into(),
+            None => note.to_owned().into(),
         });
-        self
+        cx.notify();
     }
 
     fn note_state_problem(

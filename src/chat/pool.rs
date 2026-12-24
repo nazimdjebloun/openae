@@ -123,6 +123,12 @@ pub(crate) fn working_agents(cx: &App) -> Vec<HarnessKind> {
         .collect()
 }
 
+/// Whether the project at `root` has a store parked here.
+pub(crate) fn has(root: &Path, cx: &App) -> bool {
+    cx.try_global::<Pool>()
+        .is_some_and(|pool| pool.0.contains_key(root))
+}
+
 /// The store parked for the project at `root`, if there is one.
 pub(crate) fn take(root: &Path, cx: &mut App) -> Option<Entity<ChatStore>> {
     let parked = cx.default_global::<Pool>().0.remove(root)?;

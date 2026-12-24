@@ -119,6 +119,8 @@ pub struct Workspace {
     project_path: Option<PathBuf>,
     /// The project's folder, if it wasn't found or doesn't answer.
     missing: Option<PathBuf>,
+    /// The project this window shows next, once its chats are read.
+    switching_to: Option<ProjectId>,
     /// App-wide settings, observed for live changes.
     settings: Entity<SettingsStore>,
     /// App-wide projects and their saved layouts.
@@ -496,6 +498,7 @@ impl Workspace {
             project_id,
             project_path,
             missing,
+            switching_to: None,
             settings,
             projects,
             panel: Panel::Files,

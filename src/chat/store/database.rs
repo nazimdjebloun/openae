@@ -12,12 +12,33 @@
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-use sessions::SessionError;
+use parking_lot::Mutex;
+use sessions::{DraftRecord, SessionError};
 
 use super::*;
 
 /// One thing to do with the database.
 type Job = Box<dyn FnOnce(&SessionStore) + Send>;
+
+/// What a project's chats start with, read before its window needs it.
+struct Ahead {
+    root: String,
+    lists: Option<Lists>,
+    drafts: Option<Vec<DraftRecord>>,
+}
+
+impl Ahead {
+    fn read(store: &SessionStore, root: &Path) -> Self {
+        let root = root.to_string_lossy().into_owned();
+        Self {
+            lists: Lists::read(store, &root),
+            drafts: store
+                .drafts_for_project(&root)
+                .log_err("chat", "read the drafts"),
+            root,
+        }
+    }
+}
 
 /// The queue in front of the session database. Its clones share it.
 #[derive(Clone)]
@@ -25,6 +46,8 @@ pub struct Database {
     store: SessionStore,
     /// Where jobs go; none to do each right away.
     jobs: Option<crossbeam_channel::Sender<Job>>,
+    /// The project read last with [`Database::read_ahead`].
+    ahead: Arc<Mutex<Option<Ahead>>>,
 }
 
 impl Database {
@@ -40,7 +63,11 @@ impl Database {
 
     /// Does everything right away, for a database that is only in memory.
     pub(super) fn immediate(store: SessionStore) -> Self {
-        Self { store, jobs: None }
+        Self {
+            store,
+            jobs: None,
+            ahead: Arc::default(),
+        }
     }
 
     pub(super) fn queued(store: SessionStore) -> Self {
@@ -61,6 +88,7 @@ impl Database {
             jobs: started
                 .log_err("chat", "start the database thread")
                 .map(|_| jobs),
+            ahead: Arc::default(),
         }
     }
 
@@ -103,6 +131,35 @@ impl Database {
     /// Waits until everything asked for so far is done: openAE is closing.
     pub fn finish(&self) {
         let _ = self.ask(|_| ()).recv_blocking();
+    }
+
+    /// Reads what the project at `root` starts with, so that opening it
+    /// doesn't wait for the disk. The answer says it is there.
+    pub(crate) fn read_ahead(&self, root: &Path) -> smol::channel::Receiver<()> {
+        let (root, ahead) = (root.to_path_buf(), self.ahead.clone());
+        self.ask(move |store| *ahead.lock() = Some(Ahead::read(store, &root)))
+    }
+
+    /// The chats of the project at `root`: those read ahead, or else read now.
+    pub(super) fn first_lists(&self, root: &str) -> Option<Lists> {
+        self.take_ahead(root, |ahead| ahead.lists.take())
+            .or_else(|| Lists::read(&self.store, root))
+    }
+
+    /// What was typed but not sent in the project at `root`, likewise.
+    pub(in crate::chat) fn first_drafts(&self, root: &str) -> Vec<DraftRecord> {
+        self.take_ahead(root, |ahead| ahead.drafts.take())
+            .or_else(|| {
+                self.store
+                    .drafts_for_project(root)
+                    .log_err("chat", "read the drafts")
+            })
+            .unwrap_or_default()
+    }
+
+    fn take_ahead<T>(&self, root: &str, take: impl FnOnce(&mut Ahead) -> Option<T>) -> Option<T> {
+        let mut ahead = self.ahead.lock();
+        take(ahead.as_mut().filter(|ahead| ahead.root == root)?)
     }
 
     /// The database itself, past the queue: to read a project's chats before
@@ -151,7 +208,7 @@ mod tests {
     #[test]
     fn jobs_run_in_order_and_one_going_wrong_stops_none() {
         let db = Database::queued(SessionStore::open_in_memory().expect("open"));
-        let done = Arc::new(parking_lot::Mutex::new(Vec::new()));
+        let done = Arc::new(Mutex::new(Vec::new()));
         for number in 0..100 {
             let done = done.clone();
             db.write("count", move |_| {
