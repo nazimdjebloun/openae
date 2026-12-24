@@ -24,12 +24,13 @@ pub use self::rows::*;
 use agent::events::{LimitWarning, NoticeLevel};
 use gpui_kit::assets::IconName;
 use gpui_kit::base::SelectableText;
+use gpui_kit::component::scroll::{Scrollbar, ScrollbarMode};
 use gpui_kit::component::text::{TextView, TextViewStyle};
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, ElementId, FontWeight, Overflow, Pixels, SharedString, Window,
-    div, px, relative, rems,
+    AnyElement, App, ClickEvent, ElementId, FontWeight, Overflow, Pixels, ScrollHandle,
+    SharedString, Window, div, px, relative, rems,
 };
 
 use crate::chat::store::{HarnessKind, NoticeLine};
@@ -323,17 +324,48 @@ fn dressed(view: TextView, code_line: f32) -> TextView {
                 height,
             )
         })
-        .table_actions(|table, _, _| {
+        .table_actions(|table, window, cx| {
             let markdown = table.markdown.to_string();
-            Pinned::over_table(
+            let copy = Pinned::over_table(
                 copy_button(
                     ("copy-markdown-table", message_id(&markdown)),
                     "Copy table",
                     move |_| markdown.clone(),
                 ),
                 table_height(table.rows.len()),
-            )
+            );
+            let place = table.span.as_ref().map(|span| span.start);
+            div()
+                .relative()
+                .w_full()
+                .h(table_bar_height())
+                .child(copy)
+                .children(place.map(|place| table_bar(place, window, cx)))
         })
+}
+
+/// The room under a table for its scrollbar, which would cover the last row
+/// inside the frame. Every table has it: which ones are too wide is only known
+/// once they are drawn, and the chat must not jump then.
+fn table_bar_height() -> Pixels {
+    size::scrollbar_thumb() + size::scrollbar_thumb_inset() * 2.
+}
+
+/// The scrollbar of the table that starts at `place` in its message. It shows
+/// while the table is wider than the chat. The renderer only scrolls one by
+/// swipes and draws no bar, but keeps how far under this key, in the element
+/// that is being built here.
+fn table_bar(place: usize, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    let scroll = window
+        .use_keyed_state(("table-scroll", place), cx, |_, _| ScrollHandle::default())
+        .read(cx)
+        .clone();
+    div().absolute().inset_0().child(
+        Scrollbar::horizontal(&scroll)
+            .viewport_from_layout()
+            .mode(ScrollbarMode::Always)
+            .styles(|styles| styles.track(|track| track.width(table_bar_height()))),
+    )
 }
 
 /// How tall a table with this many rows under its header is drawn: every row
