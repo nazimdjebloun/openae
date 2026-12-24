@@ -191,6 +191,15 @@ pub struct CopyButton {
     id: ElementId,
     text: Rc<dyn Fn(&App) -> String>,
     tooltip: SharedString,
+    icon: Lucide,
+}
+
+impl CopyButton {
+    /// For what isn't the thing's own text, such as a link to it.
+    pub fn icon(mut self, icon: Lucide) -> Self {
+        self.icon = icon;
+        self
+    }
 }
 
 /// See [`CopyButton`]. `text` is asked for at the click.
@@ -203,6 +212,7 @@ pub fn copy_button(
         id: id.into(),
         text: Rc::new(text),
         tooltip: tooltip.into(),
+        icon: Lucide::Copy,
     }
 }
 
@@ -260,7 +270,7 @@ impl RenderOnce for CopyButton {
             })
             .child(icon_swap(
                 "copy-icon",
-                (Lucide::Copy, color::text_secondary()),
+                (self.icon, color::text_secondary()),
                 (Lucide::Check, color::success()),
                 showing,
                 13.,

@@ -63,7 +63,7 @@ pub use icon_button::{
 pub use interaction::InteractionExt;
 pub use lazy_rows::lazy_rows;
 pub use list_item::{list_item, two_line_row};
-pub use moves::{chevron, copy_button, hold_button, icon_swap, retry_icon, unfold};
+pub use moves::{CopyButton, chevron, copy_button, hold_button, icon_swap, retry_icon, unfold};
 pub use note::{note, note_error, note_line};
 pub use section_header::section_header;
 pub use side_panel::{SLIDE, SidePanelState, side_panel, side_panel_header};
