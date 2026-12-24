@@ -459,7 +459,7 @@ impl Harness for ClaudeHarness {
         self.rx.clone()
     }
 
-    fn catalog(&self) -> Result<Catalog, HarnessError> {
+    fn catalog(&self, _directory: Option<&Path>) -> Result<Catalog, HarnessError> {
         let program = host::process::program_stamp("claude");
         if let Some(known) = self.catalog.lock().current(program.as_ref()) {
             return Ok(known);

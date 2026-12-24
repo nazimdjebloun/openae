@@ -648,7 +648,7 @@ impl SwitchPlan {
         let mut setup = self.setup;
         if setup.mode.is_none()
             && self.access.is_some()
-            && let Ok(catalog) = harness.catalog()
+            && let Ok(catalog) = harness.catalog(Some(&self.root))
         {
             setup.mode = catalog
                 .mode_for_access(self.access)

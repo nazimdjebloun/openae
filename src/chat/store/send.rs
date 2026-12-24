@@ -373,6 +373,11 @@ impl ChatStore {
     }
 
     /// Takes a message that could not be stored out of the transcript.
+        // OpenCode reads a project's rules anew when they change, and says so
+        // to nobody.
+        if kind == HarnessKind::OpenCode {
+            self.load_catalog(kind, cx);
+        }
     fn take_back(&mut self, conversation_id: &str, message_id: i64) {
         if let Some(live) = self.chats.live_mut(conversation_id)
             && let Some(index) = live.persisted.iter().position(|id| *id == Some(message_id))
@@ -486,7 +491,7 @@ impl ChatStore {
             move |harness| {
                 if ask_modes
                     && let Some(catalog) = harness
-                        .catalog()
+                        .catalog(Some(&root))
                         .log_err("chat", "read the provider's permission modes")
                 {
                     setup.mode = new_chat_mode(&catalog, default_mode.as_deref());

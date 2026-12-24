@@ -315,7 +315,7 @@ impl Harness for TestHarness {
         self.rx.clone()
     }
 
-    fn catalog(&self) -> Result<Catalog, HarnessError> {
+    fn catalog(&self, _directory: Option<&Path>) -> Result<Catalog, HarnessError> {
         Ok(Catalog::default())
     }
 

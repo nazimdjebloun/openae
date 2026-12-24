@@ -81,8 +81,10 @@ pub trait Harness: Send + Sync {
     /// sessions they show.
     fn events(&self) -> Receiver<SessionUpdate>;
 
-    /// The agents and models the provider currently offers.
-    fn catalog(&self) -> Result<Catalog, HarnessError>;
+    /// The agents and models the provider currently offers, in the project at
+    /// `directory` when there is one: a project can bring its own rules for
+    /// what an agent may do.
+    fn catalog(&self, directory: Option<&Path>) -> Result<Catalog, HarnessError>;
 
     /// The sessions of the project at `directory`, newest first.
     fn list_sessions(&self, directory: &Path) -> Result<Vec<SessionSummary>, HarnessError>;

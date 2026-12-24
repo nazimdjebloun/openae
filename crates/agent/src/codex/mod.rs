@@ -546,7 +546,7 @@ impl Harness for CodexHarness {
         self.rx.clone()
     }
 
-    fn catalog(&self) -> Result<Catalog, HarnessError> {
+    fn catalog(&self, _directory: Option<&Path>) -> Result<Catalog, HarnessError> {
         let cache = match self.fetch_models() {
             Ok(cache) => cache,
             Err(error) => {

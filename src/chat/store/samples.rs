@@ -888,7 +888,7 @@ impl Harness for Rehearsal {
         self.events.clone()
     }
 
-    fn catalog(&self) -> Result<Catalog, HarnessError> {
+    fn catalog(&self, _directory: Option<&Path>) -> Result<Catalog, HarnessError> {
         let mode = |id: &str, name: &str, description: &str, access| AgentKindRef {
             id: id.to_owned(),
             name: name.to_owned(),

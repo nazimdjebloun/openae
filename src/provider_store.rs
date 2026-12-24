@@ -269,7 +269,7 @@ fn load_provider(kind: HarnessKind) -> ProviderLoad {
     };
     let catalog = kind
         .start(None)
-        .and_then(|harness| harness.catalog())
+        .and_then(|harness| harness.catalog(None))
         .map_err(|error| error.to_string());
     ProviderLoad { account, catalog }
 }

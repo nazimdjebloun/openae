@@ -227,8 +227,9 @@ impl ChatStore {
         let Some(harness) = self.harness_for(kind) else {
             return;
         };
+        let root = self.root.clone();
         cx.spawn(async move |this, cx| {
-            let read = smol::unblock(move || harness.catalog()).await;
+            let read = smol::unblock(move || harness.catalog(Some(&root))).await;
             this.update(cx, |this, cx| {
                 if let Some(catalog) =
                     read.log_err("chat", &format!("read what {} offers", kind.label()))

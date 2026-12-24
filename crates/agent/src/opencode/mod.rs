@@ -343,9 +343,18 @@ impl Harness for OpenCodeHarness {
         self.rx.clone()
     }
 
-    fn catalog(&self) -> Result<Catalog, HarnessError> {
-        let agents = self.get_json("/api/agent")?;
-        let models = self.get_json("/api/model")?;
+    fn catalog(&self, directory: Option<&Path>) -> Result<Catalog, HarnessError> {
+        // Without the folder the server leaves out the project's own
+        // `opencode.json`, and an agent that has to ask looks like one that
+        // may do anything.
+        let location = directory.map_or_else(String::new, |directory| {
+            format!(
+                "?location[directory]={}",
+                encode_query(&directory.to_string_lossy())
+            )
+        });
+        let agents = self.get_json(&format!("/api/agent{location}"))?;
+        let models = self.get_json(&format!("/api/model{location}"))?;
         Ok(Catalog {
             agents: agent_catalog(&agents),
             models: model_catalog(&models),
