@@ -54,13 +54,12 @@ pub enum SessionError {
         /// The newest one this openAE knows.
         newest: i64,
     },
-    /// An unreleased build made it that this one has no update for.
-    #[error("an unreleased openAE made it (version {found}; this one starts at {oldest})")]
-    TooOld {
+    /// A build from between two releases made it, and what it lacks is now part
+    /// of a file that does more.
+    #[error("an unreleased openAE made it (version {found}), which this one can't update")]
+    InBetween {
         /// Its version.
         found: i64,
-        /// The oldest one this openAE can update.
-        oldest: i64,
     },
     /// The file is something else.
     #[error("the file isn't a database of openAE")]

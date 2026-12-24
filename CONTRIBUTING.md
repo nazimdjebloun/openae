@@ -26,8 +26,12 @@ cargo clippy --workspace    # lints
 
 GPUI has no hot reload: rebuild and restart to see a change.
 
-**Protect your own chats while you test** by giving the test run its own
-folder:
+A copy you build keeps everything in folders named `openAE-dev`, apart from an
+installed openAE; it starts with a copy of that one's settings. Only packaging
+sets `OPENAE_RELEASE` when it compiles, which makes a build a release.
+
+**Protect your own chats while you test**, if you use the copy you build for
+your work too, by giving the test run its own folder:
 
 ```powershell
 $env:OPENAE_STATE_DIR = "$env:TEMP\openae-dev"
@@ -52,12 +56,34 @@ The relay is its own workspace: `cargo test --manifest-path relay/Cargo.toml`.
    convenience.
 3. **Tokens only in the system keychain**, never in a file, log or error text.
 4. **Keep people's data opening.** `openae.db`, settings and layouts from
-   older builds must still load. How the database changes from one version to
-   the next is in `crates/sessions/migrations/`; never edit a file there that
-   others already have, add the next one.
+   older builds must still load. See
+   [Changing the database](#changing-the-database).
 5. **Nothing slow on the UI thread.**
 6. **Looks come from tokens.** Colors, sizes and spacing live in
    `src/ui/tokens.rs`.
+
+## Changing the database
+
+`crates/sessions/migrations/` holds one SQL file for each version of
+`openae.db`. The first makes a new database. An older one is copied to
+`backups/`, then the files it lacks are applied in one go; if anything is wrong
+afterwards, nothing changed.
+
+- **Never edit a file that others already have.** Add the next one,
+  `0002_what_it_does.sql`, and list it in `crates/sessions/src/store/schema.rs`.
+- **Keep it small and quick.** Write SQL that gives every row a sensible value;
+  people wait for it at the start.
+- **At a release** the files added since the last one become a single file. It
+  keeps the highest of their numbers and gets the release's name, such as
+  `0004_v0.1.0.sql`. For the first release that includes the first file. A
+  database at that number just opens. One you built halfway there is refused;
+  delete it, or update it with an older build first.
+- **After a release its file never changes**, so every release can be updated
+  to every later one.
+
+A query that runs at the start, on a project switch or while an agent works
+must find its rows through an index. Add it to the test
+`launching_and_switching_scan_no_table`.
 
 ## Pull requests
 

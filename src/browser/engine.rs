@@ -100,16 +100,15 @@ pub(super) fn rest(cx: &mut App) {
     });
 }
 
-/// Where Chromium is kept, beside the pictures openAE keeps. A trial run
-/// with a state folder of its own keeps it there.
+/// Where Chromium is kept. All copies of openAE share it, but for a trial run
+/// with a folder of its own.
 fn folder() -> Option<PathBuf> {
     // Tests never touch the user's.
     if cfg!(test) {
         return None;
     }
-    let own = std::env::var_os(projects::state::STATE_DIR_VAR).filter(|dir| !dir.is_empty());
-    match own {
-        Some(dir) => Some(PathBuf::from(dir).join("browser")),
+    match projects::state::one_folder() {
+        Some(folder) => Some(folder.join("browser")),
         None => Some(dirs::cache_dir()?.join("openAE").join("browser")),
     }
 }

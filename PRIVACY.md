@@ -27,8 +27,18 @@ the same change, and its history is public.
 | The browser, Chromium, once you download it: about 300 MB, and nothing about the pages you visit | The cache folder |
 | Your GitHub token and the account name it belongs to | The system keychain, never a file |
 
-On Windows these are in `%APPDATA%\openAE`, and the browser is in
-`%LOCALAPPDATA%\openAE`.
+They are in these folders, which are named `openAE-dev` instead of `openAE` in a
+copy you built yourself:
+
+| | `settings.json` | Everything else |
+| - | --- | --- |
+| Windows | `%APPDATA%\openAE` | `%LOCALAPPDATA%\openAE` |
+| macOS | `~/Library/Application Support/openAE` | The same folder |
+| Linux | `~/.config/openAE` | `~/.local/share/openAE` |
+
+The cache folder, for the browser alone, is `%LOCALAPPDATA%\openAE\browser`,
+`~/Library/Caches/openAE` or `~/.cache/openAE`. All copies of openAE share it. A
+copy you built starts with the settings of the installed one, if there is one.
 
 These files are **not encrypted** by openAE. Anyone who can use your computer
 account can read them. The token is protected by the system keychain; see
@@ -152,7 +162,7 @@ whoever runs that relay can then see which repositories you follow in openAE.
 - **The GitHub token:** Settings → GitHub → **Sign out** removes it from this
   computer. To make it useless everywhere, delete it at
   [github.com/settings/tokens](https://github.com/settings/tokens).
-- **Everything:** sign out of GitHub, close openAE and delete the two folders
+- **Everything:** sign out of GitHub, close openAE and delete the folders
   above.
 
 The project holds no data about you, so there is nothing for it to look up,

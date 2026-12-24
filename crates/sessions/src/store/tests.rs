@@ -123,10 +123,7 @@ fn an_older_database_is_copied_then_brought_up_to_date_or_left_as_it_was() {
     assert_eq!(rows(&open(&[FIRST]).expect("the copy")), 1);
     assert!(matches!(
         open(&[REBUILD]),
-        Err(SessionError::TooOld {
-            found: 1,
-            oldest: 2
-        })
+        Err(SessionError::InBetween { found: 1 })
     ));
     std::fs::write(&path, "not a database, but long enough to be looked at").expect("write");
     assert!(open(&[FIRST]).is_err());

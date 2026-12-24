@@ -7,7 +7,8 @@
 //! after the baseline, for those who build openAE themselves. At the release
 //! they are folded into one, which keeps the highest number of those it
 //! replaces: `0004_v0.1.0.sql` for what were 1 to 4. A database at that number
-//! needs nothing then, and one below it is refused ([`SessionError::TooOld`]).
+//! needs nothing then, and one at a number that is gone is refused
+//! ([`SessionError::InBetween`]).
 //! From then on a file that was released never changes, and is named after the
 //! release it came with.
 
@@ -58,13 +59,14 @@ pub(super) fn standing(
     if owner != APPLICATION_ID {
         return Err(SessionError::NotOurs);
     }
-    let oldest = migrations.first().map_or(0, |first| first.version);
     let newest = migrations.last().map_or(0, |last| last.version);
     match version {
         found if found > newest => Err(SessionError::TooNew { found, newest }),
-        found if found < oldest => Err(SessionError::TooOld { found, oldest }),
         found if found == newest => Ok(Standing::Current),
-        found => Ok(Standing::Behind(found)),
+        found if migrations.iter().any(|known| known.version == found) => {
+            Ok(Standing::Behind(found))
+        }
+        found => Err(SessionError::InBetween { found }),
     }
 }
 

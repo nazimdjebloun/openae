@@ -15,14 +15,14 @@ openAE is open source, private and secure. Every change must keep these true:
 - **No telemetry.** No analytics or crash reports. Any new network call must be something the user asked for, and must be added to `PRIVACY.md` in the same change. So must anything new that is stored.
 - **One exception, on by default: the agent update check.** openAE asks npm for the newest versions of the user's agents at launch and once a day. It sends the package's name and `openAE` as the user agent, and the user can turn it off. Installing always takes a click. This is not a precedent: any other call the user didn't ask for stays out.
 - **No shared credentials.** openAE ships no GitHub App, client id, key or secret. Each user signs in with a token they made, or with their own GitHub App through `OPENAE_GITHUB_CLIENT_ID`. Never add a built-in one.
-- **Tokens stay in the OS keychain.** Never in a file, a log, an error message or the state folder.
-- **Data stays on the machine.** Conversations, settings and layouts live in the state folder.
+- **Tokens stay in the OS keychain.** Never in a file, a log, an error message or the database.
+- **Data stays on the machine.** Conversations, layouts and pictures live in the data folder, settings in the settings folder (`projects::state::Folders`). A copy somebody built has its own, named `openAE-dev`; only packaging sets `OPENAE_RELEASE`.
 - **Using an agent's own token is opt-in.** Usage limits are read only for providers the user allowed. Without that, only the account's email and plan are read, to show them in Settings → Providers.
 - **The user decides what agents may do.** New chats start in the mode set for their provider in settings, which is the one that never asks until the user picks another. Outside that mode agents ask first: never answer a permission request for the user, and never loosen the mode of a chat that has started.
 
 ## How it behaves
 
-- openAE is early. Breaking changes to internal APIs, architecture and UI are fine when they move the product forward; prefer clear, cohesive designs over accidental compatibility. User data is the exception: `openae.db`, settings and layouts must keep opening. Change the database with the next file in `crates/sessions/migrations/`, never by editing one that is committed. An older openAE refuses a database from a newer one; there is no second, in-memory one to fall back on.
+- openAE is early. Breaking changes to internal APIs, architecture and UI are fine when they move the product forward; prefer clear, cohesive designs over accidental compatibility. User data is the exception: `openae.db`, settings and layouts must keep opening. Change the database with the next file in `crates/sessions/migrations/`, never by editing one that is committed (`CONTRIBUTING.md`, Changing the database). An older openAE refuses a database from a newer one; there is no second, in-memory one to fall back on.
 - Files open read-only; there is no editor yet, apart from resolving merge conflicts. Pictures and Markdown files also have a preview in the same tab.
 - A file's contents are never trusted to name another file. Draw every SVG with `ui/pictures/svg.rs`, never with GPUI's own renderer, which reads any path an SVG names; give every `TextView` an `image_source` (`pictures::in_text`).
 - Each provider has its own permission modes, read from the provider and never assumed. A conversation keeps one per provider, and switching provider switches the mode with it. Several requests can wait at once; every one must get an answer or the turn hangs.
@@ -39,12 +39,12 @@ openAE is open source, private and secure. Every change must keep these true:
   - `files-core/` — decoding, open documents, the file tree model, watcher debouncing.
   - `git/` — local Git reads and repository snapshots (gix), HEAD diffs, plus the `git` CLI writes.
   - `settings/` — `settings.json` model, defaults, normalization and saving.
-  - `projects/` — the model of projects and of how their windows were left, and the state folder. `sessions/` stores it.
+  - `projects/` — the model of projects and of how their windows were left, and the folders openAE keeps things in. `sessions/` stores it.
   - `persist/` — shared atomic JSON persistence and the write-behind `Queue`.
-  - `agent/`, `sessions/` — the agent harness (`Harness` trait, provider backends) and everything kept in `openae.db`: projects, their checkouts (the main folder and Git worktrees), layouts and chats. The layout of the database is `sessions/migrations/`.
+  - `agent/`, `sessions/` — the agent harness (`Harness` trait, provider backends) and everything kept in `openae.db`: projects, their checkouts (the main folder and Git worktrees), layouts and chats. The layout of the database is `sessions/migrations/`. A chat belongs to a project and works in one of its checkouts; give an agent that folder (`LiveSession::folder`) whenever its session starts or goes on. Which branch a checkout is on is read from Git, never stored.
   - `terminal/` — shells in a pseudoterminal and the screen they draw, keys and mouse as escape codes, and the text an agent reads.
   - `browser/` — a Chromium without a window over a private pipe: getting it, its pages, their pictures, input, and the outline an agent reads. Its tests need `OPENAE_TEST_BROWSER`, the path of a `chrome-headless-shell`.
-  - `host/` — running other programs (hidden window, stopping a process tree) and the log file `openae.log`.
+  - `host/` — running other programs (hidden window, stopping a process tree), the log file `openae.log`, and the folder of pictures agents looked at.
   - `agent-usage/` — reads Claude Code, Codex and OpenCode subscription usage limits using the sign-ins their CLIs already store.
   - `agent-updates/` — which version of each agent is installed and which is newest, and running the agent's own updater.
   - `forge/`, `github/` — the forge trait/types and the GitHub REST implementation, sign-in and token storage.

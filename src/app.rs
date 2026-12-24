@@ -12,7 +12,7 @@ use gpui_kit::{
     point, px, size,
 };
 use host::log::LogErr as _;
-use projects::state::{self, WindowBoundsState};
+use projects::state::{Folders, WindowBoundsState};
 use sessions::{OpenStep, SavedProjects, SessionError, SessionStore};
 use settings::SETTINGS_FILE;
 
@@ -22,7 +22,7 @@ use crate::project_store::ProjectStore;
 use crate::settings_store::SettingsStore;
 use crate::ui::{size, window_effects};
 
-/// The app's SQLite file, in the state folder.
+/// The app's SQLite file, in the data folder.
 pub const DATABASE_FILE: &str = "openae.db";
 
 /// How long the database may take to be brought up to date before a window
@@ -43,10 +43,10 @@ const LONGEST_END: Duration = Duration::from_secs(5);
 /// "Reopen last project" is on, or shows the project prompt.
 pub fn run() {
     crate::perf::launched();
-    let state_dir = state::state_dir();
-    if let Some(dir) = &state_dir {
-        host::log::init(dir);
-        host::pictures::keep_in(dir.join(PICTURES));
+    let folders = Folders::find();
+    if let Some(data) = &folders.data {
+        host::log::init(data);
+        host::pictures::keep_in(data.join(PICTURES));
     }
     log_panics();
     let cli_folder = std::env::args_os()
@@ -57,7 +57,13 @@ pub fn run() {
 
     // Loaded once here; from now on memory holds them, written by their
     // stores.
-    let settings_file = state_dir.as_ref().map(|dir| dir.join(SETTINGS_FILE));
+    folders
+        .start_like_release(SETTINGS_FILE)
+        .log_err("app", "start with the settings of the installed openAE");
+    let settings_file = folders
+        .settings
+        .as_ref()
+        .map(|folder| folder.join(SETTINGS_FILE));
     let settings = crate::perf::span(
         || "load settings".into(),
         || SettingsStore::load(settings_file),
@@ -71,7 +77,7 @@ pub fn run() {
         None if settings.settings().reopen_last => FirstProject::Last,
         None => FirstProject::None,
     };
-    let opening = Opening::new(state_dir, first);
+    let opening = Opening::new(folders.data, first);
     let progress = opening.start();
 
     gpui_kit::application()

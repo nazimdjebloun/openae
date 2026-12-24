@@ -1,6 +1,10 @@
 //! How a project's window was left: what goes for the whole project, and what
 //! goes for one checkout of it. Both are stored as JSON.
+//!
+//! Also the folders openAE keeps things in.
 
+use std::fs;
+use std::io;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
@@ -9,17 +13,75 @@ use serde_json::Value;
 mod paths;
 pub use paths::{prune_dock, relative_path, resolve_relative};
 
-/// The environment variable that moves the state folder, for test runs that
-/// mustn't touch the real one.
-pub const STATE_DIR_VAR: &str = "OPENAE_STATE_DIR";
+/// The environment variable that puts everything openAE keeps in one folder of
+/// its own, for test runs that mustn't touch the real ones.
+const STATE_DIR_VAR: &str = "OPENAE_STATE_DIR";
 
-/// Where everything openAE remembers lives: [`STATE_DIR_VAR`] if set, else
-/// `openAE` in the user's config folder.
-pub fn state_dir() -> Option<PathBuf> {
+/// What an installed openAE calls its folders.
+const RELEASE: &str = "openAE";
+
+/// Whether this is a release: `OPENAE_RELEASE` was set when it was compiled,
+/// which only packaging does.
+const IS_RELEASE: bool = option_env!("OPENAE_RELEASE").is_some();
+
+/// What this copy calls its folders. One that somebody built has its own: its
+/// database may be ahead of any release, or halfway between two.
+const NAME: &str = if IS_RELEASE { RELEASE } else { "openAE-dev" };
+
+/// Where openAE keeps things. A folder is `None` when this system has no place
+/// for it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Folders {
+    /// For the settings, which some companies carry from computer to computer.
+    pub settings: Option<PathBuf>,
+    /// For the database, its copies, the pictures and the log. They stay on
+    /// this computer: a database can't be carried around while it is open.
+    pub data: Option<PathBuf>,
+}
+
+impl Folders {
+    /// The folders of this copy.
+    pub fn find() -> Self {
+        if let Some(folder) = one_folder() {
+            return Self {
+                settings: Some(folder.clone()),
+                data: Some(folder),
+            };
+        }
+        Self {
+            settings: dirs::config_dir().map(|folder| folder.join(NAME)),
+            data: dirs::data_local_dir().map(|folder| folder.join(NAME)),
+        }
+    }
+
+    /// Gives a copy that somebody built the settings `file` of the installed
+    /// openAE, if it has none yet. They go their own ways from then on.
+    ///
+    /// # Errors
+    ///
+    /// When the file is there but can't be copied.
+    pub fn start_like_release(&self, file: &str) -> io::Result<()> {
+        if IS_RELEASE || one_folder().is_some() {
+            return Ok(());
+        }
+        let (Some(own), Some(all)) = (&self.settings, dirs::config_dir()) else {
+            return Ok(());
+        };
+        let (from, to) = (all.join(RELEASE).join(file), own.join(file));
+        if to.exists() || !from.is_file() {
+            return Ok(());
+        }
+        fs::create_dir_all(own)?;
+        fs::copy(from, to)?;
+        Ok(())
+    }
+}
+
+/// The one folder for everything, when [`STATE_DIR_VAR`] names it.
+pub fn one_folder() -> Option<PathBuf> {
     std::env::var_os(STATE_DIR_VAR)
-        .filter(|dir| !dir.is_empty())
+        .filter(|folder| !folder.is_empty())
         .map(PathBuf::from)
-        .or_else(|| dirs::config_dir().map(|config| config.join("openAE")))
 }
 
 /// A window on a checkout, as it was left.

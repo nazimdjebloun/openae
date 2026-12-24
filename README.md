@@ -212,13 +212,22 @@ before starting openAE.
 
 ## Settings and data
 
-Everything openAE remembers is in `%APPDATA%\openAE`: `settings.json`, your
-projects, their layouts and your conversations in `openae.db`, and the log
-`openae.log`. Delete the folder to start over.
+openAE keeps your settings in one folder. Your projects, their layouts, your
+conversations (`openae.db`), the pictures in them and the log (`openae.log`) are
+in another:
+
+| | `settings.json` | Everything else |
+| - | --- | --- |
+| **Windows** | `%APPDATA%\openAE-dev` | `%LOCALAPPDATA%\openAE-dev` |
+| **macOS** | `~/Library/Application Support/openAE-dev` | The same folder |
+| **Linux** | `~/.config/openAE-dev` | `~/.local/share/openAE-dev` |
+
+`-dev` is for copies you build yourself, so that they never touch what an
+installed release keeps in `openAE`. Delete both folders to start over.
 
 | Variable | Meaning |
 | -------- | ------- |
-| `OPENAE_STATE_DIR` | Use another folder for all of that |
+| `OPENAE_STATE_DIR` | Use this one folder for all of that |
 | `OPENAE_BACKDROP` | The window's material: `blur`, `mica`, `mica-alt`, `transparent` or `opaque` |
 | `OPENAE_GITHUB_CLIENT_ID` | Your own GitHub App's client ID, for browser sign-in |
 
