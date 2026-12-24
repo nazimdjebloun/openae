@@ -7,8 +7,8 @@ use agent::events::HeldRequest;
 use gpui_kit::component::h_flex;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnimationExt as _, AnyElement, Context, Div, FontWeight, Pixels, Rgba, SharedString, div,
-    ease_out_quint, px, relative,
+    AnimationExt as _, AnyElement, Context, Div, FontWeight, Pixels, Rgba, SharedString, Window,
+    div, ease_out_quint, px, relative,
 };
 
 use super::{ChatPanel, PanelSnapshot, permission_card, question_card};
@@ -33,6 +33,12 @@ pub(super) struct Answered {
 }
 
 impl ChatPanel {
+    /// Puts the cursor back in the message box. A clicked card takes the focus
+    /// with it when it leaves, and what is typed next would go nowhere.
+    pub(super) fn focus_composer(&self, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.focus, cx);
+    }
+
     /// Shows the answer given to `title` for a moment.
     pub(super) fn note_answer(
         &mut self,

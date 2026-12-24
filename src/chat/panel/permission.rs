@@ -8,7 +8,12 @@ const DETAIL_HEIGHT: Pixels = px(168.);
 
 impl ChatPanel {
     /// Answers the permission in front of the user, if there is one.
-    pub(super) fn decide_current(&mut self, decision: PermissionDecision, cx: &mut Context<Self>) {
+    pub(super) fn decide_current(
+        &mut self,
+        decision: PermissionDecision,
+        window: &mut gpui_kit::Window,
+        cx: &mut Context<Self>,
+    ) {
         let request = self
             .store
             .read(cx)
@@ -31,6 +36,7 @@ impl ChatPanel {
         };
         let allowed = decision != PermissionDecision::Deny;
         self.note_answer(title, answer, allowed, cx);
+        self.focus_composer(window, cx);
     }
 
     /// The card's shortcuts: they need Alt, so nothing typed into the
@@ -38,7 +44,7 @@ impl ChatPanel {
     pub(super) fn permission_key(
         &mut self,
         event: &gpui_kit::KeyDownEvent,
-        _: &mut gpui_kit::Window,
+        window: &mut gpui_kit::Window,
         cx: &mut Context<Self>,
     ) {
         let modifiers = &event.keystroke.modifiers;
@@ -59,7 +65,7 @@ impl ChatPanel {
             return;
         }
         cx.stop_propagation();
-        self.decide_current(decision, cx);
+        self.decide_current(decision, window, cx);
     }
 }
 
@@ -84,9 +90,9 @@ pub(super) fn permission_card(
     let panel = cx.weak_entity();
     let answer = move |decision: PermissionDecision| {
         let panel = panel.clone();
-        move |_: &gpui_kit::ClickEvent, _: &mut gpui_kit::Window, cx: &mut App| {
+        move |_: &gpui_kit::ClickEvent, window: &mut gpui_kit::Window, cx: &mut App| {
             panel
-                .update(cx, |panel, cx| panel.decide_current(decision, cx))
+                .update(cx, |panel, cx| panel.decide_current(decision, window, cx))
                 .ok();
         }
     };

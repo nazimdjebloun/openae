@@ -62,11 +62,12 @@ impl ChatPanel {
         }
     }
 
-    fn stop_and_send(&mut self, cx: &mut Context<Self>) {
+    fn stop_and_send(&mut self, window: &mut gpui_kit::Window, cx: &mut Context<Self>) {
         self.held_message = Some(HeldMessage::Lined);
         let conversation_id = self.conversation_id.clone();
         self.store
             .update(cx, |store, cx| store.interrupt(&conversation_id, cx));
+        self.focus_composer(window, cx);
         cx.notify();
     }
 
@@ -123,15 +124,16 @@ impl ChatPanel {
                 .label("Stop and send now")
                 .small()
                 .secondary()
-                .on_click(cx.listener(|this, _, _, cx| this.stop_and_send(cx)))
+                .on_click(cx.listener(|this, _, window, cx| this.stop_and_send(window, cx)))
         });
         let other = if lined {
             Button::new("held-message-cancel")
                 .label("Don't send")
                 .small()
                 .ghost()
-                .on_click(cx.listener(|this, _, _, cx| {
+                .on_click(cx.listener(|this, _, window, cx| {
                     this.held_message = None;
+                    this.focus_composer(window, cx);
                     cx.notify();
                 }))
         } else {
@@ -140,8 +142,9 @@ impl ChatPanel {
                 .small()
                 .primary()
                 .tooltip("Enter")
-                .on_click(cx.listener(|this, _, _, cx| {
+                .on_click(cx.listener(|this, _, window, cx| {
                     this.held_message = Some(HeldMessage::Lined);
+                    this.focus_composer(window, cx);
                     cx.notify();
                 }))
         };

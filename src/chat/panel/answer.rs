@@ -14,7 +14,7 @@ fn fields_height(room: Pixels) -> Pixels {
 
 impl ChatPanel {
     /// Collects the answer sheet and sends it.
-    pub(super) fn answer_current(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn answer_current(&mut self, window: &mut gpui_kit::Window, cx: &mut Context<Self>) {
         let Some(question) = self
             .store
             .read(cx)
@@ -54,6 +54,7 @@ impl ChatPanel {
             store.answer(&conversation_id, question_id, answers, cx);
         });
         self.note_answer(question.title, "Answered", true, cx);
+        self.focus_composer(window, cx);
     }
 }
 
@@ -190,7 +191,7 @@ pub(super) fn question_card(
         .label("Answer")
         .small()
         .primary()
-        .on_click(cx.listener(|this, _, _, cx| this.answer_current(cx)))
+        .on_click(cx.listener(|this, _, window, cx| this.answer_current(window, cx)))
         .into_any_element();
     let card = v_flex().child(heading);
     if matches!(question.fields[..], [QuestionField::Text { .. }]) {
