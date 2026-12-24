@@ -73,7 +73,7 @@ struct TokenAnswer {
     interval: Option<u64>,
 }
 
-use crate::agent;
+use crate::net::agent;
 
 /// Asks `host` for a device code.
 pub fn start(host: &str, client_id: &str) -> Result<DeviceCode, ForgeError> {

@@ -13,11 +13,10 @@ use forge::{
 
 use serde_json::json;
 
-use ureq::Agent;
-
+use crate::net::Net;
 use crate::wire;
 
-use transport::{Answer, Limits, Method, encode_path, fetched, read};
+use transport::{Answer, Limits, Method, encode_path, fetched};
 
 /// Rows asked for per page: the most GitHub gives.
 const PAGE: usize = 100;
@@ -35,7 +34,7 @@ pub struct GitHub {
     host: String,
     api: String,
     token: String,
-    agent: Agent,
+    net: Net,
     /// The request budget the last read reported.
     limits: Limits,
 }
@@ -73,6 +72,10 @@ impl Forge for GitHub {
 
     fn rate_limit(&self) -> Option<RateLimit> {
         self.limits.get()
+    }
+
+    fn reconnect(&self) {
+        self.net.reconnect();
     }
 
     fn capabilities(&self) -> Capabilities {
@@ -458,32 +461,11 @@ impl Forge for GitHub {
     }
 
     fn download_artifact(&self, repo: &RemoteRepo, artifact: u64) -> Result<Vec<u8>, ForgeError> {
-        let url = format!(
-            "{}{}/actions/artifacts/{artifact}/zip",
-            self.api,
-            Self::repo_path(repo)
-        );
-        // Redirects to signed storage; ureq leaves the token behind.
-        let mut response = self
-            .agent
-            .get(&url)
-            .header("Authorization", &format!("Bearer {}", self.token))
-            .header("Accept", "application/vnd.github+json")
-            .header("X-GitHub-Api-Version", "2022-11-28")
-            .call()
-            .map_err(|error| ForgeError::Network(error.to_string()))?;
-        match response.status().as_u16() {
-            200..=299 => response
-                .body_mut()
-                .with_config()
-                .limit(2 * 1024 * 1024 * 1024)
-                .read_to_vec()
-                .map_err(|error| ForgeError::Decode(error.to_string())),
-            _ => match read::<serde_json::Value>(response) {
-                Err(error) => Err(error),
-                Ok(_) => Err(ForgeError::Decode("unexpected answer".to_owned())),
-            },
-        }
+        self.get_bytes(
+            &format!("{}/actions/artifacts/{artifact}/zip", Self::repo_path(repo)),
+            "application/vnd.github+json",
+            2 * 1024 * 1024 * 1024,
+        )
     }
 
     fn workflow_runs(
@@ -582,22 +564,12 @@ impl Forge for GitHub {
     }
 
     fn mark_read(&self, thread: &str) -> Result<(), ForgeError> {
-        let url = format!("{}/notifications/threads/{thread}", self.api);
-        let response = self
-            .agent
-            .patch(&url)
-            .header("Authorization", &format!("Bearer {}", self.token))
-            .header("Accept", "application/vnd.github+json")
-            .header("X-GitHub-Api-Version", "2022-11-28")
-            .send_empty()
-            .map_err(|error| ForgeError::Network(error.to_string()))?;
-        match response.status().as_u16() {
-            200..=299 => Ok(()),
-            _ => match read::<serde_json::Value>(response) {
-                Err(error) => Err(error),
-                Ok(_) => Ok(()),
-            },
-        }
+        self.send(
+            Method::Patch,
+            &format!("/notifications/threads/{thread}"),
+            None,
+        )?;
+        Ok(())
     }
 
     fn add_review_comment(
@@ -655,9 +627,9 @@ impl Forge for GitHub {
         let mut threads = Vec::new();
         let mut after = serde_json::Value::Null;
         for _ in 0..MAX_PAGES {
-            let data = self.graphql(
+            let data = self.graphql_read(
                 QUERY,
-                json!({
+                &json!({
                     "owner": repo.owner, "name": repo.name, "number": number, "after": after,
                 }),
             )?;

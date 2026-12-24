@@ -11,6 +11,7 @@ use ureq::Body;
 use ureq::http::Response;
 
 use crate::api_root;
+use crate::net::{self, Failure, Net, Size, Try};
 use crate::wire;
 
 use super::{GitHub, LIST_PAGES, MAX_PAGES, PAGE};
@@ -78,12 +79,11 @@ pub(super) enum Answer<T> {
 impl GitHub {
     /// A client for `host` signed in with `token`.
     pub fn new(host: &str, token: String) -> Self {
-        let agent = crate::agent();
         Self {
             host: host.to_owned(),
             api: api_root(host),
             token,
-            agent,
+            net: Net::new(),
             limits: Limits::default(),
         }
     }
@@ -94,24 +94,32 @@ impl GitHub {
         query: &[(&str, String)],
         etag: Option<&str>,
     ) -> Result<Answer<T>, ForgeError> {
-        let url = format!("{}{path}", self.api);
-        let mut request = self
-            .agent
-            .get(&url)
+        self.net.read(path, Size::Answer, |attempt| {
+            let mut request = self.asking(attempt, path, "application/vnd.github+json");
+            for (key, value) in query {
+                request = request.query(*key, value);
+            }
+            if let Some(etag) = etag {
+                request = request.header("If-None-Match", etag);
+            }
+            let mut response = request.call().map_err(Failure::Net)?;
+            self.limits.record(&response);
+            read(&mut response)
+        })
+    }
+
+    /// `attempt`'s GET of `path`, signed in.
+    fn asking(
+        &self,
+        attempt: &Try<'_>,
+        path: &str,
+        accept: &str,
+    ) -> ureq::RequestBuilder<ureq::typestate::WithoutBody> {
+        attempt
+            .get(&format!("{}{path}", self.api))
             .header("Authorization", &format!("Bearer {}", self.token))
-            .header("Accept", "application/vnd.github+json")
-            .header("X-GitHub-Api-Version", "2022-11-28");
-        for (key, value) in query {
-            request = request.query(*key, value);
-        }
-        if let Some(etag) = etag {
-            request = request.header("If-None-Match", etag);
-        }
-        let response = request
-            .call()
-            .map_err(|error| ForgeError::Network(error.to_string()))?;
-        self.limits.record(&response);
-        read(response)
+            .header("Accept", accept)
+            .header("X-GitHub-Api-Version", "2022-11-28")
     }
 
     pub(super) fn get_fresh<T: DeserializeOwned>(
@@ -186,35 +194,43 @@ impl GitHub {
 
     /// A text answer, such as a log or a raw README; `None` on 404.
     pub(super) fn get_text(&self, path: &str, accept: &str) -> Result<Option<String>, ForgeError> {
-        let url = format!("{}{path}", self.api);
-        // Logs redirect to a signed storage URL; ureq drops the token on
-        // the way, as that host needs none.
-        let mut response = self
-            .agent
-            .get(&url)
-            .header("Authorization", &format!("Bearer {}", self.token))
-            .header("Accept", accept)
-            .header("X-GitHub-Api-Version", "2022-11-28")
-            .call()
-            .map_err(|error| ForgeError::Network(error.to_string()))?;
-        match response.status().as_u16() {
-            200..=299 => response
-                .body_mut()
-                .with_config()
-                .limit(64 * 1024 * 1024)
-                .read_to_string()
-                .map(Some)
-                .map_err(|error| ForgeError::Decode(error.to_string())),
-            404 => Ok(None),
-            _ => match read::<serde_json::Value>(response) {
-                Err(error) => Err(error),
-                Ok(_) => Err(ForgeError::Decode("unexpected answer".to_owned())),
-            },
+        match self.get_bytes(path, accept, 64 * 1024 * 1024) {
+            // A log holds whatever a job printed, not always clean UTF-8.
+            Ok(bytes) => Ok(Some(String::from_utf8(bytes).unwrap_or_else(|error| {
+                String::from_utf8_lossy(error.as_bytes()).into_owned()
+            }))),
+            Err(ForgeError::NotFound) => Ok(None),
+            Err(error) => Err(error),
         }
     }
 
+    /// An answer as it comes, up to `limit` bytes, such as an artifact.
+    pub(super) fn get_bytes(
+        &self,
+        path: &str,
+        accept: &str,
+        limit: u64,
+    ) -> Result<Vec<u8>, ForgeError> {
+        self.net.read(path, Size::Download, |attempt| {
+            // Logs and artifacts redirect to a signed storage URL; ureq
+            // drops the token on the way, as that host needs none.
+            let mut response = self
+                .asking(attempt, path, accept)
+                .call()
+                .map_err(Failure::Net)?;
+            match response.status().as_u16() {
+                200..=299 => net::body(&mut response, limit),
+                _ => match read::<serde_json::Value>(&mut response) {
+                    Err(error) => Err(error),
+                    Ok(_) => Err(ForgeError::Decode("unexpected answer".to_owned()).into()),
+                },
+            }
+        })
+    }
+
     /// Sends a write: `method` on `path` with `body` as JSON (or nothing).
-    /// The answer's JSON, `Null` when it has none.
+    /// The answer's JSON, `Null` when it has none. Sent once: a write that
+    /// got no answer may still have gone through.
     pub(super) fn send(
         &self,
         method: Method,
@@ -223,20 +239,22 @@ impl GitHub {
     ) -> Result<serde_json::Value, ForgeError> {
         let url = format!("{}{path}", self.api);
         self.send_to(method, &url, body)
+            .inspect_err(|error| unsent(path, error))
     }
 
     /// [`Self::send`] to a whole URL.
-    pub(super) fn send_to(
+    fn send_to(
         &self,
         method: Method,
         url: &str,
         body: Option<serde_json::Value>,
     ) -> Result<serde_json::Value, ForgeError> {
+        let agent = self.net.writes();
         let request = match method {
-            Method::Post => self.agent.post(url),
-            Method::Put => self.agent.put(url),
-            Method::Patch => self.agent.patch(url),
-            Method::Delete => self.agent.delete(url).force_send_body(),
+            Method::Post => agent.post(url),
+            Method::Put => agent.put(url),
+            Method::Patch => agent.patch(url),
+            Method::Delete => agent.delete(url).force_send_body(),
         }
         .header("Authorization", &format!("Bearer {}", self.token))
         .header("Accept", "application/vnd.github+json")
@@ -245,23 +263,8 @@ impl GitHub {
             Some(body) => request.send_json(&body),
             None => request.send_empty(),
         }
-        .map_err(|error| ForgeError::Network(error.to_string()))?;
-        if !(200..300).contains(&response.status().as_u16()) {
-            return match read::<serde_json::Value>(response) {
-                Err(error) => Err(error),
-                Ok(_) => Err(ForgeError::Decode("unexpected answer".to_owned())),
-            };
-        }
-        let text = response
-            .body_mut()
-            .with_config()
-            .limit(16 * 1024 * 1024)
-            .read_to_string()
-            .map_err(|error| ForgeError::Decode(error.to_string()))?;
-        if text.trim().is_empty() {
-            return Ok(serde_json::Value::Null);
-        }
-        serde_json::from_str(&text).map_err(|error| ForgeError::Decode(error.to_string()))
+        .map_err(|error| failed(Failure::Net(error)))?;
+        json_of(&mut response).map_err(failed)
     }
 
     pub(super) fn send_as<T: DeserializeOwned>(
@@ -278,21 +281,49 @@ impl GitHub {
         format!("/repos/{}/{}", repo.owner, repo.name)
     }
 
-    /// A GraphQL call; its `data`, or the first error's message.
-    pub(super) fn graphql(
-        &self,
-        query: &str,
-        variables: serde_json::Value,
-    ) -> Result<serde_json::Value, ForgeError> {
-        let url = match self.api.strip_suffix("/v3") {
+    fn graphql_url(&self) -> String {
+        match self.api.strip_suffix("/v3") {
             Some(root) => format!("{root}/graphql"),
             None => format!("{}/graphql", self.api),
-        };
-        let mut answer = self.send_to(
-            Method::Post,
-            &url,
-            Some(json!({ "query": query, "variables": variables })),
-        )?;
+        }
+    }
+
+    /// A GraphQL mutation; its `data`, or the first error's message. Sent
+    /// once, like any write.
+    pub(super) fn graphql(
+        &self,
+        mutation: &str,
+        variables: serde_json::Value,
+    ) -> Result<serde_json::Value, ForgeError> {
+        let body = json!({ "query": mutation, "variables": variables });
+        self.send_to(Method::Post, &self.graphql_url(), Some(body))
+            .and_then(Self::graphql_data)
+            .inspect_err(|error| unsent("/graphql", error))
+    }
+
+    /// A GraphQL query: a read, though it is asked with a POST.
+    pub(super) fn graphql_read(
+        &self,
+        query: &str,
+        variables: &serde_json::Value,
+    ) -> Result<serde_json::Value, ForgeError> {
+        let (url, body) = (
+            self.graphql_url(),
+            json!({ "query": query, "variables": variables }),
+        );
+        self.net.read("/graphql", Size::Answer, |attempt| {
+            let mut response = attempt
+                .post(&url)
+                .header("Authorization", &format!("Bearer {}", self.token))
+                .header("Accept", "application/vnd.github+json")
+                .header("X-GitHub-Api-Version", "2022-11-28")
+                .send_json(&body)
+                .map_err(Failure::Net)?;
+            Ok(Self::graphql_data(json_of(&mut response)?)?)
+        })
+    }
+
+    fn graphql_data(mut answer: serde_json::Value) -> Result<serde_json::Value, ForgeError> {
         if let Some(message) = answer
             .get("errors")
             .and_then(|errors| errors.get(0))
@@ -344,10 +375,46 @@ pub(super) fn encode_path(text: &str) -> String {
     encoded
 }
 
+/// A write came to nothing, or may have.
+fn unsent(path: &str, error: &ForgeError) {
+    host::log::warn("github", format_args!("couldn't write {path}: {error}"));
+}
+
+/// What went wrong with a write, which isn't sent again. Once a connection
+/// was there, no answer doesn't mean that nothing happened.
+fn failed(failure: Failure) -> ForgeError {
+    match failure {
+        Failure::Net(error) if net::may_have_arrived(&error) => ForgeError::Network(format!(
+            "{}. It may have gone through all the same: look before trying again",
+            net::words(&error)
+        )),
+        Failure::Net(error) => ForgeError::Network(net::words(&error)),
+        Failure::Answer(error) => error,
+    }
+}
+
+/// A write's answer: its JSON, `Null` when it has none, or the error it is.
+fn json_of(response: &mut Response<Body>) -> Result<serde_json::Value, Failure> {
+    if !(200..300).contains(&response.status().as_u16()) {
+        return match read::<serde_json::Value>(response) {
+            Err(error) => Err(error),
+            // It was that way already.
+            Ok(_) => Ok(serde_json::Value::Null),
+        };
+    }
+    let text = net::body(response, 16 * 1024 * 1024)?;
+    if text.trim_ascii().is_empty() {
+        return Ok(serde_json::Value::Null);
+    }
+    parse(&text)
+}
+
+fn parse<T: DeserializeOwned>(text: &[u8]) -> Result<T, Failure> {
+    serde_json::from_slice(text).map_err(|error| ForgeError::Decode(error.to_string()).into())
+}
+
 /// Sorts an answer: JSON, not modified, or the error it means.
-pub(super) fn read<T: DeserializeOwned>(
-    mut response: Response<Body>,
-) -> Result<Answer<T>, ForgeError> {
+fn read<T: DeserializeOwned>(response: &mut Response<Body>) -> Result<Answer<T>, Failure> {
     let status = response.status().as_u16();
     let header = |name: &str| {
         response
@@ -366,13 +433,8 @@ pub(super) fn read<T: DeserializeOwned>(
         .map(|seconds| SystemTime::now() + Duration::from_secs(seconds));
     match status {
         200..=299 => {
-            let value = response
-                .body_mut()
-                .with_config()
-                .limit(64 * 1024 * 1024)
-                .read_json::<T>()
-                .map_err(|error| ForgeError::Decode(error.to_string()))?;
-            Ok(Answer::Fresh(value, etag))
+            let text = net::body(response, 64 * 1024 * 1024)?;
+            Ok(Answer::Fresh(parse(&text)?, etag))
         }
         304 => Ok(Answer::NotModified),
         _ => {
@@ -395,7 +457,8 @@ pub(super) fn read<T: DeserializeOwned>(
                 403 => ForgeError::Forbidden(message),
                 404 => ForgeError::NotFound,
                 _ => ForgeError::Http { status, message },
-            })
+            }
+            .into())
         }
     }
 }

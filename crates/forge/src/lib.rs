@@ -56,6 +56,11 @@ pub trait Forge: Send + Sync {
         None
     }
 
+    /// Forgets the connections kept open, so that the next calls make new
+    /// ones: one that has died keeps whoever uses it waiting for nothing.
+    /// Calls under way carry on. Doesn't block.
+    fn reconnect(&self) {}
+
     /// What this host and sign-in can do.
     fn capabilities(&self) -> Capabilities;
 

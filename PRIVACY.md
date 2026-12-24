@@ -21,7 +21,7 @@ the same change, and its history is public.
 | For each project you open, a list of the sessions its agents already had there: title, model, tokens and cost | `sessions.db` |
 | Your projects' names and folders, open tabs and window layout. For a terminal, only the folder it was opened in. For a browser tab, its address only when it is on your own computer, such as `localhost:3000` | `projects.json`, `projects/` |
 | Your settings and themes | `settings.json` |
-| Errors and warnings. They can contain file paths, and messages printed by the agents or by Git | `openae.log`, and one older copy |
+| Errors and warnings. They can contain file paths, messages printed by the agents or by Git, and which GitHub address (repository and number, never your token) could not be read or was slow | `openae.log`, and one older copy |
 | Pictures shown in conversations, up to about 512 MB | The cache folder |
 | The browser, Chromium, once you download it: about 300 MB, and nothing about the pages you visit | The cache folder |
 | Your GitHub token and the account name it belongs to | The system keychain, never a file |

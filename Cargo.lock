@@ -2645,7 +2645,9 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "forge",
+ "host",
  "keyring",
+ "parking_lot 0.12.5",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
