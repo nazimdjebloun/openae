@@ -198,7 +198,7 @@ before starting openAE.
 | ------- | ---- |
 | Command palette | Ctrl+Shift+P, Ctrl+P |
 | Open folder | Ctrl+O |
-| New chat | Ctrl+N |
+| New chat | Ctrl+N, or Ctrl+Shift+N, which also works in a terminal |
 | Show chats | Ctrl+Shift+C |
 | Show explorer | Ctrl+Shift+E |
 | Show source control | Ctrl+Shift+G |

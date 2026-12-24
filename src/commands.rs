@@ -166,7 +166,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         action: boxed::<NewChat>,
         label: "New chat",
         group: "Chats",
-        default_keys: &["ctrl-n"],
+        default_keys: &["ctrl-n", "ctrl-shift-n"],
     },
     CommandSpec {
         action: boxed::<NewTerminal>,
