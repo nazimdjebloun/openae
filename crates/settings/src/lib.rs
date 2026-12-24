@@ -17,7 +17,7 @@ mod theme;
 use std::collections::BTreeSet;
 use std::fs;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
@@ -174,6 +174,13 @@ pub struct Settings {
     /// summary for the next. Off, the next gets the newest messages alone.
     #[serde(default = "yes")]
     pub summarize_switches: bool,
+    /// Where the `openAE-worktrees` folder is that new worktrees go in. Empty
+    /// for the user's home folder.
+    #[serde(default)]
+    pub worktree_folder: String,
+    /// Where it was before. There may be worktrees left.
+    #[serde(default)]
+    pub former_worktree_folders: Vec<String>,
     /// Which sessions the chat list shows.
     #[serde(default)]
     pub session_filter: SessionFilter,
@@ -251,6 +258,8 @@ impl Default for Settings {
             default_chat: None,
             steer_agents: true,
             summarize_switches: true,
+            worktree_folder: String::new(),
+            former_worktree_folders: Vec::new(),
             session_filter: SessionFilter::default(),
             show_design_system: false,
             terminal_shell: String::new(),
@@ -264,6 +273,22 @@ impl Default for Settings {
 }
 
 impl Settings {
+    /// The folder the user wants worktrees in, if they chose one.
+    pub fn chosen_worktree_folder(&self) -> Option<PathBuf> {
+        let chosen = self.worktree_folder.trim();
+        (!chosen.is_empty()).then(|| PathBuf::from(chosen))
+    }
+
+    /// Has new worktrees go in `folder`, and remembers the one before.
+    pub fn choose_worktree_folder(&mut self, folder: String) {
+        let before = std::mem::replace(&mut self.worktree_folder, folder);
+        let former = &mut self.former_worktree_folders;
+        if !before.trim().is_empty() && !former.contains(&before) {
+            former.push(before);
+        }
+        former.retain(|former| *former != self.worktree_folder);
+    }
+
     /// Puts every value into its allowed range and stamps the current version.
     pub fn normalize(&mut self) {
         self.version = SETTINGS_VERSION;
