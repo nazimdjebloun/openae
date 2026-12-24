@@ -66,7 +66,7 @@ openAE is open source, private and secure. Every change must keep these true:
 - `cargo run -- .` — run openAE against the current folder.
 - `cargo test --workspace` — run logic and headless UI tests.
 - `cargo fmt --check` — check Rust formatting.
-- `./build.ps1` — build the app into `build\openae.exe` (`-Release` for the optimized one). It replaces a running copy without closing it.
+- `./build.ps1` — build the app into `build\openae.exe` (`-Release` for the optimized one). It replaces a running copy without closing it. Then it deletes the build files nothing uses anymore, and above 40 GB (`-MaxTargetGB`) also those of tests, Clippy and the driver build, which are built again when needed (`tools/trim-target.ps1`).
 - `cargo build --features driver --target-dir target/driver` — a build that takes keys, clicks and typing on stdin (`GPUI_KIT_DRIVER=stdin`). Point `OPENAE_STATE_DIR` at a scratch folder first so the run can't touch real chats.
 
 Use the narrowest relevant verification for a change and report what was run.
