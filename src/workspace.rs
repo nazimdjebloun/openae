@@ -546,6 +546,8 @@ impl Workspace {
             Some(saved) => this.restore(saved, window, cx),
             None => this.register_panel_builders(cx),
         }
+        // Nothing reads for a GitHub panel that doesn't know it shows.
+        this.update_github_visibility(cx);
         this.clear_empty_chats(cx);
         if !all_repos {
             this.sync_repos(window, cx);
