@@ -374,10 +374,8 @@ fn attachment_tray(attachments: &[Attachment], on_remove: &OnRemove) -> impl Int
     let shown: Vec<usize> = (0..attachments.len())
         .filter(|&ix| shows_picture(&attachments[ix]))
         .collect();
-    let pictures: std::rc::Rc<[Picture]> = shown
-        .iter()
-        .map(|&ix| Picture::new(attachments[ix].path.clone()))
-        .collect();
+    let pictures: std::rc::Rc<[Picture]> =
+        shown.iter().map(|&ix| picture(&attachments[ix])).collect();
     div()
         .id("composer-tray")
         .w_full()
@@ -411,9 +409,35 @@ fn attachment_tray(attachments: &[Attachment], on_remove: &OnRemove) -> impl Int
         )
 }
 
-/// Whether an attachment is a picture openAE can draw.
+/// Whether an attachment is a picture openAE can draw. Before its size is
+/// known, a pasted one may not be written yet.
 fn shows_picture(attachment: &Attachment) -> bool {
-    attachment.kind == AttachmentKind::Image && pictures::is_picture(&attachment.path)
+    attachment.kind == AttachmentKind::Image
+        && !attachment.detail.is_empty()
+        && pictures::is_picture(&attachment.path)
+}
+
+/// What the card of the file at `path` calls it.
+pub fn file_name(path: &Path) -> SharedString {
+    if host::pictures::is_kept(path) {
+        return "Pasted image".into();
+    }
+    path.file_name()
+        .map_or_else(
+            || path.display().to_string(),
+            |name| name.to_string_lossy().into_owned(),
+        )
+        .into()
+}
+
+/// The picture an attachment is, for the viewer.
+pub fn picture(attachment: &Attachment) -> Picture {
+    let path = attachment.path.clone();
+    if host::pictures::is_kept(&path) {
+        Picture::unnamed(path)
+    } else {
+        Picture::new(path)
+    }
 }
 
 /// One attachment: the picture itself or its kind's icon, its name over its
@@ -442,7 +466,12 @@ pub fn attachment_card(
     } else {
         h_flex()
             .flex_shrink_0()
-            .w(size::control_lg())
+            // As wide as the picture that may take its place.
+            .w(if kind == AttachmentKind::Image {
+                CHIP_THUMB
+            } else {
+                size::control_lg()
+            })
             .h(CHIP_THUMB)
             .items_center()
             .justify_center()

@@ -24,7 +24,7 @@ the same change, and its history is public.
 | Your settings and themes | `settings.json` |
 | Copies of `openae.db`, made before an update changes how it is laid out; the three newest are kept. They still hold what you deleted since. If you ever restore one, the file it takes the place of is kept too, as `replaced-…db` | `backups/`, and beside `openae.db` |
 | Errors and warnings. They can contain file paths, messages printed by the agents or by Git, and which GitHub address (repository and number, never your token) could not be read or was slow | `openae.log`, and one older copy |
-| Pictures your agents looked at, for as long as a conversation shows them | `images/` |
+| Pictures your agents looked at, and pictures you pasted into a message, for as long as a conversation or an unsent message has them | `images/` |
 | The browser, Chromium, once you download it: about 300 MB, and nothing about the pages you visit | The cache folder |
 | Your GitHub token and the account name it belongs to | The system keychain, never a file |
 
@@ -170,7 +170,8 @@ whoever runs that relay can then see which repositories you follow in openAE.
 
 ## Deleting your data
 
-- **An unsent message:** discard the draft, or clear what you typed.
+- **An unsent message:** discard the draft, or clear what you typed. A picture
+  you pasted into it goes at the first start after a day.
 - **One conversation:** move it to the trash, then delete it there. Its
   messages are removed from `openae.db` and overwritten there, and so are the
   pictures no other conversation shows. One kept less than a minute before

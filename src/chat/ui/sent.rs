@@ -14,7 +14,7 @@ use gpui_kit::{AnyElement, App, SharedString, Window};
 use crate::agent_tools::chat_at;
 use crate::chat::store::HarnessKind;
 use crate::chat::ui::composer::{
-    Attachment, AttachmentKind, OnOpen, OnRemove, Removal, attachment_card,
+    Attachment, AttachmentKind, OnOpen, OnRemove, Removal, attachment_card, file_name, picture,
 };
 use crate::chat::ui::from_chat::{OnOpenChat, from_chat};
 use crate::ui::pictures::{Picture, is_picture, previews};
@@ -235,10 +235,10 @@ fn file(line: &str) -> Option<Attachment> {
     if !path.is_absolute() {
         return None;
     }
-    let name = path.file_name()?.to_string_lossy().into_owned();
+    path.file_name()?;
     Some(Attachment {
         kind: kind.unwrap_or_else(|| AttachmentKind::from_name(&path)),
-        name: name.into(),
+        name: file_name(&path),
         detail: detail.to_owned().into(),
         path,
     })
@@ -249,7 +249,7 @@ pub fn pictures(files: &[Attachment]) -> Vec<Picture> {
     files
         .iter()
         .filter(|file| file.kind == AttachmentKind::Image && is_picture(&file.path))
-        .map(|file| Picture::new(file.path.clone()))
+        .map(picture)
         .collect()
 }
 

@@ -75,9 +75,7 @@ impl SessionStore {
                 message.tool_ref,
                 ms(message.created_at),
             ])?;
-        if message.kind == MessageKind::Tool {
-            name_pictures(connection, id, &message.text)?;
-        }
+        name_pictures(connection, id, message.kind, &message.text)?;
         if let Some(handoff) = message.handoff_id {
             connection
                 .prepare_cached("UPDATE switches SET delivered_message_id = ?1 WHERE id = ?2")?
@@ -115,7 +113,7 @@ impl SessionStore {
             .execute(params![ok, text, id])?;
         if known > 0 {
             forget_pictures(&tx, id)?;
-            name_pictures(&tx, id, text)?;
+            name_pictures(&tx, id, MessageKind::Tool, text)?;
         }
         tx.commit()?;
         Ok(())
@@ -294,9 +292,7 @@ impl SessionStore {
                         id,
                     ])?;
                     forget_pictures(&tx, *id)?;
-                    if content.kind == MessageKind::Tool {
-                        name_pictures(&tx, *id, &content.text)?;
-                    }
+                    name_pictures(&tx, *id, content.kind, &content.text)?;
                 }
                 OrderedMessage::New(message) => {
                     newest = newest.max(Some(message.created_at));
@@ -324,8 +320,18 @@ impl SessionStore {
 }
 
 /// Remembers which of the pictures openAE keeps a message shows.
-fn name_pictures(connection: &Connection, message: i64, text: &str) -> Result<(), SessionError> {
-    for name in host::pictures::kept_in(text) {
+fn name_pictures(
+    connection: &Connection,
+    message: i64,
+    kind: MessageKind,
+    text: &str,
+) -> Result<(), SessionError> {
+    let names = match kind {
+        MessageKind::User => host::pictures::attached_in(text),
+        MessageKind::Tool => host::pictures::kept_in(text),
+        MessageKind::Assistant => Vec::new(),
+    };
+    for name in names {
         connection
             .prepare_cached(
                 "INSERT OR IGNORE INTO message_files (message_id, name) VALUES (?1, ?2)",

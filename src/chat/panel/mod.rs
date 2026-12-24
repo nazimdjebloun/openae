@@ -48,6 +48,7 @@ mod compose;
 mod drawer;
 mod header;
 mod held;
+mod paste;
 mod permission;
 pub(crate) mod tab_mark;
 #[cfg(test)]
@@ -105,6 +106,8 @@ pub struct ChatPanel {
     mode_picker: Entity<ModePicker>,
     /// Files/folders queued to ride along with the next message.
     attachments: Vec<Attached>,
+    /// The message goes out once its pasted pictures are written.
+    send_when_saved: bool,
     /// The stateful transcript: grouping, expansions, scroller.
     transcript: Entity<TranscriptView>,
     /// The question the answer sheet is built for, so a new question
@@ -270,6 +273,7 @@ impl ChatPanel {
             picker,
             mode_picker,
             attachments: draft.attachments,
+            send_when_saved: false,
             transcript,
             question_id: None,
             question_inputs: Vec::new(),
@@ -302,6 +306,10 @@ impl ChatPanel {
     ) {
         let text = self.input.read(cx).value().trim().to_string();
         if text.is_empty() && self.attachments.is_empty() {
+            return;
+        }
+        if self.saving() {
+            self.send_when_saved = true;
             return;
         }
         let store = self.store.read(cx);
@@ -523,16 +531,6 @@ impl ChatPanel {
             .ok();
         })
         .detach();
-    }
-
-    /// Copied links to tabs and chats are pasted as the tabs themselves.
-    fn paste_links(&mut self, _: &Paste, window: &mut gpui_kit::Window, cx: &mut Context<Self>) {
-        let copied = cx.read_from_clipboard().and_then(|copied| copied.text());
-        let links = TabLink::read_all(&copied.unwrap_or_default());
-        if !links.is_empty() {
-            cx.stop_propagation();
-            self.add_links(links, window, cx);
-        }
     }
 
     /// Asks for files and folders to attach to the next message.
@@ -900,7 +898,7 @@ impl Render for ChatPanel {
         let note = mode_picker.read(cx).note(cx);
         let composer = div()
             .id("chat-composer-drop")
-            .capture_action(cx.listener(Self::paste_links))
+            .capture_action(cx.listener(Self::paste))
             // Files or folders dropped on the composer attach to the next
             // message, like picking them with the paperclip.
             .on_drop::<ExternalPaths>({

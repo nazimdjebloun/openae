@@ -1,4 +1,4 @@
-//! The pictures agents looked at.
+//! The pictures agents looked at, and those pasted into a message.
 //!
 //! Each is a file in one folder, named after what is in it, so the same
 //! picture is kept once. The text of a message names those it shows with marks
@@ -9,8 +9,14 @@
 //! [image: C:\Users\…\openAE\images\0f3a….png]
 //! ```
 //!
-//! A picture stays as long as a message shows it. The database knows which
-//! those are.
+//! A pasted one is among the files its message lists, by its path:
+//!
+//! ```text
+//! - C:\Users\…\openAE\images\0f3a….png (Image, 44kb)
+//! ```
+//!
+//! A picture stays as long as a message shows it, or one that wasn't sent yet
+//! has it. The database knows which those are.
 
 use std::fs::{self, File};
 use std::io;
@@ -36,6 +42,20 @@ static FOLDER: OnceLock<PathBuf> = OnceLock::new();
 /// calls are ignored.
 pub fn keep_in(folder: PathBuf) {
     let _ = FOLDER.set(folder);
+}
+
+/// Where [`keep`] puts the picture `name`. `None` when there is no folder for
+/// them.
+pub fn place(name: &str) -> Option<PathBuf> {
+    Some(FOLDER.get()?.join(name))
+}
+
+/// Whether the file at `path` is a picture openAE keeps. Its name says nothing
+/// to the user.
+pub fn is_kept(path: &Path) -> bool {
+    let name = path.file_name().and_then(|name| name.to_str());
+    path.parent() == FOLDER.get().map(PathBuf::as_path)
+        && name.is_some_and(|name| kept_name(name).is_some())
 }
 
 /// Keeps `bytes` under `name`, unless they are there already, and says where.
@@ -97,6 +117,16 @@ pub fn split_marks(text: &str) -> (&str, Vec<PathBuf>) {
 /// The names of the kept pictures marked at the end of `text`.
 pub fn kept_in(text: &str) -> Vec<&str> {
     marks(text).1.into_iter().filter_map(kept_name).collect()
+}
+
+/// The names of the kept pictures among the files a message of the user's
+/// lists.
+pub fn attached_in(text: &str) -> Vec<&str> {
+    text.lines()
+        .filter_map(|line| line.strip_prefix("- "))
+        .map(|line| line.rsplit_once(" (").map_or(line, |(path, _)| path))
+        .filter_map(kept_name)
+        .collect()
 }
 
 fn marks(text: &str) -> (&str, Vec<&str>) {

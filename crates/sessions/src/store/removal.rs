@@ -84,13 +84,18 @@ impl SessionStore {
         }
     }
 
-    /// Deletes those of `pictures` that no message shows.
+    /// Deletes those of `pictures` that no message shows, nor one that wasn't
+    /// sent yet has.
     pub fn delete_unused_pictures(&self, pictures: &[String]) -> Result<(), SessionError> {
         for name in pictures {
             let used: bool = self
                 .connection
                 .lock()
-                .prepare_cached("SELECT EXISTS (SELECT 1 FROM message_files WHERE name = ?1)")?
+                .prepare_cached(
+                    "SELECT EXISTS (SELECT 1 FROM message_files WHERE name = ?1)
+                         OR EXISTS (SELECT 1 FROM drafts
+                                    WHERE instr(files, ?1) > 0 OR instr(text, ?1) > 0)",
+                )?
                 .query_row(params![name], |row| row.get(0))?;
             if !used {
                 host::pictures::delete(name);
@@ -101,7 +106,7 @@ impl SessionStore {
 }
 
 /// Deletes a chat. Returns whether there was one, and the pictures that only
-/// it showed.
+/// it had.
 fn delete_chat(connection: &mut Connection, id: &str) -> Result<(bool, Vec<String>), SessionError> {
     let tx = connection.transaction()?;
     let pictures = all(tx
@@ -110,7 +115,10 @@ fn delete_chat(connection: &mut Connection, id: &str) -> Result<(bool, Vec<Strin
              FROM messages m JOIN message_files f ON f.message_id = m.id
              WHERE m.chat_id = ?1 AND NOT EXISTS (
                  SELECT 1 FROM message_files other JOIN messages o ON o.id = other.message_id
-                 WHERE other.name = f.name AND o.chat_id <> ?1)",
+                 WHERE other.name = f.name AND o.chat_id <> ?1)
+             AND NOT EXISTS (
+                 SELECT 1 FROM drafts d WHERE d.chat_id <> ?1
+                 AND (instr(d.files, f.name) > 0 OR instr(d.text, f.name) > 0))",
         )?
         .query_map(params![id], |row| row.get(0))?)?;
     let deleted = tx.execute("DELETE FROM chats WHERE id = ?1", params![id])?;

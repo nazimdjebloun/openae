@@ -16,21 +16,20 @@ pub(crate) struct Attached {
     pub(super) line: String,
     /// The open tab or the chat it is, when it isn't a file.
     pub(super) tab: Option<TabLink>,
+    /// A pasted picture whose file is still being written.
+    pub(super) saving: bool,
 }
 
 impl Attached {
     /// The chip for a path just picked, before the disk was asked about it.
     pub(crate) fn named(path: std::path::PathBuf) -> Self {
         use chat_ui::composer::{Attachment, AttachmentKind};
-        let name = path
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_else(|| path.display().to_string());
         Self {
             line: format!("- {}", path.display()),
             tab: None,
+            saving: false,
             chip: Attachment {
-                name: name.into(),
+                name: chat_ui::composer::file_name(&path),
                 detail: SharedString::default(),
                 kind: AttachmentKind::from_path(&path),
                 path,
@@ -60,6 +59,7 @@ impl Attached {
                 kind: AttachmentKind::Chat(HarnessKind::default()),
             },
             tab: Some(link),
+            saving: false,
         }
     }
 
@@ -125,6 +125,7 @@ impl Attached {
                 kind,
             },
             tab: Some(link),
+            saving: false,
         })
     }
 
