@@ -391,7 +391,7 @@ impl ChatStore {
         let Some(live) = self.chats.live_mut(conversation_id) else {
             return;
         };
-        let first_line = text.lines().next().unwrap_or("").trim();
+        let first_line = crate::chat::ui::sent::headline(text);
         if live.title != "New chat" || locked || first_line.is_empty() {
             return;
         }

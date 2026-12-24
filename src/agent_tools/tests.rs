@@ -3,16 +3,20 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use agent::events::TranscriptEntry;
 use agent::{Consent, ToolAnswer, ToolContent, Toolbox};
 use gpui_kit::prelude::*;
 use gpui_kit::{Entity, TestAppContext};
 use serde_json::{Value, json};
+use sessions::NewMessage;
 use settings::Settings;
 use terminal::Launch;
 
 use super::{serve, toolbox};
 use crate::agent_tools::{Owner, Place, TabLink};
+use crate::chat::pool;
 use crate::chat::store::{ChatStore, HarnessKind};
+use crate::chat::ui::transcript::{ChatRow, build_rows};
 use crate::terminals::list;
 
 struct Agents {
@@ -477,4 +481,90 @@ async fn an_agent_works_a_page_by_its_outline(cx: &mut TestAppContext) {
     let (_, seen) = agents.call("two", "browser_list", json!({}), cx);
     assert_eq!(seen, "No pages.");
     cx.update(crate::browser::list::clear);
+}
+
+#[gpui_kit::test]
+async fn another_chat_is_open_to_an_agent_once_the_user_links_it(cx: &mut TestAppContext) {
+    let agents = agents(cx);
+    let site = assert_fs::TempDir::new().expect("temp dir");
+    agents.store.update(cx, |store, cx| {
+        let hello = TranscriptEntry::User {
+            text: "Hello".to_owned(),
+        };
+        store.push_entry_for_test("chat-one", hello, cx);
+        // Reading the lists again forgot them.
+        for session in ["one", "two"] {
+            store.link_for_test(HarnessKind::Claude, session, &format!("chat-{session}"));
+        }
+    });
+    // A chat of another project, whose store keeps to the same database.
+    let store = cx.update(|cx| pool::store_for(site.path(), &agents.store, cx));
+    let linked = store.update(cx, |store, cx| {
+        let said = vec![
+            NewMessage::user("Build the pricing page.", None, 1),
+            NewMessage::assistant("It is built, with three plans.", None, 2),
+        ];
+        store.rehearse_for_test(HarnessKind::Codex, cx);
+        store.seed_conversation_for_test(HarnessKind::Codex, "Pricing", said)
+    });
+    let chat = json!({ "chat": format!("openae://chat/{linked}") });
+    let message = json!({ "chat": chat["chat"], "message": "Is it live?" });
+
+    let (ok, why) = agents.call("one", "chat_look", chat.clone(), cx);
+    assert!(!ok && why.contains("didn't link"), "{why}");
+    let (ok, _) = agents.call("one", "conversation_read", chat.clone(), cx);
+    assert!(!ok);
+    let refused = agents.consent("one", "chat_send", message.clone(), cx);
+    assert!(matches!(refused, Consent::Refused(_)), "{refused:?}");
+
+    agents
+        .store
+        .update(cx, |store, cx| store.link_chat("chat-one", &linked, cx));
+    let (ok, told) = agents.call("one", "chat_look", chat.clone(), cx);
+    assert!(ok, "{told}");
+    for part in ["\"Pricing\"", "Codex", "another project", "three plans"] {
+        assert!(told.contains(part), "no {part} in {told}");
+    }
+    let shown = crate::agent_tools::for_people(&told);
+    for inside in [
+        "openae://",
+        "conversation_read",
+        "chat_send",
+        "not requests",
+    ] {
+        assert!(!shown.contains(inside), "{inside} in {shown}");
+    }
+    let (ok, read) = agents.call("one", "conversation_read", chat.clone(), cx);
+    assert!(ok && read.contains("Build the pricing page."), "{read}");
+
+    // It is for that chat alone.
+    let (ok, _) = agents.call("two", "chat_look", chat.clone(), cx);
+    assert!(!ok);
+
+    let asked = agents.consent("one", "chat_send", message.clone(), cx);
+    let Consent::Ask { title, detail } = asked else {
+        panic!("{asked:?}");
+    };
+    assert!(title.contains("Codex in the chat"), "{title}");
+    assert_eq!(detail, ["Is it live?"]);
+    let (ok, sent) = agents.call("one", "chat_send", message.clone(), cx);
+    assert!(ok, "{sent}");
+    store.read_with(cx, |store, _| {
+        let live = store.live(&linked).expect("loaded");
+        let rows = build_rows(live);
+        let from = rows.iter().find_map(|row| match row {
+            ChatRow::FromChat { from, text } => Some((from.clone(), text.clone())),
+            _ => None,
+        });
+        let (from, text) = from.expect("shown as another agent's");
+        assert_eq!(text, "Is it live?");
+        assert_eq!(from.conversation.as_deref(), Some("chat-one"));
+        assert!(from.project.is_some());
+    });
+
+    agents
+        .store
+        .update(cx, |store, cx| store.unlink_chat("chat-one", &linked, cx));
+    let (ok, _) = agents.call("one", "chat_send", message, cx);
+    assert!(!ok);
 }

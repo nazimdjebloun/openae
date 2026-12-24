@@ -229,7 +229,7 @@ impl ChatStore {
     }
 
     /// Connects the conversation's provider and picks up its session.
-    fn wake(&mut self, conversation_id: &str, cx: &mut Context<Self>) {
+    pub(super) fn wake(&mut self, conversation_id: &str, cx: &mut Context<Self>) {
         self.chats.entry(conversation_id).dormant = false;
         let kind = self.harness_of_conversation(conversation_id);
         if !self.providers[kind].connected() {

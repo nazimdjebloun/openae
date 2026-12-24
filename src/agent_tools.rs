@@ -33,8 +33,9 @@ mod terminals;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use chats::told as told_chat;
 pub(crate) use github::{RepoAsk, ShownRepo};
-pub(crate) use links::{TabLink, file_address, file_at};
+pub(crate) use links::{TabLink, chat_at, file_address, file_at};
 pub(crate) use sharing::{Given, Owner, sharing_line};
 pub(crate) use tabs::{FileNote, Opening, Placing, PullDraft, TabAsk, TabWork, Target};
 
@@ -53,7 +54,11 @@ pub(crate) fn for_people(given: &str) -> String {
     let mut lines = Vec::new();
     let mut after_note = false;
     for line in given.lines() {
-        let note = [github::CONTENT, browser::CONTENT]
+        // Which chat it was is in the row over it.
+        if chats::told(line).is_some() {
+            continue;
+        }
+        let note = [github::CONTENT, browser::CONTENT, chats::CONTENT]
             .iter()
             .any(|note| note.starts_with(line.trim_end_matches('.')) && line.len() > 20);
         // The line that sets off what follows goes with it.
@@ -257,7 +262,7 @@ impl Kit {
             | "tab_close" => Self::Tabs,
             "github_open" | "github_list" | "pr_read" | "pr_reply" | "pr_draft" | "issue_read"
             | "ci_read" | "ci_wait" | "ci_rerun" => Self::GitHub,
-            "chat_start" | "chat_wait" | "chat_send" => Self::Chats,
+            "chat_start" | "chat_look" | "chat_wait" | "chat_send" => Self::Chats,
             tool if tool.starts_with("browser_") => Self::Browser,
             _ => Self::Terminals,
         }
@@ -280,7 +285,7 @@ fn answer(
                 Some(caller) => match kit {
                     Kit::Tabs | Kit::ThisChat => Task::ready(Consent::Free),
                     Kit::GitHub => github::consent(caller, tool, arguments, cx),
-                    Kit::Chats => Task::ready(chats::consent(store, caller, tool, arguments)),
+                    Kit::Chats => chats::consent(store, caller, tool, arguments, cx),
                     Kit::Browser => Task::ready(browser::consent(caller, tool, arguments, cx)),
                     Kit::Terminals => Task::ready(terminals::consent(caller, tool, arguments, cx)),
                 },

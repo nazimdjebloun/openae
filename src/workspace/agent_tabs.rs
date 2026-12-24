@@ -8,11 +8,14 @@
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
+use std::path::Path;
 use std::sync::Arc;
 
 use forge::{WebItem, WebLink};
 use gpui_kit::component::Placement;
+use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::dock::{BasePanelView, DockPlacement, NodeId, PaneNode, PaneRef, PanelId};
+use gpui_kit::component::notification::Notification;
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Axis, Entity, Window};
 use projects::state::relative_path;
@@ -22,7 +25,7 @@ use crate::agent_tools::{
     Opening, Place, Placing, PullDraft, RepoAsk, ShownRepo, TabAsk, TabWork, Target,
 };
 use crate::browser::{self, BrowserPanel};
-use crate::chat::ChatPanel;
+use crate::chat::{ChatPanel, at_work};
 use crate::editor::file_panel::FilePanel;
 use crate::git::diff_panel::{DiffPanel, DiffTarget};
 use crate::git::history_panel::{HistoryPanel, HistoryScope};
@@ -116,13 +119,77 @@ impl Workspace {
             WebItem::Issue(number) => Target::Issue(number),
             WebItem::Run(id) => Target::Run(id),
         };
-        let panel = match self.tab_showing(&target, &forge, cx) {
+        self.open_beside(chat, &target, &forge, window, cx);
+    }
+
+    /// Opens a chat that is linked in the chat `from` beside it.
+    pub(super) fn open_linked_chat(
+        &mut self,
+        from: &str,
+        conversation: &str,
+        title: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let target = Target::Chat {
+            conversation: conversation.to_owned(),
+            title: title.to_owned(),
+        };
+        let forge = self.selected_repo().forge.clone();
+        self.open_beside(from, &target, &forge, window, cx);
+    }
+
+    /// Opens a chat of the project at `root` where that project is on show, or
+    /// shows it here first.
+    pub(super) fn open_chat_elsewhere(
+        &mut self,
+        root: &Path,
+        conversation: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let project = self
+            .projects
+            .read(cx)
+            .recent_first()
+            .into_iter()
+            .find(|project| project.path == root);
+        let Some(project) = project else {
+            let words = format!(
+                "That chat's project isn't in openAE any more: {}",
+                root.display()
+            );
+            window.push_notification(Notification::warning(words).autohide(true), cx);
+            return;
+        };
+        let here = window.window_handle().window_id();
+        let elsewhere = crate::windows::window_showing(&project.id, Some(here), cx);
+        if let Some(other) = elsewhere
+            && let Some(chats) = at_work::store_of(root, cx)
+        {
+            chats.update(cx, |store, cx| store.open_conversation(conversation, cx));
+            crate::windows::focus(other, cx);
+            return;
+        }
+        self.chat_to_open = Some((project.id.clone(), conversation.to_owned()));
+        self.open_project(project.id, window, cx);
+    }
+
+    fn open_beside(
+        &mut self,
+        chat: &str,
+        target: &Target,
+        forge: &Entity<ForgeStore>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let panel = match self.tab_showing(target, forge, cx) {
             Some(panel) => {
                 self.bring_out(panel, chat, window, cx);
                 panel
             }
             None => {
-                let view = self.panel_for_agent(&target, &forge, window, cx);
+                let view = self.panel_for_agent(target, forge, window, cx);
                 let beside = self.chat_pane(chat, cx).map(|(_, pane)| pane.node);
                 self.put_beside(view, beside, window, cx)
             }

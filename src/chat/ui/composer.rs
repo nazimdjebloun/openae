@@ -19,7 +19,9 @@ use gpui_kit::{
     ease_out_quint, point, px, relative,
 };
 
+use crate::chat::store::HarnessKind;
 use crate::chat::ui::COLUMN_WIDTH;
+use crate::chat::ui::brand::Harness;
 use crate::chat::ui::harness_picker::HarnessPicker;
 use crate::ui::glyph::{Glyph, drawing, glyph, on, once, pop, snap, swap};
 use crate::ui::motion;
@@ -54,6 +56,8 @@ pub enum AttachmentKind {
     Terminal,
     /// An open browser page.
     Page,
+    /// Another chat, with this agent.
+    Chat(HarnessKind),
 }
 
 impl AttachmentKind {
@@ -98,6 +102,7 @@ impl AttachmentKind {
             Self::Text => "Text",
             Self::Terminal => "Terminal",
             Self::Page => "Browser page",
+            Self::Chat(_) => "Chat",
         }
     }
 
@@ -110,6 +115,7 @@ impl AttachmentKind {
             Self::Code => IconName::FileCode,
             Self::Terminal => IconName::SquareTerminal,
             Self::Page => IconName::Globe,
+            Self::Chat(_) => IconName::MessageSquare,
         }
     }
 
@@ -122,7 +128,7 @@ impl AttachmentKind {
             Self::Code => color::accent().into(),
             Self::Text => color::text_secondary().into(),
             Self::Terminal => color::success().into(),
-            Self::Page => color::info().into(),
+            Self::Page | Self::Chat(_) => color::info().into(),
         }
     }
 }
@@ -333,11 +339,21 @@ pub fn composer(
         .into_any_element()
 }
 
+/// The strip at an attachment's right end, which takes it out.
+#[derive(Clone, Copy)]
+pub struct Removal<'a> {
+    pub at: usize,
+    /// What taking it out is called.
+    pub words: &'static str,
+    pub icon: IconName,
+    pub on_remove: &'a OnRemove,
+}
+
 /// Takes the attachment at an index out of the message.
 pub type OnRemove = std::rc::Rc<dyn Fn(usize, &ClickEvent, &mut Window, &mut App)>;
 
-/// Opens an attachment's picture.
-type OnOpen = std::rc::Rc<dyn Fn(&mut Window, &mut App)>;
+/// Opens an attachment: its picture, or the chat it is.
+pub type OnOpen = std::rc::Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// The corners of the input's card and of the tray around it.
 pub const CARD_RADIUS: Pixels = px(20.);
@@ -378,7 +394,13 @@ fn attachment_tray(attachments: &[Attachment], on_remove: &OnRemove) -> impl Int
                             pictures::open(pictures.to_vec(), at, window, cx);
                         })
                     });
-                    attachment_card(attachment, Some((ix, on_remove)), on_open).with_animation(
+                    let removal = Removal {
+                        at: ix,
+                        words: "Remove attachment",
+                        icon: IconName::Close,
+                        on_remove,
+                    };
+                    attachment_card(attachment, Some(removal), on_open).with_animation(
                         SharedString::from(format!("attached-{}", attachment.path.display())),
                         once(220).with_easing(ease_out_quint()),
                         |card, t| card.top(motion::RISE * (1. - t)).opacity(t),
@@ -397,7 +419,7 @@ fn shows_picture(attachment: &Attachment) -> bool {
 /// so. `on_open` makes the rest of it a button.
 pub fn attachment_card(
     attachment: &Attachment,
-    on_remove: Option<(usize, &OnRemove)>,
+    removal: Option<Removal>,
     on_open: Option<OnOpen>,
 ) -> Div {
     let kind = attachment.kind;
@@ -422,11 +444,16 @@ pub fn attachment_card(
             .h(CHIP_THUMB)
             .items_center()
             .justify_center()
-            .child(
-                Icon::new(kind.icon())
+            .child(match kind {
+                // Its agent says more than one more speech bubble.
+                AttachmentKind::Chat(agent) => {
+                    Harness::from(agent).logo(CHIP_ICON).into_any_element()
+                }
+                _ => Icon::new(kind.icon())
                     .size(CHIP_ICON)
-                    .text_color(kind.tint()),
-            )
+                    .text_color(kind.tint())
+                    .into_any_element(),
+            })
             .into_any_element()
     };
     let body = h_flex()
@@ -472,7 +499,7 @@ pub fn attachment_card(
             // The card clips to a rectangle, so what fills its corner has to
             // be round itself.
             .rounded_l(radius::XL - size::hairline())
-            .when(on_remove.is_none(), |body| {
+            .when(removal.is_none(), |body| {
                 body.rounded_r(radius::XL - size::hairline())
             })
             .hover(|body| body.bg(color::hover()))
@@ -493,12 +520,15 @@ pub fn attachment_card(
         .border_color(color::border_subtle())
         .overflow_hidden()
         .child(body)
-        .children(on_remove.map(|(ix, on_remove)| {
-            let on_remove = on_remove.clone();
+        .children(removal.map(|removal| {
+            let Removal {
+                at, words, icon, ..
+            } = removal;
+            let on_remove = removal.on_remove.clone();
             div()
-                .id(("chat-attach-remove", ix))
+                .id(("chat-attach-remove", at))
                 .role(Role::Button)
-                .aria_label(format!("Remove {}", attachment.name))
+                .aria_label(format!("{words}: {}", attachment.name))
                 .tab_index(0)
                 .focus_visible(|button| button.border_color(color::accent()))
                 .flex_shrink_0()
@@ -513,10 +543,10 @@ pub fn attachment_card(
                 .bg(color::sunken())
                 .cursor_pointer()
                 .hover(|button| button.bg(color::pressed()))
-                .on_click(move |event, window, cx| on_remove(ix, event, window, cx))
-                .tooltip(move |window, cx| Tooltip::new("Remove attachment").build(window, cx))
+                .on_click(move |event, window, cx| on_remove(at, event, window, cx))
+                .tooltip(move |window, cx| Tooltip::new(words).build(window, cx))
                 .child(
-                    Icon::new(IconName::Close)
+                    Icon::new(icon)
                         .size(size::icon_sm())
                         .text_color(color::text_secondary()),
                 )

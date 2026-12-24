@@ -735,6 +735,14 @@ struct Rehearsal {
     turns: Arc<Mutex<HashMap<String, u64>>>,
 }
 
+#[cfg(test)]
+impl ChatStore {
+    /// Puts a stand-in for `kind` in place, which answers everything.
+    pub(crate) fn rehearse_for_test(&mut self, kind: HarnessKind, cx: &mut Context<Self>) {
+        self.connection_made(kind, Arc::new(Rehearsal::new(kind)), cx);
+    }
+}
+
 impl Rehearsal {
     fn new(kind: HarnessKind) -> Self {
         let (updates, events) = crossbeam_channel::unbounded();

@@ -5,6 +5,7 @@ use std::fmt::Display;
 
 use super::helpers::{push_error, push_notice};
 use super::*;
+use crate::chat::ui::from_chat::from_chat;
 
 /// What a provider handle needs to reach one conversation's session.
 pub(super) struct SendTarget {
@@ -119,6 +120,12 @@ impl ChatStore {
         text: String,
         cx: &mut Context<Self>,
     ) {
+        // The user didn't write it. What went wrong is in the chat, and the
+        // agent that wrote it is told.
+        if from_chat(&text).is_some() {
+            self.changed(cx);
+            return;
+        }
         crate::chat::drafts::give_back(conversation_id, &text, &self.db, cx);
         cx.emit(ChatEvent::SendFailed {
             conversation_id: conversation_id.to_owned(),

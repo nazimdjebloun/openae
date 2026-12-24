@@ -5,13 +5,18 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use agent::events::{ErrorCategory, NoticeLevel};
+use gpui_kit::assets::IconName;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{ClickEvent, Context, Div, Focusable as _, Window, div, px};
 
 use super::{Gallery, exhibit, noop};
-use crate::chat::store::{ErrorLine, NoticeLine};
-use crate::chat::ui::composer::{Attachment, AttachmentKind, OnRemove, attachment_card, composer};
+use crate::chat::store::{ErrorLine, HarnessKind, NoticeLine};
+use crate::chat::ui::composer::{
+    Attachment, AttachmentKind, OnRemove, Removal, attachment_card, composer,
+};
+use crate::chat::ui::from_chat::{OnOpenChat, Sender, from_chat_card};
+use crate::chat::ui::sent::{self, ChatChips};
 use crate::chat::ui::transcript::{self, RetryState};
 use crate::ui::pictures::{self, Picture};
 use crate::ui::{Button, color, space};
@@ -70,6 +75,8 @@ impl Gallery {
             "gallery-sent",
             "Add a loading state to the session list.",
             |_, _, _| {},
+            &ChatChips::none(),
+            None,
         );
         let reply = transcript::agent_message(
             "Here is the fix:\n```rust\nfn main() {\n    println!(\"hi\");\n}\n```\nIt compiles.",
@@ -109,6 +116,16 @@ impl Gallery {
         v_flex()
             .gap(space::s4())
             .child(exhibit("User message", user))
+            .child(exhibit(
+                "Message from another chat's agent",
+                stack()
+                    .child(sample_from_chat(None))
+                    .child(sample_from_chat(Some("website"))),
+            ))
+            .child(exhibit(
+                "Linked chats, one no longer shared",
+                sample_linked(),
+            ))
             .child(exhibit(
                 "Pictures a tool saw, one and many",
                 stack().child(sample_pictures(1)).child(sample_pictures(12)),
@@ -179,10 +196,66 @@ fn attached() -> Vec<Attachment> {
 
 fn attachments() -> Div {
     let remove: OnRemove = Rc::new(|_, _, _, _| {});
-    h_flex().flex_wrap().gap(space::s2()).children(
-        attached()
-            .iter()
-            .enumerate()
-            .map(|(ix, attachment)| attachment_card(attachment, Some((ix, &remove)), None)),
+    h_flex()
+        .flex_wrap()
+        .gap(space::s2())
+        .children(attached().iter().enumerate().map(|(at, attachment)| {
+            let removal = Removal {
+                at,
+                words: "Remove attachment",
+                icon: IconName::Close,
+                on_remove: &remove,
+            };
+            attachment_card(attachment, Some(removal), None)
+        }))
+}
+
+/// What an agent of another chat wrote, in this project or in `project`.
+fn sample_from_chat(project: Option<&str>) -> impl IntoElement {
+    let sender = Sender {
+        agent: Some(if project.is_some() {
+            HarnessKind::Codex
+        } else {
+            HarnessKind::Claude
+        }),
+        title: "Move sign-in to the new API".to_owned(),
+        project: project.map(str::to_owned),
+        conversation: Some("sample".to_owned()),
+    };
+    let message = "The endpoint now returns `expires_at` as Unix seconds. Two things changed:\n\n\
+        - `refresh()` is async\n- the old header is gone\n\nCan you update the client?";
+    let on_open: OnOpenChat = Rc::new(|_, _, _| {});
+    from_chat_card(
+        format!("gallery-from-{}", project.is_some()).into(),
+        &sender,
+        message,
+        false,
+        |_, _, _| {},
+        &on_open,
+        |_, _| {},
     )
+}
+
+/// A message with chats linked in it.
+fn sample_linked() -> impl IntoElement {
+    let line = |id: &str, kind, project, title| {
+        let link = format!("openae://chat/{id}");
+        sent::chat_line(&link, kind, project, title, false)
+    };
+    let lines = [
+        line(
+            "one",
+            HarnessKind::Claude,
+            None,
+            "Move sign-in to the new API",
+        ),
+        line("two", HarnessKind::Codex, Some("website"), "Pricing page"),
+    ];
+    let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
+    let text = sent::with_lists("Do it the way this chat did.", &[], &[], &lines);
+    let chips = ChatChips {
+        shared: Rc::new(["one".to_owned()].into()),
+        ..ChatChips::none()
+    };
+    transcript::user_message("gallery-linked", &text, |_, _, _| {}, &chips, None)
 }

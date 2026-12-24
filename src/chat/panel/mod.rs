@@ -39,6 +39,7 @@ use crate::tab::{TabActivated, TabPanel};
 use crate::ui::glyph::{Glyph, glyph, resting, shimmer};
 use crate::ui::{self, color, radius, size, space, text};
 use crate::when;
+use host::log::LogErr as _;
 
 mod activity;
 mod answer;
@@ -245,9 +246,9 @@ impl ChatPanel {
             }
         });
         // The click that opened this tab may have asked for one as well.
-        cx.defer_in(window, |this, _, cx| {
+        cx.defer_in(window, |this, window, cx| {
             this.open_asked_activity(cx);
-            this.read_kept_attachments(cx);
+            this.read_kept_attachments(window, cx);
         });
         // Focus entering the tab marks it active, like every other panel,
         // and acknowledges a finished turn's done check.
@@ -313,14 +314,17 @@ impl ChatPanel {
         // locally in this project, so absolute paths (and a folder's
         // listing) are something it can open or read. Tabs go by the names
         // its tools have for them.
-        let lines = |tabs: bool| -> Vec<&str> {
+        let lines = |which: fn(&Attached) -> bool| -> Vec<&str> {
             let attached = self.attachments.iter();
             attached
-                .filter(|attached| attached.tab.is_some() == tabs)
+                .filter(|attached| which(attached))
                 .map(|attached| attached.line.as_str())
                 .collect()
         };
-        let prompt = chat_ui::sent::with_lists(&text, &lines(false), &lines(true));
+        let files = lines(|attached| attached.tab.is_none());
+        let tabs = lines(|attached| attached.tab.is_some() && attached.chat_link().is_none());
+        let chats = lines(|attached| attached.chat_link().is_some());
+        let prompt = chat_ui::sent::with_lists(&text, &files, &tabs, &chats);
         let accepted = self
             .store
             .update(cx, |store, cx| store.send(conversation_id, prompt, cx));
@@ -343,7 +347,11 @@ impl ChatPanel {
         let root = self.store.read(cx).root().to_path_buf();
         let mut closed = Vec::new();
         self.attachments.retain_mut(|attached| {
-            let Some(tab) = &attached.tab else {
+            let Some(tab) = attached
+                .tab
+                .as_ref()
+                .filter(|_| attached.chat_link().is_none())
+            else {
                 return true;
             };
             let now = Attached::tab(tab.clone(), &root, cx);
@@ -366,7 +374,8 @@ impl ChatPanel {
         false
     }
 
-    /// Lets this chat's agent use the tabs that were just sent to it.
+    /// Lets this chat's agent use the tabs that were just sent to it, and see
+    /// the chats.
     fn give_tabs(&self, cx: &mut Context<Self>) {
         let store = self.store.read(cx);
         let root = store.root().to_path_buf();
@@ -380,6 +389,19 @@ impl ChatPanel {
         {
             tab.give(&root, &self.conversation_id, &chat, cx);
         }
+        let linked: Vec<String> = self
+            .attachments
+            .iter()
+            .filter_map(|attached| match &attached.tab {
+                Some(TabLink::Chat { conversation, .. }) => Some(conversation.clone()),
+                _ => None,
+            })
+            .collect();
+        self.store.update(cx, |store, cx| {
+            for linked in linked {
+                store.link_chat(&self.conversation_id, &linked, cx);
+            }
+        });
     }
 
     /// Puts what `links` name in the message being written: files as files,
@@ -392,10 +414,20 @@ impl ChatPanel {
     ) {
         let root = self.store.read(cx).root().to_path_buf();
         let mut files = Vec::new();
+        let mut chats = Vec::new();
         let mut missing = false;
         for link in links {
             if let TabLink::File(path) = link {
                 files.push(path);
+                continue;
+            }
+            if let TabLink::Chat { conversation, .. } = &link {
+                if *conversation == self.conversation_id {
+                    let words = "That's a link to this chat. Paste it in another one.";
+                    window.push_notification(Notification::warning(words).autohide(true), cx);
+                } else {
+                    chats.push(link);
+                }
                 continue;
             }
             let Some(attached) = Attached::tab(link, &root, cx) else {
@@ -408,6 +440,7 @@ impl ChatPanel {
             }
         }
         self.add_attachments(files, cx);
+        self.look_up_chats(chats, window, cx);
         self.keep_draft(cx);
         cx.notify();
         if missing {
@@ -416,7 +449,68 @@ impl ChatPanel {
         }
     }
 
-    /// Copied links to tabs are pasted as the tabs themselves.
+    /// Reads what the chats `links` name are, and puts them in the message, or
+    /// in the place of one that is there. One that is gone is left out.
+    fn look_up_chats(
+        &mut self,
+        links: Vec<TabLink>,
+        window: &mut gpui_kit::Window,
+        cx: &mut Context<Self>,
+    ) {
+        if links.is_empty() {
+            return;
+        }
+        let store = self.store.read(cx);
+        let root = store.root().to_path_buf();
+        let read = store.database().ask(move |db| {
+            let read = |link: TabLink| {
+                let TabLink::Chat { conversation, .. } = &link else {
+                    return (link, None);
+                };
+                let record = db
+                    .conversation(conversation)
+                    .log_err("chat", "look up a linked chat")
+                    .flatten()
+                    .filter(|record| record.deleted_at.is_none());
+                let attached = record.map(|record| Attached::chat(link.clone(), &record, &root));
+                (link, attached)
+            };
+            links.into_iter().map(read).collect::<Vec<_>>()
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(read) = read.recv().await else {
+                return;
+            };
+            this.update_in(cx, |this, window, cx| {
+                let mut gone = false;
+                for (link, attached) in read {
+                    let path = std::path::PathBuf::from(link.to_string());
+                    let at = this.attachments.iter().position(|a| a.chip.path == path);
+                    match (attached, at) {
+                        (Some(attached), Some(at)) => this.attachments[at] = attached,
+                        (Some(attached), None) if this.attachments.len() < MAX_ATTACHMENTS => {
+                            this.attachments.push(attached);
+                        }
+                        (Some(_), None) => {}
+                        (None, at) => {
+                            gone = true;
+                            at.map(|at| this.attachments.remove(at));
+                        }
+                    }
+                }
+                this.keep_draft(cx);
+                cx.notify();
+                if gone {
+                    let words = "That chat was deleted, or is in the Trash.";
+                    window.push_notification(Notification::warning(words).autohide(true), cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Copied links to tabs and chats are pasted as the tabs themselves.
     fn paste_links(&mut self, _: &Paste, window: &mut gpui_kit::Window, cx: &mut Context<Self>) {
         let copied = cx.read_from_clipboard().and_then(|copied| copied.text());
         let links = TabLink::read_all(&copied.unwrap_or_default());
@@ -482,8 +576,15 @@ impl ChatPanel {
         self.read_attachments(added, cx);
     }
 
-    /// Reads the sizes of attachments that came back with a stored draft.
-    fn read_kept_attachments(&mut self, cx: &mut Context<Self>) {
+    /// Reads the sizes of attachments that came back with a stored draft,
+    /// and what the chats linked in it are.
+    fn read_kept_attachments(&mut self, window: &mut gpui_kit::Window, cx: &mut Context<Self>) {
+        let chats = self
+            .attachments
+            .iter()
+            .filter_map(|attached| attached.chat_link().cloned())
+            .collect();
+        self.look_up_chats(chats, window, cx);
         let unread: Vec<_> = self
             .attachments
             .iter()

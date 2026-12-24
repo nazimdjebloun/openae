@@ -14,7 +14,7 @@ pub(super) fn destination_label(provider_id: &str) -> String {
 pub(crate) struct Attached {
     pub(super) chip: chat_ui::composer::Attachment,
     pub(super) line: String,
-    /// The open tab it is, when it isn't a file.
+    /// The open tab or the chat it is, when it isn't a file.
     pub(super) tab: Option<TabLink>,
 }
 
@@ -43,9 +43,62 @@ impl Attached {
         &self.chip.name
     }
 
-    /// The file or folder it is, unless it is an open tab.
+    /// The file or folder it is, unless it is an open tab or a chat.
     pub(crate) fn file(&self) -> Option<&std::path::Path> {
         self.tab.is_none().then_some(&*self.chip.path)
+    }
+
+    /// Another chat, before it was looked up.
+    pub(crate) fn unread_chat(link: TabLink) -> Self {
+        use chat_ui::composer::{Attachment, AttachmentKind};
+        Self {
+            line: format!("- {link}"),
+            chip: Attachment {
+                path: link.to_string().into(),
+                name: "Chat".into(),
+                detail: SharedString::default(),
+                kind: AttachmentKind::Chat(HarnessKind::default()),
+            },
+            tab: Some(link),
+        }
+    }
+
+    /// The chip for the chat `record`, which `link` names, as a chat of the
+    /// project at `root` shows it.
+    pub(super) fn chat(
+        link: TabLink,
+        record: &sessions::ConversationRecord,
+        root: &std::path::Path,
+    ) -> Self {
+        let one_message = matches!(
+            link,
+            TabLink::Chat {
+                message: Some(_),
+                ..
+            }
+        );
+        let kind = HarnessKind::from_id(&record.active_provider).unwrap_or_default();
+        let home = std::path::Path::new(&record.project_root);
+        let project = (home != root)
+            .then(|| home.file_name())
+            .flatten()
+            .map(|name| name.to_string_lossy());
+        let project = project.as_deref();
+        let title = sessions::short_title(&record.title);
+        let mut this = Self::unread_chat(link);
+        let link = this.chip.path.to_string_lossy();
+        this.line = chat_ui::sent::chat_line(&link, kind, project, &title, one_message);
+        this.chip.name = title.into();
+        this.chip.detail = chat_ui::sent::chat_detail(project, one_message);
+        this.chip.kind = chat_ui::composer::AttachmentKind::Chat(kind);
+        this
+    }
+
+    /// The link to the chat it is, if it is one.
+    pub(crate) fn chat_link(&self) -> Option<&TabLink> {
+        self.tab
+            .as_ref()
+            .filter(|tab| matches!(tab, TabLink::Chat { .. }))
     }
 
     /// The chip for an open tab of the project at `root`, which `link` names.

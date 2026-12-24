@@ -9,9 +9,11 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use gpui_kit::prelude::*;
 use gpui_kit::{App, Entity, Global, Subscription, Task};
 
 use super::ChatStore;
+use super::at_work::{self, AgentsAtWork};
 use super::store::HarnessKind;
 
 /// How long a store with nothing running stays.
@@ -35,10 +37,28 @@ impl Global for Pool {}
 /// has nothing to keep is left to go.
 pub(crate) fn park(store: Entity<ChatStore>, cx: &mut App) {
     let chats = store.read(cx);
-    if !chats.busy() && !chats.has_connections() {
-        return;
+    if chats.busy() || chats.has_connections() {
+        keep(store, cx);
     }
-    let root = chats.root().to_path_buf();
+}
+
+/// The store of the project at `root`: the one there is, or a new one here
+/// with the settings of `like`, for an agent of that project to write to one
+/// of this. Not from inside `like`.
+pub(crate) fn store_for(root: &Path, like: &Entity<ChatStore>, cx: &mut App) -> Entity<ChatStore> {
+    if let Some(store) = at_work::store_of(root, cx) {
+        return store;
+    }
+    let other = like.read(cx).for_project(root);
+    let store = cx.new(|_| other);
+    AgentsAtWork::shared(cx).update(cx, |agents, cx| agents.track(&store, cx));
+    store.update(cx, |store, cx| store.start_ticker(cx));
+    keep(store.clone(), cx);
+    store
+}
+
+fn keep(store: Entity<ChatStore>, cx: &mut App) {
+    let root = store.read(cx).root().to_path_buf();
     let watch = cx.observe(&store, {
         let root = root.clone();
         move |_, cx| {

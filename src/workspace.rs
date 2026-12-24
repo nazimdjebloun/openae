@@ -165,6 +165,8 @@ pub struct Workspace {
     active_panel: Option<PanelId>,
     /// The chat tab the user last turned to, which other tabs are added to.
     last_chat: Option<PanelId>,
+    /// The chat to open once the project it is in is on show.
+    chat_to_open: Option<(ProjectId, String)>,
     /// The open menu of a tab.
     tab_menu: Option<tab_menu::TabMenu>,
     /// What agents call the tabs, and which they opened.
@@ -394,6 +396,15 @@ impl Workspace {
                     conversation_id,
                     link,
                 } => this.open_web_link(conversation_id, link, window, cx),
+                ChatEvent::OpenLinked {
+                    from,
+                    conversation_id,
+                    title,
+                } => this.open_linked_chat(from, conversation_id, title, window, cx),
+                ChatEvent::OpenElsewhere {
+                    root,
+                    conversation_id,
+                } => this.open_chat_elsewhere(root, conversation_id, window, cx),
                 ChatEvent::Changed
                 | ChatEvent::TranscriptUpdated { .. }
                 | ChatEvent::ShowActivity { .. }
@@ -503,6 +514,7 @@ impl Workspace {
             inline_blame: settings_snapshot.inline_blame_default,
             active_panel: None,
             last_chat: None,
+            chat_to_open: None,
             tab_menu: None,
             agent_tabs: agent_tabs::AgentTabs::default(),
             focus,
@@ -638,6 +650,7 @@ impl Workspace {
         // The sidebar's open/close animation is keyed by this count. Carried
         // over, a switch is not taken for a toggle and nothing replays.
         let sidebar_toggles = self.sidebar_toggles;
+        let chat_to_open = self.chat_to_open.take();
         *self = perf::span(
             || label,
             || {
@@ -647,6 +660,12 @@ impl Workspace {
             },
         );
         self.sidebar_toggles = sidebar_toggles;
+        if let Some((project, chat)) = chat_to_open
+            && self.project_id.as_ref() == Some(&project)
+        {
+            self.chats
+                .update(cx, |store, cx| store.open_conversation(&chat, cx));
+        }
         cx.notify();
     }
 }

@@ -14,6 +14,7 @@ use crate::{browser as pages, terminals};
 
 const TERMINAL: &str = "openae://terminal/";
 const PAGE: &str = "openae://page/";
+const CHAT: &str = "openae://chat/";
 /// Before a file's address, in the place of its `file://`.
 const FILE: &str = "openae://file";
 
@@ -26,9 +27,28 @@ pub(crate) enum TabLink {
     Page(SharedString),
     /// A file, which may be open or not.
     File(PathBuf),
+    /// A chat, of any project.
+    Chat {
+        conversation: String,
+        /// The one message meant, by its row.
+        message: Option<i64>,
+    },
 }
 
-/// The link to the file at `path`.
+/// The chat `link` names, and the message of it, also between the angle
+/// brackets some put around an address.
+pub(crate) fn chat_at(link: &str) -> Option<(String, Option<i64>)> {
+    let link = link.trim().trim_start_matches('<').trim_end_matches('>');
+    match TabLink::read(link)? {
+        TabLink::Chat {
+            conversation,
+            message,
+        } => Some((conversation, message)),
+        _ => None,
+    }
+}
+
+/// The link to the file at the file at `path`.
 pub(crate) fn file_address(path: &Path) -> Option<String> {
     let url = Url::from_file_path(path).ok()?;
     Some(format!("{FILE}{}", url.path()))
@@ -53,6 +73,13 @@ impl fmt::Display for TabLink {
                 Some(address) => f.write_str(&address),
                 None => write!(f, "{}", path.display()),
             },
+            Self::Chat {
+                conversation,
+                message,
+            } => {
+                write!(f, "{CHAT}{conversation}")?;
+                message.map_or(Ok(()), |message| write!(f, "#{message}"))
+            }
         }
     }
 }
@@ -68,6 +95,16 @@ impl TabLink {
         }
         if let Some(rest) = link.strip_prefix(PAGE) {
             return id(rest).map(Self::Page);
+        }
+        if let Some(rest) = link.strip_prefix(CHAT) {
+            let (chat, message) = match rest.split_once('#') {
+                Some((chat, message)) => (chat, Some(message.parse().ok()?)),
+                None => (rest, None),
+            };
+            return id(chat).map(|chat| Self::Chat {
+                conversation: chat.to_string(),
+                message,
+            });
         }
         file_at(link).map(Self::File)
     }
@@ -108,7 +145,7 @@ impl TabLink {
             Self::Page(id) => pages::list::find(id, cx)
                 .filter(|page| page.read(cx).root() == root)
                 .map(Found::Page),
-            Self::File(_) => None,
+            Self::File(_) | Self::Chat { .. } => None,
         }
     }
 
@@ -194,6 +231,14 @@ mod tests {
             TabLink::Terminal("19c-3".into()),
             TabLink::Page("19c-4".into()),
             TabLink::File(file.into()),
+            TabLink::Chat {
+                conversation: "conv-19c-5".into(),
+                message: None,
+            },
+            TabLink::Chat {
+                conversation: "conv-19c-5".into(),
+                message: Some(-7),
+            },
         ];
         for link in &links {
             assert_eq!(
@@ -208,6 +253,7 @@ mod tests {
             "",
             "openae://terminal/",
             "openae://terminal/a/b",
+            "openae://chat/a#b",
             "openae://file//server/share/a.txt",
             "https://example.com",
         ] {

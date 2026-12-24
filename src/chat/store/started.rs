@@ -172,7 +172,7 @@ impl ChatStore {
         );
         // Its agent would name it after the line that says who wrote.
         self.rename_conversation(&conversation, &title, cx);
-        let message = self.signed(by, message);
+        let message = self.signed_by(by, &self.root, message);
         self.changed(cx);
         if !self.send(&conversation, message, cx) {
             return Err("The chat was made, but the message couldn't be sent in it.".to_owned());
@@ -186,38 +186,6 @@ impl ChatStore {
         };
         self.started.push(started.clone());
         Ok(started)
-    }
-
-    /// Sends `message` in a chat the agent of `by` started.
-    pub(crate) fn send_for_agent(
-        &mut self,
-        by: &str,
-        started: &Started,
-        message: &str,
-        cx: &mut Context<Self>,
-    ) -> Result<(), String> {
-        let id = started.conversation.as_str();
-        if !self.steers(id)
-            && let Some(why) = self.send_blocked(id)
-        {
-            return Err(why.to_owned());
-        }
-        let message = self.signed(by, message);
-        self.send(id, message, cx)
-            .then_some(())
-            .ok_or_else(|| "The message couldn't be sent.".to_owned())
-    }
-
-    /// `message` as the other agent gets it. It stands among the user's own
-    /// messages, so it says whose it is.
-    fn signed(&self, by: &str, message: &str) -> String {
-        let title = self
-            .chats
-            .live(by)
-            .map(|live| live.title.clone())
-            .or_else(|| self.row(by).map(|row| row.record.title.clone()))
-            .unwrap_or_default();
-        format!("(From the agent in the chat \u{201c}{title}\u{201d})\n\n{message}")
     }
 
     /// The chat the agent of `by` started and calls `handle`.
@@ -242,6 +210,8 @@ impl ChatStore {
             .map(|execution| execution.state);
         match state {
             Some(ExecutionState::Completed) => Progress::Done,
+            // Nothing was ever asked in it.
+            None if live.is_none_or(|live| live.errors.is_empty()) => Progress::Done,
             _ => Progress::Failed(
                 live.and_then(|live| live.errors.last())
                     .map(|error| error.detail.clone()),

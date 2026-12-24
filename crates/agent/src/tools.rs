@@ -20,6 +20,10 @@ pub const SERVER: &str = "openae";
 const GUIDE: &str = "These belong to openAE, the app the user talks to you in: its terminals and \
     browser pages, the tabs of its window, the project's repository on GitHub, and \
     conversation_read, which gives you earlier messages of this chat. \
+    An openae://chat/ link the user sent is another chat of theirs, which you may now use: \
+    chat_look says what it is and how it stands, conversation_read reads or searches it, and \
+    chat_send writes to its agent. Look first, then read only what you need. When you name that \
+    chat, link it, as in [its title](openae://chat/ID). \
     Work quietly. Find things out with your own tools and say what you found in the chat, run \
     commands in your own shell, and start dev servers and watchers as your own background jobs. \
     Open a terminal or a tab only when the user asks to see something or to use theirs; you may \

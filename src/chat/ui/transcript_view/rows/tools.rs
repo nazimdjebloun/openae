@@ -11,7 +11,7 @@ use gpui_kit::{AnyElement, App, Role, SharedString, WeakEntity, Window, div, px,
 
 use super::{MARK, RowView, TranscriptView, quiet_time, step, step_line};
 use crate::chat::ui::activity::{self, ActivityGroup, ActivityTool, ToolCategory, ToolState};
-use crate::chat::ui::transcript_view::links::{link_key, open_picture, open_web};
+use crate::chat::ui::transcript_view::links::{link_key, open_chat, open_picture, open_web};
 use crate::ui::glyph::{Glyph, glyph, resting, shimmer, swap};
 use crate::ui::tokens;
 use crate::ui::{self, color, radius, size, space, text, tight};
@@ -365,6 +365,24 @@ impl RowView {
         detail: String,
     ) -> AnyElement {
         let words = div().min_w_0().truncate();
+        if let Some((chat, _)) = tool.chat() {
+            let tip = "Open that chat";
+            let click_view = self.view.clone();
+            return words
+                .id(SharedString::from(format!("tool-chat-{index}-{at}")))
+                .role(Role::Link)
+                .aria_label(tip)
+                .cursor_pointer()
+                .text_color(color::link())
+                .underline()
+                .tooltip(move |window, cx| Tooltip::new(tip).build(window, cx))
+                .on_click(move |_, _, cx| {
+                    open_chat(&click_view, &chat, cx);
+                    cx.stop_propagation();
+                })
+                .child(detail)
+                .into_any_element();
+        }
         if let Some(link) = tool.web_link() {
             let what = match link.item {
                 WebItem::Run(_) => "the CI run".to_owned(),

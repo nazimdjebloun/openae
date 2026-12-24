@@ -28,6 +28,7 @@ pub mod activity;
 pub mod activity_monitor;
 pub mod brand;
 pub mod composer;
+pub mod from_chat;
 pub mod harness_picker;
 pub mod mode_picker;
 pub mod seen;

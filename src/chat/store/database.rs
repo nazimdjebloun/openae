@@ -84,7 +84,7 @@ impl Database {
     }
 
     /// Asks the database something. The answer arrives in the channel.
-    pub(super) fn ask<T: Send + 'static>(
+    pub(crate) fn ask<T: Send + 'static>(
         &self,
         job: impl FnOnce(&SessionStore) -> T + Send + 'static,
     ) -> smol::channel::Receiver<T> {

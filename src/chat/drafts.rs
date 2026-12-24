@@ -4,7 +4,7 @@
 //! switching project and coming back finds the message where it was left.
 //! It is stored with the conversation as well, a moment after the last key,
 //! so it is still there after a restart. Attached tabs are not: a terminal
-//! or a page is gone by then.
+//! or a page is gone by then. Linked chats are, by their links.
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -16,6 +16,7 @@ use sessions::DraftRecord;
 
 use super::panel::Attached;
 use super::store::Database;
+use crate::agent_tools::TabLink;
 use crate::when;
 
 /// How long after a change it is stored, with what else is typed meanwhile.
@@ -64,8 +65,11 @@ impl Draft {
         let files: Vec<_> = self
             .attachments
             .iter()
-            .filter_map(Attached::file)
-            .map(|path| path.to_string_lossy())
+            .filter_map(|attached| {
+                let chat = attached.chat_link().map(ToString::to_string);
+                let file = || Some(attached.file()?.to_string_lossy().into_owned());
+                chat.or_else(file)
+            })
             .collect();
         DraftRecord {
             conversation_id: conversation_id.to_owned(),
@@ -75,12 +79,18 @@ impl Draft {
     }
 
     fn from_record(record: &DraftRecord) -> Self {
-        let files: Vec<PathBuf> = serde_json::from_str(&record.files_json)
+        let files: Vec<String> = serde_json::from_str(&record.files_json)
             .log_err("chat", "read a draft's attachments")
             .unwrap_or_default();
         Self {
             text: record.text.clone(),
-            attachments: files.into_iter().map(Attached::named).collect(),
+            attachments: files
+                .into_iter()
+                .map(|file| match TabLink::read_all(&file).pop() {
+                    Some(link @ TabLink::Chat { .. }) => Attached::unread_chat(link),
+                    _ => Attached::named(PathBuf::from(file)),
+                })
+                .collect(),
         }
     }
 }

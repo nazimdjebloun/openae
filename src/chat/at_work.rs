@@ -90,6 +90,17 @@ impl AgentsAtWork {
     }
 }
 
+/// The chats of the project at `root`, when a window shows it or its agents
+/// were at work not long ago.
+pub(crate) fn store_of(root: &Path, cx: &App) -> Option<Entity<ChatStore>> {
+    let agents = cx.try_global::<Shared>()?.0.read(cx);
+    agents
+        .0
+        .values()
+        .filter(|tracked| tracked.root == root)
+        .find_map(|tracked| tracked.store.upgrade())
+}
+
 /// Ends the agents of every project: openAE is closing. They have when
 /// [`wait_for_ends`](super::store::wait_for_ends) returns.
 pub(crate) fn end_all(cx: &mut App) {

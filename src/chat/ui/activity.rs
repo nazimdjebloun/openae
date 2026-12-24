@@ -204,7 +204,7 @@ impl ActivityTool {
             None if turn_active => ToolState::Running,
             None => ToolState::Stopped,
         };
-        Self {
+        let mut this = Self {
             key,
             name,
             verb,
@@ -213,7 +213,12 @@ impl ActivityTool {
             images,
             state,
             category,
+        };
+        // Reading in this chat and in another is one tool.
+        if this.category == ToolCategory::Read && this.chat().is_some() {
+            this.verb = "Read messages in".to_owned();
         }
+        this
     }
 
     /// What it gave, as the opened row shows it.
@@ -232,6 +237,9 @@ impl ActivityTool {
         // What these give back is written for the agent.
         if self.is_own() {
             let about = self.about.clone().filter(|about| !about.is_empty());
+            if let Some((_, title)) = self.chat() {
+                return title;
+            }
             return about
                 .or_else(|| {
                     // Others give what people wrote, not a tab's name.
@@ -270,14 +278,30 @@ impl ActivityTool {
 
     /// Whether it is one of openAE's own tools.
     fn is_own(&self) -> bool {
-        matches!(
-            self.category,
-            ToolCategory::Terminal
-                | ToolCategory::Browser
-                | ToolCategory::GitHub
-                | ToolCategory::Tab
-                | ToolCategory::Chat
-        )
+        self.name.ends_with("conversation_read")
+            || matches!(
+                self.category,
+                ToolCategory::Terminal
+                    | ToolCategory::Browser
+                    | ToolCategory::GitHub
+                    | ToolCategory::Tab
+                    | ToolCategory::Chat
+            )
+    }
+
+    /// The other chat a call was about, by its conversation, and what it is
+    /// called. What the call gave starts with them.
+    pub fn chat(&self) -> Option<(String, String)> {
+        let own = agent::tools::own_tool(&self.name).unwrap_or(&self.name);
+        if self.category != ToolCategory::Chat && own != "conversation_read" {
+            return None;
+        }
+        // It may come in a piece of JSON.
+        let given = self.summary.replace("\\\"", "\"").replace("\\n", "\n");
+        given.lines().take(3).find_map(|line| {
+            let at = line.find("openae://chat/")?;
+            crate::agent_tools::told_chat(&line[at..])
+        })
     }
 
     /// The pull request, issue or CI run a call was about, when it is one of
@@ -441,7 +465,7 @@ impl ActivityGroup {
             parts.push("arranged tabs".to_owned());
         }
         if chats > 0 {
-            parts.push("asked another agent".to_owned());
+            parts.push("worked with another chat".to_owned());
         }
         if others > 0 {
             parts.push(format!("called {others} tool{}", plural(others)));
@@ -717,8 +741,9 @@ fn own_words(name: &str) -> Option<OwnWords> {
         "ci_wait" => words("Waiting for CI", "Waiting for", "Waited for"),
         "ci_rerun" => words("Running CI again", "Running again", "Ran again"),
         "chat_start" => words("Starting a chat", "Starting", "Started a chat"),
-        "chat_wait" => words("Waiting for another agent", "", "Waited for another agent"),
-        "chat_send" => words("Writing to another agent", "", "Wrote to another agent"),
+        "chat_look" => words("Looking at another chat", "", "Looked at the chat"),
+        "chat_wait" => words("Waiting for another agent", "", "Waited for the chat"),
+        "chat_send" => words("Writing in another chat", "", "Wrote in the chat"),
         // One this version doesn't know, such as in a chat a newer one kept.
         _ if own.is_some() => words("Using openAE", "", "Used openAE"),
         _ => None,

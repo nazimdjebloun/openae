@@ -5,6 +5,7 @@ use agent::events::{ErrorCategory, SessionLiveStatus, TokenCounts, TranscriptEnt
 fn session(entries: Vec<TranscriptEntry>, status: SessionLiveStatus) -> LiveSession {
     let persisted = vec![None; entries.len()];
     LiveSession {
+        linked: Default::default(),
         conversation_id: "transcript-test".to_owned(),
         harness: HarnessKind::OpenCode,
         native_session_id: None,
@@ -81,7 +82,9 @@ fn groups_consecutive_tools_and_hides_reasoning_text() {
         other => panic!("expected activity, got {other:?}"),
     }
     match &rows[2] {
-        ChatRow::Assistant { text, streaming } => {
+        ChatRow::Assistant {
+            text, streaming, ..
+        } => {
             assert!(!streaming);
             assert_eq!(text, "It is a GPUI app.\n\nHere is where to start.");
         }

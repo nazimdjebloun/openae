@@ -27,6 +27,7 @@ use self::message_rail::Rail;
 use self::rows::RowView;
 use crate::chat::store::{ChatEvent, ChatStore};
 use crate::chat::ui::activity::ActivityTool;
+use crate::chat::ui::sent;
 use crate::chat::ui::transcript::{self, ChatRow, RowMark};
 use crate::ui::space;
 
@@ -129,6 +130,13 @@ pub struct TranscriptView {
     /// The files the tool rows name, looked up off the UI thread.
     links: FileLinks,
     clocks: Rc<Clocks>,
+    /// The chats the agent may see, for the chips that name them.
+    linked: Rc<HashSet<String>>,
+    /// What the other chats named here are called now, by conversation. Their
+    /// messages and chips say what they were called then.
+    names: Rc<HashMap<String, String>>,
+    /// The ones that were looked up, found or not.
+    named: HashSet<String>,
     rail: Rail,
     /// Something came in below while the reader was scrolled up.
     unseen: bool,
@@ -169,6 +177,9 @@ impl TranscriptView {
             opened: Rc::default(),
             links: FileLinks::default(),
             clocks: Rc::default(),
+            linked: Rc::default(),
+            names: Rc::default(),
+            named: HashSet::new(),
             rail: Rail::default(),
             unseen: false,
             sync_due: false,
@@ -209,11 +220,29 @@ impl TranscriptView {
                 .map(transcript::build_rows)
                 .unwrap_or_default()
         };
+        let store = self.store.read(cx);
+        let relinked = store
+            .live(&self.conversation_id)
+            .is_some_and(|live| live.linked != *self.linked);
+        if relinked && let Some(live) = store.live(&self.conversation_id) {
+            self.linked = Rc::new(live.linked.clone());
+        }
+        // One of this project may have been renamed since it was looked up.
+        let renamed: Vec<(String, String)> = self
+            .named
+            .iter()
+            .filter_map(|chat| Some((chat.clone(), sessions::short_title(store.title_of(chat)?))))
+            .filter(|(chat, title)| self.names.get(chat) != Some(title))
+            .collect();
+        let relinked = relinked || !renamed.is_empty();
+        if !renamed.is_empty() {
+            Rc::make_mut(&mut self.names).extend(renamed);
+        }
         // Most rounds are about another chat, or add a few words to the last
         // row: what stayed is only compared, which is far cheaper than
         // reading it all again.
         if rows == *self.rows {
-            return false;
+            return relinked;
         }
         let mut said_more = false;
         let marks: Vec<RowMark> = rows
@@ -301,8 +330,42 @@ impl TranscriptView {
         // A reply is looked through once it is whole.
         if said_more {
             self.look_up_links(cx);
+            self.look_up_names(cx);
         }
         true
+    }
+
+    /// Looks up what the other chats named here are called now.
+    fn look_up_names(&mut self, cx: &mut Context<Self>) {
+        let mut wanted = Vec::new();
+        for row in self.rows.iter() {
+            match row {
+                ChatRow::FromChat { from, .. } => wanted.extend(from.conversation.clone()),
+                ChatRow::User { text, .. } => wanted.extend(sent::linked_chats(text)),
+                _ => {}
+            }
+        }
+        wanted.retain(|chat| self.named.insert(chat.clone()));
+        if wanted.is_empty() {
+            return;
+        }
+        let read = self.store.read(cx).database().ask(move |db| {
+            let name = |chat: String| {
+                let record = db.conversation(&chat).ok().flatten()?;
+                Some((chat, sessions::short_title(&record.title)))
+            };
+            wanted.into_iter().filter_map(name).collect::<Vec<_>>()
+        });
+        cx.spawn(async move |this, cx| {
+            if let Ok(found) = read.recv().await {
+                this.update(cx, |this, cx| {
+                    Rc::make_mut(&mut this.names).extend(found);
+                    cx.notify();
+                })
+                .ok();
+            }
+        })
+        .detach();
     }
 
     /// Whether a row shows a running clock, which has to be drawn again as
@@ -480,6 +543,9 @@ impl Render for TranscriptView {
             links: self.links.found(),
             replies: self.links.replies(),
             clocks: self.clocks.clone(),
+            conversation: self.conversation_id.as_str().into(),
+            linked: self.linked.clone(),
+            names: self.names.clone(),
             turn_since,
             retry_at,
         };

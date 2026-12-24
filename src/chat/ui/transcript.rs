@@ -33,11 +33,11 @@ use gpui_kit::{
 };
 
 use crate::chat::store::NoticeLine;
-use crate::chat::ui::sent::{sent_files, split_files};
-use crate::ui::copy_button;
+use crate::chat::ui::sent::{ChatChips, sent_files, split_files};
 use crate::ui::glyph::{Glyph, glyph, resting};
 use crate::ui::runtime;
 use crate::ui::tokens::{color, radius, size, space, text};
+use crate::ui::{CopyButton, copy_button};
 
 /// A stable element id for a message's text.
 fn message_id(text: &str) -> u64 {
@@ -179,16 +179,19 @@ pub fn user_message(
     id: impl Into<SharedString>,
     text: &str,
     on_open: impl Fn(usize, &mut Window, &mut App) + 'static,
+    chats: &ChatChips,
+    link: Option<CopyButton>,
 ) -> AnyElement {
     let id = id.into();
     let (words, files) = split_files(text);
-    let bubble = (!words.trim().is_empty() || files.is_empty()).then(|| user_bubble(&id, words));
+    let bubble =
+        (!words.trim().is_empty() || files.is_empty()).then(|| user_bubble(&id, words, link));
     v_flex()
         .w_full()
         .min_w_0()
         .gap(space::s2())
         .when(!files.is_empty(), |message| {
-            message.child(sent_files(id, &files, on_open))
+            message.child(sent_files(id, &files, on_open, chats))
         })
         .children(bubble)
         .into_any_element()
@@ -199,7 +202,7 @@ const SENT: &str = "sent";
 
 /// The words can be selected like a reply's, or copied whole with the button
 /// that shows beside them.
-fn user_bubble(id: &SharedString, text: &str) -> AnyElement {
+fn user_bubble(id: &SharedString, text: &str, link: Option<CopyButton>) -> AnyElement {
     let whole = text.to_owned();
     h_flex()
         .group(SENT)
@@ -209,11 +212,12 @@ fn user_bubble(id: &SharedString, text: &str) -> AnyElement {
         .items_end()
         .justify_end()
         .child(
-            div()
+            h_flex()
                 .flex_shrink_0()
                 .pb(space::s2())
                 .opacity(0.)
                 .group_hover(SENT, |copy| copy.opacity(1.))
+                .children(link)
                 .child(copy_button(
                     SharedString::from(format!("{id}-copy")),
                     "Copy message",

@@ -112,6 +112,7 @@ fn copied_conversation_omits_private_reasoning() {
                 text: "It is a GPUI app.".to_owned(),
             },
         ],
+        linked: Default::default(),
         persisted: vec![None; 4],
         said_at: std::collections::HashMap::new(),
         streaming_text: String::new(),
@@ -568,6 +569,28 @@ fn a_pasted_link_becomes_the_tab_and_only_counts_once_sent(cx: &mut TestAppConte
 
     cx.update(|_, cx| panel.update(cx, |panel, cx| panel.give_tabs(cx)));
     terminal.read_with(cx, |terminal, _| assert!(terminal.given().has("chat")));
+
+    // Another chat is pasted as itself, and is only shared once sent. This
+    // one's own link is not.
+    let other = store.update(cx, |store, _| {
+        store.seed_conversation_for_test(HarnessKind::Codex, "Other", Vec::new())
+    });
+    paste(format!("openae://chat/{other}"), cx);
+    paste("openae://chat/chat".to_owned(), cx);
+    let shared = |cx: &mut gpui_kit::VisualTestContext| {
+        store.read_with(cx, |store, _| {
+            store.live("chat").expect("live").linked.contains(&other)
+        })
+    };
+    panel.read_with(cx, |panel, _| {
+        let names: Vec<_> = panel.attachments.iter().map(Attached::name).collect();
+        assert_eq!(names.len(), 2);
+        assert_eq!(names[1], "Other");
+    });
+    assert!(!shared(cx));
+    cx.update(|_, cx| panel.update(cx, |panel, cx| panel.give_tabs(cx)));
+    assert!(shared(cx));
+    cx.update(|_, cx| panel.update(cx, |panel, _| panel.attachments.truncate(1)));
 
     // A tab closed meanwhile leaves the message instead of going out.
     cx.update(|window, cx| {

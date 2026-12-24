@@ -12,6 +12,7 @@ use sessions::HandoffRecord;
 use crate::chat::store::{ErrorLine, LiveSession, NoticeLine};
 use crate::chat::ui::activity::{self, ActivityGroup, ActivityTool};
 use crate::chat::ui::activity_monitor;
+use crate::chat::ui::from_chat::{Sender, from_chat};
 use crate::ui::glyph::Glyph;
 
 /// One row of the conversation, derived from the live session each frame.
@@ -20,9 +21,20 @@ pub enum ChatRow {
     /// The chat moved to another agent, with what that one was given.
     Handoff(Arc<HandoffRecord>),
     /// A message the person sent.
-    User { text: String },
+    User {
+        text: String,
+        /// Its stored row, for a link to it.
+        message: Option<i64>,
+    },
+    /// A message the agent of another chat wrote.
+    FromChat { from: Sender, text: String },
     /// A markdown reply from the agent, complete or still streaming.
-    Assistant { text: String, streaming: bool },
+    Assistant {
+        text: String,
+        streaming: bool,
+        /// Its stored row, the first of them when it is several.
+        message: Option<i64>,
+    },
     /// One compact activity group: consecutive tool calls and reasoning steps.
     Activity(ActivityGroup),
     /// The sub-agents and background work one step started.
@@ -170,12 +182,13 @@ pub fn build_rows(live: &LiveSession) -> Vec<ChatRow> {
                     message: live.persisted.get(index).copied().flatten(),
                     from_ms: live.said_at_ms(index),
                 });
-                rows.push(ChatRow::User { text: text.clone() });
+                rows.push(said(text, live.persisted.get(index).copied().flatten()));
                 index += 1;
             }
             TranscriptEntry::AssistantText { text } => {
                 // Some providers split a reply into adjacent text blocks;
                 // render them as one continuous markdown message.
+                let message = live.persisted.get(index).copied().flatten();
                 let mut merged = text.clone();
                 let mut next = index + 1;
                 while let Some(TranscriptEntry::AssistantText { text: more }) = entries.get(next) {
@@ -186,6 +199,7 @@ pub fn build_rows(live: &LiveSession) -> Vec<ChatRow> {
                 rows.push(ChatRow::Assistant {
                     text: merged,
                     streaming: false,
+                    message,
                 });
                 index = next;
             }
@@ -260,12 +274,11 @@ pub fn build_rows(live: &LiveSession) -> Vec<ChatRow> {
         rows.push(ChatRow::Assistant {
             text: live.streaming_text.clone(),
             streaming: true,
+            message: None,
         });
     }
     for text in live.waiting_messages() {
-        rows.push(ChatRow::User {
-            text: text.to_owned(),
-        });
+        rows.push(said(text, None));
     }
 
     if let SessionLiveStatus::Retrying {
@@ -317,7 +330,21 @@ pub fn build_rows(live: &LiveSession) -> Vec<ChatRow> {
     rows
 }
 
-/// A message of the user and what followed it.
+/// The row of what the agent was told: by the user, or by another agent.
+fn said(text: &str, message: Option<i64>) -> ChatRow {
+    match from_chat(text) {
+        Some((from, text)) => ChatRow::FromChat {
+            from,
+            text: text.to_owned(),
+        },
+        None => ChatRow::User {
+            text: text.to_owned(),
+            message,
+        },
+    }
+}
+
+/// A message to the agent and what followed it.
 struct Turn {
     /// The first row that belongs to it: the switch before the message, or
     /// the message.
@@ -419,6 +446,7 @@ pub fn row_key(row: &ChatRow, index: usize) -> String {
     match row {
         ChatRow::Handoff(switch) => format!("handoff:{}", switch.id),
         ChatRow::User { .. } => format!("user:{index}"),
+        ChatRow::FromChat { .. } => format!("from-chat:{index}"),
         ChatRow::Assistant {
             streaming: true, ..
         } => format!("assistant-stream:{index}"),
@@ -443,7 +471,13 @@ fn hash_text(text: &str) -> u64 {
 fn row_base_identity(row: &ChatRow) -> String {
     match row {
         ChatRow::Handoff(switch) => format!("handoff:{}", switch.id),
-        ChatRow::User { text } => format!("user:{:x}", hash_text(text)),
+        ChatRow::User { text, .. } => format!("user:{:x}", hash_text(text)),
+        ChatRow::FromChat { from, text } => {
+            format!(
+                "from-chat:{:x}",
+                hash_text(&format!("{}{text}", from.title))
+            )
+        }
         ChatRow::Assistant {
             streaming: true, ..
         } => "assistant:stream".to_owned(),
@@ -515,6 +549,7 @@ fn row_fingerprint(row: &ChatRow) -> u64 {
         // What was handed over never changes.
         ChatRow::Handoff(_)
         | ChatRow::User { .. }
+        | ChatRow::FromChat { .. }
         | ChatRow::Assistant {
             streaming: false, ..
         } => {}

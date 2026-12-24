@@ -235,6 +235,19 @@ pub enum ChatEvent {
         conversation_id: String,
         link: forge::WebLink,
     },
+    /// A chat linked in another one should open beside it.
+    OpenLinked {
+        /// The openAE conversation that links to it.
+        from: String,
+        conversation_id: String,
+        title: String,
+    },
+    /// The same, for a chat of another project.
+    OpenElsewhere {
+        /// That project's folder.
+        root: PathBuf,
+        conversation_id: String,
+    },
 }
 
 /// How many canonical messages a conversation opens with. Older messages
@@ -305,6 +318,8 @@ pub struct LiveSession {
     /// background tasks, dev servers, processes), oldest first. Shared, so
     /// a view can hold them for a frame without copying what they printed.
     pub activities: Arc<Vec<agent::activity::ActivityInfo>>,
+    /// The chats the user lets its agent see besides this one.
+    pub linked: HashSet<String>,
     /// Whether canonical history older than the loaded entries exists.
     pub has_older: bool,
     /// Sequence number of the oldest loaded canonical message, when any.
@@ -338,6 +353,7 @@ impl LiveSession {
             handovers: HashMap::new(),
             brought: HashMap::new(),
             activities: Arc::default(),
+            linked: HashSet::new(),
             has_older: false,
             oldest_seq: None,
         }
@@ -563,6 +579,7 @@ mod database;
 mod events;
 mod handoff;
 mod helpers;
+mod linked;
 mod lists;
 mod manage;
 mod modes;

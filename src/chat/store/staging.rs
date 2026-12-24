@@ -321,6 +321,12 @@ pub(super) fn read_live(db: &SessionStore, record: &ConversationRecord) -> LiveS
         live.keep_handover(handoff);
     }
     live.activities = Arc::new(load_activities(db, &record.id));
+    live.linked = db
+        .linked_chats(&record.id)
+        .log_err("chat", "read which chats are linked")
+        .unwrap_or_default()
+        .into_iter()
+        .collect();
     live.oldest_seq = messages.first().map(|message| message.seq);
     live.has_older =
         messages.len() == HISTORY_PAGE && messages.first().is_some_and(|message| message.seq > 1);

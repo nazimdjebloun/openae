@@ -1,4 +1,7 @@
+use gpui_kit::ClipboardItem;
+
 use super::*;
+use crate::agent_tools::TabLink;
 
 /// Actions for one openAE conversation, shown by the row's right-click menu
 /// and its "…" button.
@@ -56,8 +59,20 @@ impl RowMenu {
                 "Open",
                 self.act(|store, id, cx| store.open_conversation(id, cx)),
             )
-            .action(Lucide::Pencil, "Rename…", self.rename())
-            .rule();
+            .action(Lucide::Pencil, "Rename…", self.rename());
+        // One nothing was sent in has nothing to see.
+        let menu = if self.standing == Standing::Started {
+            let link = TabLink::Chat {
+                conversation: self.id.clone(),
+                message: None,
+            };
+            menu.action(Lucide::Link, "Copy link for agent", move |_, cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string(link.to_string()));
+            })
+        } else {
+            menu
+        }
+        .rule();
         let menu = if self.snoozed {
             menu.action(
                 Lucide::Play,

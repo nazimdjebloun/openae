@@ -13,6 +13,7 @@ use gpui_kit::{
 
 use super::TranscriptView;
 use crate::chat::ui::COLUMN_WIDTH;
+use crate::chat::ui::sent::headline;
 use crate::chat::ui::transcript::ChatRow;
 use crate::ui::glyph::{on, once, snap};
 use crate::ui::runtime::mix;
@@ -44,11 +45,10 @@ pub(super) struct Rail {
 
 /// What a message is called in the list: its first line with words.
 fn first_line(message: &str) -> String {
-    let line = message
-        .lines()
-        .map(str::trim)
-        .find(|line| !line.is_empty())
-        .unwrap_or("Empty message");
+    let line = headline(message);
+    if line.is_empty() {
+        return "Empty message".to_owned();
+    }
     line.chars().take(120).collect()
 }
 
@@ -245,7 +245,7 @@ impl TranscriptView {
     ) -> AnyElement {
         let mut lines: Vec<AnyElement> = Vec::with_capacity(messages.len());
         for (at, row) in messages.iter().copied().enumerate() {
-            let Some(ChatRow::User { text }) = self.rows.get(row) else {
+            let Some(ChatRow::User { text, .. }) = self.rows.get(row) else {
                 continue;
             };
             let words = SharedString::from(first_line(text));

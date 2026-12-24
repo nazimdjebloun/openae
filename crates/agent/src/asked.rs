@@ -54,8 +54,8 @@ pub(crate) fn weight(tool: &str) -> u8 {
     match tool {
         "terminal_list" | "browser_list" | "browser_console" | "browser_network" | "tab_list" => 0,
         "conversation_read" | "github_list" | "pr_read" | "issue_read" | "ci_read" | "ci_wait"
-        | "chat_wait" | "terminal_read" | "terminal_wait" | "browser_read" | "browser_wait"
-        | "browser_screenshot" => 1,
+        | "chat_look" | "chat_wait" | "terminal_read" | "terminal_wait" | "browser_read"
+        | "browser_wait" | "browser_screenshot" => 1,
         // Mostly to read something off the page.
         "browser_run" => 2,
         _ => 3,

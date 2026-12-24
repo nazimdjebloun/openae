@@ -92,6 +92,14 @@ arranged: names of files, pages and terminals, and which lines are selected.
 Terminals and pages you don't share, and what other chats are about, are left
 out.
 
+**Linked chats.** When you send a chat's link to an agent, that agent can look at
+that chat, read all its messages and write in it, also when it belongs to another
+project. What it reads goes to its own AI provider, which may be another one than
+that chat's. It goes one way, and lasts until you press Stop sharing on the link
+in the chat or delete either chat. openAE asks you before an agent writes in
+another chat, unless you let its chat do everything. A link does nothing
+until you send it: one that an agent or a web page wrote gives no access.
+
 **Browser.** Browser tabs run in a Chromium of openAE's own, apart from the
 browser you use. Its reporting, syncing and background updates are turned off.
 Cookies and sign-ins are kept in memory and forgotten when openAE closes; there
@@ -109,7 +117,7 @@ to stop that. If you switch a conversation to another agent, openAE gives the
 new one the messages it hasn't seen, so they go to the second provider too. In
 a long chat the agent you leave is first asked for a summary, unless you turn
 that off in Settings → General. An agent can also read the earlier messages of
-the chat it works in, and only that one. What was passed on is kept with the
+the chat it works in, of chats it started, and of those you link. What was passed on is kept with the
 chat, where you can read it.
 
 What these services do with your data is covered by their own policies:

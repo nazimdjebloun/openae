@@ -11,7 +11,7 @@ use forge::{RemoteRepo, WebItem, WebLink};
 use gpui_kit::{App, Context, SharedString, Task, WeakEntity, Window};
 
 use super::TranscriptView;
-use crate::agent_tools::github::remote_of;
+use crate::agent_tools::{chat_at, github::remote_of};
 use crate::agent_tools::{file_address, file_at};
 use crate::chat::ui::activity::{ActivityTool, ToolCategory, listed_file, resolve_mention};
 use crate::chat::ui::seen::{self, Seen};
@@ -275,6 +275,10 @@ pub(super) fn follow(view: &WeakEntity<TranscriptView>, link: &str, cx: &mut App
         open_web(view, link, cx);
         return;
     }
+    if let Some((chat, _)) = chat_at(link) {
+        open_chat(view, &chat, cx);
+        return;
+    }
     let (address, line) = match link.rsplit_once("#L") {
         Some((address, line)) => (address, line.parse().ok()),
         None => (link, None),
@@ -292,6 +296,18 @@ pub(super) fn follow(view: &WeakEntity<TranscriptView>, link: &str, cx: &mut App
     let files = &this.read(cx).links.files;
     let edited = files.iter().any(|(file, edited)| *edited && *file == path);
     super::rows::open_listed_file(view, path, line, edited, cx);
+}
+
+/// Opens another chat beside this one. Looking at it gives this chat's agent
+/// nothing.
+pub(super) fn open_chat(view: &WeakEntity<TranscriptView>, chat: &str, cx: &mut App) {
+    view.update(cx, |view, cx| {
+        let conversation_id = view.conversation_id.clone();
+        view.store.update(cx, |store, cx| {
+            store.request_open_chat(&conversation_id, chat, cx);
+        });
+    })
+    .ok();
 }
 
 /// Opens what `link` leads to in a tab beside the chat.
@@ -331,6 +347,7 @@ impl TranscriptView {
                 ChatRow::Assistant {
                     text,
                     streaming: false,
+                    ..
                 } => Some((text_key(text), text)),
                 _ => None,
             })
@@ -412,7 +429,7 @@ impl TranscriptView {
         let mut start = 0;
         for (index, chat_row) in self.rows.iter().enumerate() {
             match chat_row {
-                ChatRow::User { text } => {
+                ChatRow::User { text, .. } => {
                     if index == row {
                         start = all.len();
                     }

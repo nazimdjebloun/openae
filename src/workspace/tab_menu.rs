@@ -12,6 +12,7 @@ use super::Workspace;
 use crate::agent_tools::TabLink;
 use crate::browser::BrowserPanel;
 use crate::chat::ChatPanel;
+use crate::chat::store::Standing;
 use crate::tab::{self, TabKind};
 use crate::terminals::TerminalPanel;
 use crate::ui::ActionMenu;
@@ -36,7 +37,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let link = self.tab_link(panel, cx);
-        let chat = self.chat_to_add_to(cx);
+        let chat = self.chat_to_add_to(panel, cx);
         let this = cx.weak_entity();
         let menu = cx.new(|cx| {
             let mut menu = ActionMenu::new(cx);
@@ -75,7 +76,8 @@ impl Workspace {
         cx.notify();
     }
 
-    /// What names the terminal, page or file `panel` shows.
+    /// What names the terminal, page, file or chat `panel` shows. A chat nothing
+    /// was sent in has nothing to see.
     fn tab_link(&self, panel: PanelId, cx: &App) -> Option<TabLink> {
         let view = self.panel(panel, cx)?;
         if let Some(panel) = view.as_any().downcast_ref::<Entity<TerminalPanel>>() {
@@ -85,6 +87,14 @@ impl Workspace {
         if let Some(panel) = view.as_any().downcast_ref::<Entity<BrowserPanel>>() {
             let id = panel.read(cx).page().read(cx).id().clone();
             return Some(TabLink::Page(id));
+        }
+        if let Some(panel) = view.as_any().downcast_ref::<Entity<ChatPanel>>() {
+            let conversation = panel.read(cx).conversation_id().to_owned();
+            let started = self.chats.read(cx).standing(&conversation, cx) == Standing::Started;
+            return started.then_some(TabLink::Chat {
+                conversation,
+                message: None,
+            });
         }
         match tab::kind_of(&view, cx)? {
             TabKind::File(id) | TabKind::Diff(id, _) => {
@@ -103,14 +113,15 @@ impl Workspace {
             TabLink::Page(id) => {
                 self.find_tab(cx, |panel: &BrowserPanel| panel.page().read(cx).id() == id)
             }
-            TabLink::File(_) => None,
+            TabLink::File(_) | TabLink::Chat { .. } => None,
         }
     }
 
     /// The chat the user was last in, or one that is on show, and the words
-    /// for adding to it. They name it when there are others.
-    fn chat_to_add_to(&self, cx: &App) -> Option<(PanelId, SharedString)> {
-        let is_chat = |panel: &PanelId| self.chat_panel(*panel, cx).is_some();
+    /// for adding `what` to it, which it isn't itself. They name it when there
+    /// are others.
+    fn chat_to_add_to(&self, what: PanelId, cx: &App) -> Option<(PanelId, SharedString)> {
+        let is_chat = |panel: &PanelId| *panel != what && self.chat_panel(*panel, cx).is_some();
         let panes = self.panes(cx);
         let chats: Vec<PanelId> = panes
             .iter()
@@ -125,7 +136,7 @@ impl Workspace {
                 .find(is_chat)
         };
         let chat = last.or_else(shown).or_else(|| chats.first().copied())?;
-        let words = if chats.len() > 1 {
+        let words = if chats.len() > 1 || self.chat_panel(what, cx).is_some() {
             let (label, ..) = tab::face(&self.panel(chat, cx)?, cx);
             let mut name: String = label.chars().take(LONGEST).collect();
             if name.len() < label.len() {
