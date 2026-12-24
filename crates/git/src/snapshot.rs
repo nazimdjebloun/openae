@@ -17,7 +17,7 @@ use crate::refs::{
     read_submodules_in, read_worktrees_in,
 };
 use crate::repo::{RepoInfo, discover};
-use crate::status::{WorktreeStatus, read_worktree_status_in, refresh_paths_in};
+use crate::status::{WorktreeStatus, read_worktree_status_in, refresh_paths_in, split_ignored};
 
 /// Which parts of a [`Snapshot`] to read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -67,6 +67,10 @@ pub struct Snapshot {
     pub worktrees: Option<Vec<WorktreeEntry>>,
     /// The worktree's submodules.
     pub submodules: Option<Vec<Submodule>>,
+    /// Folders among the paths of a [`read_snapshot_paths`] that git ignores
+    /// and that hold nothing it tracks. What changes there says nothing,
+    /// until the rules or the index change.
+    pub ignored: Vec<PathBuf>,
 }
 
 /// Reads the repo containing `root` (the folder the app opened). `None`
@@ -105,13 +109,14 @@ pub fn read_snapshot(root: &Path, scope: Scope) -> Result<Option<Snapshot>, GitE
         stashes,
         worktrees,
         submodules,
+        ignored: Vec::new(),
     }))
 }
 
 /// Reads the status of `paths` (files or folders that changed on disk, under
 /// `root`) again and merges it into `prev`, the last status: what a file
 /// edit can change, without scanning the whole work tree. Paths outside the
-/// work tree are skipped. Refs are not read. `None` outside a repo.
+/// work tree are skipped, and so are those git ignores. Refs are not read. `None` outside a repo.
 pub fn read_snapshot_paths(
     root: &Path,
     prev: &WorktreeStatus,
@@ -120,6 +125,7 @@ pub fn read_snapshot_paths(
     let Some((info, repo)) = discover(root)? else {
         return Ok(None);
     };
+    let mut ignored = Vec::new();
     let (status, marks) = match info.workdir.as_deref() {
         Some(workdir) => {
             let base = repo_base(workdir, root);
@@ -127,7 +133,9 @@ pub fn read_snapshot_paths(
                 .iter()
                 .filter_map(|path| repo_relative(&base, path))
                 .collect();
-            let status = refresh_paths_in(&repo, &info, prev, relative)?;
+            let split = split_ignored(&repo, prev, relative)?;
+            ignored.extend(split.ignored.iter().map(|folder| base.join(folder)));
+            let status = refresh_paths_in(&repo, &info, prev, split.kept)?;
             let marks = tree_marks(&info, &status, root);
             (Some(status), Some(marks))
         }
@@ -141,6 +149,7 @@ pub fn read_snapshot_paths(
         stashes: None,
         worktrees: None,
         submodules: None,
+        ignored,
     }))
 }
 

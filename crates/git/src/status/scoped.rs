@@ -1,7 +1,9 @@
 //! Re-reading only some paths and merging them into the last status.
 
 use gix::bstr::{BString, ByteSlice};
-use gix::status::{Item, UntrackedFiles};
+use gix::status::UntrackedFiles;
+
+use files_core::file_tree::IGNORE_FILE;
 
 use super::{Files, read_worktree_status_in};
 use crate::error::GitError;
@@ -24,7 +26,7 @@ pub(crate) fn refresh_paths_in(
     prev: &WorktreeStatus,
     paths: Vec<String>,
 ) -> Result<WorktreeStatus, GitError> {
-    let paths = collapse(paths, MAX_PATHSPECS);
+    let paths = collapse(paths.into_iter().map(ruled_by).collect(), MAX_PATHSPECS);
     if paths.is_empty() {
         return Ok(prev.clone());
     }
@@ -42,14 +44,12 @@ pub(crate) fn refresh_paths_in(
         .status(gix::progress::Discard)
         .map_err(|err| read_error(err.to_string()))?
         .untracked_files(UntrackedFiles::Files)
-        .into_iter(specs.clone())
+        // Without `HEAD` against the index: that side is kept from `prev`.
+        .into_index_worktree_iter(specs.clone())
         .map_err(|err| read_error(err.to_string()))?;
     let mut fresh = Files::default();
     for item in items {
-        // The `HEAD`/index side is kept from `prev`.
-        if let Item::IndexWorktree(item) = item.map_err(|err| read_error(err.to_string()))? {
-            fresh.unstaged(&item);
-        }
+        fresh.unstaged(&item.map_err(|err| read_error(err.to_string()))?);
     }
 
     // The status matched the paths with gix's own rules (case folding
@@ -86,6 +86,16 @@ pub(crate) fn refresh_paths_in(
         }
     }
     Ok(files.finish())
+}
+
+/// What a change to `path` can move: a `.gitignore` decides about everything
+/// next to it and below, anything else only about itself.
+fn ruled_by(path: String) -> String {
+    match path.rsplit_once('/') {
+        Some((folder, IGNORE_FILE)) => folder.to_owned(),
+        None if path == IGNORE_FILE => String::new(),
+        _ => path,
+    }
 }
 
 /// Forgets what the work tree side of a status said about `entry`, which is

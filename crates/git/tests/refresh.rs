@@ -205,3 +205,57 @@ fn names_with_glob_characters_are_taken_literally() {
     write(root, "a[1].txt", "edited\n");
     refresh_matches_full(root, &before, &["a[1].txt"]);
 }
+
+#[test]
+fn ignored_folders_are_named_unless_something_there_is_tracked() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    init_with(root, &[("out/kept.txt", "k\n"), ("src/a.txt", "a\n")]);
+    write(root, ".gitignore", "out/\nbuild/\n*.log\n");
+    git(root, &["add", ".gitignore"]);
+    git(root, &["commit", "-q", "-m", "rules"]);
+    let before = full(root);
+
+    let changed = [
+        "app/build/x/y.o",
+        "build",
+        "out/new.txt",
+        "src/a.log",
+        "src/new.txt",
+    ];
+    for path in ["app/build/x/y.o", "build/z.o", "out/new.txt", "src/a.log"] {
+        write(root, path, "x");
+    }
+    write(root, "src/new.txt", "x");
+    let paths = changed.map(|path| root.join(path));
+    let refreshed = read_snapshot_paths(root, status_of(&before), &paths)
+        .expect("refresh reads")
+        .expect("a repo");
+    let ignored: Vec<PathBuf> = [root.join("app").join("build"), root.join("build")].into();
+    assert_eq!(refreshed.ignored, ignored);
+    refresh_matches_full(root, &before, &changed);
+}
+
+#[test]
+fn new_ignore_rules_count_for_everything_below_them() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    init_with(root, &[("app/a.txt", "a\n")]);
+    write(root, "app/gen/one.txt", "1\n");
+    write(root, "app/gen/two.txt", "2\n");
+    write(root, "other.txt", "o\n");
+    let before = full(root);
+    assert_eq!(status_of(&before).untracked().count(), 3);
+
+    // Files that were listed go away, also when they change themselves.
+    write(root, "app/.gitignore", "gen/\n");
+    write(root, "app/gen/one.txt", "11\n");
+    let changed = ["app/.gitignore", "app/gen/one.txt"];
+    let status = refresh_matches_full(root, &before, &changed);
+    assert_eq!(status.untracked().count(), 2);
+
+    let before = full(root);
+    std::fs::remove_file(root.join("app/.gitignore")).unwrap();
+    let status = refresh_matches_full(root, &before, &changed[..1]);
+    assert_eq!(status.untracked().count(), 3);
+}

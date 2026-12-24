@@ -80,3 +80,63 @@ fn path_in_joins_with_the_platform_separator() {
         Path::new("root").join("src").join("deep").join("x.rs")
     );
 }
+
+/// Big work trees are read by git, the rest by gix; both must say the same.
+#[test]
+fn git_and_gix_agree() {
+    let dir = assert_fs::TempDir::new().expect("temp dir");
+    let root = dir.path();
+    let git = |args: &[&str]| {
+        let who = ["-c", "user.name=openAE", "-c", "user.email=o@example.com"];
+        let quiet = ["-c", "commit.gpgsign=false", "-c", "core.autocrlf=false"];
+        let args = [&who[..], &quiet[..], args].concat();
+        crate::cli::run_git(root, &args, None)
+    };
+    let write = |path: &str, text: &str| {
+        let path = root.join(path);
+        std::fs::create_dir_all(path.parent().expect("a folder")).expect("mkdir");
+        std::fs::write(path, text).expect("write");
+    };
+    git(&["init", "-q", "-b", "main"]).expect("init");
+    for name in ["both", "edited", "gone", "gone on disk", "script", "kept"] {
+        write(&format!("src/{name}"), &format!("{name}\n"));
+    }
+    write(
+        "src/old name",
+        "a file that moves\nwith a few lines\nin it\n",
+    );
+    write("clash", "one\n");
+    write(".gitignore", "out/\n");
+    git(&["add", "-A"]).expect("add");
+    git(&["commit", "-q", "-m", "first"]).expect("commit");
+    git(&["checkout", "-q", "-b", "other"]).expect("branch");
+    write("clash", "theirs\n");
+    git(&["commit", "-q", "-am", "theirs"]).expect("commit");
+    git(&["checkout", "-q", "main"]).expect("back");
+    write("clash", "ours\n");
+    git(&["commit", "-q", "-am", "ours"]).expect("commit");
+    git(&["merge", "-q", "other"]).expect_err("stops on the conflict");
+
+    write("src/both", "staged\n");
+    git(&["add", "src/both"]).expect("add");
+    write("src/both", "and edited\n");
+    write("src/edited", "more\n");
+    git(&["rm", "-q", "src/gone"]).expect("rm");
+    git(&["rm", "-q", "--cached", "src/kept"]).expect("rm from the index");
+    std::fs::remove_file(root.join("src/gone on disk")).expect("remove");
+    git(&["mv", "src/old name", "src/ñew name"]).expect("mv");
+    git(&["update-index", "--chmod=+x", "src/script"]).expect("chmod");
+    write("announced", "soon\n");
+    git(&["add", "-N", "announced"]).expect("add -N");
+    write("new/deep/file", "new\n");
+    write("out/ignored", "x\n");
+    write("nested/file", "in a repo of its own\n");
+    git(&["init", "-q", "nested"]).expect("init nested");
+
+    let info = crate::open(root).expect("opens").expect("a repo");
+    let repo = crate::repo::open_gix(&info).expect("opens");
+    let by_gix = super::read_with_gix(&repo).expect("gix reads");
+    let by_git = super::porcelain::read(root).expect("git reads");
+    assert!(by_gix.files.len() >= 11, "{by_gix:#?}");
+    assert_eq!(by_git, by_gix);
+}

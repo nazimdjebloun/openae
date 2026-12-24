@@ -26,7 +26,10 @@ use gix::status::{Item, UntrackedFiles, index_worktree};
 use crate::error::GitError;
 use crate::repo::{RepoInfo, open_gix, read_error};
 
+mod ignored;
+mod porcelain;
 mod scoped;
+pub(crate) use ignored::split_ignored;
 pub(crate) use scoped::refresh_paths_in;
 #[cfg(test)]
 mod tests;
@@ -195,11 +198,21 @@ pub(crate) fn read_worktree_status_in(
     repo: &gix::Repository,
     info: &RepoInfo,
 ) -> Result<WorktreeStatus, GitError> {
-    if info.workdir.is_none() {
+    let Some(workdir) = info.workdir.as_deref() else {
         return Err(GitError::NoWorktree {
             path: info.worktree.git_dir().to_path_buf(),
         });
+    };
+    // Should git not manage, gix may: it needs no `git` installed.
+    if porcelain::is_big(&repo.index_path())
+        && let Ok(status) = porcelain::read(workdir)
+    {
+        return Ok(status);
     }
+    read_with_gix(repo)
+}
+
+fn read_with_gix(repo: &gix::Repository) -> Result<WorktreeStatus, GitError> {
     let read_error = read_error(repo, "status");
     let items = repo
         .status(gix::progress::Discard)
