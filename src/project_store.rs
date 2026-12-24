@@ -10,6 +10,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AppContext, SharedString, Task};
@@ -21,6 +22,23 @@ use projects::{
 };
 
 use crate::background_write::{BackgroundWrite, WriteDriver};
+
+/// How long opening a project waits for its folder to answer. A folder on
+/// this computer takes microseconds; Windows needs 20 seconds to give up on a
+/// network drive that isn't there.
+const FOLDER_WAIT: Duration = Duration::from_millis(100);
+
+/// What is known about a project's folder.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Folder {
+    /// It was there when last looked at, or nobody has looked yet.
+    #[default]
+    There,
+    /// It isn't there.
+    Gone,
+    /// It hasn't answered yet: a network drive that is asleep or out of reach.
+    Silent,
+}
 
 /// One write waiting for the background writer, oldest first.
 enum Op {
@@ -67,6 +85,12 @@ pub struct ProjectStore {
     states: HashMap<ProjectId, WorkspaceState>,
     /// Projects whose layout file a newer openAE wrote: never written over.
     locked_states: HashSet<ProjectId>,
+    /// What each project's folder was when last looked at. Drawing only reads
+    /// this: asking the disk there would stop the window for as long as a
+    /// lost network drive takes.
+    folders: HashMap<ProjectId, Folder>,
+    /// The looks at folders that haven't answered yet.
+    looking: HashMap<ProjectId, Task<()>>,
     /// Resolved avatar images. A project missing here hasn't been looked up.
     icons: HashMap<ProjectId, Option<PathBuf>>,
     /// The background favicon lookup, while one runs.
@@ -118,6 +142,8 @@ impl ProjectStore {
             locked,
             states: HashMap::new(),
             locked_states: HashSet::new(),
+            folders: HashMap::new(),
+            looking: HashMap::new(),
             icons: HashMap::new(),
             resolving: None,
             launch_note,
@@ -168,8 +194,107 @@ impl ProjectStore {
         self.icons.get(id).cloned().flatten()
     }
 
+    /// What is known about `id`'s folder.
+    pub fn folder(&self, id: &ProjectId) -> Folder {
+        self.folders.get(id).copied().unwrap_or_default()
+    }
+
+    /// Looks at every project's folder again, in the background and each on
+    /// its own, so one that doesn't answer holds up no other.
+    pub fn look_at_folders(&mut self, cx: &mut Context<Self>) {
+        for project in self.registry.projects.clone() {
+            self.look_at_folder(&project, cx);
+        }
+    }
+
+    fn look_at_folder(&mut self, project: &Project, cx: &mut Context<Self>) {
+        if self.looking.contains_key(&project.id) {
+            return;
+        }
+        let path = project.path.clone();
+        if cfg!(test) {
+            // The test scheduler takes no wake-ups from other threads.
+            self.folder_answered(&project.id, &project.path, path.is_dir(), cx);
+        } else {
+            let look = smol::unblock(move || path.is_dir());
+            self.wait_for_folder(project, look, cx);
+        }
+    }
+
+    /// Takes the answer of `look` once it is there.
+    fn wait_for_folder(
+        &mut self,
+        project: &Project,
+        look: impl Future<Output = bool> + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let (id, path) = (project.id.clone(), project.path.clone());
+        let task = cx.spawn(async move |this, cx| {
+            let there = look.await;
+            this.update(cx, |this, cx| {
+                this.looking.remove(&id);
+                this.folder_answered(&id, &path, there, cx);
+            })
+            .ok();
+        });
+        self.looking.insert(project.id.clone(), task);
+    }
+
+    fn folder_answered(
+        &mut self,
+        id: &ProjectId,
+        path: &Path,
+        there: bool,
+        cx: &mut Context<Self>,
+    ) {
+        // Removed or relinked meanwhile: the answer is about another folder.
+        if self.registry.get(id).is_none_or(|now| now.path != path) {
+            return;
+        }
+        let folder = if there { Folder::There } else { Folder::Gone };
+        if self.folders.insert(id.clone(), folder).unwrap_or_default() != folder {
+            cx.notify();
+        }
+        self.resolve_icons(cx);
+    }
+
+    /// Looks at `id`'s folder now, to open it, and waits [`FOLDER_WAIT`] at
+    /// most. One that needs longer is [`Folder::Silent`]; the store notifies
+    /// once it answers.
+    pub fn look_before_opening(&mut self, id: &ProjectId, cx: &mut Context<Self>) -> Folder {
+        let Some(project) = self.project(id) else {
+            return Folder::Gone;
+        };
+        if self.looking.contains_key(id) && self.folder(id) != Folder::There {
+            return self.folder(id);
+        }
+        let path = project.path.clone();
+        if cfg!(test) {
+            self.folder_answered(id, &project.path, path.is_dir(), cx);
+            return self.folder(id);
+        }
+        let mut look = smol::unblock(move || path.is_dir());
+        let answer = smol::block_on(smol::future::or(
+            async { Some((&mut look).await) },
+            async {
+                smol::Timer::after(FOLDER_WAIT).await;
+                None
+            },
+        ));
+        match answer {
+            Some(there) => self.folder_answered(id, &project.path, there, cx),
+            None => {
+                self.folders.insert(id.clone(), Folder::Silent);
+                self.wait_for_folder(&project, look, cx);
+                cx.notify();
+            }
+        }
+        self.folder(id)
+    }
+
     /// Looks up the avatar image of every project not looked up yet, off
     /// the main thread (a favicon search reads several paths per project).
+    /// Folders that aren't there wait until they are.
     pub fn resolve_icons(&mut self, cx: &mut Context<Self>) {
         if self.resolving.is_some() {
             return;
@@ -179,6 +304,10 @@ impl ProjectStore {
             .projects
             .iter()
             .filter(|project| !self.icons.contains_key(&project.id))
+            .filter(|project| {
+                matches!(project.icon, projects::ProjectIcon::Custom(_))
+                    || self.folders.get(&project.id) == Some(&Folder::There)
+            })
             .cloned()
             .collect();
         if pending.is_empty() {
@@ -323,6 +452,8 @@ impl ProjectStore {
             return;
         }
         self.states.remove(id);
+        self.folders.remove(id);
+        self.looking.remove(id);
         self.icons.remove(id);
         self.state_notes.remove(id);
         let keep_file = self.locked_states.remove(id);
@@ -380,6 +511,8 @@ impl ProjectStore {
             ));
         }
         self.registry.relink(id, path);
+        self.folders.remove(id);
+        self.looking.remove(id);
         self.icons.remove(id);
         self.registry_changed(cx);
         Ok(())
@@ -438,6 +571,16 @@ impl ProjectStore {
 
     fn registry_changed(&mut self, cx: &mut Context<Self>) {
         cx.notify();
+        let new: Vec<Project> = self
+            .registry
+            .projects
+            .iter()
+            .filter(|project| !self.folders.contains_key(&project.id))
+            .cloned()
+            .collect();
+        for project in new {
+            self.look_at_folder(&project, cx);
+        }
         self.resolve_icons(cx);
         if self.dir.is_none() || self.locked {
             return;
@@ -500,7 +643,7 @@ mod tests {
     use assert_fs::prelude::*;
     use gpui_kit::{AppContext as _, TestAppContext};
 
-    use super::ProjectStore;
+    use super::{Folder, ProjectStore};
     use projects::state::WorkspaceState;
     use projects::{PROJECTS_FILE, load_projects, project_state_path};
 
@@ -536,6 +679,29 @@ mod tests {
         let state_file = project_state_path(state_dir.path(), &id);
         assert!(state_file.is_file());
         assert!(work.path().is_dir());
+    }
+
+    #[gpui_kit::test]
+    fn a_folder_that_goes_and_comes_back_is_noticed(cx: &mut TestAppContext) {
+        let work = TempDir::new().expect("temp dir");
+        let folder = work.child("project");
+        folder.create_dir_all().expect("mkdir");
+        let store = cx.new(|_| ProjectStore::in_memory());
+        let id = store
+            .update(cx, |store, cx| store.add_path(folder.path(), cx))
+            .expect("add");
+        let look = |cx: &mut TestAppContext| {
+            store.update(cx, |store, cx| {
+                store.look_at_folders(cx);
+                store.folder(&id)
+            })
+        };
+        assert_eq!(look(cx), Folder::There);
+        std::fs::remove_dir(folder.path()).expect("rmdir");
+        assert_eq!(look(cx), Folder::Gone);
+        folder.create_dir_all().expect("mkdir");
+        let opened = store.update(cx, |store, cx| store.look_before_opening(&id, cx));
+        assert_eq!(opened, Folder::There);
     }
 
     #[gpui_kit::test]

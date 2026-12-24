@@ -9,6 +9,8 @@ pub(super) struct TileMenu {
     pub(super) settings: Entity<crate::settings_store::SettingsStore>,
     pub(super) sessions: crate::chat::Database,
     pub(super) project: Project,
+    /// Its folder isn't there, or doesn't answer.
+    pub(super) missing: bool,
 }
 
 impl TileMenu {
@@ -17,7 +19,6 @@ impl TileMenu {
         menu: gpui_kit::component::menu::PopupMenu,
     ) -> gpui_kit::component::menu::PopupMenu {
         let id = self.project.id.clone();
-        let exists = self.project.exists();
         let pinned = self.project.pinned;
         let color_next = (self.project.color_index() + 1) % COLOR_COUNT;
         let open = {
@@ -149,7 +150,7 @@ impl TileMenu {
             let path = self.project.path.clone();
             PopupMenuItem::new("Reveal in file manager")
                 .icon(IconName::ExternalLink)
-                .disabled(!exists)
+                .disabled(self.missing)
                 .on_click(move |_, _, _| reveal_in_file_manager(&path))
         };
         let remove = {

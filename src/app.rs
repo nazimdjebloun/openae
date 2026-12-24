@@ -108,9 +108,9 @@ pub fn run() {
             let snapshot = settings.settings().clone();
             let settings = cx.new(|_| settings);
             let projects = cx.new(|_| projects);
-            // Favicons are found off the main thread; tiles show initials
-            // until they arrive.
-            projects.update(cx, |store, cx| store.resolve_icons(cx));
+            // Folders are looked at and favicons found off the main thread;
+            // tiles show initials until they arrive.
+            projects.update(cx, |store, cx| store.look_at_folders(cx));
             crate::ui::runtime::apply(&snapshot, false);
             crate::terminals::list::apply(&snapshot, cx);
             crate::browser::list::apply(&snapshot, cx);

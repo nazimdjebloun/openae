@@ -9,6 +9,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, ClickEvent, Div, FontWeight, div, hsla};
 
 use crate::commands::{self};
+use crate::project_store::Folder;
 use crate::ui::{self, color, size, space, text};
 
 use super::{Panel, Workspace, new_tab};
@@ -169,6 +170,21 @@ impl Workspace {
             .project(cx)
             .map(|project| project.name)
             .unwrap_or_else(|| "Project".to_owned());
+        let silent = self
+            .project_id
+            .as_ref()
+            .is_some_and(|id| self.projects.read(cx).folder(id) == Folder::Silent);
+        let (title, hint) = if silent {
+            (
+                format!("{name} folder isn't answering"),
+                "It may be on a network drive that is asleep or out of reach. openAE opens it as soon as it answers.",
+            )
+        } else {
+            (
+                format!("{name} folder not found"),
+                "Relink it to a folder to keep its saved tabs, or remove the project from openAE.",
+            )
+        };
         v_flex()
             .size_full()
             .items_center()
@@ -183,7 +199,7 @@ impl Workspace {
                 div()
                     .text_size(text::lg())
                     .font_weight(FontWeight::MEDIUM)
-                    .child(format!("{name} folder not found")),
+                    .child(title),
             )
             .child(
                 div()
@@ -199,7 +215,7 @@ impl Workspace {
                     .text_center()
                     .text_size(text::sm())
                     .text_color(color::text_secondary())
-                    .child("Relink it to a folder to keep its saved tabs, or remove the project from openAE."),
+                    .child(hint),
             )
             .child(
                 h_flex()

@@ -135,11 +135,6 @@ impl Project {
         }
     }
 
-    /// Whether the project's folder is still there.
-    pub fn exists(&self) -> bool {
-        self.path.is_dir()
-    }
-
     /// The monogram color index: the user's choice, or a stable one derived
     /// from the id.
     pub fn color_index(&self) -> u8 {

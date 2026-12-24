@@ -27,7 +27,7 @@ use projects::{
 
 use crate::chat::at_work::AtWork;
 use crate::commands::OpenFolder;
-use crate::project_store::ProjectStore;
+use crate::project_store::{Folder, ProjectStore};
 use crate::ui::tokens::{color, radius, size, space, text};
 use crate::ui::{self, PromptField};
 
@@ -222,7 +222,15 @@ impl Workspace {
     /// one.
     pub(super) fn project_switcher(&self, project: String, cx: &Context<Self>) -> impl IntoElement {
         let this = cx.entity().downgrade();
-        let listed = self.projects.read(cx).ordered();
+        let store = self.projects.read(cx);
+        let listed: Vec<(Project, Folder)> = store
+            .ordered()
+            .into_iter()
+            .map(|project| {
+                let folder = store.folder(&project.id);
+                (project, folder)
+            })
+            .collect();
         let current = self.project_id.clone();
         Button::new("project-switcher")
             .label(project)
@@ -231,11 +239,11 @@ impl Workspace {
             .dropdown_caret(true)
             .tooltip("Switch project")
             .dropdown_menu(move |mut menu, _, _| {
-                for item in &listed {
-                    let name = if item.exists() {
-                        item.name.clone()
-                    } else {
-                        format!("{} (missing)", item.name)
+                for (item, folder) in &listed {
+                    let name = match folder {
+                        Folder::There => item.name.clone(),
+                        Folder::Gone => format!("{} (missing)", item.name),
+                        Folder::Silent => format!("{} (not answering)", item.name),
                     };
                     let parent = item.path.display().to_string();
                     let is_current = current.as_ref() == Some(&item.id);
@@ -337,10 +345,12 @@ impl Workspace {
         active: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let missing = !project.exists();
+        let folder = self.projects.read(cx).folder(&project.id);
+        let missing = folder != Folder::There;
         let agents = self.agents_at_work.read(cx).of(&project.path);
         let tooltip = match agents {
-            _ if missing => format!("{} (folder missing)", project.name),
+            _ if folder == Folder::Gone => format!("{} (folder missing)", project.name),
+            _ if missing => format!("{} (folder not answering)", project.name),
             AtWork { waiting: 1, .. } => format!("{} · 1 chat is waiting for you", project.name),
             AtWork { waiting, .. } if waiting > 1 => {
                 format!("{} · {waiting} chats are waiting for you", project.name)
@@ -359,6 +369,7 @@ impl Workspace {
             settings: self.settings.clone(),
             sessions: self.chats.read(cx).database(),
             project: project.clone(),
+            missing,
         };
         let drag = DragProject {
             project: project.clone(),

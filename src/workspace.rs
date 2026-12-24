@@ -29,7 +29,7 @@ use crate::git::diff_panel::{DiffPrefs, DiffSource, DiffTarget};
 use crate::git::repo_store::RepoStore;
 use crate::git::source_control::SourceControl;
 use crate::perf;
-use crate::project_store::ProjectStore;
+use crate::project_store::{Folder, ProjectStore};
 use crate::provider_updates::ProviderUpdates;
 use crate::settings_store::SettingsStore;
 use crate::tab::{self};
@@ -117,7 +117,7 @@ pub struct Workspace {
     project_id: Option<ProjectId>,
     /// The project's registered folder, even when it is missing.
     project_path: Option<PathBuf>,
-    /// The project's folder that was not found, if it is missing.
+    /// The project's folder, if it wasn't found or doesn't answer.
     missing: Option<PathBuf>,
     /// App-wide settings, observed for live changes.
     settings: Entity<SettingsStore>,
@@ -239,7 +239,11 @@ impl Workspace {
             .and_then(|id| projects.read(cx).project(id));
         let project_id = project.as_ref().map(|project| project.id.clone());
         let project_path = project.as_ref().map(|project| project.path.clone());
-        let missing = project_path.clone().filter(|path| !path.is_dir());
+        // A folder that doesn't answer in time counts as missing until it does.
+        let there = project_id.as_ref().is_none_or(|id| {
+            projects.update(cx, |store, cx| store.look_before_opening(id, cx)) == Folder::There
+        });
+        let missing = project_path.clone().filter(|_| !there);
         let root = match &project_path {
             Some(path) if missing.is_none() => path.clone(),
             _ => placeholder_root(),
@@ -469,6 +473,13 @@ impl Workspace {
         let projects_changed = cx.observe_in(&projects, window, |this, _, window, cx| {
             this.sync_project(window, cx);
         });
+        // Coming back to openAE is when a folder may have come or gone.
+        let activated = cx.observe_window_activation(window, |this, window, cx| {
+            if window.is_window_active() {
+                this.projects
+                    .update(cx, |store, cx| store.look_at_folders(cx));
+            }
+        });
         // Following the system appearance flips the palette with the OS.
         let appearance_changed = {
             let weak = cx.entity().downgrade();
@@ -534,6 +545,7 @@ impl Workspace {
                 closing,
                 settings_changed,
                 projects_changed,
+                activated,
                 appearance_changed,
                 chats_events,
                 chats_asking,
@@ -602,7 +614,8 @@ impl Workspace {
             self.rebuild_project(next, window, cx);
             return;
         };
-        let now_missing = (!project.path.is_dir()).then(|| project.path.clone());
+        let there = self.projects.read(cx).folder(&id) == Folder::There;
+        let now_missing = (!there).then(|| project.path.clone());
         let path_changed = self.project_path.as_deref() != Some(project.path.as_path());
         if path_changed || now_missing != self.missing {
             if self.missing.is_none() && !(path_changed && now_missing.is_some()) {
