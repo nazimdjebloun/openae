@@ -214,6 +214,17 @@ impl Database {
             .unwrap_or_default()
     }
 
+    /// The chats of every project that have something typed and not sent, each
+    /// with its project.
+    pub(in crate::chat) fn read_unsent(
+        &self,
+    ) -> smol::channel::Receiver<Option<Vec<(String, String)>>> {
+        self.ask(|db| {
+            db.chats_with_drafts()
+                .log_err("chat", "read which projects have drafts")
+        })
+    }
+
     /// Drops what was read ahead and not used: it gets old.
     pub(crate) fn forget_ahead(&self) {
         *self.ahead.lock() = None;

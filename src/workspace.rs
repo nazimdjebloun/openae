@@ -19,6 +19,7 @@ use gpui_kit::{
 };
 
 use crate::chat::at_work::AgentsAtWork;
+use crate::chat::unsent_projects::UnsentProjects;
 use crate::chat::{ChatEvent, ChatStore, Folders, SessionList, pool};
 use crate::editor::status_bar::{self};
 use crate::files::documents::Documents;
@@ -167,6 +168,8 @@ pub struct Workspace {
     chats_waiting: usize,
     /// What the agents of every project do, for the rail's tiles.
     agents_at_work: Entity<AgentsAtWork>,
+    /// The projects with a message typed and not sent, likewise.
+    unsent_projects: Entity<UnsentProjects>,
     /// Newer versions of the agents, for the rail.
     updates: Entity<ProviderUpdates>,
     /// Every repo of the workspace, the opened folder's first.
@@ -391,6 +394,10 @@ impl Workspace {
         let agents_at_work = AgentsAtWork::shared(cx);
         agents_at_work.update(cx, |agents, cx| agents.track(&chats, cx));
         let agents_changed = cx.observe(&agents_at_work, |_, _, cx| cx.notify());
+        let unsent_projects = UnsentProjects::shared(cx);
+        let unsent_changed = cx.observe(&unsent_projects, |_, _, cx| cx.notify());
+        let all_chats = projects.read(cx).database();
+        crate::chat::unsent_projects::refresh(&all_chats, cx);
         let updates_changed = cx.observe(&updates, |_, _, cx| cx.notify());
         let updates_done = cx.subscribe_in(&updates, window, |_, _, event, window, cx| {
             crate::provider_updates::notice::outcome(event, window, cx);
@@ -599,6 +606,7 @@ impl Workspace {
             chats_list,
             chats_waiting,
             agents_at_work,
+            unsent_projects,
             updates,
             repos,
             selected_repo,
@@ -642,6 +650,7 @@ impl Workspace {
                 chats_events,
                 chats_asking,
                 agents_changed,
+                unsent_changed,
                 updates_changed,
                 updates_done,
             ],

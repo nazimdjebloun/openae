@@ -233,6 +233,7 @@ impl SessionList {
             entries.push(SessionEntry::Group {
                 section,
                 count,
+                unsent: unsent_in(&rows),
                 open,
             });
             // Rows stay listed while a close animation folds them away.

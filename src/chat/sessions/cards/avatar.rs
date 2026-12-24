@@ -32,6 +32,7 @@ pub(super) fn avatar(row: &RowData, opacity: f32) -> AnyElement {
         .size(px(AVATAR))
         .opacity(opacity)
         .tooltip(move |window, cx| Tooltip::new(story.clone()).build(window, cx));
+    let pencil = (row.standing == Standing::Draft || row.unsent).then(pencil);
     let Some((before, _)) = before else {
         return slot
             .flex()
@@ -42,7 +43,7 @@ pub(super) fn avatar(row: &RowData, opacity: f32) -> AnyElement {
             } else {
                 tile(mark(front, ALONE), ALONE)
             })
-            .children((row.standing == Standing::Draft).then(pencil))
+            .children(pencil.map(|pencil| pencil.bottom(px(-1.))))
             .into_any_element();
     };
     slot.child(
@@ -63,14 +64,16 @@ pub(super) fn avatar(row: &RowData, opacity: f32) -> AnyElement {
             .bg(color::card_opaque())
             .child(tile(mark(front, FRONT), FRONT)),
     )
+    // The corner neither tile is in.
+    .children(pencil.map(|pencil| pencil.top(px(-1.))))
     .into_any_element()
 }
 
-/// The pencil on the corner of a draft's tile.
+/// The pencil on the right edge of a thread with something unsent, for one of
+/// its corners.
 fn pencil() -> Div {
     div()
         .absolute()
-        .bottom(px(-1.))
         .right(px(-1.))
         .size(px(BADGE))
         .flex()

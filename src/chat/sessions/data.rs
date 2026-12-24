@@ -20,6 +20,8 @@ pub(super) struct RowData {
     pub(super) title: String,
     /// How far it got, which decides how it goes away.
     pub(super) standing: Standing,
+    /// It was used before, and something waits in its composer.
+    pub(super) unsent: bool,
     /// Its model, and so its agent, is still to be picked.
     pub(super) unpicked: bool,
     /// Putting it away would stop its agent.
@@ -171,6 +173,9 @@ impl RowData {
             id: record.id.clone(),
             title,
             standing,
+            unsent: standing == Standing::Started
+                && record.deleted_at.is_none()
+                && drafts::get(&record.id, cx).is_some(),
             unpicked,
             stops_work: store.stops_work(&record.id),
             provider: live
@@ -215,6 +220,13 @@ impl RowData {
     }
 }
 
+/// How many of `rows` have something typed in them that wasn't sent.
+pub(super) fn unsent_in(rows: &[RowData]) -> usize {
+    rows.iter()
+        .filter(|row| row.unsent || (row.standing == Standing::Draft && row.deleted_at.is_none()))
+        .count()
+}
+
 /// The openAE section a conversation belongs to.
 pub(super) fn section_of(row: &RowData) -> Section {
     if row.deleted_at.is_some() {
@@ -248,7 +260,7 @@ pub(super) enum State {
     Done,
     Interrupted,
     Snoozed,
-    /// Something is typed in it, and nothing was ever sent.
+    /// Something is typed in it that wasn't sent, and nothing else goes on.
     Draft,
     /// Nothing to say.
     Rest,
@@ -357,13 +369,18 @@ pub(super) fn face(row: &RowData, now: i64) -> Face {
             None if row.unpicked => "No model picked".to_owned(),
             None => row.provider.label().to_owned(),
         };
-        if row.standing == Standing::Draft && !filed {
+        let draft = if row.unsent {
+            Some(("Unsent", "You typed something here and didn't send it"))
+        } else {
+            (row.standing == Standing::Draft && !filed).then_some(("Draft", "Not sent yet"))
+        };
+        if let Some((name, tooltip)) = draft {
             return plain(
                 State::Draft,
                 Glyph::Draft,
                 color::draft(),
-                &format!("Draft · {}", row.model.as_ref().unwrap_or(&words)),
-                "Not sent yet",
+                &format!("{name} · {}", row.model.as_ref().unwrap_or(&words)),
+                tooltip,
             );
         }
         plain(

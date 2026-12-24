@@ -63,6 +63,18 @@ impl SessionStore {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
+    /// The conversations outside the trash that have an unsent message, each
+    /// with its project.
+    pub fn chats_with_drafts(&self) -> Result<Vec<(String, String)>, SessionError> {
+        let connection = self.connection.lock();
+        let mut statement = connection.prepare_cached(
+            "SELECT c.id, c.project_id
+             FROM drafts d JOIN chats c ON c.id = d.chat_id WHERE c.status <> 'trashed'",
+        )?;
+        let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
     /// The conversations of a project nothing was ever sent in.
     pub fn never_sent_for_project(&self, project: &str) -> Result<HashSet<String>, SessionError> {
         let connection = self.connection.lock();

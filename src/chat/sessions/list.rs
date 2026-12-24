@@ -176,13 +176,21 @@ impl SessionList {
     }
 
     /// How a pinned section stands right now.
-    fn fold(&self, section: Section, count: usize, asking: usize, rows_height: f32) -> Fold {
+    fn fold(
+        &self,
+        section: Section,
+        count: usize,
+        asking: usize,
+        unsent: usize,
+        rows_height: f32,
+    ) -> Fold {
         Fold {
             section,
             count,
             open: self.section_open(section),
             closing: self.closing_sections.contains(&section),
             asking,
+            unsent,
             rows_height,
         }
     }
@@ -266,7 +274,7 @@ impl SessionList {
             .filter(|row| face(row, context.now).state == State::NeedsInput)
             .count();
         let height = rows_data.iter().map(|row| context.height(row)).sum();
-        let fold = self.fold(section, count, asking, height);
+        let fold = self.fold(section, count, asking, unsent_in(&rows_data), height);
         let mut entries: Vec<SessionEntry> = Vec::new();
         if fold.shows_rows() {
             for (index, row) in rows_data.into_iter().enumerate() {
@@ -323,7 +331,7 @@ impl SessionList {
         let section = Section::Provider;
         let count = sessions.len();
         let height = f32::from(size::chat_thread_row() + row_gap()) * count as f32;
-        let fold = self.fold(section, count, 0, height);
+        let fold = self.fold(section, count, 0, 0, height);
         let mut entries: Vec<SessionEntry> = Vec::new();
         if fold.shows_rows() {
             for (index, session) in sessions.into_iter().enumerate() {
@@ -406,6 +414,7 @@ pub(super) fn entry_row(entry: &SessionEntry, context: &RowContext, grow: bool) 
         SessionEntry::Group {
             section,
             count,
+            unsent,
             open,
         } => lane()
             .pt(space::s2())
@@ -415,6 +424,7 @@ pub(super) fn entry_row(entry: &SessionEntry, context: &RowContext, grow: bool) 
                 *section,
                 *count,
                 0,
+                *unsent,
                 *open,
             ))
             .into_any_element(),

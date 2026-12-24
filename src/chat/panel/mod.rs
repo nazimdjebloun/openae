@@ -29,7 +29,7 @@ use gpui_kit::{
 use sessions::{ExecutionRecord, ExecutionState, HandoffRecord, HandoffState};
 
 use crate::agent_tools::TabLink;
-use crate::chat::drafts::{self, Draft};
+use crate::chat::drafts::{self, Draft, Edited};
 use crate::chat::store::{ChatEvent, ChatStore, HarnessKind, LiveSession, Standing, Watched};
 use crate::chat::ui::brand::{Harness, display_model_name};
 use crate::chat::ui::{
@@ -567,9 +567,10 @@ impl ChatPanel {
             attachments: self.attachments.clone(),
         };
         let db = self.store.read(cx).database();
-        if drafts::keep(&self.conversation_id, draft, &db, cx) {
+        let edited = drafts::keep(&self.conversation_id, draft, &db, cx);
+        if edited != Edited::Inside {
             self.store.update(cx, |store, cx| {
-                store.draft_renamed(&self.conversation_id, cx)
+                store.draft_edited(&self.conversation_id, edited, cx);
             });
         }
     }
@@ -740,11 +741,19 @@ impl TabPanel for ChatPanel {
                 .logo(size::icon_sm())
                 .into_any_element()
         };
+        let unsent = store.unsent(&self.conversation_id, cx);
         let status = if store.standing(&self.conversation_id, cx) == Standing::Draft {
             TabMark::Draft
         } else {
             live.map_or(TabMark::Idle, TabMark::of)
         };
+        // At rest the pencil takes the mark's place. A state that says more
+        // keeps it, and has the pencil beside it.
+        let (status, pencil) = match status {
+            TabMark::Idle if unsent => (TabMark::Draft, false),
+            status => (status, unsent),
+        };
+        let pencil = pencil.then(|| TabMark::Draft.draw(&self.conversation_id));
         let status = status.draw(&self.conversation_id);
         (
             title.into(),
@@ -753,6 +762,7 @@ impl TabPanel for ChatPanel {
                 .items_center()
                 .flex_shrink_0()
                 .child(status)
+                .children(pencil)
                 .child(logo)
                 .into_any_element(),
         )

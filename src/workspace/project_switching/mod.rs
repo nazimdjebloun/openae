@@ -72,6 +72,7 @@ impl Render for DragProject {
                 true,
                 false,
                 AtWork::default(),
+                false,
             ))
     }
 }
@@ -488,7 +489,9 @@ impl Workspace {
         let folder = self.projects.read(cx).folder(&project.id);
         let missing = folder != Folder::There;
         let agents = self.agents_at_work.read(cx).of(&project.path);
-        let tooltip = match agents {
+        // The open project's list says it itself.
+        let unsent = !active && self.unsent_projects.read(cx).contains(&project.id);
+        let mut tooltip = match agents {
             _ if folder == Folder::Gone => format!("{} (folder missing)", project.name),
             _ if missing => format!("{} (folder not answering)", project.name),
             AtWork { waiting: 1, .. } => format!("{} · 1 chat is waiting for you", project.name),
@@ -498,8 +501,11 @@ impl Workspace {
             AtWork { working: true, .. } => format!("{} · an agent is working", project.name),
             AtWork { .. } => project.name.clone(),
         };
+        if unsent && !missing {
+            tooltip.push_str(" · unsent message");
+        }
         let icon = self.projects.read(cx).icon_for(&project.id);
-        let avatar = project_avatar(project, icon.clone(), active, missing, agents);
+        let avatar = project_avatar(project, icon.clone(), active, missing, agents, unsent);
         let tile_id: SharedString = format!("rail-project-{}", project.id.as_str()).into();
         let this = cx.entity().downgrade();
         let click_id = project.id.clone();

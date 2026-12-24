@@ -16,6 +16,7 @@ use sessions::DraftRecord;
 
 use super::panel::{Attached, settle};
 use super::store::Database;
+use super::unsent_projects;
 use crate::agent_tools::TabLink;
 use crate::when;
 
@@ -134,9 +135,19 @@ pub(super) fn get<'a>(conversation_id: &str, cx: &'a App) -> Option<&'a Draft> {
     cx.try_global::<Drafts>()?.kept.get(conversation_id)
 }
 
+/// What an edit did to a draft, for the places that show there is one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Edited {
+    /// It goes by the same name.
+    Inside,
+    /// It goes by another name.
+    Renamed,
+    /// There was none before, or there is none now.
+    CameOrWent,
+}
+
 /// Remembers `draft`, or forgets the conversation's when it is empty.
-/// Returns whether it goes by another name now.
-pub(super) fn keep(conversation_id: &str, draft: Draft, db: &Database, cx: &mut App) -> bool {
+pub(super) fn keep(conversation_id: &str, draft: Draft, db: &Database, cx: &mut App) -> Edited {
     let kept = &mut cx.default_global::<Drafts>().kept;
     let label = (!draft.is_empty()).then(|| draft.label());
     let before = if label.is_some() {
@@ -145,10 +156,14 @@ pub(super) fn keep(conversation_id: &str, draft: Draft, db: &Database, cx: &mut 
         kept.remove(conversation_id)
     };
     if before.is_none() && label.is_none() {
-        return false;
+        return Edited::Inside;
     }
     save_soon(conversation_id, db, cx);
-    before.map(|before| before.label()) != label
+    match (before.map(|before| before.label()), label) {
+        (Some(before), Some(label)) if before == label => Edited::Inside,
+        (Some(_), Some(_)) => Edited::Renamed,
+        _ => Edited::CameOrWent,
+    }
 }
 
 /// A picture pasted into the draft of a closed tab is a file now, or
@@ -211,6 +226,14 @@ pub(super) fn let_go(conversation_id: &str, db: &Database, cx: &mut App) {
     }
 }
 
+/// Whether all that is stored as the draft of `conversation_id` is a message
+/// on its way out.
+pub(super) fn only_waits(conversation_id: &str, cx: &App) -> bool {
+    cx.try_global::<Drafts>().is_some_and(|drafts| {
+        drafts.waiting.contains_key(conversation_id) && !drafts.kept.contains_key(conversation_id)
+    })
+}
+
 /// The message that waits in `conversation_id`, if one does.
 pub(super) fn waiting(conversation_id: &str, cx: &App) -> Option<String> {
     cx.try_global::<Drafts>()?
@@ -248,6 +271,7 @@ pub(crate) fn save_now(cx: &mut App) {
     let drafts = cx.default_global::<Drafts>();
     let saving = drafts.saving.take();
     let now = when::unix_now();
+    let mut changed = None;
     for (id, db) in std::mem::take(&mut drafts.unsaved) {
         let kept = drafts.kept.get(&id).cloned();
         let draft = match drafts.waiting.get(&id) {
@@ -265,6 +289,10 @@ pub(crate) fn save_now(cx: &mut App) {
             }
             None => db.write("forget the draft", move |db| db.delete_draft(&id)),
         }
+        changed = Some(db);
+    }
+    if let Some(db) = changed {
+        unsent_projects::refresh(&db, cx);
     }
     // This may be running inside it.
     if let Some(saving) = saving {

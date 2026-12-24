@@ -17,7 +17,7 @@ const SIZE: f32 = 12.;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum TabMark {
     Idle,
-    /// Something is typed in it, and nothing was ever sent.
+    /// Something is typed in it that wasn't sent.
     Draft,
     Working,
     Permission,

@@ -186,6 +186,8 @@ fn thread_row(context: &RowContext, row: &RowData) -> AnyElement {
                 .child(mark)
                 .child(state_words(row, &face, &key)),
         )
+        // At rest the words say so.
+        .children((row.unsent && state != State::Draft && !hovered).then(unsent_mark))
         .children(
             row.worktree
                 .as_ref()
@@ -203,12 +205,16 @@ fn thread_row(context: &RowContext, row: &RowData) -> AnyElement {
     let (hover_list, hover_id) = (context.list.clone(), row.id.clone());
     let menu_list = context.list.clone();
     let menu = RowMenu::new(&context.store, row);
+    let mut spoken = format!("{}, {}", row.title, face.words);
+    if row.unsent && state != State::Draft {
+        spoken.push_str(", unsent message");
+    }
+    if let Some(name) = &row.worktree {
+        spoken.push_str(&format!(", in {name}"));
+    }
     frame(
         format!("conversation-{}", row.id),
-        match &row.worktree {
-            Some(name) => format!("{}, {}, in {name}", row.title, face.words),
-            None => format!("{}, {}", row.title, face.words),
-        },
+        spoken,
         context.active_id.as_deref() == Some(row.id.as_str()),
         wash(&face, &key),
         avatar(row, if filed { 0.6 } else { 1. }),
@@ -234,6 +240,14 @@ fn thread_row(context: &RowContext, row: &RowData) -> AnyElement {
         },
     )
     .into_any_element()
+}
+
+/// Says that something waits in the thread's composer, beside what it does.
+fn unsent_mark() -> Div {
+    div()
+        .flex_shrink_0()
+        .text_color(color::draft())
+        .child("Unsent")
 }
 
 /// The worktree a thread works in, on the right of its second line.

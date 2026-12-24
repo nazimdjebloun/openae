@@ -5,7 +5,8 @@
 use gpui_kit::App;
 
 use super::*;
-use crate::chat::drafts::{self, Draft};
+use crate::chat::drafts::{self, Draft, Edited};
+use crate::chat::unsent_projects;
 
 /// How long an empty chat without a tab is left alone. Another openAE may
 /// have it open.
@@ -82,6 +83,13 @@ impl ChatStore {
         }
     }
 
+    /// Whether something waits in the composer of a conversation that was
+    /// used before. One that wasn't is a [`Standing::Draft`].
+    pub fn unsent(&self, conversation_id: &str, cx: &App) -> bool {
+        drafts::get(conversation_id, cx).is_some()
+            && self.standing(conversation_id, cx) == Standing::Started
+    }
+
     /// Reads what was typed in this project's chats before a restart.
     pub(crate) fn load_drafts(&self, cx: &mut Context<Self>) {
         drafts::load(self.project.as_str(), &self.db, cx);
@@ -103,10 +111,20 @@ impl ChatStore {
         }
     }
 
-    /// What is typed in a chat goes by another name now, which the list
-    /// shows while nothing was sent.
-    pub fn draft_renamed(&self, conversation_id: &str, cx: &mut Context<Self>) {
-        if self.standing(conversation_id, cx) != Standing::Started {
+    /// What is typed in a chat changed. The list shows whether there is
+    /// something, and its name while nothing was sent.
+    pub(in crate::chat) fn draft_edited(
+        &self,
+        conversation_id: &str,
+        edited: Edited,
+        cx: &mut Context<Self>,
+    ) {
+        let shows = match edited {
+            Edited::Inside => false,
+            Edited::Renamed => self.standing(conversation_id, cx) != Standing::Started,
+            Edited::CameOrWent => true,
+        };
+        if shows {
             cx.notify();
         }
     }
@@ -226,6 +244,7 @@ impl ChatStore {
         if !matches!(how, PutAway::Trashed { .. }) {
             self.chats.forget(id);
         }
+        unsent_projects::refresh(&self.db, cx);
         cx.emit(ChatEvent::PutAway {
             conversation_id: id.to_owned(),
             how,

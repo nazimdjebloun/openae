@@ -21,6 +21,7 @@ pub(super) enum SessionEntry {
     Group {
         section: Section,
         count: usize,
+        unsent: usize,
         open: bool,
     },
     Card {
@@ -45,6 +46,7 @@ impl SessionEntry {
                 section,
                 count,
                 open,
+                ..
             } => format!("g:{}:{count}:{open}", section.key()),
             Self::Card { row, .. } => {
                 format!("c:{}:{}:{}", row.id, row.title, row.agents.len())
@@ -117,6 +119,8 @@ pub(super) struct Fold {
     pub(super) closing: bool,
     /// How many of its threads wait for an answer.
     pub(super) asking: usize,
+    /// How many have something typed and not sent.
+    pub(super) unsent: usize,
     /// The height all of its rows take.
     pub(super) rows_height: f32,
 }
@@ -164,6 +168,7 @@ pub(super) fn pinned_section_shell(
                     section,
                     fold.count,
                     fold.asking,
+                    fold.unsent,
                     fold.open,
                 )),
         )

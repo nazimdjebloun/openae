@@ -322,6 +322,7 @@ impl ChatStore {
                 if let Some(row) = this.row_mut(id) {
                     row.record.deleted_at = None;
                 }
+                crate::chat::unsent_projects::refresh(&this.db, cx);
                 if reopen {
                     this.open_conversation(id, cx);
                 }

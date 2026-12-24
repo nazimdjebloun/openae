@@ -14,7 +14,8 @@
 //! tab drops nothing: the session list reopens the conversation from local
 //! state, [`drafts`] keeps what was typed (an empty chat goes with its tab), and [`pool`] keeps a project's
 //! agents working while its window shows another. [`at_work`] says, for every
-//! project, whether its agents work or wait for the user.
+//! project, whether its agents work or wait for the user, and
+//! [`unsent_projects`] whether something typed in it was not sent.
 //!
 //! The universal shapes come from `agent`; this module only renders
 //! them and forwards user actions back.
@@ -26,6 +27,7 @@ pub(crate) mod pool;
 pub mod sessions;
 pub mod store;
 pub mod ui;
+pub(crate) mod unsent_projects;
 
 pub use panel::ChatPanel;
 pub use sessions::SessionList;

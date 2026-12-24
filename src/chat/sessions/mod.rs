@@ -60,7 +60,7 @@ mod tests;
 mod widgets;
 
 use cards::{RowContext, row_gap};
-use data::{RowData, State, face, section_of};
+use data::{RowData, State, face, section_of, unsent_in};
 use list::entry_row;
 use menu::RowMenu;
 use widgets::{Fold, Reveal, SessionEntry, pinned_section_shell, reveal_wrap};
@@ -263,12 +263,14 @@ fn sync_list_keys(list_state: &ListState, stored: &mut Vec<String>, keys: Vec<St
 }
 
 /// A section's accordion header: turning chevron, label and count, and how
-/// many of its threads are `asking`. Clicking toggles the section.
+/// many of its threads are `asking` and, while they are folded away, have
+/// something `unsent`. Clicking toggles the section.
 fn section_header(
     list: WeakEntity<SessionList>,
     section: Section,
     count: usize,
     asking: usize,
+    unsent: usize,
     open: bool,
 ) -> AnyElement {
     let label = section.label();
@@ -314,6 +316,17 @@ fn section_header(
                 .child(label),
         )
         .child(ui::count_pill(count, color::text_tertiary()))
+        .children((unsent > 0 && !open).then(|| {
+            h_flex()
+                .when(asking == 0, |mark| mark.flex_1().justify_end())
+                .min_w_0()
+                .gap(px(5.))
+                .items_center()
+                .text_size(text::xs())
+                .text_color(color::draft())
+                .child(resting(Glyph::Draft, 12., color::draft()))
+                .child(format!("{unsent} unsent"))
+        }))
         .children((asking > 0).then(|| {
             let need = if asking == 1 { "needs" } else { "need" };
             h_flex()

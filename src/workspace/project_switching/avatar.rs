@@ -1,3 +1,5 @@
+use gpui_kit::Div;
+
 use crate::chat::at_work::AtWork;
 
 use super::{
@@ -9,14 +11,16 @@ use crate::ui::tight;
 /// A project's face on the rail: its favicon or chosen image, or else two
 /// letters on a rounded tile of its color. A little dimmed at rest, full
 /// strength on hover and while open; faded with a warning dot when its folder
-/// is gone. A dot in its corner says what its agents do: a filled one waits
-/// for the user, a hollow one works.
+/// is gone. A dot in its top corner says what its agents do: a filled one
+/// waits for the user, a hollow one works. One in the bottom corner says that
+/// something `unsent` is typed in one of its chats.
 pub(super) fn project_avatar(
     project: &Project,
     icon: Option<PathBuf>,
     active: bool,
     missing: bool,
     agents: AtWork,
+    unsent: bool,
 ) -> AnyElement {
     let tint = project_color(project.color_index());
     let letters: SharedString = project.monogram().into();
@@ -66,6 +70,10 @@ pub(super) fn project_avatar(
                 .child(face),
         )
         .children(agents_dot(agents))
+        .children((unsent && !missing).then(|| {
+            corner_dot(color::draft(), false)
+                .bottom(-size::rail_agents() / 2. + size::rail_agents_edge())
+        }))
         .when(missing, |avatar| {
             avatar.child(
                 div()
@@ -90,27 +98,32 @@ fn agents_dot(agents: AtWork) -> Option<AnyElement> {
     } else {
         return None;
     };
-    let hole = agents.waiting == 0;
     Some(
-        div()
-            .absolute()
+        corner_dot(tint, agents.waiting == 0)
             .top(-size::rail_agents() / 2. + size::rail_agents_edge())
-            .right(-size::rail_agents() / 2. + size::rail_agents_edge())
-            .size(size::rail_agents())
-            .p(size::rail_agents_edge())
-            .rounded_full()
-            .bg(color::window_opaque())
-            .child(
-                div()
-                    .size_full()
-                    .rounded_full()
-                    .when(hole, |dot| {
-                        dot.border_color(tint).border(size::rail_agents_edge())
-                    })
-                    .when(!hole, |dot| dot.bg(tint)),
-            )
             .into_any_element(),
     )
+}
+
+/// A dot over the avatar's right edge, cut out of it, for one of the corners
+/// there; hollow with a `hole`.
+fn corner_dot(tint: Rgba, hole: bool) -> Div {
+    div()
+        .absolute()
+        .right(-size::rail_agents() / 2. + size::rail_agents_edge())
+        .size(size::rail_agents())
+        .p(size::rail_agents_edge())
+        .rounded_full()
+        .bg(color::window_opaque())
+        .child(
+            div()
+                .size_full()
+                .rounded_full()
+                .when(hole, |dot| {
+                    dot.border_color(tint).border(size::rail_agents_edge())
+                })
+                .when(!hole, |dot| dot.bg(tint)),
+        )
 }
 
 fn rgb(r: f32, g: f32, b: f32) -> Rgba {
