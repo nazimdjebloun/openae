@@ -121,10 +121,11 @@ impl Workspace {
         cx.spawn_in(window, async move |this, cx| {
             read.recv().await.ok();
             this.update_in(cx, |this, window, cx| {
-                // Another was picked meanwhile.
+                // Unless another was picked meanwhile.
                 if this.switching_to.as_ref() == Some(&id) {
                     this.show_project(&id, window, cx);
                 }
+                this.chats.read(cx).database().forget_ahead();
             })
             .ok();
         })

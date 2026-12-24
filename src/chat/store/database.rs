@@ -157,6 +157,11 @@ impl Database {
             .unwrap_or_default()
     }
 
+    /// Drops what was read ahead and not used: it gets old.
+    pub(crate) fn forget_ahead(&self) {
+        *self.ahead.lock() = None;
+    }
+
     fn take_ahead<T>(&self, root: &str, take: impl FnOnce(&mut Ahead) -> Option<T>) -> Option<T> {
         let mut ahead = self.ahead.lock();
         take(ahead.as_mut().filter(|ahead| ahead.root == root)?)
