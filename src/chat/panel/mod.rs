@@ -233,8 +233,8 @@ impl ChatPanel {
                 text,
             } = event
                 && conversation_id == &restore_conversation
-                && this.input.read(cx).value().trim().is_empty()
             {
+                let text = drafts::before(text, &this.input.read(cx).value());
                 this.input
                     .update(cx, |input, cx| input.set_value(text, window, cx));
             }

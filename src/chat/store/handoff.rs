@@ -155,8 +155,9 @@ impl ChatStore {
             provider: Some(to),
             ..PendingSwitch::default()
         }));
-        if queued.is_some() {
-            chat.queued = queued;
+        if let Some(text) = queued {
+            chat.queued = Some(text.clone());
+            self.hold_message(conversation_id, &text, cx);
         }
 
         let title = record.title;

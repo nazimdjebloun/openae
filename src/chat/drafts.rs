@@ -98,6 +98,10 @@ impl Draft {
 #[derive(Default)]
 struct Drafts {
     kept: HashMap<String, Draft>,
+    /// Messages that were sent but still wait: for a provider to connect, or
+    /// for the summary of a switch. They are stored as drafts until they are
+    /// part of their conversation, and don't show in the composer.
+    waiting: HashMap<String, String>,
     /// The projects whose stored drafts were read. From then on what is here
     /// is newer than what is stored.
     loaded: HashSet<String>,
@@ -156,17 +160,50 @@ pub(super) fn keep(conversation_id: &str, draft: Draft, db: &Database, cx: &mut 
 pub(super) fn take(conversation_id: &str, cx: &mut App) -> Option<Draft> {
     let drafts = cx.default_global::<Drafts>();
     drafts.unsaved.remove(conversation_id);
+    drafts.waiting.remove(conversation_id);
     drafts.kept.remove(conversation_id)
 }
 
-/// Puts back a message that could not be sent, unless something new was
-/// typed since.
+/// Puts back a message that could not be sent, in front of what was typed
+/// since.
 pub(super) fn give_back(conversation_id: &str, text: &str, db: &Database, cx: &mut App) {
     let drafts = &mut cx.default_global::<Drafts>().kept;
     let draft = drafts.entry(conversation_id.to_owned()).or_default();
-    if draft.text.trim().is_empty() {
-        draft.text = text.to_owned();
+    draft.text = before(text, &draft.text);
+    save_soon(conversation_id, db, cx);
+}
+
+/// `message` followed by what was `typed` after it.
+pub(super) fn before(message: &str, typed: &str) -> String {
+    if typed.trim().is_empty() {
+        message.to_owned()
+    } else {
+        format!("{message}\n\n{typed}")
+    }
+}
+
+/// Stores a message that waits to go out, so that it is back in the composer
+/// if openAE closes first.
+pub(super) fn hold(conversation_id: &str, text: &str, db: &Database, cx: &mut App) {
+    let waiting = &mut cx.default_global::<Drafts>().waiting;
+    waiting.insert(conversation_id.to_owned(), text.to_owned());
+    save_soon(conversation_id, db, cx);
+}
+
+/// The message that waited went out, or was handed back.
+pub(super) fn let_go(conversation_id: &str, db: &Database, cx: &mut App) {
+    let waiting = &mut cx.default_global::<Drafts>().waiting;
+    if waiting.remove(conversation_id).is_some() {
         save_soon(conversation_id, db, cx);
+    }
+}
+
+/// Nobody is left to send what waits in `conversation_id`: it goes back to
+/// the composer.
+pub(super) fn give_up_waiting(conversation_id: &str, db: &Database, cx: &mut App) {
+    let waiting = &mut cx.default_global::<Drafts>().waiting;
+    if let Some(text) = waiting.remove(conversation_id) {
+        give_back(conversation_id, &text, db, cx);
     }
 }
 
@@ -191,7 +228,16 @@ pub(crate) fn save_now(cx: &mut App) {
     let saving = drafts.saving.take();
     let now = when::unix_now();
     for (id, db) in std::mem::take(&mut drafts.unsaved) {
-        match drafts.kept.get(&id) {
+        let kept = drafts.kept.get(&id).cloned();
+        let draft = match drafts.waiting.get(&id) {
+            Some(text) => {
+                let mut draft = kept.unwrap_or_default();
+                draft.text = before(text, &draft.text);
+                Some(draft)
+            }
+            None => kept,
+        };
+        match draft {
             Some(draft) => {
                 let record = draft.record(&id);
                 db.write("store the draft", move |db| db.save_draft(&record, now));

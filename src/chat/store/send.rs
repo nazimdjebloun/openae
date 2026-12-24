@@ -15,6 +15,7 @@ use super::helpers::{
 };
 use super::modes::new_chat_mode;
 use super::*;
+use crate::chat::drafts;
 
 impl ChatStore {
     /// Sends one user prompt from a chat tab. Returns `false` when sending is
@@ -244,6 +245,7 @@ impl ChatStore {
             );
             return false;
         }
+        self.hold_message(conversation_id, &text, cx);
         self.chats.entry(conversation_id).queued = Some(text);
         self.note(
             conversation_id,
@@ -325,7 +327,11 @@ impl ChatStore {
             move |db| store_turn(db, &conversation, kind, &turn, message),
             move |this, stored, cx| {
                 let (prompt, handoff_id) = match stored {
-                    Ok(stored) => stored,
+                    Ok(stored) => {
+                        // It is part of the conversation now.
+                        drafts::let_go(&id, &this.db, cx);
+                        stored
+                    }
                     Err(error) => {
                         this.take_back(&id, message_id);
                         this.fail_turn(&id, turn_id, &error.to_string());
@@ -367,6 +373,11 @@ impl ChatStore {
             },
             cx,
         );
+        // OpenCode reads a project's rules anew when they change, and says so
+        // to nobody.
+        if kind == HarnessKind::OpenCode {
+            self.load_catalog(kind, cx);
+        }
         self.reload_lists(cx);
         self.changed(cx);
         self.transcript_changed(conversation_id, cx);
@@ -374,11 +385,6 @@ impl ChatStore {
     }
 
     /// Takes a message that could not be stored out of the transcript.
-        // OpenCode reads a project's rules anew when they change, and says so
-        // to nobody.
-        if kind == HarnessKind::OpenCode {
-            self.load_catalog(kind, cx);
-        }
     fn take_back(&mut self, conversation_id: &str, message_id: i64) {
         if let Some(live) = self.chats.live_mut(conversation_id)
             && let Some(index) = live.persisted.iter().position(|id| *id == Some(message_id))
@@ -484,6 +490,7 @@ impl ChatStore {
             setup.mode = mode;
         }
         self.chats.entry(conversation_id).creating = true;
+        self.hold_message(conversation_id, &text, cx);
         let id = conversation_id.to_owned();
         let root = self.root.clone();
         let model = setup.model.clone();
@@ -639,6 +646,7 @@ impl ChatStore {
         cx: &mut Context<Self>,
     ) {
         self.chats.entry(conversation_id).applying = true;
+        self.hold_message(conversation_id, &text, cx);
         self.changed(cx);
         let id = conversation_id.to_owned();
         let applied = model.clone();

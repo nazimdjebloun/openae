@@ -85,6 +85,18 @@ impl ChatStore {
     /// Reads what was typed in this project's chats before a restart.
     pub(crate) fn load_drafts(&self, cx: &mut Context<Self>) {
         drafts::load(&self.project_root_string(), &self.db, cx);
+        // What still waited goes with the store, but its text must not.
+        cx.on_release(|this, cx| this.give_up_waiting(cx)).detach();
+    }
+
+    /// Nothing is sent from here any more: every message that waited goes
+    /// back to its composer.
+    pub(super) fn give_up_waiting(&mut self, cx: &mut App) {
+        let ids: Vec<String> = self.chats.iter().map(|(id, _)| id.clone()).collect();
+        for id in ids {
+            drafts::give_up_waiting(&id, &self.db, cx);
+            self.chats.take_queued(&id);
+        }
     }
 
     /// What is typed in a chat goes by another name now, which the list
