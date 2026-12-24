@@ -164,6 +164,25 @@ fn a_subagent_stays_a_subagent_through_update_progress_and_notification() {
 }
 
 #[test]
+fn work_the_agent_waits_for_can_be_stopped() {
+    use super::StreamMapper;
+    let mut mapper = StreamMapper::new();
+    for (task, task_type) in [("b1", "local_bash"), ("a1", "local_agent")] {
+        let events = mapper.map(&json!({
+            "type": "system", "subtype": "task_started",
+            "task_id": task, "tool_use_id": format!("toolu_{task}"),
+            "description": "Check the builds", "is_backgrounded": false,
+            "task_type": task_type, "session_id": "s1"
+        }));
+        let AgentEvent::ActivityUpdated(activity) = &events[0] else {
+            panic!("expected activity, got {:?}", events[0]);
+        };
+        assert!(activity.can_stop, "{task_type}");
+        assert_eq!(activity.stop_handle.as_deref(), Some(task));
+    }
+}
+
+#[test]
 fn background_tasks_changed_reconciles_the_background_scope() {
     use super::StreamMapper;
     let mut mapper = StreamMapper::new();

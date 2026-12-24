@@ -109,11 +109,9 @@ impl StreamMapper {
             if task.nested && task.is_the_call() {
                 return None;
             }
-            // One the agent waits for ends with its turn.
-            if task.background {
-                activity.can_stop = true;
-                activity.stop_handle = Some(task_id.to_string());
-            }
+            // Also one the agent waits for: only that ends, and the turn goes on.
+            activity.can_stop = true;
+            activity.stop_handle = Some(task_id.to_string());
             if task.is_the_call() && task.step.is_some() {
                 activity.native_id = task.step.clone();
             } else {
