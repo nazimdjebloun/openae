@@ -4,10 +4,13 @@
 //! The walk is shallow and skips what never holds a project of its own:
 //! hidden folders, dependency and build output. It stops at the first
 //! [`MAX_REPOS`] repos and doesn't look inside a repo it found, other than
-//! the opened folder's own.
+//! the opened folder's own. The opened repo's own worktrees aren't listed: they
+//! are other folders of the same repo, not repos inside it.
 
 use std::fs;
 use std::path::{Path, PathBuf};
+
+use crate::checkouts::common_dir_of;
 
 /// How far below the opened folder a repo is looked for.
 pub const MAX_DEPTH: usize = 3;
@@ -33,7 +36,7 @@ const SKIP: &[&str] = &[
 /// and submodules have) is a repo.
 pub fn find_repos(root: &Path) -> Vec<PathBuf> {
     let mut found = Vec::new();
-    walk(root, 0, &mut found);
+    walk(root, 0, common_dir_of(root).as_deref(), &mut found);
     found.sort();
     found
 }
@@ -48,10 +51,16 @@ pub fn repo_inside(root: &Path, path: &Path) -> Option<PathBuf> {
         }
         dir.push(part);
         if dir.join(".git").exists() {
-            return Some(dir);
+            return (!is_worktree_of(&dir, common_dir_of(root).as_deref())).then_some(dir);
         }
     }
     None
+}
+
+/// `dir`, the top of a repo, is a worktree of the one whose git data is in
+/// `common`.
+fn is_worktree_of(dir: &Path, common: Option<&Path>) -> bool {
+    common.is_some() && dir.join(".git").is_file() && common_dir_of(dir).as_deref() == common
 }
 
 /// `path` or a folder above it is a repo.
@@ -59,7 +68,7 @@ pub fn in_repo(path: &Path) -> bool {
     path.ancestors().any(|dir| dir.join(".git").exists())
 }
 
-fn walk(dir: &Path, depth: usize, found: &mut Vec<PathBuf>) {
+fn walk(dir: &Path, depth: usize, common: Option<&Path>, found: &mut Vec<PathBuf>) {
     if depth >= MAX_DEPTH || found.len() >= MAX_REPOS {
         return;
     }
@@ -82,9 +91,11 @@ fn walk(dir: &Path, depth: usize, found: &mut Vec<PathBuf>) {
             return;
         }
         if child.join(".git").exists() {
-            found.push(child);
+            if !is_worktree_of(&child, common) {
+                found.push(child);
+            }
         } else {
-            walk(&child, depth + 1, found);
+            walk(&child, depth + 1, common, found);
         }
     }
 }

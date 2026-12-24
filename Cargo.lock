@@ -2635,6 +2635,7 @@ dependencies = [
  "gix",
  "host",
  "insta",
+ "parking_lot 0.12.5",
  "similar",
  "thiserror 2.0.21",
 ]
