@@ -12,6 +12,7 @@ mod cards;
 mod charts;
 mod pinned;
 mod rows;
+mod streamed;
 #[cfg(test)]
 mod tests;
 
@@ -160,8 +161,8 @@ pub fn empty_chat() -> AnyElement {
 }
 
 /// A streaming reply long enough that re-parsing markdown every delta costs
-/// more than it is worth: drawn as plain selectable text until complete.
-pub fn streaming_plain_text(text: &str) -> AnyElement {
+/// more than it is worth: drawn as plain text until complete.
+pub fn streaming_plain_text(id: impl Into<ElementId>, text: &str) -> AnyElement {
     div()
         .w_full()
         .min_w_0()
@@ -169,7 +170,7 @@ pub fn streaming_plain_text(text: &str) -> AnyElement {
         .text_size(text::base())
         .line_height(relative(1.7))
         .text_color(color::text())
-        .child(text.to_owned())
+        .child(streamed::Streamed::new(id, text))
         .into_any_element()
 }
 

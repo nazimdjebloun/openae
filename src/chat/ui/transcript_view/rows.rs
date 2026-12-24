@@ -130,7 +130,10 @@ impl RowView {
                 message,
             } => {
                 let body = if *streaming && text.len() > 1500 {
-                    transcript::streaming_plain_text(text)
+                    transcript::streaming_plain_text(
+                        SharedString::from(format!("streamed-{index}")),
+                        text,
+                    )
                 } else {
                     let linked = self.replies.get(&text_key(text)).cloned().flatten();
                     let view = self.view.clone();
