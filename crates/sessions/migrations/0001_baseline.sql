@@ -72,29 +72,11 @@ CREATE TABLE last_window (
   bounds TEXT NOT NULL CHECK (json_valid(bounds))
 ) STRICT;
 
--- What chats can be sorted into. Nothing does so yet.
-CREATE TABLE chat_folders (
-  id         INTEGER PRIMARY KEY,
-  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
-  name       TEXT NOT NULL,
-  position   INTEGER NOT NULL,
-  created_at INTEGER NOT NULL
-) STRICT;
-CREATE INDEX chat_folders_project ON chat_folders(project_id, position);
-
-CREATE TABLE tags (
-  id         INTEGER PRIMARY KEY,
-  name       TEXT NOT NULL UNIQUE COLLATE NOCASE,
-  color      INTEGER,
-  created_at INTEGER NOT NULL
-) STRICT;
-
 CREATE TABLE chats (
   id                TEXT PRIMARY KEY,
   project_id        TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
   -- Where its agent works: always a checkout of its own project.
   checkout_id       INTEGER NOT NULL,
-  folder_id         INTEGER REFERENCES chat_folders(id) ON DELETE SET NULL,
   title             TEXT NOT NULL,
   -- The user named it, so nothing else does.
   title_locked      INTEGER NOT NULL DEFAULT 0 CHECK (title_locked IN (0, 1)),
@@ -121,14 +103,6 @@ CREATE TABLE chats (
 CREATE INDEX chats_project ON chats(project_id, active_at DESC);
 CREATE INDEX chats_checkout ON chats(checkout_id);
 CREATE INDEX chats_active_session ON chats(active_session_id);
-CREATE INDEX chats_folder ON chats(folder_id) WHERE folder_id IS NOT NULL;
-
-CREATE TABLE chat_tags (
-  chat_id TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
-  tag_id  INTEGER NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
-  PRIMARY KEY (chat_id, tag_id)
-) STRICT, WITHOUT ROWID;
-CREATE INDEX chat_tags_tag ON chat_tags(tag_id);
 
 -- The sessions a chat has had on its agents, and what each was last set to.
 CREATE TABLE chat_sessions (
