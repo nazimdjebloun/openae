@@ -4,6 +4,7 @@
 use gpui_kit::Div;
 
 use super::super::*;
+use crate::chat::ui::brand::no_agent;
 use crate::ui::glyph::resting;
 
 /// The avatar's room, and its tiles: one alone, or the one at work in front
@@ -36,7 +37,11 @@ pub(super) fn avatar(row: &RowData, opacity: f32) -> AnyElement {
             .flex()
             .items_center()
             .justify_center()
-            .child(tile(mark(front, ALONE), ALONE))
+            .child(if row.unpicked {
+                tile(no_agent(px((ALONE * 0.58).round())), ALONE)
+            } else {
+                tile(mark(front, ALONE), ALONE)
+            })
             .children((row.standing == Standing::Draft).then(pencil))
             .into_any_element();
     };
@@ -80,10 +85,7 @@ fn pencil() -> Div {
 pub(super) fn found(provider: Option<HarnessKind>) -> AnyElement {
     let face: AnyElement = match provider {
         Some(kind) => mark(Harness::from(kind), ALONE).into_any_element(),
-        None => Icon::new(Lucide::MessageSquare)
-            .size(size::icon_md())
-            .text_color(color::text_tertiary())
-            .into_any_element(),
+        None => no_agent(size::icon_md()).into_any_element(),
     };
     div()
         .relative()
@@ -120,6 +122,9 @@ fn tile(mark: impl IntoElement, side: f32) -> Div {
 
 /// "Now Claude · Opus 5.5, before Codex · Codex Mini".
 fn story(row: &RowData) -> String {
+    if row.unpicked {
+        return "No model picked yet".to_owned();
+    }
     let named = |provider: &str, model: Option<String>| match model {
         Some(model) => format!("{provider} · {model}"),
         None => provider.to_owned(),

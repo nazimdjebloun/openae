@@ -9,6 +9,8 @@
 //! coral, OpenCode's grey/white glyph, OpenAI's black or white blossom)
 //! instead of being repainted. The marks are sized optically to match.
 
+use gpui_kit::assets::IconName;
+use gpui_kit::component::Icon;
 use gpui_kit::prelude::*;
 use gpui_kit::{Div, Img, Pixels, div, px};
 
@@ -108,6 +110,14 @@ impl Harness {
             .justify_center()
             .child(self.logo(tokens::chat::PROVIDER_LOGO))
     }
+}
+
+/// The mark of a chat whose agent isn't picked yet.
+pub fn no_agent(size: Pixels) -> Icon {
+    Icon::new(IconName::MessageSquare)
+        .size(size)
+        .flex_shrink_0()
+        .text_color(tokens::color::text_tertiary())
 }
 
 /// The model's own display name with any provider/brand prefix removed, so

@@ -30,10 +30,11 @@ use gpui_kit::{
     StyleRefinement, Subscription, WeakEntity, Window, div, ease_out_quint, px,
 };
 
-use crate::chat::store::{ChatStore, EffortChoice, HarnessKind};
+use crate::chat::store::{ChatStore, EffortChoice, HarnessKind, ModelsRead};
 use crate::chat::ui::PICKER_WIDTH;
 use crate::chat::ui::brand::{Harness, display_model_name};
 use crate::chat::ui::composer;
+use crate::ui::Button;
 use crate::ui::components::InteractionExt as _;
 use crate::ui::glyph::quick;
 use crate::ui::tight;
@@ -43,6 +44,9 @@ use crate::ui::tokens::{color, motion, radius, size, space, text};
 /// The harness/model picker, bound to the chat store and one session.
 pub struct HarnessPicker {
     open: bool,
+    /// It opened because a message can't go out without a model: picking one
+    /// is all there is to do here.
+    to_send: bool,
     store: Entity<ChatStore>,
     conversation_id: String,
     search: Entity<InputState>,
@@ -75,6 +79,7 @@ impl HarnessPicker {
         cx.observe(&store, |_, _, cx| cx.notify()).detach();
         Self {
             open: false,
+            to_send: false,
             store,
             conversation_id,
             search,
@@ -127,12 +132,61 @@ impl HarnessPicker {
             // Fetch the provider's current models each time the picker
             // opens, so the list matches what the CLI offers right now.
             let kind = harness_kind(self.effective_harness(cx));
-            self.store
-                .update(cx, |store, cx| store.refresh_catalog(kind, cx));
-        } else if let Some(focus) = self.return_focus.clone() {
-            window.focus(&focus, cx);
+            let conversation_id = self.conversation_id.clone();
+            self.store.update(cx, |store, cx| {
+                // With none picked, one that was switched off is no place to
+                // start looking.
+                let other = HarnessKind::ALL
+                    .into_iter()
+                    .find(|kind| store.provider_enabled(*kind));
+                match other {
+                    Some(other)
+                        if !store.provider_enabled(kind) && store.needs_model(&conversation_id) =>
+                    {
+                        store.stage_provider(&conversation_id, other, cx);
+                        store.refresh_catalog(other, cx);
+                    }
+                    _ => store.refresh_catalog(kind, cx),
+                }
+            });
+        } else {
+            self.to_send = false;
+            if let Some(focus) = self.return_focus.clone() {
+                window.focus(&focus, cx);
+            }
         }
         cx.notify();
+    }
+
+    /// Opens for a message that waits for a model. It closes once one is
+    /// picked, and Enter sends the message.
+    pub(crate) fn open_to_send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.to_send = true;
+        self.set_open(true, window, cx);
+    }
+
+    /// What stands in for an empty list, and whether to offer another try.
+    fn nothing_listed(&self, kind: HarnessKind, cx: &App) -> (SharedString, bool) {
+        if !self.query.trim().is_empty() {
+            return ("No models match your search.".into(), false);
+        }
+        let store = self.store.read(cx);
+        match store.models_read(kind) {
+            ModelsRead::Reading => (format!("Reading {}'s models…", kind.label()).into(), false),
+            ModelsRead::Failed => {
+                let why = store
+                    .provider_error(kind)
+                    .map(|error| agent::events::classify_error(&error, None))
+                    .map(|category| crate::chat::ui::transcript::error_copy(category).0);
+                let words = format!("{}'s models couldn't be read.", kind.label());
+                let words = match why {
+                    Some(why) => format!("{words} {why}."),
+                    None => words,
+                };
+                (words.into(), true)
+            }
+            ModelsRead::Done => ("No models offered.".into(), true),
+        }
     }
 
     fn pick_harness(&mut self, harness: Harness, window: &mut Window, cx: &mut Context<Self>) {
@@ -148,11 +202,14 @@ impl HarnessPicker {
         cx.notify();
     }
 
-    fn pick_model(&mut self, model: ModelRef, cx: &mut Context<Self>) {
+    fn pick_model(&mut self, model: ModelRef, window: &mut Window, cx: &mut Context<Self>) {
         let conversation_id = self.conversation_id.clone();
         self.store.update(cx, |store, cx| {
             store.stage_model(&conversation_id, model, cx);
         });
+        if self.to_send {
+            self.set_open(false, window, cx);
+        }
         cx.notify();
     }
 
@@ -172,13 +229,14 @@ impl Render for HarnessPicker {
         let open = self.open;
         let active_harness = self.active_harness(cx);
         let harness = self.effective_harness(cx);
-        let (staged_provider, has_staged, efforts, next_model) = {
+        let (staged_provider, has_staged, efforts, next_model, needs_model) = {
             let store = self.store.read(cx);
             (
                 store.staged_provider(&self.conversation_id),
                 store.pending_switch(&self.conversation_id).is_some(),
                 store.effort_choice(&self.conversation_id),
                 store.next_model(&self.conversation_id),
+                store.needs_model(&self.conversation_id),
             )
         };
         let available: Vec<Harness> = {
@@ -212,7 +270,13 @@ impl Render for HarnessPicker {
                 name.map_or_else(String::new, |name| display_model_name(name))
             })
             .filter(|name| !name.is_empty())
-            .unwrap_or_else(|| "Model".to_owned());
+            .unwrap_or_else(|| {
+                if needs_model {
+                    "Pick a model".to_owned()
+                } else {
+                    "Model".to_owned()
+                }
+            });
         if let Some(effort) = efforts
             .as_ref()
             .and_then(|efforts| efforts.current.as_ref())
@@ -255,11 +319,20 @@ impl Render for HarnessPicker {
             })
             .trigger(HarnessPill {
                 open,
-                harness: Some(harness),
+                harness: (!needs_model).then_some(harness),
                 model: model_name,
+                note: None,
                 field: false,
             })
             .content({
+                let kind = harness_kind(harness);
+                let (empty, again) = self.nothing_listed(kind, cx);
+                let retry = again.then(|| {
+                    let store = self.store.clone();
+                    Rc::new(move |_: &mut Window, cx: &mut App| {
+                        store.update(cx, |store, cx| store.refresh_catalog(kind, cx));
+                    }) as OnRetry
+                });
                 let body = PickerBody {
                     search,
                     available,
@@ -267,17 +340,14 @@ impl Render for HarnessPicker {
                     models,
                     selected,
                     staged: has_staged,
-                    empty: if query.is_empty() {
-                        "No models offered.".into()
-                    } else {
-                        "No models match your search.".into()
-                    },
+                    empty,
+                    retry,
                     efforts,
                     picked: next_model.is_some(),
                     picks: Picks::to(
                         this,
                         Self::pick_harness,
-                        |picker, model, _, cx| picker.pick_model(model, cx),
+                        Self::pick_model,
                         |picker, level, _, cx| picker.pick_effort(level, cx),
                     ),
                 };
@@ -338,6 +408,7 @@ pub(crate) fn effort_label(level: &str) -> String {
 }
 
 type OnPick<T> = Rc<dyn Fn(T, &mut Window, &mut App)>;
+pub(crate) type OnRetry = Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// What runs when something in the popup is picked.
 #[derive(Clone)]
@@ -386,6 +457,8 @@ pub(crate) struct PickerBody {
     pub(crate) staged: bool,
     /// Said in place of an empty list.
     pub(crate) empty: SharedString,
+    /// Reads the models again, offered under that.
+    pub(crate) retry: Option<OnRetry>,
     /// The levels to pick from, when the model in use has any.
     pub(crate) efforts: Option<EffortChoice>,
     /// Whether it is known which model is in use.
@@ -404,6 +477,7 @@ pub(crate) fn content(body: PickerBody) -> AnyElement {
         selected,
         staged,
         empty,
+        retry,
         efforts,
         picked,
         picks,
@@ -430,7 +504,7 @@ pub(crate) fn content(body: PickerBody) -> AnyElement {
                         .flex_1()
                         .min_h_0()
                         .w_full()
-                        .child(model_list(&picks, &models, selected, staged, empty))
+                        .child(model_list(&picks, &models, selected, staged, empty, retry))
                         .with_animation(
                             SharedString::from(format!("harness-models-{}", harness.name())),
                             Animation::new(motion::menu()).with_easing(ease_out_quint()),
@@ -620,6 +694,7 @@ fn model_list(
     selected: Option<usize>,
     staged: bool,
     empty: SharedString,
+    retry: Option<OnRetry>,
 ) -> AnyElement {
     let list = v_flex()
         .id("harness-model-list")
@@ -646,6 +721,15 @@ fn model_list(
                     .text_color(color::text_tertiary())
                     .child(empty),
             )
+            .children(retry.map(|retry| {
+                h_flex().px(space::s2()).child(
+                    Button::new("harness-models-retry")
+                        .label("Try again")
+                        .small()
+                        .secondary()
+                        .on_click(move |_, window, cx| retry(window, cx)),
+                )
+            }))
             .into_any_element();
     }
     list.children(models.iter().enumerate().map(|(index, model)| {
@@ -747,6 +831,8 @@ pub(crate) struct HarnessPill {
     /// None while nothing is picked.
     pub(crate) harness: Option<Harness>,
     pub(crate) model: SharedString,
+    /// What is the matter with it, said after its name.
+    pub(crate) note: Option<SharedString>,
     /// Fills its room and wears an edge, as a setting's field.
     pub(crate) field: bool,
 }
@@ -818,7 +904,14 @@ impl RenderOnce for HarnessPill {
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(color::text_secondary())
                             .child(self.model),
-                    ),
+                    )
+                    .children(self.note.map(|note| {
+                        div()
+                            .flex_shrink_0()
+                            .text_size(text::xs())
+                            .text_color(color::warning())
+                            .child(note)
+                    })),
             )
             .child(
                 Icon::new(IconName::ChevronDown)

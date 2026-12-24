@@ -1545,6 +1545,14 @@ fn provider_preferences_disable_providers_and_pick_new_chat_model(cx: &mut TestA
 
             // A new chat carries the saved default model as its draft
             // choice, but no provider session exists until first send.
+            store.set_default_chat(Some(settings::DefaultChat {
+                provider: "claude".into(),
+                model: ProviderModelPreference {
+                    provider_id: "anthropic".into(),
+                    model_id: "claude-opus".into(),
+                },
+                effort: None,
+            }));
             store.new_chat(cx);
             draft_id = store
                 .chats

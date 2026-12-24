@@ -376,16 +376,10 @@ impl Settings {
             }
             *preference != defaults
         });
-        // A default that names nothing, or a model since switched off, is
-        // no default.
-        let providers = &self.providers;
+        // A default that names nothing is no default. One that can't be used
+        // right now stays: it counts again once it can.
         if self.default_chat.as_ref().is_some_and(|default| {
-            default.provider.trim().is_empty()
-                || !model_is_complete(&default.model)
-                || providers
-                    .get(&default.provider)
-                    .disabled_models
-                    .contains(&default.model)
+            default.provider.trim().is_empty() || !model_is_complete(&default.model)
         }) {
             self.default_chat = None;
         }

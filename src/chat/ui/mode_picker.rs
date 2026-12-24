@@ -87,8 +87,12 @@ impl ModePicker {
     }
 
     fn choice(&self, cx: &App) -> Option<ModeChoice> {
-        self.store
-            .read(cx)
+        // They are an agent's own, and none is picked yet.
+        let store = self.store.read(cx);
+        if store.needs_model(&self.conversation_id) {
+            return None;
+        }
+        store
             .mode_choice(&self.conversation_id)
             .filter(|choice| !choice.modes.is_empty())
     }

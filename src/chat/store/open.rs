@@ -9,19 +9,24 @@ use super::*;
 
 impl ChatStore {
     /// Starts a new conversation on the default provider and model from
-    /// settings, or else on the active provider. The conversation
+    /// settings. Without a default, or while its model isn't offered, the
+    /// user picks one before the first message goes out: see
+    /// [`Self::needs_model`]. The conversation
     /// and its tab open at once as a local draft: no provider session is
     /// created until the first message is sent (see `send_first_message`),
     /// so choosing a provider or model beforehand never materializes an
     /// empty session on a provider the user may not even keep.
     pub fn new_chat(&mut self, cx: &mut Context<Self>) {
         let default = self.default_chat();
-        let kind = default
-            .as_ref()
-            .map_or(self.harness_kind, |(kind, _)| *kind);
-        if !self.provider_enabled(kind) {
+        // Without one it is only where the picker opens.
+        let first = || {
+            HarnessKind::ALL
+                .into_iter()
+                .find(|kind| self.provider_enabled(*kind))
+        };
+        let Some(kind) = default.as_ref().map(|(kind, _)| *kind).or_else(first) else {
             return;
-        }
+        };
         let (model, effort) = match default {
             Some((_, default)) => (
                 Some(ModelRef {
@@ -51,8 +56,9 @@ impl ChatStore {
             title: "New chat".to_owned(),
         });
         // Warm the connection and catalog only. Connecting a provider must
-        // never create the draft's session; that happens on first send.
-        if !self.providers[kind].connected() {
+        // never create the draft's session; that happens on first send. One
+        // the user didn't pick isn't started at all.
+        if !self.needs_model(&id) {
             self.ensure_provider_connected(kind, cx);
         }
     }
@@ -238,6 +244,9 @@ impl ChatStore {
     }
 
     fn pick_up(&mut self, conversation_id: &str, cx: &mut Context<Self>) {
+        if self.needs_model(conversation_id) {
+            return;
+        }
         let kind = self.harness_of_conversation(conversation_id);
         if !self.providers[kind].connected() {
             self.ensure_provider_connected(kind, cx);

@@ -59,10 +59,10 @@ mod waiting;
 use activity::ActivityPanel;
 use answer::question_card;
 pub(super) use compose::Attached;
-pub(super) use paste::settle;
 use compose::destination_label;
 use drawer::Drawer;
 use held::{Answered, card_answers, card_heading, held};
+pub(super) use paste::settle;
 use permission::permission_card;
 use tab_mark::{TabMark, limited};
 use usage::{format_usage, usage_tooltip};
@@ -311,6 +311,12 @@ impl ChatPanel {
         }
         if self.saving() {
             self.send_when_saved = true;
+            return;
+        }
+        // Kept in the composer: Enter sends it once a model is picked.
+        if self.store.read(cx).needs_model(conversation_id) {
+            self.picker
+                .update(cx, |picker, cx| picker.open_to_send(window, cx));
             return;
         }
         let store = self.store.read(cx);
@@ -727,7 +733,13 @@ impl TabPanel for ChatPanel {
             .unwrap_or_else(|| store.harness_of_conversation(&self.conversation_id));
         // The session's status mark leads the tab, immediately before
         // the provider's mark and then the label.
-        let logo = Harness::from(harness).logo(size::icon_sm());
+        let logo = if store.needs_model(&self.conversation_id) {
+            chat_ui::brand::no_agent(size::icon_sm()).into_any_element()
+        } else {
+            Harness::from(harness)
+                .logo(size::icon_sm())
+                .into_any_element()
+        };
         let status = if store.standing(&self.conversation_id, cx) == Standing::Draft {
             TabMark::Draft
         } else {

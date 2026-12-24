@@ -197,6 +197,10 @@ pub(super) struct Provider {
     pub(super) outdated: bool,
     pub(super) capabilities: Option<Capabilities>,
     pub(super) catalog: Option<Catalog>,
+    /// The catalog is being read right now.
+    pub(super) reading_catalog: bool,
+    /// The last time, it couldn't be read.
+    pub(super) catalog_failed: bool,
     /// Its session list is being read.
     pub(super) refreshing: Reading,
 }

@@ -127,10 +127,7 @@ impl Workspace {
 
     /// Starts a new chat conversation in this project.
     pub(super) fn new_chat(&mut self, _: &mut Window, cx: &mut Context<Self>) {
-        self.chats.update(cx, |store, cx| {
-            store.ensure_connected(cx);
-            store.new_chat(cx);
-        });
+        self.chats.update(cx, |store, cx| store.new_chat(cx));
     }
 }
 

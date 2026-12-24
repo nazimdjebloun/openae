@@ -369,10 +369,7 @@ impl SessionList {
     }
 
     pub(super) fn new_conversation(&mut self, cx: &mut Context<Self>) {
-        self.store.update(cx, |store, cx| {
-            store.ensure_connected(cx);
-            store.new_chat(cx);
-        });
+        self.store.update(cx, |store, cx| store.new_chat(cx));
     }
 
     pub(super) fn refresh_discovery(&mut self, cx: &mut Context<Self>) {

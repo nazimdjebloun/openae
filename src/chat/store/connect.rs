@@ -6,6 +6,17 @@ use parking_lot::Mutex;
 
 use super::*;
 
+/// How far the models a provider offers are known.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ModelsRead {
+    /// They are being asked for.
+    Reading,
+    /// They couldn't be read.
+    Failed,
+    /// They are known, or nobody asked yet.
+    Done,
+}
+
 impl ChatStore {
     /// Applies provider switches and default models from settings. A disabled
     /// provider cannot be picked for new chats, handoffs or discovery; if it
@@ -43,7 +54,8 @@ impl ChatStore {
         self.provider_prefs.enabled(kind.id())
     }
 
-    /// The default model saved for a provider, when one was picked.
+    /// The default model saved for a provider, when one was picked that it
+    /// offers.
     pub(super) fn preferred_model(&self, kind: HarnessKind) -> Option<ModelRef> {
         let model: ProviderModelPreference = self.provider_prefs.get(kind.id()).model?;
         Some(ModelRef {
@@ -51,11 +63,52 @@ impl ChatStore {
             model_id: model.model_id,
             name: String::new(),
         })
+        .filter(|model| self.offers(kind, model))
     }
 
-    /// Connects the active provider if it is not connected yet.
+    /// Whether `model` can be picked on `kind`. Until the provider said what it
+    /// offers, one that isn't switched off is taken to be there: openAE may
+    /// be offline, or the provider still starting.
+    pub(super) fn offers(&self, kind: HarnessKind, model: &ModelRef) -> bool {
+        let key = ProviderModelPreference {
+            provider_id: model.provider_id.clone(),
+            model_id: model.model_id.clone(),
+        };
+        let switched_off = self
+            .provider_prefs
+            .0
+            .get(kind.id())
+            .is_some_and(|preference| {
+                !preference.enabled || preference.disabled_models.contains(&key)
+            });
+        let listed = match &self.providers[kind].catalog {
+            // A list with nothing on it says nothing about one model.
+            Some(catalog) if !catalog.models.is_empty() => {
+                catalog.models.iter().any(|other| same_model(other, model))
+            }
+            _ => true,
+        };
+        !switched_off && listed
+    }
+
+    /// How far it is known which models `kind` offers.
+    pub fn models_read(&self, kind: HarnessKind) -> ModelsRead {
+        let provider = &self.providers[kind];
+        if provider.connecting || provider.reading_catalog || provider.held.is_some() {
+            ModelsRead::Reading
+        } else if provider.catalog_failed || (!provider.connected() && provider.error.is_some()) {
+            ModelsRead::Failed
+        } else {
+            ModelsRead::Done
+        }
+    }
+
+    /// Connects the provider new chats start on, if a default says which one
+    /// that is.
     pub fn ensure_connected(&mut self, cx: &mut Context<Self>) {
-        self.ensure_provider_connected(self.harness_kind, cx);
+        if let Some((kind, _)) = self.default_chat() {
+            self.ensure_provider_connected(kind, cx);
+        }
     }
 
     /// Whether any provider is connected or about to be.
@@ -109,9 +162,9 @@ impl ChatStore {
         .detach();
     }
 
-    /// Why the active provider is unavailable, once known.
+    /// Why the provider new chats start on is unavailable, once known.
     pub fn connect_error(&self) -> Option<SharedString> {
-        self.provider_error(self.harness_kind)
+        self.provider_error(self.default_provider())
     }
 
     /// Why one provider is unavailable or its discovery failed.
@@ -231,15 +284,18 @@ impl ChatStore {
             return;
         };
         let root = self.root.clone();
+        self.providers[kind].reading_catalog = true;
         cx.spawn(async move |this, cx| {
             let read = smol::unblock(move || harness.catalog(Some(&root))).await;
             this.update(cx, |this, cx| {
-                if let Some(catalog) =
-                    read.log_err("chat", &format!("read what {} offers", kind.label()))
-                {
-                    this.providers[kind].catalog = Some(catalog);
-                    this.changed(cx);
+                let read = read.log_err("chat", &format!("read what {} offers", kind.label()));
+                let provider = &mut this.providers[kind];
+                provider.reading_catalog = false;
+                provider.catalog_failed = read.is_none();
+                if read.is_some() {
+                    provider.catalog = read;
                 }
+                this.changed(cx);
             })
             .ok();
         })

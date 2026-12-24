@@ -51,6 +51,7 @@ impl ChatPanel {
     pub(super) fn header(&self, snapshot: &PanelSnapshot, cx: &mut Context<Self>) -> Div {
         let status = header_status(snapshot, when::unix_now());
         let harness = Harness::from(snapshot.harness);
+        let needs_model = self.store.read(cx).needs_model(&self.conversation_id);
         let mode_label = self
             .store
             .read(cx)
@@ -173,7 +174,7 @@ impl ChatPanel {
                                     .into_any_element()
                             }),
                     )
-                    .child(right)
+                    .when(!needs_model, |bar| bar.child(right))
                     .children(activity)
                     .when(snapshot.has_conversation, |bar| {
                         let store = copy_store.clone();

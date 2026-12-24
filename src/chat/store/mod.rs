@@ -660,6 +660,7 @@ mod tests;
 mod titles;
 mod unsent;
 
+pub use connect::ModelsRead;
 pub use database::Database;
 pub use folders::{FolderChats, Folders, Making, PlaceChoice};
 use lists::{Lists, Stale};
@@ -840,7 +841,8 @@ impl ChatStore {
 
     /// The provider new chats start on.
     pub fn default_provider(&self) -> HarnessKind {
-        self.harness_kind
+        self.default_chat()
+            .map_or(self.harness_kind, |(kind, _)| kind)
     }
 
     /// The project folder's display name.

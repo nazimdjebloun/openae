@@ -20,6 +20,8 @@ pub(super) struct RowData {
     pub(super) title: String,
     /// How far it got, which decides how it goes away.
     pub(super) standing: Standing,
+    /// Its model, and so its agent, is still to be picked.
+    pub(super) unpicked: bool,
     /// Putting it away would stop its agent.
     pub(super) stops_work: bool,
     pub(super) provider: HarnessKind,
@@ -160,6 +162,8 @@ impl RowData {
             .map(|model| display_model_name(&model.name))
             .or_else(|| record.model.as_ref().map(model_label))
             .filter(|label| !label.is_empty());
+        let unpicked = standing != Standing::Started && store.needs_model(&record.id);
+        let model = model.filter(|_| !unpicked);
         let failed = execution
             .as_ref()
             .is_some_and(|execution| execution.state == ExecutionState::Failed);
@@ -167,6 +171,7 @@ impl RowData {
             id: record.id.clone(),
             title,
             standing,
+            unpicked,
             stops_work: store.stops_work(&record.id),
             provider: live
                 .map(|live| live.harness)
@@ -349,6 +354,7 @@ pub(super) fn face(row: &RowData, now: i64) -> Face {
     let rest = || {
         let words = match &row.model {
             Some(model) => format!("{} · {model}", row.provider.label()),
+            None if row.unpicked => "No model picked".to_owned(),
             None => row.provider.label().to_owned(),
         };
         if row.standing == Standing::Draft && !filed {

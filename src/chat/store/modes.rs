@@ -101,8 +101,11 @@ impl ChatStore {
 
     /// The model the next message runs on: the staged or current one, or the
     /// provider's own default while nothing is picked. `None` when the
-    /// provider doesn't say what that is.
+    /// provider doesn't say what that is, or the user is still to pick one.
     pub fn next_model(&self, conversation_id: &str) -> Option<ModelRef> {
+        if self.needs_model(conversation_id) {
+            return None;
+        }
         let provider = self.next_provider(conversation_id);
         let pending = self.pending_switch(conversation_id);
         let picked = match pending.and_then(|pending| pending.model.clone()) {

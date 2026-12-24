@@ -93,7 +93,7 @@ impl ChatStore {
         let mut live = LiveSession::blank(id.clone(), kind, folder);
         live.title = title;
         live.agent = mode;
-        live.model = model.or_else(|| self.preferred_model(kind));
+        live.model = model;
         self.chats.load(live);
         if effort.is_some() {
             self.store_effort(&id, effort.as_deref());
@@ -173,6 +173,7 @@ impl ChatStore {
         let same = self.harness_of_conversation(by) == kind;
         let mode = self.mode_no_looser(by, kind)?;
         let model = same.then(|| self.active_model_of(by)).flatten();
+        let model = model.or_else(|| self.preferred_model(kind));
         // It works where the one that starts it does.
         let place = self
             .row(by)

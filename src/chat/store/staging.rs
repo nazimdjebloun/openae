@@ -81,6 +81,38 @@ impl ChatStore {
             })
     }
 
+    /// Whether the user has to pick a model before a conversation can start:
+    /// nothing was sent in it, and it has no model or one that isn't offered.
+    /// That one is kept, and counts again once it is.
+    pub fn needs_model(&self, conversation_id: &str) -> bool {
+        // Another chat's agent may start one with the provider's own default.
+        if self.chats.get(conversation_id).is_some_and(Chat::sending) {
+            return false;
+        }
+        let unsent = if self.chats.is_loaded(conversation_id) {
+            self.is_draft_conversation(conversation_id)
+        } else {
+            self.row(conversation_id)
+                .is_some_and(|row| row.never_sent && row.record.deleted_at.is_none())
+        };
+        let kind = self.harness_of_conversation(conversation_id);
+        unsent
+            && self
+                .active_model_of(conversation_id)
+                .is_none_or(|model| !self.offers(kind, &model))
+    }
+
+    /// The settings' default for new chats, when it is on `kind` and offered.
+    fn default_on(&self, kind: HarnessKind) -> Option<(ModelRef, Option<String>)> {
+        let (_, default) = self.default_chat().filter(|(on, _)| *on == kind)?;
+        let model = ModelRef {
+            provider_id: default.model.provider_id,
+            model_id: default.model.model_id,
+            name: String::new(),
+        };
+        self.offers(kind, &model).then_some((model, default.effort))
+    }
+
     /// Records a provider/model choice for a conversation that has not
     /// started yet. This is a local draft choice only: it persists the
     /// destination on the conversation row, creates no provider session and
@@ -138,12 +170,19 @@ impl ChatStore {
             return;
         }
         if self.is_draft_conversation(conversation_id) {
-            let model = if self.harness_of_conversation(conversation_id) == to {
-                self.active_model_of(conversation_id)
+            let here = self.harness_of_conversation(conversation_id) == to;
+            let current = self.active_model_of(conversation_id).filter(|_| here);
+            if here && !self.needs_model(conversation_id) {
+                self.set_draft_target(conversation_id, to, current, cx);
+            } else if let Some(model) = self.preferred_model(to) {
+                self.set_draft_target(conversation_id, to, Some(model), cx);
+            } else if let Some((model, effort)) = self.default_on(to) {
+                self.set_draft_target(conversation_id, to, Some(model), cx);
+                self.store_effort(conversation_id, effort.as_deref());
             } else {
-                self.preferred_model(to)
-            };
-            self.set_draft_target(conversation_id, to, model, cx);
+                // The user looks through its models, and picks one.
+                self.set_draft_target(conversation_id, to, current, cx);
+            }
             return;
         }
         let active = self.harness_of_conversation(conversation_id);

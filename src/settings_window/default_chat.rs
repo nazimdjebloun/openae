@@ -2,6 +2,8 @@
 //! its reasoning effort, picked in the same popup as in a chat, from what the
 //! providers offer now, and what a message does while the agent works.
 
+use std::rc::Rc;
+
 use agent::events::ModelRef;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::popover::Popover;
@@ -17,9 +19,10 @@ use super::controls::{Setting, group, row};
 use crate::chat::store::{EffortChoice, HarnessKind};
 use crate::chat::ui::brand::{Harness, display_model_name};
 use crate::chat::ui::harness_picker::{
-    HarnessPill, PickerBody, Picks, content, effort_label, harness_kind, model_matches_query,
+    HarnessPill, OnRetry, PickerBody, Picks, content, effort_label, harness_kind,
+    model_matches_query,
 };
-use crate::provider_store::{PROVIDER_DEFAULT_MODEL, ProviderStore, model_preference};
+use crate::provider_store::{ProviderStore, model_preference};
 use crate::settings_store::SettingsStore;
 use crate::ui::{radius, size, space};
 
@@ -131,10 +134,43 @@ impl DefaultModelPicker {
         });
     }
 
+    /// Why the saved default isn't what new chats start on right now: in a
+    /// word or two, and in full.
+    fn problem(&self, cx: &App) -> Option<(&'static str, &'static str)> {
+        let (kind, default) = self.saved(cx)?;
+        let providers = &self.settings.read(cx).settings().providers;
+        if !providers.enabled(kind.id()) {
+            let why = "Its agent is turned off. Until it's on, you pick a model in each new chat.";
+            return Some(("Turned off", why));
+        }
+        if providers
+            .get(kind.id())
+            .disabled_models
+            .contains(&default.model)
+        {
+            let why =
+                "You turned this model off. Until it's on, you pick a model in each new chat.";
+            return Some(("Turned off", why));
+        }
+        let info = self.providers.read(cx).info(kind);
+        let gone = info.loaded
+            && info.error.is_none()
+            && !info.models.is_empty()
+            && !info
+                .models
+                .iter()
+                .any(|model| model_preference(model) == default.model);
+        gone.then(|| {
+            let why = "Its agent doesn't offer this model now. Until it does, you pick a model in \
+                       each new chat.";
+            ("Not available", why)
+        })
+    }
+
     /// The saved default in words: its model's name, and its effort.
     fn label(&self, saved: Option<&(HarnessKind, DefaultChat)>, cx: &App) -> SharedString {
         let Some((kind, default)) = saved else {
-            return PROVIDER_DEFAULT_MODEL.into();
+            return "None, pick in each chat".into();
         };
         let name = self
             .providers
@@ -218,6 +254,12 @@ impl Render for DefaultModelPicker {
         } else {
             "No models offered.".into()
         };
+        let retry = (query.is_empty() && !info.loading).then(|| {
+            let providers = self.providers.clone();
+            Rc::new(move |_: &mut Window, cx: &mut App| {
+                providers.update(cx, |store, cx| store.refresh(kind, cx));
+            }) as OnRetry
+        });
         let body = PickerBody {
             search: self.search.clone(),
             available,
@@ -226,6 +268,7 @@ impl Render for DefaultModelPicker {
             selected,
             staged: false,
             empty,
+            retry,
             efforts,
             picked: current.is_some(),
             picks: Picks::to(
@@ -256,6 +299,7 @@ impl Render for DefaultModelPicker {
                 open: self.open,
                 harness: saved.as_ref().map(|(kind, _)| Harness::from(*kind)),
                 model: self.label(saved.as_ref(), cx),
+                note: self.problem(cx).map(|(note, _)| note.into()),
                 field: true,
             })
             .content(move |_, _, _| content(body.clone()))
@@ -274,12 +318,16 @@ impl SettingsWindow {
 
     pub(super) fn chats_group(&self, cx: &mut Context<Self>) -> Div {
         let current = self.current(cx);
+        let about = self.default_model.read(cx).problem(cx).map_or_else(
+            || "The model and reasoning effort every new chat starts with.",
+            |(_, why)| why,
+        );
         group(
             "Chats",
             vec![
                 row(
                     "Default model",
-                    "The model and reasoning effort every new chat starts with.",
+                    about,
                     self.with_reset(
                         "default-model",
                         current.default_chat.is_some(),
