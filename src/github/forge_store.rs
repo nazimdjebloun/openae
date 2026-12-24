@@ -14,6 +14,7 @@
 //! live. A rate limit or network failure backs it off.
 
 use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
@@ -24,7 +25,7 @@ use forge::{
 use futures::StreamExt as _;
 use gpui_kit::component::dock::{PanelInfo, PanelState};
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Entity, EventEmitter, SharedString, Task};
+use gpui_kit::{App, Entity, EventEmitter, Global, SharedString, Task};
 
 use super::account::{AccountChanged, Connection, GitHubAccount, RemoteInvalidated};
 use super::reads::{SLOW, pause};
@@ -200,6 +201,30 @@ pub struct ForgeStore {
 
 impl EventEmitter<ForgeChanged> for ForgeStore {}
 
+/// What was last read of each repo whose store went away, by its folder: a
+/// window that turns back to a project shows it while it is read again.
+#[derive(Default)]
+struct Memory(HashMap<PathBuf, Known>);
+
+impl Global for Memory {}
+
+/// How many repos are remembered.
+const REMEMBERED: usize = 16;
+
+struct Known {
+    /// Whose sign-in read it, and from which GitHub repo.
+    session: Option<u64>,
+    remote: Option<(String, RemoteRepo)>,
+    repository: Part<Repository>,
+    pulls: Part<Arc<[PullRequest]>>,
+    issues: Part<Arc<[Issue]>>,
+    runs: Part<Arc<[WorkflowRun]>>,
+    checks: HashMap<String, CheckSummary>,
+    branch_pulls: HashMap<String, Option<PullRequest>>,
+    pull_state: ListState,
+    issue_state: ListState,
+}
+
 impl ForgeStore {
     pub fn new(repo_store: Entity<RepoStore>, cx: &mut Context<Self>) -> Self {
         let account = GitHubAccount::global(cx);
@@ -277,8 +302,73 @@ impl ForgeStore {
             _subscriptions: subscriptions,
         };
         this.remote = this.pick_remote(cx);
+        if !sample {
+            this.recall(cx);
+            cx.on_release(|this, cx| this.remember(cx)).detach();
+        }
         this.start_timer(cx);
         this
+    }
+
+    /// Keeps what was read for the next store of this repo.
+    fn remember(&mut self, cx: &mut App) {
+        if self.remote.is_none() || self.repository.value.is_none() {
+            return;
+        }
+        let known = Known {
+            session: self.session,
+            remote: self.remote.take(),
+            repository: self.repository.set_aside(),
+            pulls: self.pulls.set_aside(),
+            issues: self.issues.set_aside(),
+            runs: self.runs.set_aside(),
+            checks: std::mem::take(&mut self.checks),
+            branch_pulls: std::mem::take(&mut self.branch_pulls),
+            pull_state: self.pull_state,
+            issue_state: self.issue_state,
+        };
+        let root = self.repo_store.read(cx).root().to_path_buf();
+        cx.update_default_global(|memory: &mut Memory, _| {
+            let known_repos = &mut memory.0;
+            if known_repos.len() >= REMEMBERED && !known_repos.contains_key(&root) {
+                let oldest = known_repos
+                    .iter()
+                    .min_by_key(|(_, known)| known.repository.read_at)
+                    .map(|(root, _)| root.clone());
+                if let Some(oldest) = oldest {
+                    known_repos.remove(&oldest);
+                }
+            }
+            known_repos.insert(root, known);
+        });
+    }
+
+    /// Starts from what the last store of this repo read, if that was the
+    /// same GitHub repo under the same sign-in. It is read again once shown.
+    fn recall(&mut self, cx: &mut Context<Self>) {
+        if self.remote.is_none() {
+            return;
+        }
+        // The remote was known from the start, so nothing else will say that
+        // there is something to read.
+        self.dirty = true;
+        let root = self.repo_store.read(cx).root().to_path_buf();
+        let known = cx.update_default_global(|memory: &mut Memory, _| memory.0.remove(&root));
+        if let Some(known) = known
+            && known.session == self.session
+            && known.remote == self.remote
+        {
+            self.repository = known.repository;
+            self.pulls = known.pulls;
+            self.issues = known.issues;
+            self.runs = known.runs;
+            self.checks_stale = known.checks.keys().cloned().collect();
+            self.checks = known.checks;
+            self.branch_pulls = known.branch_pulls;
+            self.pull_state = known.pull_state;
+            self.issue_state = known.issue_state;
+        }
+        self.sync_watch(cx);
     }
 
     /// Polls from now on, as often as [`Self::every`] says at each turn.
