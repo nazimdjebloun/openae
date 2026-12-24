@@ -6,12 +6,31 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::SystemTime;
 
+use files_core::file_tree::IGNORE_FILE;
 use git::{GitError, Scope, Snapshot, read_snapshot, read_snapshot_paths};
-use gpui_kit::Result;
 use gpui_kit::prelude::*;
+use gpui_kit::{Global, Result};
+use smol::lock::Semaphore;
 
 use super::{LinesMoved, RepoChanged, RepoStore};
 use crate::perf;
+
+/// How many repos are read at once. Each read keeps several cores busy; a
+/// folder of thirty repos would have the one on show wait for all of them.
+const READS_AT_ONCE: usize = 4;
+/// How many ignored folders a store remembers.
+const MAX_IGNORED: usize = 64;
+
+/// The reads that may run, across all repos. Whoever asks first is first.
+struct Turns(Arc<Semaphore>);
+
+impl Global for Turns {}
+
+impl Default for Turns {
+    fn default() -> Self {
+        Self(Arc::new(Semaphore::new(READS_AT_ONCE)))
+    }
+}
 
 /// What a read covers: whole parts of the snapshot, and the status of some
 /// paths on top of the last one. A whole status read covers every path.
@@ -80,6 +99,11 @@ impl RepoStore {
             (_, true) => None,
         };
         let paths: Vec<PathBuf> = want.paths.into_iter().collect();
+        // What it found before can be wrong now: tracked since, or under
+        // other rules.
+        if prev.is_none() || paths.iter().any(|path| path.ends_with(IGNORE_FILE)) {
+            self.ignored.clear();
+        }
         self.running = true;
         #[cfg(test)]
         {
@@ -88,7 +112,9 @@ impl RepoStore {
         }
         let root = self.root.clone();
         let edited = prev.is_some().then(|| paths.clone());
+        let turns = cx.update_default_global(|turns: &mut Turns, _| turns.0.clone());
         let read = cx.background_spawn(async move {
+            let _turn = turns.acquire_arc().await;
             let started = std::time::Instant::now();
             let snapshot = match &prev {
                 Some(prev) => read_snapshot_paths(&root, prev, &paths),
@@ -195,6 +221,11 @@ impl RepoStore {
                 refs: was_repo,
             };
         };
+        for folder in snapshot.ignored {
+            if self.ignored.len() < MAX_IGNORED && !self.ignored.contains(&folder) {
+                self.ignored.push(folder);
+            }
+        }
         let mut changed = RepoChanged {
             status: false,
             refs: false,

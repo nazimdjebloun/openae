@@ -98,6 +98,10 @@ pub struct RepoStore {
     read: Option<Task<()>>,
     /// What to read once the running read finishes.
     queued: Option<Want>,
+    /// Folders git ignores with nothing tracked in them, as far as the reads
+    /// since the last whole one came across them. What a build writes there
+    /// needs no read.
+    ignored: Vec<PathBuf>,
     /// Blames by repo-relative path, each for the `HEAD` it was read at.
     blames: HashMap<String, (CommitId, BlameRead)>,
     /// Commit details read lately, by commit.
@@ -152,6 +156,7 @@ impl RepoStore {
             running: false,
             read: None,
             queued: None,
+            ignored: Vec::new(),
             blames: HashMap::new(),
             commits: HashMap::new(),
             writes: VecDeque::new(),
@@ -198,9 +203,11 @@ impl RepoStore {
     }
 
     /// Files or folders changed on disk (outside `.git`), whether the tree
-    /// shows them or not: their status is read again. Outside a repo that
-    /// changes nothing git knows about, so no read starts.
-    pub fn files_changed(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
+    /// shows them or not: their status is read again. Outside a repo, and in
+    /// folders git ignores, that changes nothing git knows about, so no read
+    /// starts.
+    pub fn files_changed(&mut self, mut paths: Vec<PathBuf>, cx: &mut Context<Self>) {
+        paths.retain(|path| !self.ignored.iter().any(|folder| path.starts_with(folder)));
         if paths.is_empty() || (self.info.is_none() && !self.running) {
             return;
         }

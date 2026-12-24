@@ -104,28 +104,22 @@ impl RepoSlot {
     }
 }
 
-/// The slots for `root`, its own first, then the repos inside it, and
-/// whether those are all of them. Looking for repos walks the folder, so in
-/// one that is a repo itself, where they are rare, only those the tabs of
-/// `saved` need are looked for; the rest is for [`Workspace::sync_repos`].
+/// The slots to start `root` with: its own first, then the repos the tabs of
+/// `saved` need. Looking for all of them walks the folder, which can take a
+/// second on a disk that has not read it yet: [`Workspace::sync_repos`] does
+/// that.
 pub(super) fn discover(
     root: &Path,
     saved: Option<&WorkspaceState>,
     window: &mut Window,
     cx: &mut Context<Workspace>,
-) -> (Vec<RepoSlot>, bool) {
-    let all = !git::in_repo(root);
-    let inside = if all {
-        git::find_repos(root)
-    } else {
-        let dock = saved.and_then(|saved| saved.dock.as_ref());
-        dock.map_or_else(Vec::new, |dock| repos_of_tabs(root, dock))
-    };
-    let slots = std::iter::once(root.to_path_buf())
+) -> Vec<RepoSlot> {
+    let dock = saved.and_then(|saved| saved.dock.as_ref());
+    let inside = dock.map_or_else(Vec::new, |dock| repos_of_tabs(root, dock));
+    std::iter::once(root.to_path_buf())
         .chain(inside)
         .map(|repo| RepoSlot::new(repo, window, cx))
-        .collect();
-    (slots, all)
+        .collect()
 }
 
 /// The repos inside `root` that hold what the tabs of a saved layout show.
@@ -257,9 +251,11 @@ impl Workspace {
         }
     }
 
-    /// Every store reads everything again.
+    /// Every store reads everything again, the one on show first.
     pub(super) fn refresh_repos(&mut self, cx: &mut Context<Self>) {
-        for slot in &self.repos {
+        let shown = self.selected_repo.min(self.repos.len() - 1);
+        let rest = self.repos[..shown].iter().chain(&self.repos[shown + 1..]);
+        for slot in std::iter::once(&self.repos[shown]).chain(rest) {
             slot.store.update(cx, |repo, cx| repo.refresh(cx));
         }
     }
@@ -294,10 +290,12 @@ impl Workspace {
         }
         kept.sort_by(|a, b| a.root.cmp(&b.root));
         self.repos = std::iter::once(first).chain(kept).collect();
+        // The opened folder itself is only on show for want of a repo, or as
+        // the first one.
         let ix = self
             .repos
             .iter()
-            .position(|slot| slot.root == selected)
+            .position(|slot| slot.root == selected && slot.root != self.root)
             .unwrap_or_else(|| first_selected(&self.root, &self.repos));
         self.selected_repo = ix;
         self.source_control = self.repos[ix].panel.clone();

@@ -195,3 +195,50 @@ fn edits_read_only_their_paths_and_git_noise_reads_nothing(cx: &mut TestAppConte
     assert_eq!(reads(&workspace, cx), (start + 2, 1));
     assert!(unstaged(&workspace, cx).is_empty());
 }
+
+#[gpui_kit::test]
+fn builds_writing_to_ignored_folders_start_no_reads(cx: &mut TestAppContext) {
+    let dir = TempDir::new().expect("temp dir");
+    git(dir.path(), &["init", "-q"]);
+    dir.child(".gitignore")
+        .write_str("out/\n")
+        .expect("write file");
+    git(dir.path(), &["add", "-A"]);
+    git(dir.path(), &["commit", "-q", "-m", "first"]);
+    let (workspace, cx) = open_workspace_at(cx, dir.path().to_path_buf());
+    cx.run_until_parked();
+    let reads = |cx: &mut VisualTestContext| {
+        read(&workspace, cx, |ws, cx| {
+            let repo = ws.repo.read(cx);
+            (repo.reads(), repo.path_reads())
+        })
+    };
+    let (start, _) = reads(cx);
+    let built = |cx: &mut VisualTestContext, name: &str| {
+        let file = dir.child("out/deep").child(name);
+        file.write_str("built").expect("write file");
+        disk_batch(&workspace, cx, vec![file.path().to_path_buf()]);
+    };
+
+    // The first read finds out; from then on it is known.
+    built(cx, "one.o");
+    assert_eq!(reads(cx), (start + 1, 1));
+    built(cx, "two.o");
+    built(cx, "three.o");
+    assert_eq!(reads(cx), (start + 1, 1));
+
+    // Something there is tracked after all: git's word counts again.
+    git(dir.path(), &["add", "-f", "out/deep/one.o"]);
+    disk_batch(&workspace, cx, vec![dir.path().join(".git/index")]);
+    assert_eq!(reads(cx), (start + 2, 1));
+    dir.child("out/deep/one.o")
+        .write_str("built again")
+        .expect("write file");
+    disk_batch(&workspace, cx, vec![dir.path().join("out/deep/one.o")]);
+    assert_eq!(reads(cx), (start + 3, 2));
+    let unstaged = read(&workspace, cx, |ws, cx| {
+        let status = ws.repo.read(cx).status().cloned();
+        status.is_some_and(|status| status.unstaged().count() == 1)
+    });
+    assert!(unstaged);
+}

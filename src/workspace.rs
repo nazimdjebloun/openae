@@ -321,7 +321,7 @@ impl Workspace {
                 FileTreeEvent::ExpandedChanged => this.schedule_save(cx),
             });
         let watcher = cx.new(|cx| Watcher::new(root.clone(), cx));
-        let (repos, all_repos) = repos::discover(&root, saved.as_ref(), window, cx);
+        let repos = repos::discover(&root, saved.as_ref(), window, cx);
         let selected_repo = repos::first_selected(&root, &repos);
         let repo = repos[0].store.clone();
         let source_control = repos[selected_repo].panel.clone();
@@ -564,9 +564,7 @@ impl Workspace {
         // Nothing reads for a GitHub panel that doesn't know it shows.
         this.update_github_visibility(cx);
         this.clear_empty_chats(cx);
-        if !all_repos {
-            this.sync_repos(window, cx);
-        }
+        this.sync_repos(window, cx);
         this.adopt_terminals(window, cx);
         this.adopt_pages(window, cx);
         this.open_kept_tabs(window, cx);
