@@ -54,6 +54,7 @@ use write::to_trash;
 pub use write::{GitWrite, WriteFinished};
 mod caches;
 pub use caches::BlameRead;
+pub(crate) mod memory;
 mod sync;
 pub use sync::{SyncFinished, SyncRun};
 
@@ -87,6 +88,11 @@ pub struct RepoStore {
     stashes: Arc<[Stash]>,
     worktrees: Arc<[WorktreeEntry]>,
     submodules: Arc<[Submodule]>,
+    /// The branch, read ahead of everything else, until the first read.
+    branch_ahead: Option<String>,
+    /// The parts above are what the last store of this repo knew, and not
+    /// read by this one yet.
+    recalled: bool,
     /// Why the last read failed, if it did. The parts above keep their last
     /// good values meanwhile.
     error: Option<SharedString>,
@@ -151,6 +157,8 @@ impl RepoStore {
             stashes: Arc::from([]),
             worktrees: Arc::from([]),
             submodules: Arc::from([]),
+            branch_ahead: None,
+            recalled: false,
             error: None,
             last_read: None,
             running: false,
@@ -178,6 +186,8 @@ impl RepoStore {
             #[cfg(test)]
             path_reads: 0,
         };
+        this.recall(cx);
+        cx.on_release(|this, cx| this.remember(cx)).detach();
         this.request(Want::scope(Scope::ALL), cx);
         this
     }
@@ -194,7 +204,10 @@ impl RepoStore {
 
     /// The branch, or the short commit id when `HEAD` is detached.
     pub fn branch(&self) -> Option<&str> {
-        self.marks.as_ref().map(|marks| marks.branch.as_str())
+        self.marks
+            .as_ref()
+            .map(|marks| marks.branch.as_str())
+            .or(self.branch_ahead.as_deref())
     }
 
     /// Why the last read failed, if it did.

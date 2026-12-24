@@ -26,6 +26,12 @@ pub(crate) fn register(window: WindowId, project: Option<ProjectId>, root: PathB
     global.by_window.insert(window, (project, root));
 }
 
+/// Whether `window` has shown a project (or the project prompt) before.
+pub(crate) fn is_known(window: WindowId, cx: &App) -> bool {
+    cx.try_global::<WindowProjects>()
+        .is_some_and(|shown| shown.by_window.contains_key(&window))
+}
+
 /// Forgets a closed window. Gives the folder it showed.
 pub(crate) fn closed(window: WindowId, cx: &mut App) -> Option<PathBuf> {
     if !cx.has_global::<WindowProjects>() {

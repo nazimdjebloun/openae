@@ -191,15 +191,16 @@ impl ChatStore {
                 .is_some_and(|row| row.record.deleted_at.is_some());
             return then(self, !trashed, cx);
         }
+        // Read before the window turned to this project.
+        let root = self.project_root_string();
+        if let Some(live) = self.db.first_shown(&root, conversation_id) {
+            self.load(live);
+            self.apply_missed(conversation_id, cx);
+            return then(self, true, cx);
+        }
         let id = conversation_id.to_owned();
         self.with_database(
-            move |db| {
-                let record = db
-                    .conversation(&id)
-                    .log_err("chat", "read the conversation")
-                    .flatten()?;
-                (record.deleted_at.is_none()).then(|| read_live(db, &record))
-            },
+            move |db| super::database::read_conversation(db, &id),
             |this, live, cx| {
                 let there = live.is_some();
                 // Someone else may have asked as well, and been first: what

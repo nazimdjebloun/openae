@@ -162,6 +162,8 @@ impl RepoStore {
         cx: &mut Context<Self>,
     ) {
         self.last_read = Some(SystemTime::now());
+        let title_moves = self.branch_ahead.take().is_some();
+        let first = std::mem::take(&mut self.recalled);
         // A full read checks the LFS files too, after it.
         let full = matches!(&result, Ok(Some(snapshot)) if snapshot.refs.is_some());
         let changed = match result {
@@ -180,6 +182,15 @@ impl RepoStore {
                 }
             }
         };
+        // Views made since only know what was recalled: they get to look at
+        // everything once, as after any first read.
+        let changed = RepoChanged {
+            status: changed.status || first,
+            refs: changed.refs || first,
+        };
+        if title_moves {
+            cx.notify();
+        }
         if changed.status || changed.refs {
             cx.emit(changed);
             cx.notify();

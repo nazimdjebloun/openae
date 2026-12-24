@@ -57,6 +57,7 @@ mod terminal_tabs;
 mod tests;
 
 pub(crate) use file_tabs::changed_since;
+use project_switching::Ahead;
 
 /// A click handler that runs a command, so a button and its shortcut share
 /// one handler.
@@ -121,6 +122,8 @@ pub struct Workspace {
     missing: Option<PathBuf>,
     /// The project this window shows next, once its chats are read.
     switching_to: Option<ProjectId>,
+    /// What was read of it meanwhile.
+    ahead: Option<Ahead>,
     /// App-wide settings, observed for live changes.
     settings: Entity<SettingsStore>,
     /// App-wide projects and their saved layouts.
@@ -202,7 +205,10 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        Self::build(settings, projects, project_id, saved, None, window, cx)
+        let ahead = Ahead::default();
+        Self::build(
+            settings, projects, project_id, saved, None, ahead, window, cx,
+        )
     }
 
     /// Opens a workspace backed by the shared on-disk session database, so
@@ -222,17 +228,20 @@ impl Workspace {
             project_id,
             saved,
             Some(sessions),
+            Ahead::default(),
             window,
             cx,
         )
     }
 
+    #[expect(clippy::too_many_arguments, reason = "one caller, with all it knows")]
     fn build(
         settings: Entity<SettingsStore>,
         projects: Entity<ProjectStore>,
         project_id: Option<ProjectId>,
         saved: Option<WorkspaceState>,
         sessions: Option<Database>,
+        ahead: Ahead,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -252,7 +261,11 @@ impl Workspace {
         };
 
         let settings_snapshot = settings.read(cx).settings().clone();
-        crate::ui::theme::apply_live(&settings_snapshot, window, cx);
+        // A window that only turns to another project looks as it should
+        // already. Setting its glass again makes all of it flicker.
+        if !crate::windows::is_known(window.window_handle().window_id(), cx) {
+            crate::ui::theme::apply_live(&settings_snapshot, window, cx);
+        }
         window.set_window_title(&window_title(project.as_ref()));
 
         let restore = project_id.is_some() && missing.is_none() && settings_snapshot.restore_tabs;
@@ -272,6 +285,7 @@ impl Workspace {
                 crate::files::file_tree::sort_order(settings_snapshot.explorer_sort),
                 settings_snapshot.show_build_folders,
                 settings_snapshot.open_click,
+                ahead.listing,
                 cx,
             )
         });
@@ -499,6 +513,7 @@ impl Workspace {
             project_path,
             missing,
             switching_to: None,
+            ahead: None,
             settings,
             projects,
             panel: Panel::Files,
@@ -561,6 +576,8 @@ impl Workspace {
             Some(saved) => this.restore(saved, window, cx),
             None => this.register_panel_builders(cx),
         }
+        // What a repo was last known to hold shows in the tree at once.
+        this.update_marks(cx);
         // Nothing reads for a GitHub panel that doesn't know it shows.
         this.update_github_visibility(cx);
         this.clear_empty_chats(cx);
@@ -668,11 +685,19 @@ impl Workspace {
         let sidebar_toggles = self.sidebar_toggles;
         let chat_to_open = self.chat_to_open.take();
         let chat_sections = self.chats_list.read(cx).sections();
+        let ahead = self.ahead.take().unwrap_or_default();
         *self = perf::span(
             || label,
             || {
-                Workspace::new_with_sessions(
-                    settings, projects, project_id, saved, sessions, window, cx,
+                Workspace::build(
+                    settings,
+                    projects,
+                    project_id,
+                    saved,
+                    Some(sessions),
+                    ahead,
+                    window,
+                    cx,
                 )
             },
         );

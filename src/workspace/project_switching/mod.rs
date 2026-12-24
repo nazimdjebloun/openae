@@ -28,6 +28,7 @@ use projects::{
 use crate::chat::at_work::AtWork;
 use crate::chat::pool;
 use crate::commands::OpenFolder;
+use crate::git::repo_store::memory;
 use crate::project_store::{Folder, ProjectStore};
 use crate::ui::tokens::{color, radius, size, space, text};
 use crate::ui::{self, PromptField};
@@ -35,12 +36,15 @@ use crate::ui::{self, PromptField};
 use super::Workspace;
 use super::panes::Leaving;
 
+mod ahead;
 mod avatar;
 mod confirm;
 mod new_project;
 mod tile_menu;
 mod util;
 
+pub(in crate::workspace) use ahead::Ahead;
+use ahead::{LONGEST, Wanted, shown_chats};
 use avatar::project_avatar;
 use confirm::confirm_remove;
 use new_project::NewProjectForm;
@@ -107,23 +111,56 @@ impl Workspace {
         });
     }
 
-    /// Shows project `id` once its chats are read. That is a moment, but one
-    /// this window needn't stand still for.
+    /// Shows project `id` once its chats, its files and its branch are read.
+    /// That is a moment, but one this window needn't stand still for.
     fn read_then_show(&mut self, id: ProjectId, window: &mut Window, cx: &mut Context<Self>) {
-        let root = self.projects.read(cx).project(&id).map(|it| it.path);
-        let read = root
-            .filter(|root| !cfg!(test) && !pool::has(root, cx))
-            .map(|root| self.chats.read(cx).database().read_ahead(&root));
-        let Some(read) = read else {
+        let project = self.projects.read(cx).project(&id);
+        let there = self.projects.read(cx).folder(&id) == Folder::There;
+        let Some(root) = project
+            .map(|project| project.path)
+            .filter(|_| there && !cfg!(test))
+        else {
             return self.show_project(&id, window, cx);
         };
+        let saved = self
+            .projects
+            .update(cx, |store, cx| store.load_state(&id, cx));
+        // Chats still in memory need no reading.
+        let chats = (!pool::has(&root, cx)).then(|| {
+            let shown = saved.as_ref().map(shown_chats).unwrap_or_default();
+            self.chats.read(cx).database().read_ahead(&root, shown)
+        });
+        let wanted = Wanted {
+            settings: self.settings.read(cx).settings().clone(),
+            expanded: saved.map(|saved| saved.expanded).unwrap_or_default(),
+            branch: !memory::knows(&root, cx),
+            root: root.clone(),
+        };
+        let files = cx.background_spawn(async move { wanted.read() });
+        let too_long = cx.background_executor().timer(LONGEST);
         self.switching_to = Some(id.clone());
         cx.spawn_in(window, async move |this, cx| {
-            read.recv().await.ok();
+            let files = smol::future::or(async { Some(files.await) }, async {
+                too_long.await;
+                None
+            });
+            let chats = async {
+                if let Some(chats) = chats {
+                    chats.recv().await.ok();
+                }
+            };
+            let (files, ()) = smol::future::zip(files, chats).await;
             this.update_in(cx, |this, window, cx| {
                 // Unless another was picked meanwhile.
                 if this.switching_to.as_ref() == Some(&id) {
+                    let mut ahead = files.unwrap_or_default();
+                    if let Some(branch) = ahead.branch.take() {
+                        memory::expect_branch(root, branch, cx);
+                    }
+                    this.ahead = Some(ahead);
                     this.show_project(&id, window, cx);
+                    // Out of date by the time it is shown after all.
+                    this.ahead = None;
                 }
                 this.chats.read(cx).database().forget_ahead();
             })

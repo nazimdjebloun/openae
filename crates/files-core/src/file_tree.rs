@@ -14,7 +14,8 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use ignore::gitignore::Gitignore;
+/// The rules of a folder's `.gitignore`, as [`read_ignore_file`] reads them.
+pub use ignore::gitignore::Gitignore;
 
 mod entries;
 pub use entries::{

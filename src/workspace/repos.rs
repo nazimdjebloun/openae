@@ -6,6 +6,7 @@
 //! to the innermost repo holding it, for its tab, its diff, its history and
 //! its changes on disk. The tree shows every repo's marks at once.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -15,7 +16,7 @@ use git::git_status::GitStatus;
 use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Entity, Focusable, Subscription, Window, div};
+use gpui_kit::{App, Entity, Focusable, Global, Subscription, Window, div};
 use projects::state::WorkspaceState;
 use serde_json::Value;
 
@@ -28,6 +29,14 @@ use crate::github::panel::{GitHubPanel, GitHubPanelEvent};
 use crate::ui::{color, space, text};
 
 use super::Workspace;
+
+/// The repos last found inside each folder shown, for when a window turns
+/// back to it. Looking for them takes a moment, and the panels change once
+/// they are there.
+#[derive(Default)]
+struct FoundBefore(HashMap<PathBuf, Vec<PathBuf>>);
+
+impl Global for FoundBefore {}
 
 /// One repo of the workspace: its store and its panel.
 pub(super) struct RepoSlot {
@@ -115,7 +124,11 @@ pub(super) fn discover(
     cx: &mut Context<Workspace>,
 ) -> Vec<RepoSlot> {
     let dock = saved.and_then(|saved| saved.dock.as_ref());
-    let inside = dock.map_or_else(Vec::new, |dock| repos_of_tabs(root, dock));
+    let before = cx
+        .try_global::<FoundBefore>()
+        .and_then(|found| found.0.get(root).cloned());
+    let inside =
+        before.unwrap_or_else(|| dock.map_or_else(Vec::new, |dock| repos_of_tabs(root, dock)));
     std::iter::once(root.to_path_buf())
         .chain(inside)
         .map(|repo| RepoSlot::new(repo, window, cx))
@@ -274,6 +287,9 @@ impl Workspace {
     /// `found` are the repos inside the folder now: new ones get a slot,
     /// gone ones lose theirs.
     fn set_repos(&mut self, found: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
+        cx.update_default_global(|before: &mut FoundBefore, _| {
+            before.0.insert(self.root.clone(), found.clone())
+        });
         if self.repos[1..].iter().map(|slot| &slot.root).eq(&found) {
             return;
         }

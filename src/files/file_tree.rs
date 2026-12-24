@@ -29,6 +29,8 @@ use crate::perf;
 mod load;
 mod view;
 
+pub use load::Listing;
+
 /// While folder loads are still arriving, the rows are rebuilt at most this
 /// often, so a long cascade still shows progress.
 const SYNC_INTERVAL: Duration = Duration::from_millis(50);
@@ -71,6 +73,8 @@ pub struct FileTree {
     /// Folder loads running, by folder. Dropping the tree (a project
     /// switch) cancels those that haven't started.
     loads: HashMap<PathBuf, Task<()>>,
+    /// Folders read before this tree was made.
+    listing: Listing,
     /// The model changed since the rows were last built.
     sync_due: bool,
     last_sync: Option<Instant>,
@@ -92,13 +96,15 @@ impl Focusable for FileTree {
 }
 
 impl FileTree {
-    /// A tree of `root`, opening `expanded` folders as they load.
+    /// A tree of `root`, opening `expanded` folders as they load. What is in
+    /// `listing` shows at once.
     pub fn new(
         root: PathBuf,
         expanded: Vec<PathBuf>,
         sort: files_core::file_tree::SortOrder,
         show_build_folders: bool,
         open_click: settings::OpenClick,
+        listing: Listing,
         cx: &mut Context<Self>,
     ) -> Self {
         let state = cx.new(|cx| TreeState::new(cx));
@@ -132,6 +138,7 @@ impl FileTree {
             git: None,
             reveal: None,
             loads: HashMap::new(),
+            listing,
             sync_due: false,
             last_sync: None,
             loading: perf::Pending::default(),
@@ -141,6 +148,7 @@ impl FileTree {
         };
         this.load_parent_rules(cx);
         this.load_dir(root, cx);
+        this.finish_listing(cx);
         this
     }
 

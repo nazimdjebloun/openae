@@ -200,7 +200,7 @@ fn open_database(
             };
             let database = Database::new(store);
             if let Some(root) = first_project {
-                let _ = database.read_ahead(&root).recv_blocking();
+                let _ = database.read_ahead(&root, Vec::new()).recv_blocking();
             }
             Ok((database, problem))
         },

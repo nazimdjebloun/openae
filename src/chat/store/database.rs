@@ -25,12 +25,18 @@ struct Ahead {
     root: String,
     lists: Option<Lists>,
     drafts: Option<Vec<DraftRecord>>,
+    /// The conversations whose tabs are on show.
+    shown: Vec<LiveSession>,
 }
 
 impl Ahead {
-    fn read(store: &SessionStore, root: &Path) -> Self {
+    fn read(store: &SessionStore, root: &Path, shown: &[String]) -> Self {
         let root = root.to_string_lossy().into_owned();
         Self {
+            shown: shown
+                .iter()
+                .filter_map(|id| read_conversation(store, id))
+                .collect(),
             lists: Lists::read(store, &root),
             drafts: store
                 .drafts_for_project(&root)
@@ -38,6 +44,19 @@ impl Ahead {
             root,
         }
     }
+}
+
+/// Reads the conversation `id` as its tab shows it; `None` when it is gone or
+/// in the trash.
+pub(super) fn read_conversation(db: &SessionStore, id: &str) -> Option<LiveSession> {
+    let record = db
+        .conversation(id)
+        .log_err("chat", "read the conversation")
+        .flatten()?;
+    record
+        .deleted_at
+        .is_none()
+        .then(|| staging::read_live(db, &record))
 }
 
 /// The queue in front of the session database. Its clones share it.
@@ -134,10 +153,26 @@ impl Database {
     }
 
     /// Reads what the project at `root` starts with, so that opening it
-    /// doesn't wait for the disk. The answer says it is there.
-    pub(crate) fn read_ahead(&self, root: &Path) -> smol::channel::Receiver<()> {
+    /// doesn't wait for the disk: its lists, and the conversations `shown` in
+    /// its tabs. The answer says it is there.
+    pub(crate) fn read_ahead(
+        &self,
+        root: &Path,
+        shown: Vec<String>,
+    ) -> smol::channel::Receiver<()> {
         let (root, ahead) = (root.to_path_buf(), self.ahead.clone());
-        self.ask(move |store| *ahead.lock() = Some(Ahead::read(store, &root)))
+        self.ask(move |store| *ahead.lock() = Some(Ahead::read(store, &root, &shown)))
+    }
+
+    /// The conversation `id` of the project at `root`, if it was read ahead.
+    pub(super) fn first_shown(&self, root: &str, id: &str) -> Option<LiveSession> {
+        self.take_ahead(root, |ahead| {
+            let at = ahead
+                .shown
+                .iter()
+                .position(|live| live.conversation_id == id)?;
+            Some(ahead.shown.swap_remove(at))
+        })
     }
 
     /// The chats of the project at `root`: those read ahead, or else read now.

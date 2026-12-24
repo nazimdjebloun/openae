@@ -58,7 +58,7 @@ pub use diff::{head_text, unified_patch};
 pub use discover::{find_repos, in_repo, repo_inside};
 pub use error::GitError;
 pub use file_history::{FileHistoryEntry, FileHistoryPage, read_file_history};
-pub use git_status::{FileStatus, GitStatus};
+pub use git_status::{FileStatus, GitStatus, current_branch};
 pub use graph::{Edge, GraphRow, graph};
 pub use history::{
     ChangedFile, CommitDetail, CommitSummary, Decoration, DecorationKind, DiffStats, LogCursor,

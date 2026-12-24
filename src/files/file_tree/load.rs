@@ -3,13 +3,59 @@
 
 use std::path::{Path, PathBuf};
 
-use files_core::file_tree;
+use std::collections::HashMap;
+
+use files_core::file_tree::{self, Entry, Gitignore, SortOrder};
 use gpui_kit::prelude::*;
 
 use super::{FileTree, SYNC_INTERVAL};
 use crate::perf;
 
+/// Folders read before the tree that shows them is made, so that a window
+/// turning to a project has its files right away.
+#[derive(Default)]
+pub struct Listing(HashMap<PathBuf, Folder>);
+
+type Folder = (Option<Gitignore>, Vec<Entry>);
+
+impl Listing {
+    /// How many open folders are read ahead; the rest follow.
+    const MOST: usize = 64;
+
+    /// Reads `root` and the `expanded` folders in it. Slow: it waits for the
+    /// disk.
+    pub fn read(
+        root: PathBuf,
+        expanded: Vec<PathBuf>,
+        sort: SortOrder,
+        show_build_folders: bool,
+    ) -> Self {
+        let folders = std::iter::once(root).chain(expanded.into_iter().take(Self::MOST));
+        Self(
+            folders
+                .filter_map(|dir| {
+                    let entries =
+                        file_tree::read_dir_sorted_with(&dir, sort, show_build_folders).ok()?;
+                    let rules = file_tree::read_ignore_file(&dir);
+                    Some((dir, (rules, entries)))
+                })
+                .collect(),
+        )
+    }
+}
+
 impl FileTree {
+    /// Draws what was read ahead, then reads those folders again: something
+    /// may have changed in them before the watcher looked.
+    pub(super) fn finish_listing(&mut self, cx: &mut Context<Self>) {
+        self.listing.0.clear();
+        if self.model.is_loading_root() {
+            return;
+        }
+        self.sync_tree(cx);
+        self.reload_all(cx);
+    }
+
     /// Reads the `.gitignore` files above the root, which apply inside it
     /// too. The listing reads them itself; the model needs them to judge
     /// disk changes.
@@ -41,6 +87,14 @@ impl FileTree {
 
     pub(super) fn load_dir(&mut self, dir: PathBuf, cx: &mut Context<Self>) {
         if !self.model.start_load(&dir) {
+            return;
+        }
+        if let Some((rules, entries)) = self.listing.0.remove(&dir) {
+            self.model.set_ignore(dir.clone(), rules);
+            self.model.finish_load(dir.clone(), Ok(entries));
+            for child in self.model.take_pending_children(&dir) {
+                self.load_dir(child, cx);
+            }
             return;
         }
         let (sort, show_build_folders) = (self.sort, self.show_build_folders);

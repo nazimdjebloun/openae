@@ -137,6 +137,15 @@ pub struct GitError(String);
 
 type BoxError = Box<dyn std::error::Error + Send + Sync>;
 
+/// The branch of the repo that contains `root`, or the short commit id when
+/// `HEAD` is detached. Reads `HEAD` alone, so it is there long before a
+/// status.
+pub fn current_branch(root: &Path) -> Option<String> {
+    let repo = gix::discover(root).ok()?;
+    repo.workdir()?;
+    branch(&repo).ok().filter(|name| !name.is_empty())
+}
+
 /// Reads the git status of the repo that contains `root`, keeping only paths
 /// under `root`. Returns `None` when `root` is not inside a work tree.
 pub fn read_status(root: &Path) -> Result<Option<GitStatus>, GitError> {
