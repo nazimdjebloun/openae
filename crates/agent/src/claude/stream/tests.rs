@@ -27,7 +27,7 @@ fn api_retry_carries_the_limit_window_status_and_reset() {
     };
     assert_eq!(attempt, 2);
     assert!(message.contains("rate-limited"), "{message}");
-    assert!(message.contains("seven_day limit"), "{message}");
+    assert!(message.contains("weekly limit"), "{message}");
     assert!(message.contains("HTTP 429"), "{message}");
     assert!(message.contains("resets in"), "{message}");
     assert_eq!(reason.as_deref(), Some("rate_limit:seven_day"));
@@ -51,7 +51,7 @@ fn a_rejected_rate_limit_is_an_error_with_its_window() {
         panic!("expected an error, got {:?}", events[0]);
     };
     assert_eq!(error.category, ErrorCategory::RateLimit);
-    assert!(error.detail.contains("five_hour limit"), "{}", error.detail);
+    assert!(error.detail.contains("5-hour limit"), "{}", error.detail);
     assert!(error.detail.contains("95% used"), "{}", error.detail);
 }
 

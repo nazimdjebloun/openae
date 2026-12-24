@@ -313,6 +313,22 @@ impl SettingsWindow {
                 ),
                 self.switch_row(
                     Setting {
+                        id: "warn-limits",
+                        title: "Warn when a usage limit is near",
+                        about: "A line in the chat, for every agent that reports it. You can hide \
+                                it there until the limit resets. A limit you reach is always \
+                                shown.",
+                        get: |settings| settings.warn_limits,
+                        set: |settings, on| {
+                            settings.warn_limits = on;
+                            // Turned on again, it shows the hidden ones too.
+                            settings.hidden_limits.clear();
+                        },
+                    },
+                    cx,
+                ),
+                self.switch_row(
+                    Setting {
                         id: "mark-chats",
                         title: "Mark openAE chats in other apps",
                         about: "Chats started here get a title that begins with “openAE” in \

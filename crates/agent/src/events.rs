@@ -106,6 +106,9 @@ pub enum AgentEvent {
         /// How serious it is.
         level: NoticeLevel,
     },
+    /// One of the account's usage limits is nearly used up. Providers say it
+    /// again and again; the newest takes the place of the one before.
+    LimitNear(LimitWarning),
     /// A failure reported outside a turn outcome (a process stopped, the
     /// event stream was lost, a limit was rejected, ...). The UI shows a
     /// friendly message from `category` and keeps `detail` for expansion.
@@ -158,6 +161,17 @@ pub enum AgentEvent {
     },
 }
 
+/// How much of a usage limit is used, once that is a lot.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct LimitWarning {
+    /// Which limit, in words that go before "limit": "5-hour", "weekly".
+    pub limit: String,
+    /// How much of it is used, from 0 to 100.
+    pub used_percent: Option<u8>,
+    /// When it starts over, as a Unix timestamp in seconds.
+    pub resets_at: Option<i64>,
+}
+
 /// How serious a [`AgentEvent::Notice`] is; the chat colors it
 /// accordingly.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -165,8 +179,7 @@ pub enum NoticeLevel {
     /// Progress and status chatter (compaction, connection notices).
     #[default]
     Info,
-    /// Something worth knowing that may resolve itself (a near-limit
-    /// warning).
+    /// Something worth knowing that may resolve itself.
     Warning,
 }
 

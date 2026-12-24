@@ -283,6 +283,7 @@ impl ChatStore {
                 | AgentEvent::ToolProgress { .. }
                 | AgentEvent::ToolCompleted { .. }
                 | AgentEvent::Notice { .. }
+                | AgentEvent::LimitNear(_)
                 | AgentEvent::Error(_)
                 | AgentEvent::StreamResumed
         );
@@ -303,6 +304,7 @@ impl ChatStore {
                 sync_transcript = true;
                 live.status = SessionLiveStatus::Running;
                 live.notices.clear();
+                live.limits.clear();
                 live.errors.clear();
                 turn_runs(&db, &mut live, now);
                 // One that came too late for the turn before started this
@@ -469,6 +471,7 @@ impl ChatStore {
             }
             AgentEvent::StreamResumed => {}
             AgentEvent::Notice { text, level } => push_notice(&mut live, text, level),
+            AgentEvent::LimitNear(warning) => self.limit_near(&mut live, kind, warning),
             AgentEvent::Error(error) => push_agent_error(&mut live, error),
             AgentEvent::ActivityUpdated(info) => {
                 self.upsert_activity(conversation_id, &mut live, info, now * 1000)

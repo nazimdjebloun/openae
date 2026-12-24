@@ -53,6 +53,17 @@ pub const DEFAULT_UI_FONT: &str = "Inter";
 /// The font family offered first for code.
 pub const DEFAULT_CODE_FONT: &str = "JetBrains Mono";
 
+/// A usage limit the chats don't warn of for now.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HiddenLimit {
+    /// The provider's id.
+    pub provider: String,
+    /// The limit, as its warning names it.
+    pub limit: String,
+    /// When it starts over, as a Unix timestamp in seconds.
+    pub until: i64,
+}
+
 /// Everything the user can set, as stored in `settings.json`.
 ///
 /// Fields missing from an older file take their [`Default`] values, and
@@ -174,6 +185,13 @@ pub struct Settings {
     /// summary for the next. Off, the next gets the newest messages alone.
     #[serde(default = "yes")]
     pub summarize_switches: bool,
+    /// A chat says when a usage limit is nearly used up. One that is used up
+    /// is always said.
+    #[serde(default = "yes")]
+    pub warn_limits: bool,
+    /// The limits the user took that line away for, until they start over.
+    #[serde(default)]
+    pub hidden_limits: Vec<HiddenLimit>,
     /// The titles of openAE's chats start with its name in the agents' own
     /// lists. Off, openAE names nothing there.
     #[serde(default = "yes")]
@@ -262,6 +280,8 @@ impl Default for Settings {
             default_chat: None,
             steer_agents: true,
             summarize_switches: true,
+            warn_limits: true,
+            hidden_limits: Vec::new(),
             mark_chats: true,
             worktree_folder: String::new(),
             former_worktree_folders: Vec::new(),
@@ -292,6 +312,16 @@ impl Settings {
             former.push(before);
         }
         former.retain(|former| *former != self.worktree_folder);
+    }
+
+    /// Says no more of `hidden` until it starts over, and forgets the ones
+    /// that did by `now`.
+    pub fn hide_limit(&mut self, hidden: HiddenLimit, now: i64) {
+        self.hidden_limits.retain(|other| {
+            other.until > now
+                && (&other.provider, &other.limit) != (&hidden.provider, &hidden.limit)
+        });
+        self.hidden_limits.push(hidden);
     }
 
     /// Puts every value into its allowed range and stamps the current version.

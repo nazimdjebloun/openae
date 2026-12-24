@@ -325,6 +325,7 @@ impl ChatStore {
         let message_id = self.db.new_id();
         // They were about the turn before.
         live.notices.clear();
+        live.limits.clear();
         live.errors.clear();
         for words in to_tell.into_iter().flatten() {
             push_notice(live, words, NoticeLevel::Warning);

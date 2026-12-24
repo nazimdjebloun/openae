@@ -22,9 +22,9 @@ use host::process::ProgramStamp;
 
 use agent::events::{
     AgentError, AgentEvent, AgentKindRef, Catalog, ErrorCategory, FormValue, HeldRequest,
-    ModeAccess, ModelRef, NoticeLevel, PermissionDecision, PermissionRequest, Question,
-    SessionLiveStatus, SessionRef, SessionSummary, SessionUpdate, TokenCounts, TranscriptEntry,
-    TurnOutcome, Usage, classify_error, mode_for_new_chats,
+    LimitWarning, ModeAccess, ModelRef, NoticeLevel, PermissionDecision, PermissionRequest,
+    Question, SessionLiveStatus, SessionRef, SessionSummary, SessionUpdate, TokenCounts,
+    TranscriptEntry, TurnOutcome, Usage, classify_error, mode_for_new_chats,
 };
 use agent::{
     Capabilities, ClaudeHarness, CodexHarness, Harness, HarnessError, OpenCodeHarness,
@@ -193,6 +193,8 @@ pub enum ChatEvent {
         conversation_id: String,
         how: PutAway,
     },
+    /// The user hid the warning of a usage limit, for the settings.
+    LimitHidden(settings::HiddenLimit),
     /// The user picked which sessions the list shows, for the settings.
     FilterPicked(SessionFilter),
     /// A message that was accepted could not go out after all; the panel
@@ -303,6 +305,8 @@ pub struct LiveSession {
     pub held: Vec<HeldRequest>,
     /// Status lines that are not conversation, newest last.
     pub notices: Vec<NoticeLine>,
+    /// The usage limits that are nearly used up, each once.
+    pub limits: Vec<LimitWarning>,
     /// Errors shown in the transcript as expandable cards, newest last.
     pub errors: Vec<ErrorLine>,
     /// The agent mode the active provider runs, when known.
@@ -355,6 +359,7 @@ impl LiveSession {
             steered: Vec::new(),
             held: Vec::new(),
             notices: Vec::new(),
+            limits: Vec::new(),
             errors: Vec::new(),
             agent: None,
             model: None,
@@ -577,6 +582,10 @@ pub struct ChatStore {
     /// Whether agents get openAE's titles for the chats it started, from
     /// settings.
     marking: bool,
+    /// Whether chats warn of limits nearly used up, and the ones hidden until
+    /// they start over, from settings.
+    warn_limits: bool,
+    hidden_limits: Vec<settings::HiddenLimit>,
     /// Chats a turn ended in, whose agent may not have the title yet.
     untold: HashSet<String>,
     /// How many did, which numbers them.
@@ -629,6 +638,7 @@ mod events;
 mod folders;
 mod handoff;
 mod helpers;
+mod limits;
 mod linked;
 mod lists;
 mod manage;
@@ -690,6 +700,8 @@ impl ChatStore {
             default_chat: None,
             steering: false,
             marking: false,
+            warn_limits: true,
+            hidden_limits: Vec::new(),
             untold: HashSet::new(),
             summaries: false,
             steered: 0,

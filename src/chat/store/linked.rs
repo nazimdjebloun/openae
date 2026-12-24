@@ -218,6 +218,8 @@ impl ChatStore {
         other.steering = self.steering;
         other.summaries = self.summaries;
         other.marking = self.marking;
+        other.warn_limits = self.warn_limits;
+        other.hidden_limits = self.hidden_limits.clone();
         other.provider_prefs = self.provider_prefs.clone();
         other
     }

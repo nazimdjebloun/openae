@@ -5,11 +5,11 @@ use std::hash::{Hash as _, Hasher as _};
 use std::sync::Arc;
 
 use agent::activity::{ActivityInfo, ActivityKind, ActivityStatus};
-use agent::events::{ErrorCategory, SessionLiveStatus, TranscriptEntry};
+use agent::events::{ErrorCategory, LimitWarning, SessionLiveStatus, TranscriptEntry};
 
 use sessions::HandoffRecord;
 
-use crate::chat::store::{ErrorLine, LiveSession, NoticeLine};
+use crate::chat::store::{ErrorLine, HarnessKind, LiveSession, NoticeLine};
 use crate::chat::ui::activity::{self, ActivityGroup, ActivityTool};
 use crate::chat::ui::activity_monitor;
 use crate::chat::ui::from_chat::{Sender, from_chat};
@@ -41,6 +41,8 @@ pub enum ChatRow {
     Agents(AgentsBlock),
     /// A quiet status line.
     Notice(NoticeLine),
+    /// A usage limit of the provider's is nearly used up.
+    Limit(HarnessKind, LimitWarning),
     /// A failed turn or provider error, shown as an expandable card.
     Error(ErrorLine),
     /// The provider is retrying after a stop or rate limit.
@@ -303,6 +305,9 @@ pub fn build_rows(live: &LiveSession) -> Vec<ChatRow> {
     for notice in &live.notices {
         rows.push(ChatRow::Notice(notice.clone()));
     }
+    for limit in &live.limits {
+        rows.push(ChatRow::Limit(live.harness, limit.clone()));
+    }
     for error in &live.errors {
         rows.push(ChatRow::Error(error.clone()));
     }
@@ -454,6 +459,7 @@ pub fn row_key(row: &ChatRow, index: usize) -> String {
         ChatRow::Activity(group) => format!("activity:{index}:{}", group.key),
         ChatRow::Agents(block) => block.key.clone(),
         ChatRow::Notice(_) => format!("notice:{index}"),
+        ChatRow::Limit(_, warning) => format!("limit:{}", warning.limit),
         ChatRow::Error(_) => format!("error:{index}"),
         ChatRow::Retry { .. } => "retry".to_owned(),
         ChatRow::Working { kind } => format!("working:{kind:?}"),
@@ -498,6 +504,7 @@ fn row_base_identity(row: &ChatRow) -> String {
         }
         ChatRow::Agents(block) => block.key.clone(),
         ChatRow::Notice(notice) => format!("notice:{:x}", hash_text(&notice.text)),
+        ChatRow::Limit(_, warning) => format!("limit:{}", warning.limit),
         ChatRow::Error(error) => format!("error:{:x}", hash_text(&error_identity(error))),
         ChatRow::Retry { .. } => "retry".to_owned(),
         ChatRow::Working { kind } => format!("working:{kind:?}"),
@@ -580,6 +587,10 @@ fn row_fingerprint(row: &ChatRow) -> u64 {
         ChatRow::Notice(notice) => {
             notice.text.hash(&mut hasher);
             (notice.level as u8).hash(&mut hasher);
+        }
+        ChatRow::Limit(kind, warning) => {
+            kind.id().hash(&mut hasher);
+            warning.hash(&mut hasher);
         }
         ChatRow::Error(error) => {
             (error.category as u8).hash(&mut hasher);

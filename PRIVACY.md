@@ -21,7 +21,7 @@ the same change, and its history is public.
 | For each project you open, a list of the sessions its agents already had there: title, model, tokens and cost | `openae.db` |
 | Your projects' names and folders, open tabs and window layout. For a terminal, only the folder it was opened in. For a browser tab, its address only when it is on your own computer, such as `localhost:3000`. A project you remove is only hidden, with its chats, and comes back as it was when you add its folder again, unless you tick the box to delete its chats too | `openae.db` |
 | The Git worktrees of your projects: their folders, the branch and commit each was made from, and whether openAE made it. For each project, which files a new worktree gets a copy of and the command to run in it | `openae.db` |
-| Your settings and themes | `settings.json` |
+| Your settings and themes, and the usage limits you hid the warning of, until they reset | `settings.json` |
 | Copies of `openae.db`, made before an update changes how it is laid out; the three newest are kept. They still hold what you deleted since. If you ever restore one, the file it takes the place of is kept too, as `replaced-…db` | `backups/`, and beside `openae.db` |
 | Errors and warnings. They can contain file paths, messages printed by the agents or by Git, and which GitHub address (repository and number, never your token) could not be read or was slow | `openae.log`, and one older copy |
 | Pictures your agents looked at, and pictures you pasted into a message, for as long as a conversation or an unsent message has them | `images/` |

@@ -400,6 +400,8 @@ impl Workspace {
         let steering = settings_snapshot.steer_agents;
         let summaries = settings_snapshot.summarize_switches;
         let marking = settings_snapshot.mark_chats;
+        let warn_limits = settings_snapshot.warn_limits;
+        let hidden_limits = settings_snapshot.hidden_limits.clone();
         let filter = settings_snapshot.session_filter;
         chats.update(cx, |store, cx| {
             store.set_provider_prefs(provider_prefs, cx);
@@ -407,6 +409,7 @@ impl Workspace {
             store.set_steering(steering);
             store.set_summaries(summaries);
             store.set_marking(marking);
+            store.set_limit_warnings(warn_limits, hidden_limits, cx);
             store.set_session_filter(filter, cx);
             store.set_folders(folders, cx);
             store.show_checkout(checkout.as_ref());
@@ -452,6 +455,11 @@ impl Workspace {
                 } => this.chat_put_away(conversation_id, how, window, cx),
                 ChatEvent::FilterPicked(filter) => this.settings.update(cx, |settings, cx| {
                     settings.update_settings(cx, |settings| settings.session_filter = *filter);
+                }),
+                ChatEvent::LimitHidden(hidden) => this.settings.update(cx, |settings, cx| {
+                    settings.update_settings(cx, |settings| {
+                        settings.hide_limit(hidden.clone(), crate::when::unix_now());
+                    });
                 }),
                 ChatEvent::TerminalOpened => this.adopt_terminals(window, cx),
                 ChatEvent::PageOpened => this.adopt_pages(window, cx),
@@ -526,6 +534,7 @@ impl Workspace {
                 store.set_steering(settings.steer_agents);
                 store.set_summaries(settings.summarize_switches);
                 store.set_marking(settings.mark_chats);
+                store.set_limit_warnings(settings.warn_limits, settings.hidden_limits.clone(), cx);
                 store.set_session_filter(settings.session_filter, cx);
             });
             let sort = crate::files::file_tree::sort_order(settings.explorer_sort);

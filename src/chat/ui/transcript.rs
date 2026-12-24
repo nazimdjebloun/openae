@@ -21,24 +21,25 @@ pub use self::cards::*;
 use self::pinned::Pinned;
 pub use self::rows::*;
 
-use agent::events::NoticeLevel;
+use agent::events::{LimitWarning, NoticeLevel};
 use gpui_kit::assets::IconName;
 use gpui_kit::base::SelectableText;
 use gpui_kit::component::text::{TextView, TextViewStyle};
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, ElementId, FontWeight, Overflow, Pixels, SharedString, Window, div, px,
-    relative, rems,
+    AnyElement, App, ClickEvent, ElementId, FontWeight, Overflow, Pixels, SharedString, Window,
+    div, px, relative, rems,
 };
 
-use crate::chat::store::NoticeLine;
+use crate::chat::store::{HarnessKind, NoticeLine};
 use crate::chat::ui::sent::{ChatChips, sent_files, split_files};
 use crate::ui::glyph::{Glyph, glyph, resting};
 use crate::ui::pictures;
 use crate::ui::runtime;
 use crate::ui::tokens::{color, radius, size, space, text};
-use crate::ui::{CopyButton, copy_button};
+use crate::ui::{CopyButton, copy_button, icon_button};
+use crate::when;
 
 /// A stable element id for a message's text.
 fn message_id(text: &str) -> u64 {
@@ -400,4 +401,63 @@ pub fn notice_line(notice: &NoticeLine, running: bool) -> AnyElement {
                 .child(notice.text.clone()),
         )
         .into_any_element()
+}
+
+/// A usage limit that is nearly used up, in the middle of the chat, with a
+/// button that takes it away.
+pub fn limit_line(
+    kind: HarnessKind,
+    warning: &LimitWarning,
+    on_hide: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> AnyElement {
+    let mut words = format!("{} {} limit", kind.label(), warning.limit);
+    if let Some(used) = warning.used_percent {
+        words.push_str(&format!(" · {used}% used"));
+    }
+    if let Some(left) = warning.resets_at.map(|at| at - when::unix_now()) {
+        words.push_str(&format!(" · resets {}", in_words(left)));
+    }
+    let id = SharedString::from(format!("hide-limit-{}-{}", kind.id(), warning.limit));
+    h_flex()
+        .w_full()
+        .justify_center()
+        .child(
+            h_flex()
+                .min_w_0()
+                .max_w_full()
+                .items_center()
+                .gap(space::s2())
+                .pl(space::s3())
+                .pr(space::s1())
+                .py(space::s1())
+                .rounded_full()
+                .border_1()
+                .border_color(color::border_subtle())
+                .text_size(text::sm())
+                .text_color(color::text_secondary())
+                .child(
+                    Icon::new(IconName::TriangleAlert)
+                        .size(size::icon_sm())
+                        .flex_shrink_0()
+                        .text_color(color::warning()),
+                )
+                .child(div().min_w_0().child(words))
+                .child(
+                    icon_button(id, IconName::X, "Hide until it resets")
+                        .compact()
+                        .on_click(on_hide),
+                ),
+        )
+        .into_any_element()
+}
+
+/// How long a limit still lasts: `in 4d 14h`.
+fn in_words(seconds: i64) -> String {
+    let (days, hours, minutes) = (seconds / 86_400, seconds / 3600 % 24, seconds / 60 % 60);
+    match seconds {
+        ..60 => "soon".to_owned(),
+        60..3600 => format!("in {minutes}m"),
+        3600..86_400 => format!("in {hours}h {minutes}m"),
+        _ => format!("in {days}d {hours}h"),
+    }
 }

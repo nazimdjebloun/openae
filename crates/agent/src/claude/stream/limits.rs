@@ -4,8 +4,8 @@ use serde_json::Value;
 
 use crate::claude::wire::{num_of, text_of};
 use crate::events::{
-    AgentError, AgentEvent, ErrorCategory, NoticeLevel, SessionLiveStatus, TokenCounts,
-    TurnOutcome, Usage, classify_error,
+    AgentError, AgentEvent, ErrorCategory, LimitWarning, NoticeLevel, SessionLiveStatus,
+    TokenCounts, TurnOutcome, Usage, classify_error,
 };
 
 pub(super) fn map_system(message: &Value) -> Vec<AgentEvent> {
@@ -67,7 +67,7 @@ pub(super) fn retry_event(message: &Value) -> AgentEvent {
     let usage_limit = message.get("usage_limit");
     let limit = usage_limit.and_then(|limit| text_of(limit.get("rate_limit_type")));
     if let Some(limit) = limit {
-        text.push_str(&format!(" · {limit} limit"));
+        text.push_str(&format!(" · {} limit", limit_name(limit)));
     }
     let resets_at = usage_limit
         .and_then(|limit| limit.get("resets_at"))
@@ -110,8 +110,28 @@ fn claude_error_category(error: &str, status: Option<u16>, text: &str) -> ErrorC
     }
 }
 
-/// Maps one `rate_limit_event`: rejected limits are errors, near-limit
-/// warnings are warnings; both carry the window, utilization and reset
+/// What people call the limit Claude Code names `kind`, before the word
+/// "limit".
+fn limit_name(kind: &str) -> String {
+    match kind {
+        "five_hour" => "5-hour".to_string(),
+        "seven_day" => "weekly".to_string(),
+        "overage" => "extra usage".to_string(),
+        _ => match kind.strip_prefix("seven_day_") {
+            // The week's limit for one model.
+            Some(model) => {
+                let mut letters = model.chars();
+                let first = letters.next().map(|first| first.to_ascii_uppercase());
+                let model: String = first.into_iter().chain(letters).collect();
+                format!("weekly {}", model.replace('_', " "))
+            }
+            None => kind.replace('_', " "),
+        },
+    }
+}
+
+/// Maps one `rate_limit_event`: a rejected limit is an error, one that is
+/// nearly used up a warning; both carry the window, utilization and reset
 /// time when the CLI reports them.
 pub(super) fn map_rate_limit(message: &Value) -> Vec<AgentEvent> {
     let info = message.get("rate_limit_info").unwrap_or(&Value::Null);
@@ -119,39 +139,38 @@ pub(super) fn map_rate_limit(message: &Value) -> Vec<AgentEvent> {
     if status != "rejected" && status != "allowed_warning" {
         return Vec::new();
     }
-    let kind = text_of(info.get("rateLimitType")).unwrap_or("usage");
+    let limit = limit_name(text_of(info.get("rateLimitType")).unwrap_or("usage"));
+    let used_percent = info
+        .get("utilization")
+        .and_then(Value::as_f64)
+        .map(|used| if used <= 1.0 { used * 100.0 } else { used })
+        .map(|percent| percent.round().clamp(0.0, 100.0) as u8);
+    let resets_at = info.get("resetsAt").and_then(Value::as_f64);
+    if status == "allowed_warning" {
+        return vec![AgentEvent::LimitNear(LimitWarning {
+            limit,
+            used_percent,
+            resets_at: resets_at.map(|at| at as i64),
+        })];
+    }
     let credits_required = text_of(info.get("errorCode")) == Some("credits_required");
     let mut text = if credits_required {
         "Claude usage credits are required to continue".to_string()
-    } else if status == "rejected" {
-        format!("Claude hit its {kind} limit")
     } else {
-        format!("Claude is near its {kind} limit")
+        format!("Claude hit its {limit} limit")
     };
-    if let Some(utilization) = info.get("utilization").and_then(Value::as_f64) {
-        let percent = if utilization <= 1.0 {
-            utilization * 100.0
-        } else {
-            utilization
-        };
-        text.push_str(&format!(" · {percent:.0}% used"));
+    if let Some(percent) = used_percent {
+        text.push_str(&format!(" · {percent}% used"));
     }
-    if let Some(reset) = info.get("resetsAt").and_then(Value::as_f64) {
+    if let Some(reset) = resets_at {
         text.push_str(&format!(" · resets in {}", until_text(reset)));
     }
-    if status == "rejected" {
-        let category = if credits_required {
-            ErrorCategory::UsageLimit
-        } else {
-            ErrorCategory::RateLimit
-        };
-        vec![AgentEvent::Error(AgentError::new(category, text))]
+    let category = if credits_required {
+        ErrorCategory::UsageLimit
     } else {
-        vec![AgentEvent::Notice {
-            text,
-            level: NoticeLevel::Warning,
-        }]
-    }
+        ErrorCategory::RateLimit
+    };
+    vec![AgentEvent::Error(AgentError::new(category, text))]
 }
 
 /// A human reading of the `error` category an `api_retry` carries.
@@ -184,7 +203,8 @@ fn until_text(unix_secs: f64) -> String {
     match seconds {
         0..=59 => format!("{seconds}s"),
         60..=3599 => format!("{}m {}s", seconds / 60, seconds % 60),
-        _ => format!("{}h {}m", seconds / 3600, (seconds % 3600) / 60),
+        3600..=86_399 => format!("{}h {}m", seconds / 3600, (seconds % 3600) / 60),
+        _ => format!("{}d {}h", seconds / 86_400, (seconds % 86_400) / 3600),
     }
 }
 

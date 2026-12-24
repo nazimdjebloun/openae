@@ -162,6 +162,19 @@ impl RowView {
                 .pt(space::s1())
                 .pb(space::s2())
                 .child(transcript::notice_line(notice, self.turn_since.is_some())),
+            ChatRow::Limit(kind, warning) => {
+                let (view, kind, hidden) = (self.view.clone(), *kind, warning.clone());
+                column
+                    .pt(space::s1())
+                    .pb(space::s3())
+                    .child(transcript::limit_line(kind, warning, move |_, _, cx| {
+                        view.update(cx, |view, cx| {
+                            view.store
+                                .update(cx, |store, cx| store.hide_limit(kind, &hidden, cx));
+                        })
+                        .ok();
+                    }))
+            }
             ChatRow::Error(error) => {
                 let key = transcript::error_key(error);
                 let expanded = self.opened.errors.contains(&key);

@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use agent::events::{ErrorCategory, NoticeLevel};
+use agent::events::{ErrorCategory, LimitWarning, NoticeLevel};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
@@ -94,6 +94,15 @@ impl Gallery {
             .child(transcript::notice_line(
                 &notice("The provider is slow to answer.", NoticeLevel::Warning),
                 false,
+            ))
+            .child(transcript::limit_line(
+                HarnessKind::Claude,
+                &LimitWarning {
+                    limit: "weekly".to_owned(),
+                    used_percent: Some(75),
+                    resets_at: Some(when::unix_now() + 110 * 60 * 60),
+                },
+                |_, _, _| {},
             ));
         let view = cx.weak_entity();
         let pick: OnPlace = Rc::new(move |action, cx| {

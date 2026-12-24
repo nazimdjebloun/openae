@@ -25,6 +25,7 @@ fn session(entries: Vec<TranscriptEntry>, status: SessionLiveStatus) -> LiveSess
         steered: Vec::new(),
         held: Vec::new(),
         notices: Vec::new(),
+        limits: Vec::new(),
         errors: Vec::new(),
         agent: None,
         model: None,
