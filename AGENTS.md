@@ -39,9 +39,9 @@ openAE is open source, private and secure. Every change must keep these true:
   - `files-core/` — decoding, open documents, the file tree model, watcher debouncing.
   - `git/` — local Git reads and repository snapshots (gix), HEAD diffs, plus the `git` CLI writes.
   - `settings/` — `settings.json` model, defaults, normalization and saving.
-  - `projects/` — the project registry, per-project saved layouts, the state folder and the legacy `state.json` model.
+  - `projects/` — the model of projects and of how their windows were left, and the state folder. `sessions/` stores it.
   - `persist/` — shared atomic JSON persistence and the write-behind `Queue`.
-  - `agent/`, `sessions/` — the agent harness (`Harness` trait, provider backends) and openAE-owned conversation persistence.
+  - `agent/`, `sessions/` — the agent harness (`Harness` trait, provider backends) and everything kept in `openae.db`: projects, their checkouts (the main folder and Git worktrees), layouts and chats. The layout of the database is `sessions/migrations/`.
   - `terminal/` — shells in a pseudoterminal and the screen they draw, keys and mouse as escape codes, and the text an agent reads.
   - `browser/` — a Chromium without a window over a private pipe: getting it, its pages, their pictures, input, and the outline an agent reads. Its tests need `OPENAE_TEST_BROWSER`, the path of a `chrome-headless-shell`.
   - `host/` — running other programs (hidden window, stopping a process tree) and the log file `openae.log`.

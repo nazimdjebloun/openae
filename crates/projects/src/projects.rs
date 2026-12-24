@@ -1,36 +1,17 @@
-//! Projects: the folders openAE remembers, in `projects.json`, and each one's
-//! saved window in `projects/<id>.json`.
+//! Projects: the folders openAE remembers.
 //!
 //! A project has a stable id that never changes when it is renamed or moved
 //! (relinked), a display name, its folder, an optional color override and
-//! icon, and whether it is pinned. Each project's saved layout is a separate
-//! file, so a corrupt layout only loses that project's tabs.
-//!
-//! Older builds kept everything in `state.json` (`recent`, `workspaces`,
-//! `last_root`). [`migrate_legacy_state`] turns that into projects and
-//! per-project state files and keeps the old file as `state.json.migrated`.
+//! icon, and whether it is pinned. The model only: `sessions` stores it.
 
 use std::fmt;
 use std::fs;
-use std::io::{self, Read as _};
+use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use serde::{Deserialize, Serialize};
-
-use persist::{LoadProblem, store};
-
-use crate::state::{STATE_FILE, STATE_VERSION, WindowBoundsState, WorkspaceState};
-
-/// The version written into [`ProjectsFile`].
-pub const PROJECTS_VERSION: u32 = 1;
-
-/// The project registry's file name in the config folder.
-pub const PROJECTS_FILE: &str = "projects.json";
-
-/// The folder under the config folder holding each project's saved state.
-pub const PROJECTS_DIR: &str = "projects";
+use crate::state::WindowBoundsState;
 
 /// How many monogram colors projects choose from.
 pub const COLOR_COUNT: u8 = 8;
@@ -40,8 +21,7 @@ pub const MAX_ICON_BYTES: u64 = 2 * 1024 * 1024;
 
 /// A project's stable identifier. Never reused, never derived from the path
 /// or name, so renaming or relinking a project keeps its state.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(transparent)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ProjectId(pub String);
 
 impl ProjectId {
@@ -64,7 +44,7 @@ impl ProjectId {
         Self(format!("{hash:016x}"))
     }
 
-    /// The id as written in files.
+    /// The id as it is stored.
     pub fn as_str(&self) -> &str {
         &self.0
     }
@@ -83,8 +63,7 @@ impl fmt::Display for ProjectId {
 }
 
 /// Where a project's avatar comes from.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum ProjectIcon {
     /// A favicon found in the project folder, or else the monogram.
     #[default]
@@ -94,44 +73,46 @@ pub enum ProjectIcon {
 }
 
 /// One project in the registry.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Project {
     /// Stable id.
     pub id: ProjectId,
     /// Display name; defaults to the folder name.
     pub name: String,
-    /// The project folder.
+    /// The project folder: where its main checkout is.
     pub path: PathBuf,
+    /// The id of that checkout. A project's worktrees are others.
+    pub main_checkout: i64,
     /// Monogram color override (index into the project colors).
-    #[serde(default)]
     pub color: Option<u8>,
     /// Avatar source.
-    #[serde(default)]
     pub icon: ProjectIcon,
     /// Pinned projects come first in the rail and switcher.
-    #[serde(default)]
     pub pinned: bool,
-    /// Unix seconds when the project was added.
-    #[serde(default)]
-    pub added_at: u64,
-    /// Unix seconds when the project was last opened.
-    #[serde(default)]
-    pub last_opened_at: u64,
+    /// When the project was added, Unix milliseconds.
+    pub added_at: i64,
+    /// When it was last opened, Unix milliseconds.
+    pub opened_at: i64,
+    /// When it was removed, Unix milliseconds. It comes back as it was once
+    /// its folder is added again.
+    pub removed_at: Option<i64>,
 }
 
 impl Project {
     /// A new project on `path`, named after the folder.
-    pub fn new(id: ProjectId, path: PathBuf, now: u64) -> Self {
+    pub fn new(id: ProjectId, main_checkout: i64, path: PathBuf, now: i64) -> Self {
         let name = folder_name(&path);
         Self {
             id,
             name,
             path,
+            main_checkout,
             color: None,
             icon: ProjectIcon::Auto,
             pinned: false,
             added_at: now,
-            last_opened_at: now,
+            opened_at: now,
+            removed_at: None,
         }
     }
 
@@ -160,32 +141,18 @@ impl Project {
     }
 }
 
-/// The project registry, as stored in `projects.json`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct ProjectsFile {
-    /// [`PROJECTS_VERSION`] when written.
-    pub version: u32,
-    /// The project to reopen on launch.
-    pub last_project: Option<ProjectId>,
-    /// Where the window used last was, for the next launch.
-    pub last_window: Option<WindowBoundsState>,
+/// Every project, and where the window was.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Registry {
     /// Every added project, in the order the user put them.
     pub projects: Vec<Project>,
+    /// The projects that were removed but kept.
+    pub removed: Vec<Project>,
+    /// Where the window used last was, for the next launch.
+    pub last_window: Option<WindowBoundsState>,
 }
 
-impl Default for ProjectsFile {
-    fn default() -> Self {
-        Self {
-            version: PROJECTS_VERSION,
-            last_project: None,
-            last_window: None,
-            projects: Vec::new(),
-        }
-    }
-}
-
-impl ProjectsFile {
+impl Registry {
     /// Looks a project up by id.
     pub fn get(&self, id: &ProjectId) -> Option<&Project> {
         self.projects.iter().find(|project| &project.id == id)
@@ -233,62 +200,64 @@ impl ProjectsFile {
         true
     }
 
-    /// The project to open on launch: `last_project` if it exists, else the
-    /// most recently opened one.
-    pub fn last_or_recent(&self) -> Option<&Project> {
-        if let Some(id) = &self.last_project
-            && let Some(project) = self.get(id)
-        {
-            return Some(project);
-        }
-        self.projects
-            .iter()
-            .max_by_key(|project| project.last_opened_at)
+    /// The project to open on launch: the one opened last.
+    pub fn last_opened(&self) -> Option<&Project> {
+        self.projects.iter().max_by_key(|project| project.opened_at)
     }
 
-    /// Removes `id` from the registry. If it was the last project, the most
-    /// recently opened remaining project becomes the last one.
-    pub fn remove(&mut self, id: &ProjectId) -> Option<Project> {
-        let ix = self.projects.iter().position(|project| &project.id == id)?;
-        let removed = self.projects.remove(ix);
-        if self.last_project.as_ref() == Some(id) {
-            self.last_project = self
-                .projects
-                .iter()
-                .max_by_key(|project| project.last_opened_at)
-                .map(|project| project.id.clone());
-        }
-        Some(removed)
+    /// Takes `id` out of the list, to be kept among the removed ones. `false`
+    /// when it isn't in the list.
+    pub fn remove(&mut self, id: &ProjectId, now: i64) -> bool {
+        let Some(ix) = self.projects.iter().position(|project| &project.id == id) else {
+            return false;
+        };
+        let mut project = self.projects.remove(ix);
+        project.removed_at = Some(now);
+        self.removed.push(project);
+        true
     }
 
-    /// Marks `id` opened now and as the project to reopen.
-    pub fn touch_opened(&mut self, id: &ProjectId, now: u64) {
+    /// Marks `id` opened now, after every other.
+    pub fn touch_opened(&mut self, id: &ProjectId, now: i64) {
+        let newest = self.last_opened().map_or(0, |project| project.opened_at);
         if let Some(project) = self.get_mut(id) {
-            project.last_opened_at = now;
-            self.last_project = Some(id.clone());
+            project.opened_at = now.max(newest + 1);
         }
     }
 
-    /// Adds the folder at `path` unless it is already in the registry, in
-    /// which case it is marked opened instead. Returns the project's id and
-    /// whether it was newly added.
-    pub fn add(&mut self, path: &Path, now: u64) -> (ProjectId, bool) {
+    /// Opens the folder at `path`: the project it already is, the one it was
+    /// before it was removed, or else a new one whose main checkout gets its
+    /// id from `new_checkout`.
+    pub fn add(&mut self, path: &Path, now: i64, new_checkout: impl FnOnce() -> i64) -> ProjectId {
         let path = normalize_path(path);
-        if let Some(existing) = self.find_by_path(&path) {
-            let id = existing.id.clone();
-            self.touch_opened(&id, now);
-            return (id, false);
-        }
-        let mut id = ProjectId::new();
-        while self.get(&id).is_some() {
-            id = ProjectId::new();
-        }
-        let mut project = Project::new(id.clone(), path, now);
-        // A new project is last-opened now; never before projects added later.
-        project.last_opened_at = now;
-        self.projects.push(project);
+        let id = if let Some(existing) = self.find_by_path(&path) {
+            existing.id.clone()
+        } else if let Some(ix) = self.removed_at_path(&path) {
+            let mut project = self.removed.remove(ix);
+            project.removed_at = None;
+            let id = project.id.clone();
+            self.projects.push(project);
+            id
+        } else {
+            let id = ProjectId::new();
+            self.projects
+                .push(Project::new(id.clone(), new_checkout(), path, now));
+            id
+        };
         self.touch_opened(&id, now);
-        (id, true)
+        id
+    }
+
+    /// The removed project the folder at `path` was, if any.
+    pub fn removed_by_path(&self, path: &Path) -> Option<&Project> {
+        self.removed_at_path(path).map(|ix| &self.removed[ix])
+    }
+
+    fn removed_at_path(&self, path: &Path) -> Option<usize> {
+        let key = path_key(path);
+        self.removed
+            .iter()
+            .position(|project| path_key(&project.path) == key)
     }
 
     /// Moves a project to a new folder (relink), keeping its id, name, color
@@ -299,118 +268,6 @@ impl ProjectsFile {
             project.path = path;
         }
     }
-}
-
-/// Loads the project registry at `path`. A missing file gives an empty
-/// registry. A corrupt file is set aside as `.bak`; a newer version is left
-/// untouched.
-pub fn load_projects(path: &Path) -> (ProjectsFile, Option<LoadProblem>) {
-    let text = match fs::read_to_string(path) {
-        Ok(text) => text,
-        Err(err) if err.kind() == io::ErrorKind::NotFound => {
-            return (ProjectsFile::default(), None);
-        }
-        Err(err) => {
-            store::set_aside(path);
-            return (
-                ProjectsFile::default(),
-                Some(LoadProblem::Corrupt(err.to_string())),
-            );
-        }
-    };
-    let mut registry: ProjectsFile = match serde_json::from_str(&text) {
-        Ok(registry) => registry,
-        Err(err) => {
-            store::set_aside(path);
-            return (
-                ProjectsFile::default(),
-                Some(LoadProblem::Corrupt(err.to_string())),
-            );
-        }
-    };
-    if registry.version > PROJECTS_VERSION {
-        return (
-            ProjectsFile::default(),
-            Some(LoadProblem::UnknownVersion(registry.version)),
-        );
-    }
-    registry.version = PROJECTS_VERSION;
-    (registry, None)
-}
-
-/// Writes the registry to `path` atomically.
-pub fn save_projects(path: &Path, registry: &ProjectsFile) -> io::Result<()> {
-    store::write_atomic(path, registry)
-}
-
-/// Where `id`'s saved window lives under `dir`.
-pub fn project_state_path(dir: &Path, id: &ProjectId) -> PathBuf {
-    dir.join(PROJECTS_DIR).join(format!("{}.json", id.as_str()))
-}
-
-/// Reads a project's saved window. A missing file gives `None`. A corrupt
-/// file is set aside as `.bak` and gives `None` with the problem. A file from
-/// a newer openAE is left where it is and gives `None` with
-/// [`LoadProblem::UnknownVersion`]: the caller must not write over it. An
-/// older file is read with defaults for what it lacks.
-pub fn load_project_state(path: &Path) -> (Option<WorkspaceState>, Option<LoadProblem>) {
-    let text = match fs::read_to_string(path) {
-        Ok(text) => text,
-        Err(err) if err.kind() == io::ErrorKind::NotFound => return (None, None),
-        Err(err) => {
-            store::set_aside(path);
-            return (None, Some(LoadProblem::Corrupt(err.to_string())));
-        }
-    };
-    let mut state: WorkspaceState = match serde_json::from_str(&text) {
-        Ok(state) => state,
-        Err(err) => {
-            store::set_aside(path);
-            return (None, Some(LoadProblem::Corrupt(err.to_string())));
-        }
-    };
-    if state.version > STATE_VERSION {
-        return (None, Some(LoadProblem::UnknownVersion(state.version)));
-    }
-    state.version = STATE_VERSION;
-    (Some(state), None)
-}
-
-/// Writes a project's saved window atomically.
-pub fn save_project_state(path: &Path, state: &WorkspaceState) -> io::Result<()> {
-    store::write_atomic(path, state)
-}
-
-/// Turns an older `state.json` into `projects.json` and per-project state
-/// files. Does nothing when `projects.json` already exists or there is no
-/// `state.json`. The old file is renamed to `state.json.migrated`.
-pub fn migrate_legacy_state(dir: &Path) -> io::Result<Option<ProjectsFile>> {
-    let projects_path = dir.join(PROJECTS_FILE);
-    let state_path = dir.join(STATE_FILE);
-    if projects_path.exists() || !state_path.exists() {
-        return Ok(None);
-    }
-    let (old, _) = crate::state::load(&state_path);
-    let mut registry = ProjectsFile::default();
-    let mut now = store::unix_now();
-    for root in old.recent_roots() {
-        let (id, _) = registry.add(&root, now);
-        now += 1;
-        if let Some(workspace) = old.workspaces.get(&root)
-            && workspace.version == STATE_VERSION
-        {
-            let _ = save_project_state(&project_state_path(dir, &id), workspace);
-        }
-    }
-    if let Some(last) = &old.last_root {
-        let (id, _) = registry.add(last, now);
-        registry.touch_opened(&id, now + 1);
-    }
-    store::write_atomic(&projects_path, &registry)?;
-    let migrated = dir.join("state.json.migrated");
-    let _ = fs::remove_file(&migrated);
-    fs::rename(&state_path, &migrated)?;
-    Ok(Some(registry))
 }
 
 /// The bundled monogram colors: muted, readable on both dark and light

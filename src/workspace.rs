@@ -5,7 +5,7 @@
 
 use std::path::PathBuf;
 
-use projects::state::WorkspaceState;
+use projects::state::{CheckoutLayout, WorkspaceState};
 use projects::{Project, ProjectId};
 use settings::SidebarSide;
 
@@ -132,6 +132,8 @@ pub struct Workspace {
     sidebar_open: bool,
     /// A sidebar resize drag in progress.
     sidebar_drag: Option<sidebar::SidebarDrag>,
+    /// How wide the sidebar was dragged in this project.
+    sidebar_width: Option<u16>,
     /// Bumped on every open/close so the width animation restarts.
     sidebar_toggles: usize,
     tree: Entity<FileTree>,
@@ -269,13 +271,21 @@ impl Workspace {
         window.set_window_title(&window_title(project.as_ref()));
 
         let restore = project_id.is_some() && missing.is_none() && settings_snapshot.restore_tabs;
-        let saved = saved.filter(|_| restore);
+        // How the sidebar and the diffs look comes back either way.
+        let saved = saved.map(|saved| WorkspaceState {
+            layout: if restore {
+                saved.layout
+            } else {
+                CheckoutLayout::default()
+            },
+            ..saved
+        });
 
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         let expanded = saved
             .iter()
-            .flat_map(|saved| &saved.expanded)
+            .flat_map(|saved| &saved.layout.expanded)
             .filter_map(|dir| projects::state::resolve_relative(&root, dir))
             .collect();
         let tree = cx.new(|cx| {
@@ -521,6 +531,7 @@ impl Workspace {
             panel: Panel::Files,
             sidebar_open: true,
             sidebar_drag: None,
+            sidebar_width: None,
             sidebar_toggles: 0,
             tree,
             watcher,
@@ -642,9 +653,7 @@ impl Workspace {
             if self.missing.is_none() && !(path_changed && now_missing.is_some()) {
                 self.save(cx);
             }
-            let saved = self
-                .projects
-                .update(cx, |store, cx| store.load_state(&id, cx));
+            let saved = self.projects.read(cx).load_state(&id);
             self.rebuild_with(Some(id), saved, window, cx);
         } else {
             self.update_window_title(window, cx);
@@ -659,10 +668,9 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let saved = project_id.as_ref().and_then(|id| {
-            self.projects
-                .update(cx, |store, cx| store.load_state(id, cx))
-        });
+        let saved = project_id
+            .as_ref()
+            .and_then(|id| self.projects.read(cx).load_state(id));
         self.rebuild_with(project_id, saved, window, cx);
     }
 

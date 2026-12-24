@@ -132,7 +132,8 @@ pub struct Settings {
     /// line discards). Off discards at once.
     #[serde(default = "yes")]
     pub confirm_discard: bool,
-    /// The sidebar's width in pixels ([`SIDEBAR_WIDTH_RANGE`]). No field
+    /// The sidebar's width in pixels ([`SIDEBAR_WIDTH_RANGE`]), in projects
+    /// where it wasn't dragged to another. No field
     /// default: the container default supplies [`DEFAULT_SIDEBAR_WIDTH`]
     /// for files written before the setting existed.
     pub sidebar_width: u16,

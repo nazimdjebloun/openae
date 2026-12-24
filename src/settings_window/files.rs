@@ -27,8 +27,8 @@ impl SettingsWindow {
             group(
                 "Sidebar",
                 vec![
-                    self.switch_row(Setting { id: "sidebar-resizable", title: "Resizable sidebar", about: "Show a drag handle on the sidebar's inner edge, like a pane divider. Dragging it sets the width below.", get: |settings| settings.sidebar_resizable, set: |settings, on| settings.sidebar_resizable = on }, cx),
-self.setting_row(&Setting { id: "sidebar-width", title: "Sidebar width", about: "How wide the sidebar is, in pixels.", get: |settings| settings.sidebar_width, set: |settings, width| settings.sidebar_width = width }, width, cx),
+                    self.switch_row(Setting { id: "sidebar-resizable", title: "Resizable sidebar", about: "Show a drag handle on the sidebar's inner edge, like a pane divider. Each project keeps the width you drag it to.", get: |settings| settings.sidebar_resizable, set: |settings, on| settings.sidebar_resizable = on }, cx),
+self.setting_row(&Setting { id: "sidebar-width", title: "Sidebar width", about: "How wide the sidebar is in projects where you haven't dragged it, in pixels.", get: |settings| settings.sidebar_width, set: |settings, width| settings.sidebar_width = width }, width, cx),
                 ],
             ),
             group(

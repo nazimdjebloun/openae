@@ -122,9 +122,7 @@ impl Workspace {
         else {
             return self.show_project(&id, window, cx);
         };
-        let saved = self
-            .projects
-            .update(cx, |store, cx| store.load_state(&id, cx));
+        let saved = self.projects.read(cx).load_state(&id);
         // Chats still in memory need no reading.
         let chats = (!pool::has(&root, cx)).then(|| {
             let shown = saved.as_ref().map(shown_chats).unwrap_or_default();
@@ -132,7 +130,7 @@ impl Workspace {
         });
         let wanted = Wanted {
             settings: self.settings.read(cx).settings().clone(),
-            expanded: saved.map(|saved| saved.expanded).unwrap_or_default(),
+            expanded: saved.map(|saved| saved.layout.expanded).unwrap_or_default(),
             branch: !memory::knows(&root, cx),
             root: root.clone(),
         };
@@ -173,7 +171,7 @@ impl Workspace {
         self.save(cx);
         let saved = self.projects.update(cx, |store, cx| {
             store.touch_opened(id, cx);
-            store.load_state(id, cx)
+            store.load_state(id)
         });
         self.rebuild_with(Some(id.clone()), saved, window, cx);
     }

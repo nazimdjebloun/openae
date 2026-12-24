@@ -406,7 +406,8 @@ impl Workspace {
                             MouseButton::Left,
                             cx.listener(|this, event: &MouseDownEvent, _, cx| {
                                 cx.stop_propagation();
-                                this.sidebar_drag = Some(SidebarDrag::at(event.position.x));
+                                this.sidebar_drag =
+                                    Some(SidebarDrag::at(event.position.x, this.sidebar_width()));
                                 cx.notify();
                             }),
                         ),
@@ -432,7 +433,7 @@ impl Workspace {
 }
 
 /// A sidebar resize under way. The width it is at stays here until the
-/// button comes up, so a drag is one change to the settings, not hundreds.
+/// button comes up, so a drag is stored once, not hundreds of times.
 #[derive(Clone, Copy)]
 pub(super) struct SidebarDrag {
     /// Where the pointer was, and how wide the sidebar, when it started.
@@ -441,8 +442,7 @@ pub(super) struct SidebarDrag {
 }
 
 impl SidebarDrag {
-    fn at(pointer: Pixels) -> Self {
-        let width = size::sidebar();
+    fn at(pointer: Pixels, width: Pixels) -> Self {
         Self {
             from: (pointer, width),
             width,
@@ -453,8 +453,14 @@ impl SidebarDrag {
 impl Workspace {
     /// How wide the sidebar is right now.
     fn sidebar_width(&self) -> Pixels {
-        self.sidebar_drag
-            .map_or_else(size::sidebar, |drag| drag.width)
+        if let Some(drag) = self.sidebar_drag {
+            return drag.width;
+        }
+        // Where it can't be dragged, one width goes for every project.
+        let draggable = ui::runtime::with(|runtime| runtime.sidebar_resizable);
+        self.sidebar_width
+            .filter(|_| draggable)
+            .map_or_else(size::sidebar, |width| px(f32::from(width)))
     }
 
     /// The pointer moved to `x` while resizing.
@@ -480,15 +486,13 @@ impl Workspace {
         }
     }
 
-    /// The resize ended: the width it got to becomes the setting.
+    /// The resize ended: the width it got to stays with the project.
     pub(super) fn end_sidebar_drag(&mut self, cx: &mut Context<Self>) {
         let Some(drag) = self.sidebar_drag.take() else {
             return;
         };
-        let width = f32::from(drag.width) as u16;
-        self.settings.update(cx, |store, cx| {
-            store.update_settings(cx, |settings| settings.sidebar_width = width);
-        });
+        self.sidebar_width = Some(f32::from(drag.width) as u16);
+        self.schedule_save(cx);
         cx.notify();
     }
 }

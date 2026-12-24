@@ -7214,9 +7214,6 @@ version = "0.1.0"
 dependencies = [
  "assert_fs",
  "dirs 6.0.0",
- "insta",
- "persist",
- "proptest",
  "serde",
  "serde_json",
 ]
@@ -8324,7 +8321,10 @@ dependencies = [
  "assert_fs",
  "host",
  "parking_lot 0.12.5",
+ "projects",
  "rusqlite",
+ "serde",
+ "serde_json",
  "thiserror 2.0.21",
 ]
 

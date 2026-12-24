@@ -34,8 +34,8 @@ impl Workspace {
         }
     }
 
-    /// Warnings over the status bar: settings, projects or this project's
-    /// saved layout couldn't be read or written, each with a dismiss button.
+    /// Warnings over the status bar: settings or projects
+    /// couldn't be read or written, each with a dismiss button.
     pub(super) fn state_problems(&self, cx: &App) -> Vec<Div> {
         let mut lines = Vec::new();
         let mut ix = 0usize;
@@ -51,19 +51,6 @@ impl Workspace {
             ix += 1;
         }
         if let Some(message) = self.projects.read(cx).problem() {
-            let store = self.projects.downgrade();
-            lines.push(problem_line(
-                ("state-problem-close", ix),
-                message,
-                move |cx| {
-                    store.update(cx, |store, cx| store.dismiss_problem(cx)).ok();
-                },
-            ));
-            ix += 1;
-        }
-        if let Some(id) = &self.project_id
-            && let Some(message) = self.projects.read(cx).state_problem(id)
-        {
             let store = self.projects.downgrade();
             lines.push(problem_line(
                 ("state-problem-close", ix),

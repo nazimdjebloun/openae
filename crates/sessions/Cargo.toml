@@ -10,6 +10,9 @@ description = "openAE-owned conversation persistence, executions, handoffs and p
 workspace = true
 
 [dependencies]
+projects.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 host.workspace = true
 thiserror.workspace = true
 parking_lot.workspace = true

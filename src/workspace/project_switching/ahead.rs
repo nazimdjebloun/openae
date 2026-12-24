@@ -73,7 +73,7 @@ pub(super) fn shown_chats(saved: &WorkspaceState) -> Vec<String> {
         }
     }
     let mut found = Vec::new();
-    if let Some(dock) = &saved.dock {
+    if let Some(dock) = &saved.layout.dock {
         for place in dock.as_object().into_iter().flat_map(|dock| dock.values()) {
             walk(place, &mut found);
         }

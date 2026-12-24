@@ -10,6 +10,13 @@ pub fn unix_now() -> i64 {
         .map_or(0, |since| since.as_secs() as i64)
 }
 
+/// Now, in Unix milliseconds.
+pub fn unix_now_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| since.as_millis() as i64)
+}
+
 /// `seconds` ago, in words.
 pub fn ago(seconds: i64) -> String {
     const MINUTE: i64 = 60;

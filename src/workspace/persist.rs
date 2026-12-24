@@ -4,11 +4,10 @@
 //! repo, a conversation, a pull request's number), and builders registered
 //! with the dock reopen them. A save
 //! goes to the in-memory [`ProjectStore`](crate::project_store::ProjectStore)
-//! about a second after the last change, which writes that project's
-//! `projects/<id>.json` in the background; the last one, as the window
-//! closes, is written on the spot. A workspace with no project (or a missing
-//! project folder) saves nothing, so no state is ever written over a
-//! project's saved layout while it can't be shown.
+//! about a second after the last change, which stores what changed of it: the
+//! tabs with the checkout, the rest with the project. A workspace with no
+//! project (or a missing project folder) saves nothing, so a project keeps its
+//! layout while it can't be shown.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -18,7 +17,7 @@ use gpui_kit::component::dock::{BasePanelView, DockAreaState, PanelId, register_
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Entity, Task, Window, WindowBounds};
 use projects::state::{
-    self, STATE_VERSION, SidebarPanel, WindowBoundsState, WorkspaceState, prune_dock,
+    self, CheckoutLayout, ProjectView, SidebarPanel, WindowBoundsState, WorkspaceState, prune_dock,
     relative_path, resolve_relative,
 };
 use serde_json::Value;
@@ -100,7 +99,7 @@ fn saved_number(info: &Value) -> Option<u64> {
     info.get("number")?.as_u64()
 }
 
-/// `window`'s bounds as the state file keeps them. A minimized window counts
+/// `window`'s bounds as they are saved. A minimized window counts
 /// as what it goes back to.
 pub(super) fn bounds_state(window: &Window) -> WindowBoundsState {
     let (rect, maximized) = match window.window_bounds() {
@@ -326,25 +325,23 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.sidebar_open = saved.sidebar_open;
-        self.panel = match saved.panel {
+        let WorkspaceState { view, layout } = saved;
+        self.sidebar_open = view.sidebar_open;
+        self.sidebar_width = view.sidebar_width;
+        self.panel = match view.panel {
             SidebarPanel::Files => Panel::Files,
-            // The pre-chat sessions panel is now the chats panel.
-            SidebarPanel::Sessions => Panel::Chats,
+            SidebarPanel::Chats => Panel::Chats,
             SidebarPanel::SourceControl => Panel::SourceControl,
             SidebarPanel::GitHub => Panel::GitHub,
-            // Older openAE saved the design system as a sidebar panel; it is a
-            // main-pane tab now, so fall back to the explorer.
-            SidebarPanel::Gallery => Panel::Files,
         };
         self.diff_prefs = DiffPrefs {
-            side_by_side: saved.diff.side_by_side,
-            wrap: saved.diff.wrap,
+            side_by_side: view.diff.side_by_side,
+            wrap: view.diff.wrap,
         };
-        self.inline_blame = saved.inline_blame;
+        self.inline_blame = view.inline_blame;
         // Builders read the prefs, so register them now they are known.
         self.register_panel_builders(cx);
-        let Some(mut dock) = saved.dock else {
+        let Some(mut dock) = layout.dock else {
             return;
         };
         let any_left = prune_dock(&mut dock, &|name, info| self.can_restore(name, info, cx));
@@ -434,36 +431,38 @@ impl Workspace {
         .detach();
     }
 
-    /// The workspace as the state file keeps it.
+    /// The workspace as it is saved.
     pub(super) fn saved_state(&self, cx: &App) -> WorkspaceState {
         let dock = serde_json::to_value(self.dock.read(cx).dump(cx))
             .ok()
             .and_then(|mut dock| {
                 prune_dock(&mut dock, &|name, _| restorable(name)).then_some(dock)
             });
+        let expanded = self
+            .tree
+            .read(cx)
+            .expanded_dirs()
+            .iter()
+            .filter_map(|dir| relative_path(&self.root, dir))
+            .collect();
         WorkspaceState {
-            version: STATE_VERSION,
-            dock,
-            sidebar_open: self.sidebar_open,
-            panel: match self.panel {
-                Panel::Files => SidebarPanel::Files,
-                Panel::SourceControl => SidebarPanel::SourceControl,
-                Panel::GitHub => SidebarPanel::GitHub,
-                Panel::Chats => SidebarPanel::Sessions,
+            view: ProjectView {
+                sidebar_open: self.sidebar_open,
+                sidebar_width: self.sidebar_width,
+                panel: match self.panel {
+                    Panel::Files => SidebarPanel::Files,
+                    Panel::SourceControl => SidebarPanel::SourceControl,
+                    Panel::GitHub => SidebarPanel::GitHub,
+                    Panel::Chats => SidebarPanel::Chats,
+                },
+                window_bounds: self.persist.bounds,
+                diff: state::DiffViewState {
+                    side_by_side: self.diff_prefs.side_by_side,
+                    wrap: self.diff_prefs.wrap,
+                },
+                inline_blame: self.inline_blame,
             },
-            expanded: self
-                .tree
-                .read(cx)
-                .expanded_dirs()
-                .iter()
-                .filter_map(|dir| relative_path(&self.root, dir))
-                .collect(),
-            window_bounds: self.persist.bounds,
-            diff: state::DiffViewState {
-                side_by_side: self.diff_prefs.side_by_side,
-                wrap: self.diff_prefs.wrap,
-            },
-            inline_blame: self.inline_blame,
+            layout: CheckoutLayout { dock, expanded },
         }
     }
 
@@ -493,7 +492,7 @@ impl Workspace {
         }));
     }
 
-    /// Hands the workspace to the project store at once, which writes it in
+    /// Hands the workspace to the project store at once, which stores it in
     /// the background. Also used before switching away from the project or
     /// rebuilding this workspace.
     pub(super) fn save(&mut self, cx: &mut Context<Self>) {

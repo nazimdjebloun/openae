@@ -1,6 +1,5 @@
-//! openAE's project registry and saved layouts: the folders openAE remembers in
-//! `projects.json`, each project's saved window in `projects/<id>.json`, and
-//! the legacy `state.json` model they migrated from.
+//! openAE's projects and how each one's window was left: the model, and the
+//! folder everything openAE remembers is in.
 
 mod projects;
 pub mod state;

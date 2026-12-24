@@ -1,4 +1,73 @@
--- openAE's database as a new one starts.
+-- openAE's database as a new one starts. Times are Unix milliseconds.
+
+CREATE TABLE projects (
+  id         TEXT PRIMARY KEY,
+  name       TEXT NOT NULL,
+  color      INTEGER,
+  -- NULL for the icon found in the project's folder.
+  icon_path  TEXT,
+  pinned     INTEGER NOT NULL DEFAULT 0 CHECK (pinned IN (0, 1)),
+  position   INTEGER NOT NULL,
+  added_at   INTEGER NOT NULL,
+  opened_at  INTEGER NOT NULL,
+  -- Taken off the list, and back as it was once its folder is added again.
+  removed_at INTEGER
+) STRICT;
+
+-- The folders a project is worked on in: its main one, and the Git worktrees
+-- made for it. Which branch one is on is Git's to say, not kept here.
+CREATE TABLE checkouts (
+  id          INTEGER PRIMARY KEY,
+  project_id  TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  path        TEXT NOT NULL,
+  -- The path as this system compares paths.
+  path_key    TEXT NOT NULL,
+  is_main     INTEGER NOT NULL CHECK (is_main IN (0, 1)),
+  -- What a worktree was branched from.
+  base_branch TEXT,
+  base_commit TEXT,
+  -- Whether openAE made the worktree, and so may delete it.
+  ours        INTEGER NOT NULL DEFAULT 0 CHECK (ours IN (0, 1)),
+  created_at  INTEGER NOT NULL,
+  -- The worktree is gone; its chats can still be read.
+  removed_at  INTEGER,
+  -- Lets a chat name its checkout and its project as one.
+  UNIQUE (id, project_id),
+  CHECK (is_main = 0 OR (removed_at IS NULL AND ours = 0))
+) STRICT;
+CREATE INDEX checkouts_project ON checkouts(project_id);
+CREATE UNIQUE INDEX checkouts_main ON checkouts(project_id) WHERE is_main = 1;
+-- A folder can be used again once its worktree is gone.
+CREATE UNIQUE INDEX checkouts_path ON checkouts(path_key) WHERE removed_at IS NULL;
+
+CREATE TRIGGER checkouts_main_stays BEFORE DELETE ON checkouts
+WHEN OLD.is_main = 1 AND EXISTS (SELECT 1 FROM projects WHERE id = OLD.project_id)
+BEGIN
+  SELECT RAISE(ABORT, 'a project keeps its main checkout');
+END;
+CREATE TRIGGER checkouts_main_is_fixed BEFORE UPDATE OF is_main, project_id ON checkouts
+WHEN NEW.is_main IS NOT OLD.is_main OR NEW.project_id IS NOT OLD.project_id
+BEGIN
+  SELECT RAISE(ABORT, 'a checkout stays what it is');
+END;
+
+-- What a project's windows look like, whichever checkout they show.
+CREATE TABLE project_views (
+  project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
+  view       TEXT NOT NULL CHECK (json_valid(view))
+) STRICT;
+
+-- The tabs and open folders of one checkout.
+CREATE TABLE checkout_layouts (
+  checkout_id INTEGER PRIMARY KEY REFERENCES checkouts(id) ON DELETE CASCADE,
+  layout      TEXT NOT NULL CHECK (json_valid(layout))
+) STRICT;
+
+-- Where the window used last was, for the next start. One row.
+CREATE TABLE last_window (
+  one    INTEGER PRIMARY KEY CHECK (one = 1),
+  bounds TEXT NOT NULL CHECK (json_valid(bounds))
+) STRICT;
 
 CREATE TABLE conversations (
   id                       TEXT PRIMARY KEY,

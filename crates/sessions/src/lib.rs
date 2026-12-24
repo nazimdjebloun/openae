@@ -33,6 +33,6 @@ pub use model::{
 pub use overview::{Overview, overview, short_title};
 pub use reading::{Passage, TOOL as READ_TOOL, read_passage};
 pub use store::{
-    Backup, CLOSED_DURING_SWITCH, CLOSED_DURING_TURN, OpenStep, SessionError, SessionStore,
-    backups, new_conversation_id, restore_backup,
+    Backup, CLOSED_DURING_SWITCH, CLOSED_DURING_TURN, OpenStep, SavedProjects, SessionError,
+    SessionStore, Worktree, backups, new_conversation_id, restore_backup,
 };

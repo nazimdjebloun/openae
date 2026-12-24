@@ -123,7 +123,7 @@ pub(super) fn discover(
     window: &mut Window,
     cx: &mut Context<Workspace>,
 ) -> Vec<RepoSlot> {
-    let dock = saved.and_then(|saved| saved.dock.as_ref());
+    let dock = saved.and_then(|saved| saved.layout.dock.as_ref());
     let before = cx
         .try_global::<FoundBefore>()
         .and_then(|found| found.0.get(root).cloned());

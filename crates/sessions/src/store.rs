@@ -15,6 +15,7 @@ mod messages;
 mod opening;
 mod participations;
 mod preferences;
+mod projects;
 mod rows;
 mod schema;
 #[cfg(test)]
@@ -31,6 +32,7 @@ use parking_lot::Mutex;
 use rusqlite::Connection;
 
 pub use self::opening::{Backup, OpenStep, backups, restore_backup};
+pub use self::projects::{SavedProjects, Worktree};
 
 /// The preference key holding the session list filter.
 const SESSION_FILTER_KEY: &str = "session_filter";
@@ -157,7 +159,8 @@ impl SessionStore {
 
     fn over(connection: Connection, claim: Option<Claim>) -> Result<Self, SessionError> {
         let newest_id = connection.query_row(
-            "SELECT COALESCE(MAX(seq), 0) FROM sqlite_sequence",
+            "SELECT MAX((SELECT COALESCE(MAX(seq), 0) FROM sqlite_sequence),
+                        (SELECT COALESCE(MAX(id), 0) FROM checkouts))",
             [],
             |row| row.get(0),
         )?;

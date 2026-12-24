@@ -1,3 +1,5 @@
+use ::projects::Registry;
+
 use super::*;
 use crate::model::*;
 
@@ -111,6 +113,54 @@ fn an_older_database_is_copied_then_brought_up_to_date_or_left_as_it_was() {
     ));
     std::fs::write(&path, "not a database, but long enough to be looked at").expect("write");
     assert!(open(&[FIRST]).is_err());
+}
+
+#[test]
+fn a_project_has_one_main_folder_and_worktrees_that_leave_their_row() {
+    let store = SessionStore::open_in_memory().expect("open");
+    let mut registry = Registry::default();
+    let id = registry.add(Path::new("/work/app"), 1, || 1);
+    let main = registry.get(&id).expect("project").clone();
+    store.save_projects(&[(0, main.clone())]).expect("save");
+    let worktree = |id| Worktree {
+        id,
+        project: main.id.clone(),
+        path: "/work/app-worktrees/fix".into(),
+        base_branch: Some("main".into()),
+        base_commit: None,
+        ours: true,
+        created_at: 2,
+        removed_at: None,
+    };
+    store.add_worktree(&worktree(2)).expect("add");
+    assert!(store.add_worktree(&worktree(3)).is_err(), "it is in use");
+    assert!(store.remove_worktree(2, 5).expect("remove"));
+    assert!(!store.remove_worktree(1, 5).expect("the main one stays"));
+    store.add_worktree(&worktree(3)).expect("free again");
+    let found = store.worktrees(&main.id).expect("read");
+    let gone: Vec<_> = found
+        .iter()
+        .map(|tree| (tree.id, tree.removed_at))
+        .collect();
+    assert_eq!(gone, [(2, Some(5)), (3, None)]);
+
+    let connection = store.connection.lock();
+    for wrong in [
+        "DELETE FROM checkouts WHERE id = 1",
+        "UPDATE checkouts SET is_main = 0 WHERE id = 1",
+        "UPDATE checkouts SET removed_at = 1 WHERE id = 1",
+        "INSERT INTO checkouts (id, project_id, path, path_key, is_main, created_at)
+         SELECT 9, id, 'x', 'x', 1, 0 FROM projects",
+    ] {
+        assert!(connection.execute(wrong, []).is_err(), "{wrong}");
+    }
+    connection
+        .execute("DELETE FROM projects", [])
+        .expect("the project and all of it");
+    let left: i64 = connection
+        .query_row("SELECT COUNT(*) FROM checkouts", [], |row| row.get(0))
+        .expect("count");
+    assert_eq!(left, 0);
 }
 
 #[test]

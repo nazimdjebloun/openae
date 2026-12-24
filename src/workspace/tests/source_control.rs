@@ -137,7 +137,7 @@ fn the_panel_and_diff_sources_come_back(cx: &mut TestAppContext) {
     scm_click(&workspace, cx, "Staged", "M c.txt");
     scm_click(&workspace, cx, "Changes", "M c.txt");
     let state = saved(&workspace, cx);
-    assert_eq!(state.panel, projects::state::SidebarPanel::SourceControl);
+    assert_eq!(state.view.panel, projects::state::SidebarPanel::SourceControl);
 
     let (restored, cx) = reopen(cx, dir.path(), state);
     assert!(read(&restored, cx, |ws, _| ws.panel == Panel::SourceControl));

@@ -142,8 +142,8 @@ impl Database {
         rx
     }
 
-    /// An id for a turn, a message or a handoff that is yet to be stored.
-    pub(super) fn new_id(&self) -> i64 {
+    /// An id for a row that is yet to be stored, such as a message.
+    pub(crate) fn new_id(&self) -> i64 {
         self.store.new_id()
     }
 

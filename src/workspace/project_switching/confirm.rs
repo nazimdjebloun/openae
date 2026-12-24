@@ -13,8 +13,8 @@ pub(super) fn confirm_remove(
         cx,
         "Remove project?",
         format!(
-            "Remove {name} from openAE? Its folder and files stay untouched; openAE forgets the \
-             project's saved tabs and layout."
+            "Remove {name} from openAE? Its folder and files stay untouched, and its chats and tabs \
+             come back when you add the folder again."
         ),
         "Remove",
         true,

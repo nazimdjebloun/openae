@@ -12,9 +12,8 @@ use gpui_kit::{
     point, px, size,
 };
 use host::log::LogErr as _;
-use projects::migrate_legacy_state;
 use projects::state::{self, WindowBoundsState};
-use sessions::{OpenStep, SessionError, SessionStore};
+use sessions::{OpenStep, SavedProjects, SessionError, SessionStore};
 use settings::SETTINGS_FILE;
 
 use crate::chat::Database;
@@ -55,29 +54,16 @@ pub fn run() {
         || "load settings".into(),
         || SettingsStore::load(settings_file),
     );
-    let projects = crate::perf::span(
-        || "load projects".into(),
-        || {
-            if let Some(dir) = &state_dir
-                && let Err(err) = migrate_legacy_state(dir)
-            {
-                host::log::error(
-                    "projects",
-                    format_args!("couldn't migrate old state: {err}"),
-                );
-            }
-            ProjectStore::load(state_dir.clone())
-        },
-    );
-    // The session database is opened once and shared by all windows and
-    // project switches. That goes on beside the rest of the launch, with the
-    // chats of the project about to open: a long history on a disk that has
-    // not read it yet takes longer than everything else together.
-    let first_project = cli_folder.clone().or_else(|| {
-        let last = projects.last_or_recent()?;
-        settings.settings().reopen_last.then_some(last.path)
-    });
-    let opening = Opening::new(state_dir, first_project);
+    // The database is opened once and shared by all windows and project
+    // switches. That goes on beside the rest of the launch, with the chats of
+    // the project about to open: a long history on a disk that has not read it
+    // yet takes longer than everything else together.
+    let first = match &cli_folder {
+        Some(folder) => FirstProject::At(folder.clone()),
+        None if settings.settings().reopen_last => FirstProject::Last,
+        None => FirstProject::None,
+    };
+    let opening = Opening::new(state_dir, first);
     let progress = opening.start();
 
     gpui_kit::application()
@@ -93,10 +79,6 @@ pub fn run() {
             crate::perf::span(|| "gpui-kit init".into(), || gpui_kit::init(cx));
             let snapshot = settings.settings().clone();
             let settings = cx.new(|_| settings);
-            let projects = cx.new(|_| projects);
-            // Folders are looked at and favicons found off the main thread;
-            // tiles show initials until they arrive.
-            projects.update(cx, |store, cx| store.look_at_folders(cx));
             crate::ui::runtime::apply(&snapshot, false);
             crate::terminals::list::apply(&snapshot, cx);
             crate::browser::list::apply(&snapshot, cx);
@@ -113,13 +95,12 @@ pub fn run() {
 
             let launch = Launch {
                 settings,
-                projects,
                 cli_folder,
                 reopen_last: snapshot.reopen_last,
             };
             match wait_unseen(&progress) {
-                Progress::Done(Ok(sessions)) => {
-                    let window = launch.open(sessions, cx);
+                Progress::Done(Ok(opened)) => {
+                    let window = launch.open(opened, cx);
                     cx.spawn(async move |cx| {
                         if window
                             .await
@@ -136,32 +117,48 @@ pub fn run() {
         });
 }
 
+/// The project openAE opens with.
+#[derive(Clone)]
+enum FirstProject {
+    /// The one in this folder.
+    At(PathBuf),
+    /// The one opened last.
+    Last,
+    None,
+}
+
 /// The database file, and how to open it.
 struct Opening {
     /// None when this system has no place for it.
     file: Option<PathBuf>,
     /// The project whose chats are read right away.
-    first_project: Option<PathBuf>,
+    first: FirstProject,
+}
+
+/// The open database, and the projects in it.
+struct Opened {
+    database: Database,
+    projects: SavedProjects,
 }
 
 /// How opening the database goes.
 enum Progress {
     Step(OpenStep),
-    Done(Result<Database, SessionError>),
+    Done(Result<Box<Opened>, SessionError>),
 }
 
 impl Opening {
-    fn new(folder: Option<PathBuf>, first_project: Option<PathBuf>) -> Self {
+    fn new(folder: Option<PathBuf>, first: FirstProject) -> Self {
         Self {
             file: folder.map(|folder| folder.join(DATABASE_FILE)),
-            first_project,
+            first,
         }
     }
 
     /// Opens the database on a thread of its own.
     fn start(&self) -> smol::channel::Receiver<Progress> {
         let (tell, progress) = smol::channel::unbounded();
-        let (file, first_project) = (self.file.clone(), self.first_project.clone());
+        let (file, first) = (self.file.clone(), self.first.clone());
         std::thread::spawn(move || {
             let opened = crate::perf::span(
                 || "open database".into(),
@@ -172,11 +169,20 @@ impl Opening {
                     let store = SessionStore::open_telling(file, |step| {
                         let _ = tell.try_send(Progress::Step(step));
                     })?;
+                    let projects = store.projects()?;
                     let database = Database::new(store);
-                    if let Some(root) = first_project {
+                    let first = match first {
+                        FirstProject::At(folder) => Some(folder),
+                        FirstProject::Last => projects
+                            .registry
+                            .last_opened()
+                            .map(|project| project.path.clone()),
+                        FirstProject::None => None,
+                    };
+                    if let Some(root) = first {
                         let _ = database.read_ahead(&root, Vec::new()).recv_blocking();
                     }
-                    Ok(database)
+                    Ok(Box::new(Opened { database, projects }))
                 },
             );
             let _ = tell.try_send(Progress::Done(opened));
@@ -289,9 +295,9 @@ fn open_in_sight(
                     show(Showing::Working(Some(step)), cx);
                     continue;
                 }
-                Progress::Done(Ok(database)) => {
-                    let opened = cx.update(|cx| launch.open(database, cx)).await;
-                    if opened.log_err("app", "open the first window").is_none() {
+                Progress::Done(Ok(opened)) => {
+                    let first = cx.update(|cx| launch.open(opened, cx)).await;
+                    if first.log_err("app", "open the first window").is_none() {
                         return cx.update(|cx| cx.quit());
                     }
                     let _ = window.update(cx, |_, window, _| window.remove_window());
@@ -361,8 +367,6 @@ fn log_panics() {
 struct Launch {
     /// App-wide settings, shared with the settings window.
     settings: gpui_kit::Entity<SettingsStore>,
-    /// App-wide projects and their saved layouts.
-    projects: gpui_kit::Entity<ProjectStore>,
     /// The folder openAE was started with.
     cli_folder: Option<PathBuf>,
     /// Whether to reopen the last project when no folder is given.
@@ -371,32 +375,36 @@ struct Launch {
 
 impl Launch {
     /// Opens the first project window.
-    fn open(self, sessions: Database, cx: &mut App) -> WindowTask {
-        self.end_with_last_window(&sessions, cx);
-        let project_id = match &self.cli_folder {
-            Some(folder) => match self
-                .projects
-                .update(cx, |store, cx| store.add_path(folder, cx))
-            {
-                Ok(id) => Some(id),
-                Err(err) => {
-                    host::log::error(
-                        "projects",
-                        format_args!("couldn't open {}: {err}", folder.display()),
-                    );
-                    self.last_project(cx)
-                }
-            },
-            None => self.last_project(cx),
-        };
-        let window = open_project_window(self.settings, self.projects, sessions, project_id, cx);
+    fn open(self, opened: Box<Opened>, cx: &mut App) -> WindowTask {
+        let Opened { database, projects } = *opened;
+        let projects = cx.new(|_| ProjectStore::new(database.clone(), projects));
+        // Folders are looked at and favicons found off the main thread; tiles
+        // show initials until they arrive.
+        projects.update(cx, |store, cx| store.look_at_folders(cx));
+        self.end_with_last_window(&database, cx);
+        let project_id = projects.update(cx, |store, cx| {
+            let added = self.cli_folder.as_ref().and_then(|folder| {
+                store
+                    .add_path(folder, cx)
+                    .log_err("projects", "open the folder openAE was started with")
+            });
+            if added.is_some() || !self.reopen_last {
+                return added;
+            }
+            // A missing folder still counts, so the window can offer to relink
+            // or remove it.
+            let last = store.last_opened()?.id;
+            store.touch_opened(&last, cx);
+            Some(last)
+        });
+        let window = open_project_window(self.settings, projects, database, project_id, cx);
         cx.activate(true);
         window
     }
 
     /// Saves and quits once the last window is closed.
     fn end_with_last_window(&self, sessions: &Database, cx: &mut App) {
-        let (settings, projects) = (self.settings.clone(), self.projects.clone());
+        let settings = self.settings.clone();
         let sessions = sessions.clone();
         cx.on_window_closed(move |cx, window_id| {
             if let Some(root) = crate::windows::closed(window_id, cx) {
@@ -412,30 +420,10 @@ impl Launch {
                 crate::chat::drafts::save_now(cx);
                 sessions.finish();
                 settings.update(cx, |store, _| store.flush_blocking());
-                projects.update(cx, |store, _| store.flush_blocking());
                 quit_when_ended(sessions.clone(), cx);
             }
         })
         .detach();
-    }
-
-    /// The project to open on launch, if any: the last one when reopening is
-    /// on. A missing folder still counts, so the window can offer to relink
-    /// or remove it.
-    fn last_project(&self, cx: &mut App) -> Option<projects::ProjectId> {
-        if !self.reopen_last {
-            return None;
-        }
-        let id = self
-            .projects
-            .read(cx)
-            .last_or_recent()
-            .map(|project| project.id);
-        if let Some(id) = &id {
-            self.projects
-                .update(cx, |store, cx| store.touch_opened(id, cx));
-        }
-        id
     }
 }
 
@@ -458,7 +446,7 @@ pub(crate) fn open_project_window(
 ) -> WindowTask {
     let saved = project_id
         .as_ref()
-        .and_then(|id| projects.update(cx, |store, cx| store.load_state(id, cx)));
+        .and_then(|id| projects.read(cx).load_state(id));
     // openAE starts where it was closed, whichever project it opens. One more
     // window goes where its project was.
     let last = projects
@@ -466,7 +454,7 @@ pub(crate) fn open_project_window(
         .last_window()
         .filter(|_| crate::windows::none(cx));
     let place = last
-        .or_else(|| saved.as_ref().and_then(|saved| saved.window_bounds))
+        .or_else(|| saved.as_ref().and_then(|saved| saved.view.window_bounds))
         .and_then(|bounds| Place::of(bounds, cx));
     let over = place.as_ref().and_then(|place| place.over);
     let options = WindowOptions {

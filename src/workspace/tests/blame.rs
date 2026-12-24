@@ -142,7 +142,7 @@ fn the_inline_blame_toggle_reaches_every_tab_and_is_saved(cx: &mut TestAppContex
     dispatch(cx, Box::new(commands::ToggleInlineBlame));
     assert_eq!(views(&workspace, cx), [false, false]);
     let state = saved(&workspace, cx);
-    assert!(!state.inline_blame);
+    assert!(!state.view.inline_blame);
 
     let (restored, cx) = reopen(cx, dir.path(), state);
     assert_eq!(views(&restored, cx), [false, false]);

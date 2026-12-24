@@ -52,8 +52,8 @@ fn a_restart_puts_the_workspace_back(cx: &mut TestAppContext) {
     cx.update(|window, _| window.refresh());
     cx.run_until_parked();
     let mut state = saved(&workspace, cx);
-    assert!(!state.sidebar_open);
-    state.expanded = vec!["src".into(), "src/deep".into()];
+    assert!(!state.view.sidebar_open);
+    state.layout.expanded = vec!["src".into(), "src/deep".into()];
 
     let (restored, cx) = reopen(cx, dir.path(), state.clone());
     assert_eq!(
@@ -68,8 +68,8 @@ fn a_restart_puts_the_workspace_back(cx: &mut TestAppContext) {
     );
     // Folders reopen as they load, and the next save sees them open.
     let again = saved(&restored, cx);
-    assert_eq!(again.expanded, ["src", "src/deep"]);
-    assert_eq!(again.dock, state.dock);
+    assert_eq!(again.layout.expanded, ["src", "src/deep"]);
+    assert_eq!(again.layout.dock, state.layout.dock);
 }
 
 #[gpui_kit::test]
@@ -104,7 +104,7 @@ fn diff_tabs_and_their_view_come_back(cx: &mut TestAppContext) {
     open_diff(&workspace, cx, a.path());
     dispatch(cx, Box::new(commands::ToggleDiffMode));
     let state = saved(&workspace, cx);
-    assert!(state.diff.side_by_side);
+    assert!(state.view.diff.side_by_side);
 
     let (restored, cx) = reopen(cx, dir.path(), state);
     assert_eq!(layout(&restored, cx), [["a.txt · Diff"]]);
@@ -199,16 +199,13 @@ fn switching_projects_saves_the_old_one_and_restores_it_on_return(cx: &mut TestA
     dir.child("a.txt").write_str("a.txt").expect("write file");
     let other = TempDir::new().expect("temp dir");
     other.child("z.txt").write_str("z.txt").expect("write file");
-    let state_dir = TempDir::new().expect("temp dir");
     cx.update(|cx| {
         gpui_kit::init(cx);
         commands::init(cx);
     });
     let (settings, projects, initial) = cx.update(|cx| {
         let settings = cx.new(|_| crate::settings_store::SettingsStore::in_memory());
-        let projects = cx.new(|_| {
-            crate::project_store::ProjectStore::load(Some(state_dir.path().to_path_buf()))
-        });
+        let projects = cx.new(|_| crate::project_store::ProjectStore::in_memory());
         let initial = projects
             .update(cx, |store, cx| store.add_path(dir.path(), cx))
             .expect("add initial");
@@ -230,14 +227,15 @@ fn switching_projects_saves_the_old_one_and_restores_it_on_return(cx: &mut TestA
 
     let loaded = cx.update(|_, cx| projects.read(cx).registry().clone());
     assert_eq!(
-        loaded.last_or_recent().map(|project| project.path.clone()),
+        loaded.last_opened().map(|project| project.path.clone()),
         Some(other.path().to_path_buf())
     );
     let first = loaded
         .find_by_path(dir.path())
         .expect("first project")
         .clone();
-    assert!(projects::project_state_path(state_dir.path(), &first.id).is_file());
+    let state = cx.update(|_, cx| projects.read(cx).load_state(&first.id));
+    assert!(state.is_some_and(|state| state.layout.dock.is_some()));
 
     // Coming back puts the old folder's tabs back, in this window.
     cx.update(|window, cx| {
@@ -250,7 +248,7 @@ fn switching_projects_saves_the_old_one_and_restores_it_on_return(cx: &mut TestA
     cx.update(|_, cx| projects.update(cx, |store, _| store.flush_blocking()));
     let loaded = cx.update(|_, cx| projects.read(cx).registry().clone());
     assert_eq!(
-        loaded.last_or_recent().map(|project| project.path.clone()),
+        loaded.last_opened().map(|project| project.path.clone()),
         Some(dir.path().to_path_buf())
     );
 }
