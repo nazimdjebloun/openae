@@ -228,6 +228,17 @@ pub(super) const MIGRATIONS: &[Migration] = &[
             );
         ",
     },
+    Migration {
+        version: 8,
+        sql: "
+            CREATE TABLE IF NOT EXISTS chat_links (
+                conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+                linked_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+                created_at INTEGER NOT NULL,
+                PRIMARY KEY (conversation_id, linked_id)
+            );
+        ",
+    },
 ];
 
 pub(super) fn apply_migrations(connection: &mut Connection) -> Result<(), SessionError> {

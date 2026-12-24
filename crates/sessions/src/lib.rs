@@ -15,6 +15,7 @@
 
 pub mod compact;
 pub mod model;
+pub mod overview;
 pub mod reading;
 pub mod store;
 
@@ -28,5 +29,6 @@ pub use model::{
     HandoffRecord, HandoffState, MessageKind, ModelSpec, NewConversation, NewHandoff, NewMessage,
     OrderedMessage, ProviderParticipation, SessionFilter,
 };
+pub use overview::{Overview, overview, short_title};
 pub use reading::{Passage, TOOL as READ_TOOL, read_passage};
 pub use store::{CLOSED_DURING_TURN, SessionError, SessionStore, new_conversation_id};

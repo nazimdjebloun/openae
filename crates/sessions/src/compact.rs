@@ -117,7 +117,10 @@ fn frame(input: &CompactionInput) -> (String, String, usize) {
             cut_middle(written.trim(), budget / 3)
         ));
     }
-    let files = section("Files changed", &changed_files(input, budget / 6));
+    let files = section(
+        "Files changed",
+        &changed_files(&input.messages, &input.project_root, budget / 6),
+    );
     let room = budget.saturating_sub(char_count(&about) + char_count(&files) + 300);
     (about, files, room)
 }
@@ -192,16 +195,16 @@ fn about(input: &CompactionInput) -> String {
 
 /// The files successful edits touched, latest first, in at most about `max`
 /// characters.
-fn changed_files(input: &CompactionInput, max: usize) -> String {
+pub(crate) fn changed_files(messages: &[CanonicalMessage], root: &str, max: usize) -> String {
     let mut files: Vec<String> = Vec::new();
-    let edits = input.messages.iter().rev().filter(|message| {
+    let edits = messages.iter().rev().filter(|message| {
         message.kind == MessageKind::Tool
             && message.tool_ok == Some(true)
             && is_edit_tool(tool_name(message))
     });
     for edit in edits {
         for path in path_tokens(&edit.text) {
-            let path = inside(&path, &input.project_root);
+            let path = inside(&path, root);
             if !files.contains(&path) {
                 files.push(path);
             }
@@ -370,7 +373,7 @@ pub fn build_handoff_package(
     out
 }
 
-fn one_line(text: &str, max_chars: usize) -> String {
+pub(crate) fn one_line(text: &str, max_chars: usize) -> String {
     let normalized = text.split_whitespace().collect::<Vec<_>>().join(" ");
     truncate_chars(&normalized, max_chars)
 }
@@ -390,7 +393,7 @@ fn truncate_chars(text: &str, max_chars: usize) -> String {
 
 /// `text` in at most `max` characters, leaving out its middle: what a message
 /// is about is mostly at its start, and what came of it at its end.
-fn cut_middle(text: &str, max: usize) -> String {
+pub(crate) fn cut_middle(text: &str, max: usize) -> String {
     const LEFT_OUT: &str = " […] ";
     let count = char_count(text);
     if count <= max {

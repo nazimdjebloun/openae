@@ -11,6 +11,7 @@ mod discovery;
 mod drafts;
 mod executions;
 mod handoffs;
+mod links;
 mod messages;
 mod participations;
 mod preferences;
