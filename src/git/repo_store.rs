@@ -323,8 +323,7 @@ impl RepoStore {
             return;
         }
         self.counts_due = false;
-        let untracked: Vec<String> = status.untracked().map(|entry| entry.path.clone()).collect();
-        let read = cx.background_spawn(async move { git::read_line_counts(&workdir, &untracked) });
+        let read = cx.background_spawn(async move { git::read_line_counts(&workdir, &status) });
         self.counts_read = Some(cx.spawn(async move |this, cx| {
             let counts = read.await;
             this.update(cx, |this, cx| {

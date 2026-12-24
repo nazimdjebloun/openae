@@ -12,6 +12,7 @@ use std::path::Path;
 
 use crate::GitError;
 use crate::cli::run_git_bytes;
+use crate::status::WorktreeStatus;
 
 /// One file's counts.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -44,52 +45,47 @@ const MAX_UNTRACKED_FILES: usize = 400;
 /// An untracked file larger than this isn't read.
 const MAX_UNTRACKED_BYTES: u64 = 2 * 1024 * 1024;
 
-/// Reads the counts for the worktree at `workdir`. `untracked` lists the
-/// untracked files (repo-relative, `/`), as the status found them.
-/// Blocking: runs `git diff` twice.
+/// Reads the counts for the worktree at `workdir`, whose changes are in
+/// `status`. Blocking: runs `git diff`, for the staged changes and the others
+/// at once, and for neither when there are none.
 ///
 /// # Errors
 ///
 /// Fails with git's message when either `git diff` fails.
-pub fn read_line_counts(workdir: &Path, untracked: &[String]) -> Result<LineCounts, GitError> {
-    let staged = run_git_bytes(
-        workdir,
-        &[
-            KEEP_INDEX[0],
-            KEEP_INDEX[1],
-            "diff",
-            "--cached",
-            "--numstat",
-            "-z",
-            "-M",
-            "--no-ext-diff",
-            "--no-color",
-        ],
-        None,
-    )?;
-    let unstaged = run_git_bytes(
-        workdir,
-        &[
-            KEEP_INDEX[0],
-            KEEP_INDEX[1],
-            "diff",
-            "--numstat",
-            "-z",
-            "--no-ext-diff",
-            "--no-color",
-        ],
-        None,
-    )?;
-    let untracked = untracked
-        .iter()
-        .take(MAX_UNTRACKED_FILES)
-        .filter_map(|path| Some((path.clone(), count_file(workdir, path)?)))
-        .collect();
-    Ok(LineCounts {
-        staged: parse_numstat(&staged),
-        unstaged: parse_numstat(&unstaged),
-        untracked,
+pub fn read_line_counts(workdir: &Path, status: &WorktreeStatus) -> Result<LineCounts, GitError> {
+    let any_staged = status.staged().next().is_some();
+    let any_unstaged = status.unstaged().chain(status.conflicts()).next().is_some();
+    std::thread::scope(|scope| {
+        let staged = any_staged.then(|| scope.spawn(|| read_numstat(workdir, &["--cached", "-M"])));
+        let unstaged = if any_unstaged {
+            read_numstat(workdir, &[])
+        } else {
+            Ok(HashMap::new())
+        };
+        let staged = match staged.map(|read| read.join()) {
+            Some(Ok(staged)) => staged?,
+            Some(Err(panic)) => std::panic::resume_unwind(panic),
+            None => HashMap::new(),
+        };
+        let untracked = status
+            .untracked()
+            .take(MAX_UNTRACKED_FILES)
+            .filter_map(|entry| Some((entry.path.clone(), count_file(workdir, &entry.path)?)))
+            .collect();
+        Ok(LineCounts {
+            staged,
+            unstaged: unstaged?,
+            untracked,
+        })
     })
+}
+
+/// Runs `git diff --numstat` with `more` arguments.
+fn read_numstat(workdir: &Path, more: &[&str]) -> Result<HashMap<String, LineCount>, GitError> {
+    let mut args = KEEP_INDEX.to_vec();
+    args.extend(["diff", "--numstat", "-z", "--no-ext-diff", "--no-color"]);
+    args.extend(more);
+    Ok(parse_numstat(&run_git_bytes(workdir, &args, None)?))
 }
 
 /// `git diff --numstat -z`: `added\tdeleted\tpath\0`, or for a rename
