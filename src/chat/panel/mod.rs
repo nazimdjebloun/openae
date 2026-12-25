@@ -1,5 +1,5 @@
 //! A chat tab: one session's conversation. The header names the session and
-//! shows its live state and current agent/model; the transcript replays the
+//! shows its live state and where it works; the transcript replays the
 //! history and streams the current turn with compact, expandable activity
 //! sections; held permission requests and questions are answered in a drawer
 //! that rises out of the composer. Closing the tab keeps the turn running and
@@ -78,8 +78,6 @@ struct PanelSnapshot {
     title: String,
     status: SessionLiveStatus,
     usage: Usage,
-    agent: Option<String>,
-    model: Option<ModelRef>,
     /// The request in front of the user, and how many wait in total.
     held: Option<HeldRequest>,
     held_count: usize,
@@ -662,8 +660,6 @@ impl ChatPanel {
             title: live.title.clone(),
             status: live.status.clone(),
             usage: live.usage,
-            agent: live.agent.clone(),
-            model: live.model.clone(),
             held: live.held.first().cloned(),
             held_count: live.held.len(),
             activities: live.activities.clone(),

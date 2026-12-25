@@ -53,37 +53,12 @@ pub(super) fn conversation_markdown(live: &LiveSession) -> String {
     out.trim().to_owned()
 }
 
-/// The tab's header: the session's name, its live state, the current
-/// agent/model, usage and the two meaningful conversation actions.
+/// The tab's header: the session's name, its live state, the worktree it works
+/// in, usage, and what is done with the conversation as a whole.
 impl ChatPanel {
     pub(super) fn header(&self, snapshot: &PanelSnapshot, cx: &mut Context<Self>) -> Div {
         let status = header_status(snapshot, when::unix_now());
-        let harness = Harness::from(snapshot.harness);
-        let needs_model = self.store.read(cx).needs_model(&self.conversation_id);
-        let mode_label = self
-            .store
-            .read(cx)
-            .mode_choice(&self.conversation_id)
-            .filter(|choice| choice.provider == snapshot.harness)
-            .map(|choice| choice.current.name)
-            .or_else(|| snapshot.agent.clone());
-        let model_label = snapshot
-            .model
-            .as_ref()
-            .map(|model| display_model_name(&model.name))
-            .filter(|name| !name.is_empty());
-        let mut identity_parts = Vec::new();
-        if let Some(agent) = mode_label {
-            identity_parts.push(agent);
-        }
-        if let Some(model) = model_label {
-            identity_parts.push(model);
-        }
-        let identity_tip = if identity_parts.is_empty() {
-            harness.name().to_owned()
-        } else {
-            identity_parts.join(" · ")
-        };
+        let worktree = self.store.read(cx).worktree_of(&self.conversation_id);
         let usage_text = format_usage(&snapshot.usage);
         let usage_tip = usage_tooltip(&snapshot.usage);
 
@@ -92,25 +67,35 @@ impl ChatPanel {
         let copy_conversation = self.conversation_id.clone();
         let new_store = self.store.clone();
 
-        let mut right = h_flex()
-            .id("chat-identity")
-            .flex_shrink(1.)
-            .min_w_0()
-            .overflow_hidden()
-            .max_w(tokens::chat::HEADER_TITLE)
-            .gap(space::s1())
-            .items_center()
-            .child(harness.logo(size::icon()))
-            .child(
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .text_size(text::xs())
-                    .text_color(color::text_tertiary())
-                    .child(identity_tip.clone()),
-            )
-            .tooltip(move |window, cx| Tooltip::new(identity_tip.clone()).build(window, cx));
-
+        // Its agent, mode and model are under the message box, where they are
+        // picked. Where it works is said nowhere else.
+        let place = worktree.map(|name| {
+            let folder = self
+                .store
+                .read(cx)
+                .folder_of(&self.conversation_id)
+                .display()
+                .to_string();
+            h_flex()
+                .id("chat-worktree")
+                .flex_shrink(1.)
+                .min_w_0()
+                .max_w(tokens::chat::HEADER_TITLE)
+                .gap(space::s1())
+                .items_center()
+                .text_size(text::xs())
+                .text_color(color::text_secondary())
+                .child(
+                    Icon::new(Lucide::FolderGit2)
+                        .size(size::icon_xs())
+                        .flex_shrink_0(),
+                )
+                .child(div().min_w_0().truncate().child(name))
+                .tooltip(move |window, cx| {
+                    Tooltip::new(format!("Works in the worktree {folder}")).build(window, cx)
+                })
+        });
+        let mut right = h_flex().flex_shrink_0().items_center();
         if let Some(usage) = usage_text {
             let tip = usage_tip;
             right = right.child(
@@ -182,7 +167,8 @@ impl ChatPanel {
                                     .into_any_element()
                             }),
                     )
-                    .when(!needs_model, |bar| bar.child(right))
+                    .children(place)
+                    .child(right)
                     .children(activity)
                     .when(snapshot.has_conversation, |bar| {
                         let store = copy_store.clone();
