@@ -159,6 +159,17 @@ You can pin `openae.exe` to the taskbar or make a shortcut to it.
 **To update,** run `git pull` and step 3 again. It works while openAE is
 open; the new version shows the next time you start it.
 
+**On a Mac** (not tested yet), install Apple's command line tools with
+`xcode-select --install` instead of the Visual Studio ones, and build with:
+
+```sh
+./build-mac.sh
+```
+
+That makes `build/openAE.app` and `build/openAE.dmg`. Open the `.dmg` and drag
+openAE to Applications. The app is signed for your own Mac only, so macOS may
+ask again for access to the keychain after each build.
+
 **If the build fails** with `link.exe not found`, the C++ tools from step 1
 are missing. If it says a package needs a newer `rustc`, run `rustup update`.
 
@@ -172,9 +183,9 @@ sign-in:
 2. Untick what you don't want openAE to do, set an expiry and create the token.
 3. Back in openAE, choose **Use a personal access token…** and paste it.
 
-The token is kept in Windows Credential Manager and sent only to GitHub. To
-remove it, use Settings → GitHub → **Sign out**. While you are
-signed out, that page also walks you through these steps.
+The token is kept in Windows Credential Manager, or the keychain on a Mac, and
+sent only to GitHub. To remove it, use Settings → GitHub → **Sign out**. While
+you are signed out, that page also walks you through these steps.
 
 | Permission | Used for |
 | ---------- | -------- |

@@ -6,7 +6,7 @@ focused changes are the easiest to take in.
 ## Before you start
 
 - **A bug:** open an issue with what you did, what happened, what you
-  expected, your Windows version and the commit you built. Lines from
+  expected, your system and its version, and the commit you built. Lines from
   `openae.log` help; remove private paths and text first.
 - **A small fix:** send a pull request directly.
 - **A feature or a larger change:** open an issue first, so nobody builds

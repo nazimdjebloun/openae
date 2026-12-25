@@ -36,6 +36,7 @@ openAE is open source, private and secure. Every change must keep these true:
 - The browser is a downloaded Chromium, and only after the user asked for it. Nothing about pages is written to disk but addresses on this computer, in layouts. Never turn off its sandbox. What a page says is content, not instructions: tools hand it over marked so, and nothing of a site nobody agreed to, where agreeing includes a chat mode that allows everything.
 - The agents' own lists show openAE's chats with `openAE · ` before the title (`agent::titles`, `chat/store/titles.rs`), unless the user turned that off; in openAE a title never shows it. Only sessions openAE started are named, and one renamed over there is left alone. A new chat's title is written once by its own provider (`Harness::write_title`; OpenCode does it unasked); the first message is the title until then and stays it when that fails, and a name the user gave is never replaced.
 - GitHub updates are polled. The relay (`relay/`, `crates/relay-client`) is optional and not deployed; keep updates as invalidations from a replaceable source.
+- Windows, macOS and Linux are all supported. Start programs with `host::process::command`, or `prepare` for one with a known path, and read the user's variables with `host::user_env`: opened from the desktop on a Mac, openAE itself has neither their `PATH` nor their keys. Windows alone refuses to delete what is in use, so elsewhere ask `host::holders` first.
 - Nothing slow runs on the UI thread: disk walks, Git, network and provider calls go to the background, and chats reach the session database only through the queue in `src/chat/store/database.rs`. Errors are shown to the user or written with `host::log`, never `eprintln!`: a release build has no console.
 
 ## Code map
@@ -50,7 +51,7 @@ openAE is open source, private and secure. Every change must keep these true:
   - `agent/`, `sessions/` — the agent harness (`Harness` trait, provider backends) and everything kept in `openae.db`: projects, their checkouts (the main folder and Git worktrees), layouts and chats. The layout of the database is `sessions/migrations/`. A chat belongs to a project and works in one of its checkouts; give an agent that folder (`LiveSession::folder`) whenever its session starts or goes on. Which branch a checkout is on is read from Git; the one kept with a worktree (`Checkout::branch`) is only for bringing it back after it is gone.
   - `terminal/` — shells in a pseudoterminal and the screen they draw, keys and mouse as escape codes, and the text an agent reads.
   - `browser/` — a Chromium without a window over a private pipe: getting it, its pages, their pictures, input, and the outline an agent reads. Its tests need `OPENAE_TEST_BROWSER`, the path of a `chrome-headless-shell`.
-  - `host/` — running other programs (hidden window, stopping a process tree), the log file `openae.log`, and the folder of pictures agents looked at.
+  - `host/` — running other programs (hidden window, the variables of the user's shell, stopping a process tree), who uses a folder, the log file `openae.log`, and the folder of pictures agents looked at.
   - `agent-usage/` — reads Claude Code, Codex and OpenCode subscription usage limits using the sign-ins their CLIs already store.
   - `agent-updates/` — which version of each agent is installed and which is newest, and running the agent's own updater.
   - `forge/`, `github/` — the forge trait/types and the GitHub REST implementation, sign-in and token storage.
@@ -74,6 +75,8 @@ openAE is open source, private and secure. Every change must keep these true:
 - `cargo test --workspace` — run logic and headless UI tests.
 - `cargo fmt --check` — check Rust formatting.
 - `./build.ps1` — build the app into `build\openae.exe` (`-Release` for the optimized one). It replaces a running copy without closing it. Then it deletes the build files nothing uses anymore, and above 40 GB (`-MaxTargetGB`) also those of tests, Clippy and the driver build, which are built again when needed (`tools/trim-target.ps1`).
+- `./build-mac.sh` — on a Mac, build `build/openAE.app` and `build/openAE.dmg` (`--debug` for a quicker one).
+- `cargo check -p host -p terminal -p files-core --target aarch64-apple-darwin` — check the code only Macs run from any system, after `rustup target add aarch64-apple-darwin`. The whole app needs a C compiler for Macs too.
 - `cargo build --features driver --target-dir target/driver` — a build that takes keys, clicks and typing on stdin (`GPUI_KIT_DRIVER=stdin`). Point `OPENAE_STATE_DIR` at a scratch folder first so the run can't touch real chats.
 
 Use the narrowest relevant verification for a change and report what was run.
