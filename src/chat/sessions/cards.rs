@@ -3,7 +3,7 @@
 //!
 //! Its providers lead a row; under the title is what the thread does, its
 //! state in front of it, and the right edge has the time over the sub-agents.
-//! Only rows that want something are colored.
+//! Only rows that want something or have work going on are colored.
 
 use gpui_kit::{MouseButton, MouseDownEvent};
 

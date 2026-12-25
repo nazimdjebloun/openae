@@ -5,7 +5,7 @@ use gpui_kit::ease_out_quint;
 
 use super::super::data::Face;
 use super::super::*;
-use crate::ui::glyph::{bump, entrance, on, once, still, swap};
+use crate::ui::glyph::{bump, entrance, once, still, swap};
 
 /// The second line's words: what the thread is doing, or what it needs.
 pub(super) fn state_words(row: &RowData, face: &Face, key: &str) -> AnyElement {
@@ -70,14 +70,15 @@ pub(super) fn state_words(row: &RowData, face: &Face, key: &str) -> AnyElement {
         .into_any_element()
 }
 
-/// The color behind a row: breathing while it waits for an answer, a flash
-/// that settles when it fails, one that leaves when it finishes, and a still
-/// one while it is a draft.
+/// The color behind a row: it breathes while work goes on or while the thread
+/// waits for an answer, a flash that settles when it fails, one that settles
+/// into a still green while it waits to be looked at, and a still one while
+/// it is a draft.
 pub(super) fn wash(face: &Face, key: &str) -> Option<AnyElement> {
     let layer = div().absolute().inset_0().rounded(radius::LG);
     let id = SharedString::from(format!("thread-wash-{key}"));
     match face.state {
-        State::NeedsInput => {
+        State::Working | State::Waiting | State::Retrying | State::NeedsInput => {
             let tint = face.tint;
             if still() {
                 return Some(layer.bg(tint.opacity(0.08)).into_any_element());
@@ -109,7 +110,7 @@ pub(super) fn wash(face: &Face, key: &str) -> Option<AnyElement> {
             let tint = color::success();
             Some(
                 entrance(id, layer, once(900), move |layer, t| {
-                    layer.bg(tint.opacity(0.18 * (1. - t).powi(2) * on(t < 1.)))
+                    layer.bg(tint.opacity(0.18 - 0.08 * t))
                 })
                 .into_any_element(),
             )
