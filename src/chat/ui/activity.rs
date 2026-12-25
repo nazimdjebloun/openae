@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use agent::asked::split_asked;
 use agent::images::split_marks;
 use forge::WebLink;
+use host::steps::COMPACTION;
 
 use crate::ui::glyph::Glyph;
 
@@ -35,6 +36,17 @@ impl ToolState {
 
     pub fn is_running(self) -> bool {
         self == Self::Running
+    }
+
+    /// How a call stands that ended `ok`, or didn't end while its turn is
+    /// still going on or not.
+    pub fn of(ok: Option<bool>, turn_active: bool) -> Self {
+        match ok {
+            Some(true) => Self::Done,
+            Some(false) => Self::Failed,
+            None if turn_active => Self::Running,
+            None => Self::Stopped,
+        }
     }
 }
 
@@ -68,6 +80,9 @@ pub fn doing(name: &str, summary: &str) -> (Glyph, String) {
 }
 
 fn doing_about(name: &str, about: Option<&str>, summary: &str) -> (Glyph, String) {
+    if name == COMPACTION {
+        return (Glyph::Compact, "Compacting the conversation".to_owned());
+    }
     let (category, _) = classify_tool(name);
     if let Some(own) = own_words(name) {
         let words = match about.filter(|about| !about.is_empty() && !own.doing_it.is_empty()) {
@@ -83,7 +98,7 @@ fn doing_about(name: &str, about: Option<&str>, summary: &str) -> (Glyph, String
         return (Glyph::Run, "Running some code".to_owned());
     }
     let (summary, _) = split_marks(summary);
-    let line = one_line(summary);
+    let line = one_line(about.filter(|about| !about.is_empty()).unwrap_or(summary));
     let kind = glyph_of(name, category, &line);
     let verb = match category {
         ToolCategory::Read => "Reading",
@@ -172,10 +187,11 @@ pub struct ActivityTool {
     pub name: String,
     /// A short human verb for the compact row ("Read", "Ran", ...).
     pub verb: String,
-    /// What a call of one of openAE's own tools was about. The rest say it in
-    /// their summary.
+    /// What the call was about, such as a path or a command. One that still
+    /// runs may only say it in its summary, and so do those from before this
+    /// was kept.
     pub about: Option<String>,
-    /// The summary line the provider reported (input, progress or output).
+    /// What the provider reported: input, progress, or what came of it.
     pub summary: String,
     /// The pictures in its result, as openAE kept them.
     pub images: Vec<PathBuf>,
@@ -201,12 +217,7 @@ impl ActivityTool {
         let (words, images) = split_marks(rest);
         let about = about.map(str::to_owned);
         let summary = words.to_owned();
-        let state = match ok {
-            Some(true) => ToolState::Done,
-            Some(false) => ToolState::Failed,
-            None if turn_active => ToolState::Running,
-            None => ToolState::Stopped,
-        };
+        let state = ToolState::of(ok, turn_active);
         let mut this = Self {
             key,
             name,
@@ -257,10 +268,26 @@ impl ActivityTool {
         if is_tool_search(&self.name) {
             return String::new();
         }
+        let is_data = is_code(&self.name) || self.category == ToolCategory::Other;
+        let about = self.about.as_deref().filter(|about| !about.is_empty());
+        if let Some(about) = about.filter(|about| !(is_data && is_json(about))) {
+            let mut words = if self.category == ToolCategory::Run {
+                command_words(about)
+            } else {
+                about.to_owned()
+            };
+            // Why it failed is worth a look without unfolding it.
+            if self.state == ToolState::Failed
+                && let Some(why) = self.summary.lines().find(|line| !line.trim().is_empty())
+            {
+                words.push_str(" · ");
+                words.push_str(&one_line(why));
+            }
+            return words;
+        }
         let summary = one_line(&self.summary);
         // Data is for the agent as well; it shows once the row is opened.
-        let data =
-            (is_code(&self.name) || self.category == ToolCategory::Other) && is_json(&summary);
+        let data = is_data && is_json(&summary);
         if !summary.is_empty() && !data {
             return summary;
         }
@@ -497,77 +524,118 @@ pub fn one_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// A shell command as a short row label. A script run through a shell
-/// wrapper goes by its file, and an inline command by the command itself:
+/// A shell command as a short row label, without the shell it is run through:
 /// `powershell -NoProfile -ExecutionPolicy Bypass -File tick.ps1` is
-/// "tick.ps1", not a row of PowerShell flags.
+/// "tick.ps1", not a row of PowerShell flags. A script that is all there is
+/// goes by its file. Any other command keeps what it was given, and whatever
+/// runs after it: a row never says less than what is done.
 pub fn command_words(command: &str) -> String {
     let line = one_line(command);
-    if line.is_empty() {
-        return line;
-    }
-    let tokens = shell_tokens(&line);
-    let mut first = 0;
-    while first < tokens.len() && is_env_assignment(&tokens[first]) {
-        first += 1;
-    }
-    let tokens = &tokens[first..];
-    let Some(program) = tokens.first() else {
-        return line;
+    unwrapped(&line, false).unwrap_or(line)
+}
+
+/// What `line` runs, `in_shell` when it was given to a shell. `None` when the
+/// line says it best itself.
+fn unwrapped(line: &str, in_shell: bool) -> Option<String> {
+    let words = shell_words(line);
+    let set = words
+        .iter()
+        .position(|word| word.operator || !is_env_assignment(&word.text))?;
+    let words = &words[set..];
+    let called = words.len() > 1
+        && (words[0].operator && words[0].text == "&" || in_shell && words[0].text == ".");
+    let words = &words[usize::from(called)..];
+    let end = words
+        .iter()
+        .position(|word| word.operator)
+        .unwrap_or(words.len());
+    let (head, after) = words.split_at(end);
+    let (program, args) = head.split_first()?;
+    let alone = after.is_empty();
+    let shell = match program_name(&program.text).as_str() {
+        "powershell" | "pwsh" => powershell_words(args, line, alone),
+        "cmd" => cmd_words(args, line),
+        "bash" | "sh" | "zsh" | "fish" => posix_shell_words(args, line, alone),
+        _ => None,
     };
-    let words = if program == "&"
-        && let Some(script) = tokens.get(1)
-    {
-        script_file(script)
-    } else {
-        match program_name(program).as_str() {
-            "powershell" | "pwsh" => powershell_words(&tokens[1..]),
-            "cmd" => cmd_words(&tokens[1..]),
-            "bash" | "sh" | "zsh" | "fish" => posix_shell_words(&tokens[1..]),
-            _ => None,
-        }
+    let told = match shell {
+        Some(told) => told,
+        None if set > 0 && !(alone && is_script(&program.text)) => return None,
+        None if called || in_shell => run_words(head, line, alone)?,
+        None => return None,
     };
-    words.unwrap_or(line)
+    let rest = head.last().map_or("", |last| &line[last.to..]);
+    Some(format!("{told}{rest}"))
+}
+
+/// One word of a command line without its quotes, and where it stands there.
+struct Word {
+    text: String,
+    from: usize,
+    to: usize,
+    quoted: bool,
+    /// Whether it is what stands between two commands, such as `&&`.
+    operator: bool,
 }
 
 /// Splits a command into words, keeping quoted runs together.
-fn shell_tokens(line: &str) -> Vec<String> {
-    let mut tokens = Vec::new();
-    let mut word = String::new();
-    let mut started = false;
+fn shell_words(line: &str) -> Vec<Word> {
+    let mut words = Vec::new();
+    let mut word: Option<Word> = None;
     let mut quote: Option<char> = None;
-    let mut chars = line.chars().peekable();
-    while let Some(ch) = chars.next() {
-        match quote {
-            Some(open) => {
-                if ch == open {
-                    quote = None;
-                } else if open == '"' && ch == '\\' && matches!(chars.peek(), Some('"' | '\\')) {
-                    word.push(chars.next().unwrap_or('\\'));
-                } else {
-                    word.push(ch);
+    let mut before = ' ';
+    let mut chars = line.char_indices().peekable();
+    while let Some((at, ch)) = chars.next() {
+        let blank = || Word {
+            text: String::new(),
+            from: at,
+            to: at,
+            quoted: false,
+            operator: false,
+        };
+        let next = chars.peek().map(|(_, next)| *next);
+        // `2>&1` and `&>` only say where the output goes.
+        let between =
+            matches!(ch, ';' | '|' | '&') && !(ch == '&' && (before == '>' || next == Some('>')));
+        if let Some(open) = quote {
+            let word = word.get_or_insert_with(blank);
+            if ch == open {
+                quote = None;
+            } else if open == '"' && ch == '\\' && matches!(next, Some('"' | '\\')) {
+                word.text.extend(chars.next().map(|(_, next)| next));
+            } else {
+                word.text.push(ch);
+            }
+        } else if ch == '"' || ch == '\'' {
+            quote = Some(ch);
+            word.get_or_insert_with(blank).quoted = true;
+        } else if ch.is_whitespace() || between {
+            words.extend(word.take());
+            if between {
+                match words.last_mut() {
+                    // `&&` and `||`.
+                    Some(last) if last.operator && last.to == at => {
+                        last.text.push(ch);
+                        last.to = at + ch.len_utf8();
+                    }
+                    _ => words.push(Word {
+                        text: ch.to_string(),
+                        to: at + ch.len_utf8(),
+                        operator: true,
+                        ..blank()
+                    }),
                 }
             }
-            None if ch == '"' || ch == '\'' => {
-                quote = Some(ch);
-                started = true;
-            }
-            None if ch.is_whitespace() => {
-                if started {
-                    tokens.push(std::mem::take(&mut word));
-                    started = false;
-                }
-            }
-            None => {
-                word.push(ch);
-                started = true;
-            }
+        } else {
+            word.get_or_insert_with(blank).text.push(ch);
         }
+        if let Some(word) = &mut word {
+            word.to = chars.peek().map_or(line.len(), |(next, _)| *next);
+        }
+        before = ch;
     }
-    if started {
-        tokens.push(word);
-    }
-    tokens
+    words.extend(word);
+    words
 }
 
 fn is_env_assignment(token: &str) -> bool {
@@ -580,18 +648,56 @@ fn is_env_assignment(token: &str) -> bool {
             .all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
 }
 
+fn file_name(token: &str) -> &str {
+    token.rsplit(['/', '\\']).next().unwrap_or(token)
+}
+
 fn program_name(token: &str) -> String {
-    let base = token
-        .rsplit(['/', '\\'])
-        .next()
-        .unwrap_or(token)
-        .to_ascii_lowercase();
+    let base = file_name(token).to_ascii_lowercase();
     base.strip_suffix(".exe").unwrap_or(&base).to_owned()
 }
 
-fn script_file(token: &str) -> Option<String> {
-    let name = token.rsplit(['/', '\\']).next().unwrap_or(token);
-    (!name.is_empty()).then(|| name.to_owned())
+fn is_script(token: &str) -> bool {
+    let token = token.to_ascii_lowercase();
+    [".ps1", ".bat", ".cmd", ".sh", ".bash", ".zsh", ".fish"]
+        .iter()
+        .any(|extension| token.ends_with(extension))
+}
+
+/// A program and what it was given, without the folder it is in. A script
+/// goes by its file alone when it is `alone`.
+fn run_words(words: &[Word], line: &str, alone: bool) -> Option<String> {
+    let (program, last) = (words.first()?, words.last()?);
+    // A piece of code isn't a path, whatever slashes are in it.
+    let code = !program.quoted && program.text.contains(['$', '(', '[', '{', '=', '@']);
+    let name = file_name(&program.text);
+    if code || name.is_empty() {
+        return Some(line[program.from..last.to].to_owned());
+    }
+    if alone && is_script(name) {
+        return Some(name.to_owned());
+    }
+    let name = match name
+        .len()
+        .checked_sub(4)
+        .and_then(|at| name.split_at_checked(at))
+    {
+        Some((plain, end)) if !plain.is_empty() && end.eq_ignore_ascii_case(".exe") => plain,
+        _ => name,
+    };
+    Some(format!("{name}{}", &line[program.to..last.to]))
+}
+
+/// The command a shell was given in `words`, which are one quoted text or the
+/// command's own words.
+fn given_words(words: &[Word], line: &str) -> Option<String> {
+    let (first, last) = (words.first()?, words.last()?);
+    let text = if words.len() == 1 {
+        one_line(&first.text)
+    } else {
+        line[first.from..last.to].to_owned()
+    };
+    (!text.is_empty()).then(|| unwrapped(&text, true).unwrap_or(text))
 }
 
 fn powershell_flag_takes_value(name: &str) -> bool {
@@ -618,62 +724,51 @@ fn powershell_flag_takes_value(name: &str) -> bool {
     )
 }
 
-fn powershell_words(args: &[String]) -> Option<String> {
+fn powershell_words(args: &[Word], line: &str, alone: bool) -> Option<String> {
     let mut at = 0;
     while at < args.len() {
-        let arg = &args[at];
-        let lower = arg.to_ascii_lowercase();
+        let lower = args[at].text.to_ascii_lowercase();
         let name = lower.split([':', '=']).next().unwrap_or(lower.as_str());
         match name {
-            "-file" | "-f" => return script_file(args.get(at + 1)?),
-            "-command" | "-c" | "-cmd" => {
-                let rest = &args[at + 1..];
-                return (!rest.is_empty()).then(|| command_text_words(&rest.join(" ")));
-            }
+            "-file" | "-f" => return run_words(&args[at + 1..], line, alone),
+            "-command" | "-c" | "-cmd" => return given_words(&args[at + 1..], line),
             "-encodedcommand" | "-enc" | "-e" | "-ec" => {
                 return Some("a script".to_owned());
             }
             _ => {}
         }
-        if lower.starts_with('-') {
-            let attached = lower.contains([':', '=']);
-            at += if powershell_flag_takes_value(name) && !attached {
-                2
-            } else {
-                1
-            };
+        if !lower.starts_with('-') {
+            // A script's file, or a command.
+            return given_words(&args[at..], line);
+        }
+        let attached = lower.contains([':', '=']);
+        at += if powershell_flag_takes_value(name) && !attached {
+            2
         } else {
-            return script_file(arg);
-        }
+            1
+        };
     }
     None
 }
 
-fn cmd_words(args: &[String]) -> Option<String> {
-    let mut at = 0;
-    while at < args.len() {
-        let lower = args[at].to_ascii_lowercase();
-        if lower == "/c" || lower == "/k" {
-            let rest = &args[at + 1..];
-            return (!rest.is_empty()).then(|| command_text_words(&rest.join(" ")));
-        }
-        if !lower.starts_with('/') {
-            return Some(command_text_words(&args[at..].join(" ")));
-        }
-        at += 1;
-    }
-    None
+fn cmd_words(args: &[Word], line: &str) -> Option<String> {
+    // Git Bash wants the slash twice.
+    let at = args.iter().position(|arg| {
+        let lower = arg.text.to_ascii_lowercase();
+        matches!(lower.trim_start_matches('/'), "c" | "k") && lower.starts_with('/')
+    })?;
+    given_words(&args[at + 1..], line)
 }
 
-fn posix_shell_words(args: &[String]) -> Option<String> {
+fn posix_shell_words(args: &[Word], line: &str, alone: bool) -> Option<String> {
     let mut at = 0;
     while at < args.len() {
-        let arg = &args[at];
+        let arg = args[at].text.as_str();
         if arg == "--" {
-            return args.get(at + 1).and_then(|script| script_file(script));
+            return run_words(&args[at + 1..], line, alone);
         }
         if arg.starts_with("--") {
-            at += if matches!(arg.as_str(), "--rcfile" | "--init-file") {
+            at += if matches!(arg, "--rcfile" | "--init-file") {
                 2
             } else {
                 1
@@ -681,44 +776,15 @@ fn posix_shell_words(args: &[String]) -> Option<String> {
             continue;
         }
         if arg.starts_with('-') && arg.len() > 1 {
-            let flags = &arg[1..];
-            if flags.contains('c') {
-                let command = args.get(at + 1)?;
-                return Some(command_text_words(command));
+            if arg.contains('c') {
+                return given_words(args.get(at + 1..at + 2)?, line);
             }
-            at += if flags == "o" { 2 } else { 1 };
+            at += if arg == "-o" { 2 } else { 1 };
             continue;
         }
-        return script_file(arg);
+        return run_words(&args[at..], line, alone);
     }
     None
-}
-
-/// The command inside a shell's `-Command` or `-c`, without its call syntax.
-fn command_text_words(text: &str) -> String {
-    let line = one_line(text);
-    let tokens = shell_tokens(&line);
-    if let Some(first) = tokens.first()
-        && (first == "&" || first == ".")
-        && let Some(script) = tokens.get(1).and_then(|script| script_file(script))
-    {
-        return script;
-    }
-    if let Some(first) = tokens.first()
-        && looks_like_script(first)
-        && let Some(script) = script_file(first)
-    {
-        return script;
-    }
-    line
-}
-
-fn looks_like_script(token: &str) -> bool {
-    let lower = token.to_ascii_lowercase();
-    let name = lower.rsplit(['/', '\\']).next().unwrap_or(&lower);
-    [".ps1", ".bat", ".cmd", ".sh"]
-        .iter()
-        .any(|extension| name.ends_with(extension))
 }
 
 /// What `detail` says beyond `title`, which stands right before it. Providers
@@ -1223,6 +1289,47 @@ mod tests {
             "a script"
         );
         assert_eq!(command_words("cargo check"), "cargo check");
+        // Never less than what is done.
+        for (command, told) in [
+            (
+                r#"& "C:\Program Files\Git\bin\git.exe" push --force origin main"#,
+                "git push --force origin main",
+            ),
+            ("& git status", "git status"),
+            (
+                r"powershell -Command . .\env.ps1; cargo build --release",
+                "env.ps1; cargo build --release",
+            ),
+            (
+                r#"pwsh -Command "& ./build.ps1 -Release; Remove-Item -Recurse target""#,
+                "build.ps1 -Release; Remove-Item -Recurse target",
+            ),
+            (
+                r#"bash -lc "./deploy.sh && rm -rf dist""#,
+                "deploy.sh && rm -rf dist",
+            ),
+            ("bash setup.sh && cargo test", "setup.sh && cargo test"),
+            (
+                r#"powershell "Get-ChildItem C:\tmp\x""#,
+                r"Get-ChildItem C:\tmp\x",
+            ),
+            (
+                "powershell Get-Process | Sort-Object CPU",
+                "Get-Process | Sort-Object CPU",
+            ),
+            ("pwsh -File build.ps1 -Release", "build.ps1"),
+            ("RUST_LOG=debug bash -c 'cargo run'", "cargo run"),
+            ("bash -c 'FOO=1 cargo run'", "FOO=1 cargo run"),
+            (
+                r"powershell -Command $a = 'x/y'; Remove-Item $a",
+                "$a = 'x/y'; Remove-Item $a",
+            ),
+            ("cmd //c npm test 2>&1", "npm test 2>&1"),
+            ("cd web && npm test", "cd web && npm test"),
+            ("bash", "bash"),
+        ] {
+            assert_eq!(command_words(command), told, "{command}");
+        }
         assert_eq!(
             doing(
                 "bash",
