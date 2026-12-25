@@ -147,7 +147,8 @@ pub fn is_running(pid: u64) -> bool {
     }
 }
 
-/// Ends `child` and the programs it started, and waits for it to be gone.
+/// Ends `child` and the programs it started, and waits for it to be gone. One
+/// whose own parent has ended already belongs to nobody, and is left alone.
 pub fn kill_tree(child: &mut Child) {
     #[cfg(windows)]
     {
@@ -155,6 +156,93 @@ pub fn kill_tree(child: &mut Child) {
             .args(["/PID", &child.id().to_string(), "/T", "/F"])
             .output();
     }
+    // One that has ended has given up its programs and its number.
+    #[cfg(unix)]
+    if matches!(child.try_wait(), Ok(None)) {
+        tree::kill(child.id());
+    }
     let _ = child.kill();
     let _ = child.wait();
+}
+
+/// Ending a program with all it started, which only Windows has a tool for.
+#[cfg(unix)]
+mod tree {
+    use std::collections::BTreeSet;
+    use std::process::{Command, Stdio};
+
+    /// How often it is looked for programs started meanwhile.
+    const ROUNDS: usize = 6;
+
+    /// Ends the process `root`, which is running, and all below it.
+    ///
+    /// Each is halted before it is ended: a program whose child is gone would
+    /// start another, and one whose parent is gone couldn't be found.
+    pub(super) fn kill(root: u32) {
+        let mut halted = BTreeSet::from([root]);
+        signal(root, libc::SIGSTOP);
+        for _ in 0..ROUNDS {
+            let new: Vec<u32> = below(&halted, &processes())
+                .difference(&halted)
+                .copied()
+                .collect();
+            if new.is_empty() {
+                break;
+            }
+            for pid in new {
+                signal(pid, libc::SIGSTOP);
+                halted.insert(pid);
+            }
+        }
+        for pid in halted {
+            signal(pid, libc::SIGKILL);
+        }
+    }
+
+    /// Every process below one of `roots`, given the parent of each.
+    fn below(roots: &BTreeSet<u32>, processes: &[(u32, u32)]) -> BTreeSet<u32> {
+        let mut found = roots.clone();
+        loop {
+            let before = found.len();
+            for (pid, parent) in processes {
+                if found.contains(parent) {
+                    found.insert(*pid);
+                }
+            }
+            if found.len() == before {
+                return found;
+            }
+        }
+    }
+
+    /// Every process on the machine, with its parent.
+    fn processes() -> Vec<(u32, u32)> {
+        let listed = Command::new("ps")
+            .args(["-A", "-o", "pid=", "-o", "ppid="])
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .output();
+        let listed = match listed {
+            Ok(listed) => listed.stdout,
+            Err(error) => {
+                crate::log::warn("process", format_args!("couldn't list programs: {error}"));
+                return Vec::new();
+            }
+        };
+        String::from_utf8_lossy(&listed)
+            .lines()
+            .filter_map(|line| {
+                let mut numbers = line.split_whitespace().map(|word| word.parse().ok());
+                Some((numbers.next()??, numbers.next()??))
+            })
+            .collect()
+    }
+
+    fn signal(pid: u32, signal: libc::c_int) {
+        // 0 and 1 would mean openAE's own group, and the system.
+        if let Some(pid) = libc::pid_t::try_from(pid).ok().filter(|pid| *pid > 1) {
+            // SAFETY: takes plain numbers.
+            unsafe { libc::kill(pid, signal) };
+        }
+    }
 }

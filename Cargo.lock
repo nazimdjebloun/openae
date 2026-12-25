@@ -4783,6 +4783,7 @@ name = "host"
 version = "0.1.0"
 dependencies = [
  "assert_fs",
+ "libc",
  "parking_lot 0.12.5",
 ]
 
