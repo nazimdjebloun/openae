@@ -22,11 +22,19 @@ use crate::ui::InteractionExt as _;
 use crate::ui::tokens::radius;
 use crate::ui::{color, fonts, runtime, size, space, text};
 
-const BACKDROPS: Choices<BackdropPref> = &[
-    ("Acrylic", BackdropPref::Acrylic),
-    ("Mica", BackdropPref::Mica),
-    ("Solid", BackdropPref::Solid),
-];
+/// Acrylic and Mica are what Windows has. Others blur what is behind.
+const BACKDROPS: Choices<BackdropPref> = if cfg!(windows) {
+    &[
+        ("Acrylic", BackdropPref::Acrylic),
+        ("Mica", BackdropPref::Mica),
+        ("Solid", BackdropPref::Solid),
+    ]
+} else {
+    &[
+        ("Glass", BackdropPref::Acrylic),
+        ("Solid", BackdropPref::Solid),
+    ]
+};
 
 const SIDES: Choices<SidebarSide> = &[("Left", SidebarSide::Left), ("Right", SidebarSide::Right)];
 
@@ -139,7 +147,10 @@ impl SettingsWindow {
                 id: "backdrop",
                 title: "Background material",
                 about: "What the window is made of behind the cards.",
-                get: |settings| settings.backdrop,
+                get: |settings| match settings.backdrop {
+                    BackdropPref::Mica if cfg!(not(windows)) => BackdropPref::Acrylic,
+                    backdrop => backdrop,
+                },
                 set: |settings, backdrop| settings.backdrop = backdrop,
             },
             BACKDROPS,

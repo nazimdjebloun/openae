@@ -25,7 +25,9 @@ pub fn backdrop() -> WindowBackgroundAppearance {
         Ok("blur") => WindowBackgroundAppearance::Blurred,
         _ => match runtime::with(|runtime| runtime.backdrop) {
             BackdropPref::Acrylic => WindowBackgroundAppearance::Blurred,
-            BackdropPref::Mica => WindowBackgroundAppearance::MicaBackdrop,
+            // Elsewhere it would be see-through, with nothing blurred.
+            BackdropPref::Mica if cfg!(windows) => WindowBackgroundAppearance::MicaBackdrop,
+            BackdropPref::Mica => WindowBackgroundAppearance::Blurred,
             BackdropPref::Solid => WindowBackgroundAppearance::Opaque,
         },
     }
