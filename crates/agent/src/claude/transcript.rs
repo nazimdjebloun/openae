@@ -5,6 +5,7 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
+use host::steps::kept;
 use serde_json::Value;
 
 use super::wire::{compact_json, parse_line, text_of, truncate};
@@ -588,9 +589,8 @@ pub(super) fn map_transcript_entry(entry: &Value, out: &mut Vec<TranscriptEntry>
                             if let Some(tool_id) = text_of(block.get("tool_use_id")) {
                                 let ok =
                                     block.get("is_error").and_then(Value::as_bool) != Some(true);
-                                let summary = tool_result_summary(
-                                    block.get("content").unwrap_or(&Value::Null),
-                                );
+                                let summary =
+                                    step_result(block, blocks, entry.get("toolUseResult"));
                                 if let Some(existing) = out.iter_mut().find_map(|entry| match entry
                                 {
                                     TranscriptEntry::Tool {
@@ -673,9 +673,27 @@ pub(super) fn tool_result_summary(content: &Value) -> String {
             .collect::<Vec<_>>()
             .join(" "),
         Value::Null => String::new(),
-        other => compact_json(other),
+        other => truncate(&compact_json(other), 160),
     };
-    crate::images::with_marks(&truncate(&raw, 160), &crate::images::saved_from(content))
+    // Some versions put a note to the agent behind what a file says.
+    let raw = match raw.rfind("<system-reminder>") {
+        Some(note) if raw.trim_end().ends_with("</system-reminder>") => &raw[..note],
+        _ => &raw,
+    };
+    crate::images::with_marks(&kept(raw), &crate::images::saved_from(content))
+}
+
+/// What came of a step: what an edit changed, when `details` tell it, or
+/// what the result says. `blocks` is the message the result came in, as the
+/// details belong to one result only.
+pub(super) fn step_result(block: &Value, blocks: &[Value], details: Option<&Value>) -> String {
+    let is_result = |block: &&Value| text_of(block.get("type")) == Some("tool_result");
+    let failed = block.get("is_error").and_then(Value::as_bool) == Some(true);
+    details
+        .filter(|_| !failed && blocks.iter().filter(is_result).count() == 1)
+        .and_then(crate::edits::of_claude)
+        .map(|change| kept(&change))
+        .unwrap_or_else(|| tool_result_summary(block.get("content").unwrap_or(&Value::Null)))
 }
 
 /// What a call of the tool `name` is about.
@@ -699,6 +717,8 @@ fn input_summary(input: &Value) -> String {
         if let Some(value) = text_of(input.get(key)).filter(|value| !value.is_empty()) {
             let max = if key.ends_with("path") {
                 crate::images::PATH_LEN
+            } else if key == "command" {
+                crate::asked::COMMAND_LEN
             } else {
                 160
             };

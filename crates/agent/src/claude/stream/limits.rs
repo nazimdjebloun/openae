@@ -1,5 +1,6 @@
 //! System notices, retries, rate limits and how a turn ended.
 
+use host::steps::COMPACTION;
 use serde_json::Value;
 
 use crate::claude::wire::{num_of, text_of};
@@ -8,7 +9,74 @@ use crate::events::{
     TokenCounts, TurnOutcome, Usage, classify_error,
 };
 
-pub(super) fn map_system(message: &Value) -> Vec<AgentEvent> {
+/// Follows Claude Code as it shortens its session, which it tells in more
+/// than one way: a status while it does and how that went, and a boundary
+/// where what came before is gone. Older versions only have the boundary.
+#[derive(Default)]
+pub(super) struct Compaction {
+    /// The step that is shown for the one under way.
+    under_way: Option<String>,
+    /// One ended by its status, and its boundary is yet to come.
+    boundary_due: bool,
+}
+
+impl Compaction {
+    /// Reads a status message.
+    fn told(&mut self, message: &Value) -> Vec<AgentEvent> {
+        if text_of(message.get("status")) == Some("compacting") {
+            // It may say so more than once.
+            if self.under_way.is_some() {
+                return Vec::new();
+            }
+            self.boundary_due = false;
+            return vec![self.begin(message)];
+        }
+        let failed = match text_of(message.get("compact_result")) {
+            Some("failed") => true,
+            Some(_) => false,
+            None => return Vec::new(),
+        };
+        let why = text_of(message.get("compact_error")).unwrap_or_default();
+        let Some(id) = self.under_way.take() else {
+            return Vec::new();
+        };
+        self.boundary_due = !failed;
+        vec![ended(id, !failed, why)]
+    }
+
+    /// Reads a boundary.
+    fn over(&mut self, message: &Value) -> Vec<AgentEvent> {
+        if std::mem::take(&mut self.boundary_due) {
+            return Vec::new();
+        }
+        let mut events = Vec::new();
+        if self.under_way.is_none() {
+            events.push(self.begin(message));
+        }
+        events.extend(self.under_way.take().map(|id| ended(id, true, "")));
+        events
+    }
+
+    fn begin(&mut self, message: &Value) -> AgentEvent {
+        let id = text_of(message.get("uuid")).unwrap_or(COMPACTION);
+        self.under_way = Some(id.to_string());
+        AgentEvent::ToolStarted {
+            id: id.to_string(),
+            title: Some(COMPACTION.to_string()),
+            summary: String::new(),
+        }
+    }
+}
+
+fn ended(id: String, ok: bool, why: &str) -> AgentEvent {
+    AgentEvent::ToolCompleted {
+        id,
+        ok,
+        summary: why.to_string(),
+    }
+}
+
+pub(super) fn map_system(message: &Value, compaction: &mut Compaction) -> Vec<AgentEvent> {
     match text_of(message.get("subtype")).unwrap_or_default() {
         // Says the mode too: a company's rules can turn down the one the
         // session was started with.
@@ -16,17 +84,17 @@ pub(super) fn map_system(message: &Value) -> Vec<AgentEvent> {
             .chain(mode_reported(message))
             .collect(),
         // Approving a plan, for one, changes the mode without openAE asking.
-        "status" => mode_reported(message).into_iter().collect(),
+        "status" => mode_reported(message)
+            .into_iter()
+            .chain(compaction.told(message))
+            .collect(),
         "api_retry" => vec![retry_event(message)],
         "session_state_changed" => match text_of(message.get("state")) {
             Some("running") => vec![AgentEvent::StatusChanged(SessionLiveStatus::Running)],
             Some("idle") => vec![AgentEvent::StatusChanged(SessionLiveStatus::Idle)],
             _ => Vec::new(),
         },
-        "compact_boundary" => vec![AgentEvent::Notice {
-            text: "Conversation compacted".to_string(),
-            level: NoticeLevel::Info,
-        }],
+        "compact_boundary" => compaction.over(message),
         "informational" => text_of(message.get("content"))
             .filter(|content| !content.is_empty())
             .map(|content| {

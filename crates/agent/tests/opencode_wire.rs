@@ -293,7 +293,7 @@ fn the_transcript_keeps_the_conversation_only() {
                 id: "call_1".into(),
                 name: "bash".into(),
                 ok: Some(true),
-                summary: "ok".into(),
+                summary: "[about: cargo build]\nok".into(),
             },
         ]
     );

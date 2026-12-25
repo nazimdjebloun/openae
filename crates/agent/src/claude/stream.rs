@@ -10,12 +10,12 @@ use std::collections::BTreeMap;
 
 use serde_json::Value;
 
-use self::limits::{map_rate_limit, outcome_from_result, usage_from_result};
+use self::limits::{Compaction, map_rate_limit, outcome_from_result, usage_from_result};
 pub use self::requests::map_control_request;
 pub(super) use self::requests::{permission_from_can_use_tool, question_from_ask_user_question};
 use self::tasks::Task;
 pub(super) use self::tasks::exit_code_in;
-use super::transcript::{call_summary, tool_result_summary};
+use super::transcript::{call_summary, step_result};
 use super::wire::text_of;
 use crate::activity::{ActivityInfo, ActivityKind, ActivityStatus, ActivityToolCall};
 use crate::events::{AgentEvent, TurnOutcome};
@@ -38,6 +38,7 @@ pub struct StreamMapper {
     /// Task id -> what `task_started` and `background_tasks_changed` told
     /// about it; later frames only bring its id.
     tasks: BTreeMap<String, Task>,
+    compaction: Compaction,
 }
 
 #[derive(Clone, Copy)]
@@ -380,7 +381,7 @@ impl StreamMapper {
                 continue;
             };
             let ok = block.get("is_error").and_then(Value::as_bool) != Some(true);
-            let summary = tool_result_summary(block.get("content").unwrap_or(&Value::Null));
+            let summary = step_result(block, content, message.get("tool_use_result"));
             match &activity_id {
                 Some(activity_id) => events.push(AgentEvent::ActivityTool {
                     activity_id: activity_id.clone(),

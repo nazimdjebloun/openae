@@ -17,6 +17,7 @@ pub mod aside;
 pub mod asked;
 pub mod claude;
 pub mod codex;
+mod edits;
 pub mod events;
 pub mod harness;
 pub mod images;

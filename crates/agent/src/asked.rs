@@ -1,15 +1,18 @@
-//! What a call of one of openAE's own tools is about, in the few words the
-//! chat has room for: the address it opens, or the command it runs. It is
-//! kept on a line of its own in front of the tool's result.
+//! What a call of a tool is about, in the few words the chat has room for: the
+//! file it reads, the address it opens, or the command it runs. It is kept on
+//! a line of its own in front of the tool's result ([`host::steps`]).
 
+use host::steps;
+pub use host::steps::split_about as split_asked;
 use serde_json::Value;
 
 use crate::tools::{browser_twin, own_tool};
 
-const MARK: &str = "[about: ";
-
 /// How long those words get.
 const MOST: usize = 160;
+
+/// How long the command of a step gets, which says what it does.
+pub(crate) const COMMAND_LEN: usize = 400;
 
 /// The line for a call of `name` with `input`. `None` when the tool isn't
 /// one of openAE's, or like one of them.
@@ -24,28 +27,35 @@ pub(crate) fn asked(name: &str, input: &Value) -> Option<String> {
         }
         input => input,
     };
-    Some(format!("{MARK}{}]", words(tool, input)))
+    Some(steps::about(&words(tool, input)))
 }
 
-/// Splits a tool's summary into what the call was about, when it says so,
-/// and the rest.
-pub fn split_asked(summary: &str) -> (Option<&str>, &str) {
-    let (first, rest) = summary.split_once('\n').unwrap_or((summary, ""));
-    match first
-        .strip_prefix(MARK)
-        .and_then(|line| line.strip_suffix(']'))
-    {
-        Some(about) => (Some(about), rest),
-        None => (None, summary),
-    }
-}
-
-/// `result` under the line `asked` starts with, unless it has its own.
+/// `result` under what the call was `asked` for, unless it says so itself:
+/// the line `asked` starts with, or all of it, such as a path or a command.
 pub(crate) fn keep_asked(asked: &str, result: String) -> String {
-    match split_asked(asked).0 {
-        Some(about) if split_asked(&result).0.is_none() => format!("{MARK}{about}]\n{result}"),
-        _ => result,
+    let asked = if asked.trim() == "{}" { "" } else { asked };
+    if split_asked(&result).0.is_some() || asked.trim() == result.trim() {
+        return result;
     }
+    let about = match split_asked(asked).0 {
+        Some(about) => about.to_owned(),
+        None => asked.split_whitespace().collect::<Vec<_>>().join(" "),
+    };
+    // One of openAE's own says it even when there is nothing to say.
+    if about.is_empty() && split_asked(asked).0.is_none() {
+        return result;
+    }
+    format!("{}\n{result}", steps::about(&about))
+}
+
+/// A step that was `asked` for and gave nothing back.
+pub(crate) fn nothing_came(asked: &str) -> String {
+    let (words, images) = crate::images::split_marks(asked);
+    if words.trim().is_empty() || !images.is_empty() || split_asked(asked).0.is_some() {
+        return asked.to_owned();
+    }
+    let words: Vec<&str> = words.split_whitespace().collect();
+    steps::about(&words.join(" "))
 }
 
 /// How much a call tells about a step that made several: doing something
@@ -199,7 +209,9 @@ mod tests {
         let kept = keep_asked("[about: ls]", "done\nwell".to_owned());
         assert_eq!(split_asked(&kept), (Some("ls"), "done\nwell"));
         assert_eq!(keep_asked("[about: other]", kept.clone()), kept);
-        assert_eq!(keep_asked("ls", "done".to_owned()), "done");
+        assert_eq!(keep_asked("ls", "done".to_owned()), "[about: ls]\ndone");
+        assert_eq!(keep_asked("a.png", "a.png".to_owned()), "a.png");
+        assert_eq!(keep_asked("", "done".to_owned()), "done");
         assert_eq!(split_asked("a\nb"), (None, "a\nb"));
     }
 }

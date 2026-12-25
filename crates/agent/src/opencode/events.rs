@@ -6,12 +6,13 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+use host::steps::COMPACTION;
 use parking_lot::Mutex;
 use serde_json::Value;
 
 use super::data::{
     code_call, content_summary, input_summary, input_words, is_subagent, left_running, own_call,
-    usage, work_of,
+    step_result, usage, work_of,
 };
 use super::wire::{num_of, text_field, text_of};
 use crate::activity::{
@@ -19,7 +20,7 @@ use crate::activity::{
     infer_dev_server,
 };
 use crate::events::{
-    AgentError, AgentEvent, ErrorCategory, NoticeLevel, PermissionRequest, Question, QuestionField,
+    AgentError, AgentEvent, ErrorCategory, PermissionRequest, Question, QuestionField,
     SessionLiveStatus, SessionRef, SessionUpdate, TranscriptEntry, TranscriptItem, TurnOutcome,
     classify_error,
 };
@@ -757,9 +758,12 @@ pub fn map_event(event: &Value) -> Option<AgentEvent> {
         "session.tool.success" => Some(AgentEvent::ToolCompleted {
             id: text_field(data, "id").unwrap_or_default().to_string(),
             ok: true,
-            summary: data
-                .and_then(|data| data.get("content"))
-                .map_or_else(String::new, content_summary),
+            summary: step_result(
+                data.and_then(|data| data.get("metadata")),
+                None,
+                data.and_then(|data| data.get("content")),
+                true,
+            ),
         }),
         "session.tool.failed" => Some(AgentEvent::ToolCompleted {
             id: text_field(data, "id").unwrap_or_default().to_string(),
@@ -815,18 +819,23 @@ pub fn map_event(event: &Value) -> Option<AgentEvent> {
                 category,
             })
         }),
-        "session.compaction.started" => Some(AgentEvent::Notice {
-            text: "Compacting the session context".into(),
-            level: NoticeLevel::Info,
+        "session.compaction.started" => Some(AgentEvent::ToolStarted {
+            id: COMPACTION.to_string(),
+            title: Some(COMPACTION.to_string()),
+            summary: String::new(),
         }),
-        "session.compaction.ended" => Some(AgentEvent::Notice {
-            text: "Compaction finished".into(),
-            level: NoticeLevel::Info,
+        "session.compaction.ended" => Some(AgentEvent::ToolCompleted {
+            id: COMPACTION.to_string(),
+            ok: true,
+            summary: String::new(),
         }),
-        "session.compaction.failed" => Some(AgentEvent::Error(AgentError::new(
-            ErrorCategory::Unknown,
-            "Compaction failed".to_string(),
-        ))),
+        "session.compaction.failed" => Some(AgentEvent::ToolCompleted {
+            id: COMPACTION.to_string(),
+            ok: false,
+            summary: data
+                .and_then(|data| data.get("error"))
+                .map_or_else(String::new, structured_error_text),
+        }),
         _ => None,
     }
 }

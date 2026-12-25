@@ -511,11 +511,18 @@ impl ActivityInfo {
     /// first appeared in.
     pub fn upsert_tool(&mut self, tool: ActivityToolCall) {
         if let Some(existing) = self.tools.iter_mut().find(|entry| entry.id == tool.id) {
-            if !tool.name.is_empty() && tool.name != "tool" {
-                existing.name = tool.name;
+            let named = tool.name;
+            if !named.is_empty() && named != "tool" {
+                existing.name.clone_from(&named);
             }
-            if !tool.summary.is_empty() {
+            // A call that is told again tells what it was asked for; what
+            // comes of it goes under that.
+            let told_again = tool.status.is_active() && !named.is_empty();
+            if told_again && !tool.summary.is_empty() {
                 existing.summary = tool.summary;
+            } else if !told_again {
+                let result = host::steps::kept_short(&tool.summary);
+                existing.summary = crate::images::merge_result(&existing.summary, result);
             }
             // A finished tool never flips back to running.
             if !(existing.status.is_terminal() && tool.status.is_active()) {

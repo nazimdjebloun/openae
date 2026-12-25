@@ -113,12 +113,12 @@ fn name(data: &str, ending: &str) -> String {
     format!("{:016x}{:x}.{ending}", hasher.finish(), data.len())
 }
 
-/// What a tool's row says once it is done: its result, or what it was asked
-/// for when the result has no words of its own. A picture has none, and the
-/// path it was read from is worth keeping.
+/// What is kept of a step once it has a result: what it was asked for, and
+/// under that the result. A result without words of its own leaves only what
+/// was asked for, such as the path a picture was read from.
 pub fn merge_result(asked: &str, result: String) -> String {
     if result.is_empty() {
-        return asked.to_owned();
+        return crate::asked::nothing_came(asked);
     }
     let (words, images) = split_marks(&result);
     if words.trim().is_empty() && !images.is_empty() {

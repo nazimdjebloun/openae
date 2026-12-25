@@ -162,6 +162,23 @@ impl SessionStore {
         Ok(found)
     }
 
+    /// The last message the user sent before `before_seq`.
+    pub fn said_before(
+        &self,
+        conversation_id: &str,
+        before_seq: i64,
+    ) -> Result<Option<CanonicalMessage>, SessionError> {
+        Ok(self
+            .connection
+            .lock()
+            .prepare_cached(&format!(
+                "{MESSAGES} WHERE m.chat_id = ?1 AND m.position < ?2 AND m.kind = 'user'
+                 ORDER BY m.position DESC LIMIT 1"
+            ))?
+            .query_row(params![conversation_id, before_seq], message_from_row)
+            .optional()?)
+    }
+
     /// Canonical messages after a sequence number, oldest first.
     pub fn messages_after(
         &self,

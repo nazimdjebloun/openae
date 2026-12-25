@@ -16,7 +16,8 @@ the same change, and its history is public.
 
 | What | Where |
 | ---- | ----- |
-| Conversations: your messages, the agents' answers, records of the tools they used, titles, models and times, and for each turn the tokens it used and the cost its agent reported | `openae.db` |
+| Conversations: your messages, the agents' answers, records of the tools they used, where a session was compacted, titles, models and times, and for each turn the tokens it used and the cost its agent reported | `openae.db` |
+| For each tool an agent used: the file, command or address it was about, and up to about 4,000 characters of what came of it. That can be lines of your files, what an edit changed in them, what a command printed, or text of a page. The middle of longer results is left out | `openae.db` |
 | Messages you typed and haven't sent, with the paths of the files attached to them, until you send or discard them | `openae.db` |
 | For each project you open, a list of the sessions its agents already had there: title, model, tokens and cost | `openae.db` |
 | Your projects' names and folders, open tabs and window layout. For a terminal, only the folder it was opened in. For a browser tab, its address only when it is on your own computer, such as `localhost:3000`. A project you remove is only hidden, with its chats, and comes back as it was when you add its folder again, unless you tick the box to delete its chats too | `openae.db` |

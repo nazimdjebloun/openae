@@ -16,6 +16,8 @@
 //! [`build_handoff_package`] puts it in front of that. The user's message is
 //! still stored as its own canonical message.
 
+use host::steps::{COMPACTION, split_about};
+
 use crate::model::{CanonicalMessage, MessageKind};
 
 /// The most characters handed over: about 16,000 tokens.
@@ -69,8 +71,10 @@ pub struct CompactionInput {
 /// The least room worth filling with part of a message.
 const MIN_PART: usize = 160;
 
-/// The most of a tool call that is kept. Their stored text is a short line.
+/// The most of a tool call that is kept: what it was about, and the start of
+/// what came of it.
 const TOOL_CHARS: usize = 300;
+const RESULT_CHARS: usize = 160;
 
 /// The title over a summary the provider being left wrote.
 const WRITTEN: &str = "## Summary written by ";
@@ -214,7 +218,9 @@ pub(crate) fn changed_files(messages: &[CanonicalMessage], root: &str, max: usiz
             && is_edit_tool(tool_name(message))
     });
     for edit in edits {
-        let (paths, cut) = path_tokens(&without_root(&edit.text, root));
+        // What it changed there names files of its own.
+        let (about, rest) = split_about(&edit.text);
+        let (paths, cut) = path_tokens(&without_root(about.unwrap_or(rest), root));
         shortened |= cut;
         for path in paths {
             // The folder itself, or where it broke off, is no file.
@@ -350,13 +356,29 @@ impl Newest {
 /// One message under its number, with a tool's outcome in one line.
 fn message_text(message: &CanonicalMessage) -> String {
     match message.kind {
-        MessageKind::Tool => with_number(message, &one_line(&message.text, TOOL_CHARS)),
+        MessageKind::Tool => {
+            let words = match split_about(&message.text) {
+                (Some(about), result) => format!(
+                    "{} → {}",
+                    one_line(about, TOOL_CHARS - RESULT_CHARS),
+                    one_line(result, RESULT_CHARS)
+                ),
+                (None, words) => one_line(words, TOOL_CHARS),
+            };
+            with_number(message, &words)
+        }
         _ => with_number(message, message.text.trim()),
     }
 }
 
 /// `words` of `message`, after its number and who said it.
 pub(crate) fn with_number(message: &CanonicalMessage, words: &str) -> String {
+    if message.kind == MessageKind::Tool && tool_name(message) == COMPACTION {
+        return format!(
+            "#{} The agent's own session was compacted here.",
+            message.seq
+        );
+    }
     let who = match message.kind {
         MessageKind::User => "User".to_owned(),
         MessageKind::Assistant => "Assistant".to_owned(),

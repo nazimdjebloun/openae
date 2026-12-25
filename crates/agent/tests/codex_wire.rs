@@ -168,7 +168,7 @@ fn command_execution_item_maps_to_a_tool_lifecycle() {
         AgentEvent::ToolCompleted {
             id: "cmd_1".into(),
             ok: true,
-            summary: "test result: ok. 5 passed".into(),
+            summary: "[about: cargo test]\nrunning...\ntest result: ok. 5 passed".into(),
         }
     );
 
@@ -181,7 +181,7 @@ fn command_execution_item_maps_to_a_tool_lifecycle() {
         AgentEvent::ToolCompleted {
             id: "cmd_2".into(),
             ok: false,
-            summary: "exit 1".into(),
+            summary: "[about: false]\nexit 1".into(),
         }
     );
 }
@@ -468,7 +468,7 @@ fn persisted_items_map_to_transcript_entries() {
                 id: "i4".into(),
                 name: "commandExecution".into(),
                 ok: Some(true),
-                summary: "ok".into(),
+                summary: "[about: cargo build]\nok".into(),
             },
             TranscriptEntry::Tool {
                 id: "i5".into(),

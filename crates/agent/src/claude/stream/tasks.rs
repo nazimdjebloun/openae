@@ -90,7 +90,7 @@ impl StreamMapper {
             "task_notification" => self.map_task_notification(message),
             "task_progress" => self.map_task_progress(message),
             "background_tasks_changed" => self.map_background_tasks(message),
-            _ => map_system(message),
+            _ => map_system(message, &mut self.compaction),
         }
     }
 

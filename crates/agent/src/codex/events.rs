@@ -3,12 +3,14 @@
 
 use std::collections::BTreeMap;
 
+use host::steps::{COMPACTION, kept};
 use serde_json::{Map, Value, json};
 
 use super::wire::{compact_json, num_of, text_of, truncate};
 use crate::activity::{
     ActivityConfidence, ActivityInfo, ActivityKind, ActivityStatus, infer_dev_server,
 };
+use crate::edits;
 use crate::events::{
     AgentError, AgentEvent, ErrorCategory, FormValue, NoticeLevel, PermissionRequest, Question,
     QuestionField, SessionLiveStatus, SessionRef, SessionUpdate, TokenCounts, TurnOutcome, Usage,
@@ -74,7 +76,7 @@ pub(super) fn notification_event(method: &str, params: &Value) -> Option<AgentEv
         }
         "item/commandExecution/outputDelta" => {
             let id = text_of(params.get("itemId"))?.to_string();
-            let summary = truncate(text_of(params.get("delta"))?.trim(), 160);
+            let summary = kept(text_of(params.get("delta"))?.trim());
             (!summary.is_empty()).then_some(AgentEvent::ToolProgress { id, summary })
         }
         "item/mcpToolCall/progress" => {
@@ -102,10 +104,6 @@ pub(super) fn notification_event(method: &str, params: &Value) -> Option<AgentEv
                 level: NoticeLevel::Warning,
             })
         }
-        "thread/compacted" => Some(AgentEvent::Notice {
-            text: "Compaction finished".to_string(),
-            level: NoticeLevel::Info,
-        }),
         _ => None,
     }
 }
@@ -116,9 +114,10 @@ fn item_started_event(item: &Value) -> Option<AgentEvent> {
         "userMessage" => None,
         "agentMessage" | "plan" => Some(AgentEvent::TextStarted),
         "reasoning" => Some(AgentEvent::ThinkingStarted),
-        "contextCompaction" => Some(AgentEvent::Notice {
-            text: "Compacting the session context".to_string(),
-            level: NoticeLevel::Info,
+        "contextCompaction" => Some(AgentEvent::ToolStarted {
+            id: text_of(item.get("id"))?.to_string(),
+            title: Some(COMPACTION.to_string()),
+            summary: String::new(),
         }),
         "enteredReviewMode" => Some(AgentEvent::Notice {
             text: "Starting review".to_string(),
@@ -136,9 +135,10 @@ fn item_completed_event(item: &Value) -> Option<AgentEvent> {
         "userMessage" => None,
         "agentMessage" | "plan" => Some(AgentEvent::TextEnded),
         "reasoning" => Some(AgentEvent::ThinkingEnded),
-        "contextCompaction" => Some(AgentEvent::Notice {
-            text: "Compaction finished".to_string(),
-            level: NoticeLevel::Info,
+        "contextCompaction" => Some(AgentEvent::ToolCompleted {
+            id: text_of(item.get("id"))?.to_string(),
+            ok: tool_ok(item),
+            summary: String::new(),
         }),
         "enteredReviewMode" | "exitedReviewMode" => None,
         "subAgentActivity" if subagent_end(item).is_some() => None,
@@ -410,10 +410,10 @@ fn own_asked(item: &Value, kind: &str) -> Option<String> {
 
 /// How much of a summary is kept: a picture's path whole, other text less.
 fn summary_len(kind: &str) -> usize {
-    if kind == "imageView" {
-        crate::images::PATH_LEN
-    } else {
-        160
+    match kind {
+        "imageView" => crate::images::PATH_LEN,
+        "commandExecution" => crate::asked::COMMAND_LEN,
+        _ => 160,
     }
 }
 
@@ -439,12 +439,10 @@ pub(super) fn tool_result_summary(item: &Value) -> String {
             if let Some(output) =
                 text_of(item.get("aggregatedOutput")).filter(|text| !text.trim().is_empty())
             {
-                output
-                    .lines()
-                    .rev()
-                    .find(|line| !line.trim().is_empty())
-                    .unwrap_or(output)
-                    .to_string()
+                match item.get("exitCode").and_then(Value::as_i64) {
+                    Some(code) if code != 0 => format!("{}\nexit {code}", kept(output)),
+                    _ => kept(output),
+                }
             } else if let Some(code) = item.get("exitCode").and_then(Value::as_i64) {
                 format!("exit {code}")
             } else {
@@ -453,7 +451,9 @@ pub(super) fn tool_result_summary(item: &Value) -> String {
         }
         "fileChange" => {
             let paths = file_change_paths(item);
-            if paths.is_empty() {
+            if let Some(change) = file_changes(item) {
+                kept(&change)
+            } else if paths.is_empty() {
                 text_of(item.get("status")).unwrap_or_default().to_string()
             } else {
                 paths.join(", ")
@@ -466,7 +466,7 @@ pub(super) fn tool_result_summary(item: &Value) -> String {
                     .map(|content| texts_of(content))
                     .unwrap_or_default()
             } else if let Some(result) = item.get("result").filter(|result| !result.is_null()) {
-                compact_json(result)
+                truncate(&compact_json(result), 160)
             } else if let Some(error) = item.get("error").filter(|error| !error.is_null()) {
                 text_of(error.get("message"))
                     .map(str::to_string)
@@ -492,8 +492,10 @@ pub(super) fn tool_result_summary(item: &Value) -> String {
         }
         "webSearch" => text_of(item.get("query")).unwrap_or_default().to_string(),
         "imageView" => text_of(item.get("path")).unwrap_or_default().to_string(),
-        "functionCallOutput" => item.get("output").map(compact_json).unwrap_or_default(),
-        "contextCompaction" => "compacted".to_string(),
+        "functionCallOutput" => item
+            .get("output")
+            .map(|output| truncate(&compact_json(output), 160))
+            .unwrap_or_default(),
         "subAgentActivity" => subagent_name(item),
         _ => text_of(item.get("status"))
             .map(str::to_string)
@@ -502,13 +504,30 @@ pub(super) fn tool_result_summary(item: &Value) -> String {
     let words = if raw.is_empty() && !pictures.is_empty() {
         tool_start_summary(item, kind)
     } else {
-        truncate(&raw, summary_len(kind))
+        kept(&raw)
     };
     let result = crate::images::with_marks(&words, &pictures);
-    match own_asked(item, kind) {
-        Some(asked) => crate::asked::keep_asked(&asked, result),
-        None => result,
+    match kind {
+        // These say it all.
+        "functionCallOutput" | "subAgentActivity" | "collabAgentToolCall" => result,
+        _ => crate::images::merge_result(&tool_start_summary(item, kind), result),
     }
+}
+
+/// What a `fileChange` item changed, file by file.
+fn file_changes(item: &Value) -> Option<String> {
+    let changes = item.get("changes")?.as_array()?;
+    let files = changes.iter().filter_map(|change| {
+        let diff = text_of(change.get("diff"))?;
+        let told = match text_of(change.pointer("/kind/type")) {
+            // Here the diff is what the file says.
+            Some("add") => edits::added(diff),
+            Some("delete") => edits::removed(diff),
+            _ => edits::of_patch(diff),
+        };
+        Some((text_of(change.get("path"))?.to_string(), told?))
+    });
+    edits::of_files(files.collect())
 }
 
 /// The text pieces of a tool's content, joined.

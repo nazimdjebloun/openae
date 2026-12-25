@@ -3,10 +3,12 @@
 
 use std::collections::HashMap;
 
+use host::steps::kept;
 use serde_json::{Value, json};
 
 use super::wire::{array_of, num_of, text_field, text_of, truncate};
 use crate::activity::ActivityStatus;
+use crate::edits;
 use crate::events::{
     AgentKindRef, ModeAccess, ModelEfforts, ModelRef, ModelWindow, SessionRef, SessionSummary,
     StepWork, TokenCounts, TranscriptEntry, TranscriptItem, Usage, WorkEnd,
@@ -321,10 +323,17 @@ fn tool_entry(part: &Value) -> Option<TranscriptEntry> {
             let input = state.and_then(|state| state.get("input"));
             (name, input.map_or_else(String::new, input_summary))
         });
-    let result = state
-        .and_then(|state| state.get("content"))
-        .map_or_else(String::new, content_summary);
-    let summary = crate::images::merge_result(&asked, result);
+    let result = step_result(
+        state.and_then(|state| state.get("metadata")),
+        state.and_then(|state| state.get("input")),
+        state.and_then(|state| state.get("content")),
+        ok != Some(false),
+    );
+    let summary = if ok.is_none() && result.is_empty() {
+        asked
+    } else {
+        crate::images::merge_result(&asked, result)
+    };
     Some(TranscriptEntry::Tool {
         id,
         name,
@@ -386,6 +395,8 @@ pub(super) fn input_words(input: &Value) -> Option<String> {
         if let Some(value) = input.get(key).and_then(Value::as_str) {
             let max = if key.to_ascii_lowercase().ends_with("path") {
                 crate::images::PATH_LEN
+            } else if matches!(key, "command" | "cmd") {
+                crate::asked::COMMAND_LEN
             } else {
                 160
             };
@@ -409,16 +420,41 @@ pub(super) fn content_summary(content: &Value) -> String {
             }
         }
     }
-    // This one ends in the picture's path.
-    let max = if summary.starts_with("Image read successfully") {
-        crate::images::PATH_LEN
-    } else {
-        160
-    };
-    crate::images::with_marks(
-        &truncate(&summary, max),
-        &crate::images::saved_from(content),
-    )
+    crate::images::with_marks(&kept(&summary), &crate::images::saved_from(content))
+}
+
+/// What came of a step: what an edit changed, when it says so, or its text.
+pub(super) fn step_result(
+    metadata: Option<&Value>,
+    input: Option<&Value>,
+    content: Option<&Value>,
+    went_well: bool,
+) -> String {
+    changed(metadata, input)
+        .filter(|_| went_well)
+        .map(|change| kept(&change))
+        .unwrap_or_else(|| content.map_or_else(String::new, content_summary))
+}
+
+/// The change an edit's metadata tells, or, without one there, its input.
+fn changed(metadata: Option<&Value>, input: Option<&Value>) -> Option<String> {
+    let files = metadata
+        .and_then(|metadata| metadata.get("files"))
+        .and_then(Value::as_array);
+    let files = files.into_iter().flatten().filter_map(|file| {
+        let patch = text_field(Some(file), "patch").or_else(|| text_field(Some(file), "diff"))?;
+        let path = text_field(Some(file), "file").or_else(|| text_field(Some(file), "filePath"))?;
+        Some((path.to_string(), edits::of_patch(patch)?))
+    });
+    edits::of_files(files.collect())
+        .or_else(|| edits::of_patch(text_field(metadata, "diff")?))
+        .or_else(|| {
+            let (old, new) = (
+                text_field(input, "oldString")?,
+                text_field(input, "newString")?,
+            );
+            edits::replaced(old, new)
+        })
 }
 
 /// Reads an `/api/agent` response into the agents a session can run as.
