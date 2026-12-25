@@ -229,15 +229,13 @@ impl Render for Switching {
                         cx.notify();
                     })),
             );
-        let failed = transcript::notice_line(
-            &NoticeLine {
-                text: "Claude couldn't write a summary (You've hit your limit), so Codex got \
+        let failed = transcript::notice_line(&NoticeLine {
+            text: "Claude couldn't write a summary (You've hit your limit), so Codex got \
                        the newest messages instead."
-                    .to_owned(),
-                level: NoticeLevel::Warning,
-            },
-            false,
-        );
+                .to_owned(),
+            level: NoticeLevel::Warning,
+            at: 0,
+        });
         v_flex()
             .w_full()
             .gap(space::s4())

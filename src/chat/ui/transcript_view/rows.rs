@@ -161,7 +161,12 @@ impl RowView {
             ChatRow::Notice(notice) => column
                 .pt(space::s1())
                 .pb(space::s2())
-                .child(transcript::notice_line(notice, self.turn_since.is_some())),
+                .child(transcript::notice_line(notice)),
+            ChatRow::Compacted { id, state, why } => column
+                .pt(space::s1())
+                .pb(space::s3())
+                .child(transcript::compacted_line(id, *state, why)),
+            ChatRow::Earlier => column.pb(space::s3()).child(transcript::earlier_line()),
             ChatRow::Limit(kind, warning) => {
                 let (view, kind, hidden) = (self.view.clone(), *kind, warning.clone());
                 column

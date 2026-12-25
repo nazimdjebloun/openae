@@ -95,14 +95,12 @@ fn failed_turns_and_session_less_errors_become_structured_cards(cx: &mut TestApp
         {
             let state = store.read(cx);
             let live = state.live(&first).expect("first live");
-            assert_eq!(
-                live.errors,
-                vec![ErrorLine::new(
-                    ErrorCategory::UsageLimit,
-                    None,
-                    "OpenCode Go usage limit reached · HTTP 429"
-                )]
+            let failure = ErrorLine::new(
+                ErrorCategory::UsageLimit,
+                None,
+                "OpenCode Go usage limit reached · HTTP 429",
             );
+            assert_eq!(live.errors, vec![ErrorLine { at: 1, ..failure }]);
             assert!(live.notices.is_empty());
         }
         // A session-less provider error reaches every open conversation
@@ -125,14 +123,12 @@ fn failed_turns_and_session_less_errors_become_structured_cards(cx: &mut TestApp
         let state = store.read(cx);
         for id in [&first, &second] {
             let live = state.live(id).expect("live");
-            assert_eq!(
-                live.errors.last(),
-                Some(&ErrorLine::new(
-                    ErrorCategory::Connection,
-                    None,
-                    "OpenCode event stream lost: connection refused"
-                ))
+            let lost = ErrorLine::new(
+                ErrorCategory::Connection,
+                None,
+                "OpenCode event stream lost: connection refused",
             );
+            assert_eq!(live.errors.last(), Some(&ErrorLine { at: 1, ..lost }));
         }
     });
 }
@@ -913,6 +909,7 @@ fn send_is_blocked_while_a_handoff_is_preparing(cx: &mut TestAppContext) {
                 text: "Preparing the conversation for the new provider. Sending is paused."
                     .to_owned(),
                 level: NoticeLevel::Info,
+                at: 1,
             })
         );
     });

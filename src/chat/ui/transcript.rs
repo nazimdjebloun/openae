@@ -29,13 +29,14 @@ use gpui_kit::component::text::{TextView, TextViewStyle};
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, ElementId, FontWeight, Overflow, Pixels, ScrollHandle,
+    AnyElement, App, ClickEvent, ElementId, FontWeight, Overflow, Pixels, Rgba, ScrollHandle,
     SharedString, Window, div, px, relative, rems,
 };
 
 use crate::chat::store::{HarnessKind, NoticeLine};
+use crate::chat::ui::activity::ToolState;
 use crate::chat::ui::sent::{ChatChips, sent_files, split_files};
-use crate::ui::glyph::{Glyph, glyph, resting};
+use crate::ui::glyph::{Glyph, glyph, resting, shimmer};
 use crate::ui::pictures;
 use crate::ui::runtime;
 use crate::ui::tokens::{color, radius, size, space, text};
@@ -378,30 +379,71 @@ fn table_height(rows: usize) -> Pixels {
     row * rows + px(rows - 1.) + px(2.)
 }
 
-/// One notice: a quiet line with a severity mark. Compaction has a glyph of
-/// its own, moving while the turn that does it is `running`.
-pub fn notice_line(notice: &NoticeLine, running: bool) -> AnyElement {
-    let warning = notice.level == NoticeLevel::Warning;
-    let words = notice.text.to_ascii_lowercase();
-    let mark: AnyElement = if words.contains("compact") {
-        let id = SharedString::from(format!("notice-{:x}", message_id(&notice.text)));
-        if running && words.contains("compacting") {
-            glyph(id, Glyph::Compact, 14., color::accent())
-        } else {
-            resting(Glyph::Compact, 14., color::text_tertiary()).into_any_element()
-        }
+/// One notice: a quiet line with a severity mark.
+pub fn notice_line(notice: &NoticeLine) -> AnyElement {
+    let (icon, mark, words) = if notice.level == NoticeLevel::Warning {
+        (IconName::TriangleAlert, color::warning(), color::warning())
     } else {
-        let (icon, tint) = if warning {
-            (IconName::TriangleAlert, color::warning())
-        } else {
-            (IconName::Info, color::text_tertiary())
-        };
-        Icon::new(icon)
-            .size(px(13.))
-            .flex_shrink_0()
-            .text_color(tint)
-            .into_any_element()
+        (
+            IconName::Info,
+            color::text_tertiary(),
+            color::text_secondary(),
+        )
     };
+    let mark = Icon::new(icon)
+        .size(px(13.))
+        .flex_shrink_0()
+        .text_color(mark);
+    marked_line(mark, words, notice.text.clone())
+}
+
+/// Where the agent shortened its own session: one line that says so while it
+/// does, and what came of it from then on.
+pub fn compacted_line(id: &str, state: ToolState, why: &str) -> AnyElement {
+    let quiet = color::text_tertiary();
+    if state.is_running() {
+        let mark = glyph(
+            SharedString::from(format!("compacting-{id}")),
+            Glyph::Compact,
+            14.,
+            color::accent(),
+        );
+        let words = shimmer(
+            SharedString::from(format!("compacting-words-{id}")),
+            "Compacting the conversation…",
+            color::text_secondary(),
+            color::text(),
+            0.,
+        );
+        return marked_line(mark, color::text_secondary(), words);
+    }
+    let (tint, words) = match state {
+        ToolState::Failed if why.is_empty() => (
+            color::warning(),
+            "The conversation couldn't be compacted".to_owned(),
+        ),
+        ToolState::Failed => (
+            color::warning(),
+            format!("The conversation couldn't be compacted: {why}"),
+        ),
+        ToolState::Stopped => (quiet, "Compacting was stopped".to_owned()),
+        ToolState::Done | ToolState::Running => (quiet, "Conversation compacted".to_owned()),
+    };
+    marked_line(resting(Glyph::Compact, 14., tint), tint, words)
+}
+
+/// Says that a long turn has more steps than are loaded.
+pub fn earlier_line() -> AnyElement {
+    h_flex()
+        .w_full()
+        .justify_center()
+        .text_size(text::xs())
+        .text_color(color::text_tertiary())
+        .child("Earlier steps load as you scroll up")
+        .into_any_element()
+}
+
+fn marked_line(mark: impl IntoElement, tint: Rgba, words: impl IntoElement) -> AnyElement {
     h_flex()
         .w_full()
         .px(space::s2())
@@ -425,12 +467,8 @@ pub fn notice_line(notice: &NoticeLine, running: bool) -> AnyElement {
                 .min_w_0()
                 .text_size(text::sm())
                 .line_height(relative(1.55))
-                .text_color(if warning {
-                    color::warning()
-                } else {
-                    color::text_secondary()
-                })
-                .child(notice.text.clone()),
+                .text_color(tint)
+                .child(words),
         )
         .into_any_element()
 }

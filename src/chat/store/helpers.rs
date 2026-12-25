@@ -1,5 +1,7 @@
 //! Small steps the store's parts share.
 
+use host::steps::COMPACTION;
+
 use super::*;
 
 /// What one applied event changes, for notification granularity.
@@ -58,7 +60,8 @@ pub(super) fn coalesce_updates(updates: Vec<SessionUpdate>) -> Vec<SessionUpdate
     out
 }
 
-/// Adds a notice, skipping an exact repeat of the last one.
+/// Adds a notice where the conversation is now, skipping an exact repeat of
+/// the last one.
 pub(super) fn push_notice(live: &mut LiveSession, text: String, level: NoticeLevel) {
     if live
         .notices
@@ -67,16 +70,43 @@ pub(super) fn push_notice(live: &mut LiveSession, text: String, level: NoticeLev
     {
         return;
     }
-    live.notices.push(NoticeLine { text, level });
+    let at = live.entries.len();
+    live.notices.push(NoticeLine { text, level, at });
 }
 
 /// Adds an expandable error card line, skipping an exact repeat of the last
 /// one.
 pub(super) fn push_error(live: &mut LiveSession, error: ErrorLine) {
-    if live.errors.last() == Some(&error) {
+    if live
+        .errors
+        .last()
+        .is_some_and(|last| last.says_same(&error))
+    {
         return;
     }
-    live.errors.push(error);
+    let at = live.entries.len();
+    live.errors.push(ErrorLine { at, ..error });
+}
+
+/// Keeps notices and errors where they are in the conversation when entries
+/// came or went: `place` says where a place is now.
+pub(super) fn move_lines(live: &mut LiveSession, place: impl Fn(usize) -> usize) {
+    for notice in &mut live.notices {
+        notice.at = place(notice.at);
+    }
+    for error in &mut live.errors {
+        error.at = place(error.at);
+    }
+}
+
+/// The step in which the agent compacts its session right now.
+pub(super) fn open_compaction(live: &LiveSession) -> Option<&str> {
+    live.entries.iter().rev().find_map(|entry| match entry {
+        TranscriptEntry::Tool {
+            id, name, ok: None, ..
+        } if name == COMPACTION => Some(id.as_str()),
+        _ => None,
+    })
 }
 
 /// Adds one structured provider error as a transcript card.
@@ -428,52 +458,70 @@ pub(super) fn turn_ended(
     save_turn(db, turn);
 }
 
-/// Where the newest `page` messages start, moved back to the user message
-/// that began the oldest turn the page would cut in half.
-fn page_start(messages: &[CanonicalMessage], page: usize) -> usize {
-    let mut start = messages.len().saturating_sub(page);
-    while start > 0 && messages[start].kind != sessions::MessageKind::User {
-        start -= 1;
-    }
-    start
+/// The most messages that a page takes on top of its own, to start with the
+/// message of the user's that began a turn.
+const REACH: usize = HISTORY_PAGE;
+
+/// A stretch of a conversation's stored history, oldest first.
+#[derive(Default)]
+pub(super) struct Page {
+    pub(super) messages: Vec<CanonicalMessage>,
+    /// Whether older ones remain.
+    pub(super) has_older: bool,
+    /// The message that began the turn the page starts in the middle of: some
+    /// turns are too long to be read at once.
+    pub(super) began: Option<CanonicalMessage>,
 }
 
-/// The newest `page` of `messages`, and whether there are more: one more than
-/// a page is read to know. A page never starts in the middle of a turn: the
-/// user message that began the oldest turn it holds stays with its work.
-pub(super) fn newest_page(
-    messages: &[CanonicalMessage],
-    page: usize,
-) -> (&[CanonicalMessage], bool) {
+/// Where the newest `page` of `messages` start: with the user's message that
+/// began a turn, when one is near enough.
+fn page_start(messages: &[CanonicalMessage], page: usize) -> usize {
+    let start = messages.len().saturating_sub(page);
+    let near = start.saturating_sub(REACH);
+    (near..=start)
+        .rev()
+        .find(|at| {
+            *at == 0
+                || messages
+                    .get(*at)
+                    .is_some_and(|message| message.kind == sessions::MessageKind::User)
+        })
+        .unwrap_or(start)
+}
+
+/// The newest `page` of `messages`, which are all there are.
+pub(super) fn newest_page(messages: &[CanonicalMessage], page: usize) -> Page {
     let start = page_start(messages, page);
-    (&messages[start..], start > 0)
+    let (older, newest) = messages.split_at(start);
+    let is_said = |message: &&CanonicalMessage| message.kind == sessions::MessageKind::User;
+    Page {
+        messages: newest.to_vec(),
+        has_older: start > 0,
+        began: match newest.first() {
+            Some(first) if !is_said(&first) => older.iter().rfind(is_said).cloned(),
+            _ => None,
+        },
+    }
 }
 
 /// Reads the newest `page` of a conversation's canonical history before
-/// `before_seq`, keeping the user message that began the oldest turn it
-/// holds. Returns the messages oldest first and whether older ones remain.
+/// `before_seq`. One more than can be used is read, to know whether older
+/// ones remain.
 pub(super) fn read_newest_page(
     db: &SessionStore,
     conversation_id: &str,
     before_seq: i64,
     page: usize,
-) -> Result<(Vec<CanonicalMessage>, bool), sessions::SessionError> {
-    let mut found: Vec<CanonicalMessage> = Vec::new();
-    let mut cursor = before_seq;
-    loop {
-        let mut chunk = db.messages_before(conversation_id, cursor, page + 1)?;
-        let got = chunk.len();
-        if let Some(first) = chunk.first() {
-            cursor = first.seq;
-        }
-        chunk.append(&mut found);
-        found = chunk;
-        let start = page_start(&found, page);
-        if start > 0 {
-            return Ok((found.split_off(start), true));
-        }
-        if got < page + 1 {
-            return Ok((found, false));
-        }
+) -> Result<Page, sessions::SessionError> {
+    let read = db.messages_before(conversation_id, before_seq, page + REACH + 1)?;
+    let mut page = newest_page(&read, page);
+    // What was read may itself start in the middle of the turn.
+    if page.began.is_none()
+        && page.has_older
+        && let Some(first) = page.messages.first()
+        && first.kind != sessions::MessageKind::User
+    {
+        page.began = db.said_before(conversation_id, first.seq)?;
     }
+    Ok(page)
 }

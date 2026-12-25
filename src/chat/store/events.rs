@@ -1,11 +1,12 @@
 //! Turning provider events into conversation state.
 
 use super::helpers::{
-    EventEffect, coalesce_updates, flush_live_entries, hold_request, native_key, place_all_steered,
-    place_steered, push_agent_error, push_live_entry, push_notice, store_usage, turn_ended,
-    turn_resumes, turn_runs,
+    EventEffect, coalesce_updates, flush_live_entries, hold_request, native_key, open_compaction,
+    place_all_steered, place_steered, push_agent_error, push_live_entry, push_notice, store_usage,
+    turn_ended, turn_resumes, turn_runs,
 };
 use super::*;
+use host::steps::COMPACTION;
 
 impl ChatStore {
     /// Starts the background pump that turns a harness's event stream into
@@ -329,11 +330,17 @@ impl ChatStore {
                     push_live_entry(&mut live, TranscriptEntry::Reasoning { text });
                 }
             }
-            AgentEvent::ToolStarted {
-                id,
-                title,
-                summary,
-            } => {
+            AgentEvent::ToolStarted { id, title, summary } => {
+                // One that has no name for it still gets a step of its own
+                // each time.
+                let id = if id == COMPACTION {
+                    match open_compaction(&live) {
+                        Some(open) => open.to_owned(),
+                        None => format!("{COMPACTION}-{}", db.new_id()),
+                    }
+                } else {
+                    id
+                };
                 let existing = live.entries.iter_mut().find_map(|entry| match entry {
                     TranscriptEntry::Tool {
                         id: entry_id,
@@ -371,21 +378,33 @@ impl ChatStore {
                 }) = live.entries.iter_mut().find(
                     |entry| matches!(entry, TranscriptEntry::Tool { id: entry_id, .. } if *entry_id == id),
                 ) {
-                    *entry_summary = summary;
+                    // What it is about stays in front of how it goes.
+                    *entry_summary = agent::images::merge_result(entry_summary, summary);
                 }
             }
-            AgentEvent::ToolCompleted { id, ok, summary: result } => {
-                let step = live.entries.iter_mut().enumerate().find_map(|(index, entry)| {
-                    match entry {
-                        TranscriptEntry::Tool {
-                            id: entry_id,
-                            ok,
-                            summary,
-                            ..
-                        } if *entry_id == id => Some((index, ok, summary)),
-                        _ => None,
-                    }
-                });
+            AgentEvent::ToolCompleted {
+                id,
+                ok,
+                summary: result,
+            } => {
+                let id = if id == COMPACTION {
+                    open_compaction(&live).map_or(id, str::to_owned)
+                } else {
+                    id
+                };
+                let step =
+                    live.entries
+                        .iter_mut()
+                        .enumerate()
+                        .find_map(|(index, entry)| match entry {
+                            TranscriptEntry::Tool {
+                                id: entry_id,
+                                ok,
+                                summary,
+                                ..
+                            } if *entry_id == id => Some((index, ok, summary)),
+                            _ => None,
+                        });
                 if let Some((index, entry_ok, entry_summary)) = step {
                     *entry_ok = Some(ok);
                     *entry_summary = agent::images::merge_result(entry_summary, result);
@@ -479,10 +498,13 @@ impl ChatStore {
             AgentEvent::ActivityOutput { id, text } => {
                 self.append_activity_output(conversation_id, &mut live, &id, &text, now * 1000)
             }
-            AgentEvent::ActivityTool {
-                activity_id,
+            AgentEvent::ActivityTool { activity_id, tool } => self.upsert_activity_tool(
+                conversation_id,
+                &mut live,
+                &activity_id,
                 tool,
-            } => self.upsert_activity_tool(conversation_id, &mut live, &activity_id, tool, now * 1000),
+                now * 1000,
+            ),
             AgentEvent::ActivitiesReconciled {
                 provider,
                 scope,

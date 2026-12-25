@@ -5,12 +5,14 @@ use std::hash::{Hash as _, Hasher as _};
 use std::sync::Arc;
 
 use agent::activity::{ActivityInfo, ActivityKind, ActivityStatus};
+use agent::asked::split_asked;
 use agent::events::{ErrorCategory, LimitWarning, SessionLiveStatus, TranscriptEntry};
 
+use host::steps::COMPACTION;
 use sessions::HandoffRecord;
 
 use crate::chat::store::{ErrorLine, HarnessKind, LiveSession, NoticeLine};
-use crate::chat::ui::activity::{self, ActivityGroup, ActivityTool};
+use crate::chat::ui::activity::{self, ActivityGroup, ActivityTool, ToolState};
 use crate::chat::ui::activity_monitor;
 use crate::chat::ui::from_chat::{Sender, from_chat};
 use crate::ui::glyph::Glyph;
@@ -41,6 +43,15 @@ pub enum ChatRow {
     Agents(AgentsBlock),
     /// A quiet status line.
     Notice(NoticeLine),
+    /// Where the agent shortened its own session, and how that went.
+    Compacted {
+        id: String,
+        state: ToolState,
+        /// Why it failed, when it did.
+        why: String,
+    },
+    /// Between the message that began a long turn and what is loaded of it.
+    Earlier,
     /// A usage limit of the provider's is nearly used up.
     Limit(HarnessKind, LimitWarning),
     /// A failed turn or provider error, shown as an expandable card.
@@ -169,8 +180,20 @@ pub fn build_rows(live: &LiveSession) -> Vec<ChatRow> {
     let mut index = 0usize;
     // A message that didn't go out brings it again.
     let mut last_switch = None;
+    let mut lines = Lines::of(live);
+    if let Some(began) = &live.began {
+        turns.push(Turn {
+            start: 0,
+            row: 0,
+            message: Some(began.id),
+            from_ms: Some(began.created_at * 1000),
+        });
+        rows.push(said(&began.text, Some(began.id)));
+        rows.push(ChatRow::Earlier);
+    }
 
     while let Some(entry) = entries.get(index) {
+        rows.extend(lines.up_to(index));
         match entry {
             TranscriptEntry::User { text } => {
                 let start = rows.len();
@@ -194,7 +217,9 @@ pub fn build_rows(live: &LiveSession) -> Vec<ChatRow> {
                 let message = live.persisted.get(index).copied().flatten();
                 let mut merged = text.clone();
                 let mut next = index + 1;
-                while let Some(TranscriptEntry::AssistantText { text: more }) = entries.get(next) {
+                while let Some(TranscriptEntry::AssistantText { text: more }) = entries.get(next)
+                    && !lines.is_at(next)
+                {
                     merged.push_str("\n\n");
                     merged.push_str(more);
                     next += 1;
@@ -206,12 +231,28 @@ pub fn build_rows(live: &LiveSession) -> Vec<ChatRow> {
                 });
                 index = next;
             }
+            TranscriptEntry::Tool {
+                id,
+                name,
+                ok,
+                summary,
+            } if name == COMPACTION => {
+                rows.push(ChatRow::Compacted {
+                    id: id.clone(),
+                    state: ToolState::of(*ok, turn_active && index >= turn_start),
+                    why: split_asked(summary).1.trim().to_owned(),
+                });
+                index += 1;
+            }
             TranscriptEntry::Reasoning { .. } | TranscriptEntry::Tool { .. } => {
                 let first_entry = index;
                 let mut group = ActivityGroup::new(format!("reasoning-{first_entry}"));
                 let mut has_tools = false;
-                while let Some(entry) = entries.get(index) {
+                while let Some(entry) = entries.get(index)
+                    && (index == first_entry || !lines.is_at(index))
+                {
                     match entry {
+                        TranscriptEntry::Tool { name, .. } if name == COMPACTION => break,
                         TranscriptEntry::Reasoning { .. } => {
                             group.push_thought();
                             index += 1;
@@ -272,6 +313,8 @@ pub fn build_rows(live: &LiveSession) -> Vec<ChatRow> {
     }
 
     place_in_turns(live, &turns, &unplaced, &mut rows);
+    // What came last, before anything that is still being said.
+    rows.extend(lines.up_to(usize::MAX));
 
     if !live.streaming_text.is_empty() {
         rows.push(ChatRow::Assistant {
@@ -303,19 +346,14 @@ pub fn build_rows(live: &LiveSession) -> Vec<ChatRow> {
         });
     }
 
-    for notice in &live.notices {
-        rows.push(ChatRow::Notice(notice.clone()));
-    }
     for limit in &live.limits {
         rows.push(ChatRow::Limit(live.harness, limit.clone()));
-    }
-    for error in &live.errors {
-        rows.push(ChatRow::Error(error.clone()));
     }
 
     if matches!(live.status, SessionLiveStatus::Running) {
         let has_running_tool = rows.iter().any(|row| match row {
             ChatRow::Activity(group) => group.is_running(),
+            ChatRow::Compacted { state, .. } => state.is_running(),
             _ => false,
         });
         if !live.streaming_text.is_empty() {
@@ -334,6 +372,39 @@ pub fn build_rows(live: &LiveSession) -> Vec<ChatRow> {
     }
 
     rows
+}
+
+/// The notices and errors of a conversation, handed out where they came.
+struct Lines<'a> {
+    notices: std::iter::Peekable<std::slice::Iter<'a, NoticeLine>>,
+    errors: std::iter::Peekable<std::slice::Iter<'a, ErrorLine>>,
+}
+
+impl<'a> Lines<'a> {
+    fn of(live: &'a LiveSession) -> Self {
+        Self {
+            notices: live.notices.iter().peekable(),
+            errors: live.errors.iter().peekable(),
+        }
+    }
+
+    /// Whether one belongs in front of entry `index`.
+    fn is_at(&mut self, index: usize) -> bool {
+        self.notices.peek().is_some_and(|line| line.at <= index)
+            || self.errors.peek().is_some_and(|line| line.at <= index)
+    }
+
+    /// Those in front of entry `index` that weren't handed out yet.
+    fn up_to(&mut self, index: usize) -> Vec<ChatRow> {
+        let mut rows = Vec::new();
+        while let Some(notice) = self.notices.next_if(|line| line.at <= index) {
+            rows.push(ChatRow::Notice(notice.clone()));
+        }
+        while let Some(error) = self.errors.next_if(|line| line.at <= index) {
+            rows.push(ChatRow::Error(error.clone()));
+        }
+        rows
+    }
 }
 
 /// The row of what the agent was told: by the user, or by another agent.
@@ -460,6 +531,8 @@ pub fn row_key(row: &ChatRow, index: usize) -> String {
         ChatRow::Activity(group) => format!("activity:{index}:{}", group.key),
         ChatRow::Agents(block) => block.key.clone(),
         ChatRow::Notice(_) => format!("notice:{index}"),
+        ChatRow::Compacted { id, .. } => format!("compacted:{id}"),
+        ChatRow::Earlier => "earlier".to_owned(),
         ChatRow::Limit(_, warning) => format!("limit:{}", warning.limit),
         ChatRow::Error(_) => format!("error:{index}"),
         ChatRow::Retry { .. } => "retry".to_owned(),
@@ -505,6 +578,8 @@ fn row_base_identity(row: &ChatRow) -> String {
         }
         ChatRow::Agents(block) => block.key.clone(),
         ChatRow::Notice(notice) => format!("notice:{:x}", hash_text(&notice.text)),
+        ChatRow::Compacted { id, .. } => format!("compacted:{id}"),
+        ChatRow::Earlier => "earlier".to_owned(),
         ChatRow::Limit(_, warning) => format!("limit:{}", warning.limit),
         ChatRow::Error(error) => format!("error:{:x}", hash_text(&error_identity(error))),
         ChatRow::Retry { .. } => "retry".to_owned(),
@@ -558,6 +633,7 @@ fn row_fingerprint(row: &ChatRow) -> u64 {
         ChatRow::Handoff(_)
         | ChatRow::User { .. }
         | ChatRow::FromChat { .. }
+        | ChatRow::Earlier
         | ChatRow::Assistant {
             streaming: false, ..
         } => {}
@@ -569,6 +645,7 @@ fn row_fingerprint(row: &ChatRow) -> u64 {
                 tool.key.hash(&mut hasher);
                 tool.name.hash(&mut hasher);
                 tool.verb.hash(&mut hasher);
+                tool.about.hash(&mut hasher);
                 tool.summary.hash(&mut hasher);
                 tool.images.hash(&mut hasher);
                 (tool.state as u8).hash(&mut hasher);
@@ -588,6 +665,10 @@ fn row_fingerprint(row: &ChatRow) -> u64 {
         ChatRow::Notice(notice) => {
             notice.text.hash(&mut hasher);
             (notice.level as u8).hash(&mut hasher);
+        }
+        ChatRow::Compacted { state, why, .. } => {
+            (*state as u8).hash(&mut hasher);
+            why.hash(&mut hasher);
         }
         ChatRow::Limit(kind, warning) => {
             kind.id().hash(&mut hasher);

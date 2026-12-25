@@ -295,6 +295,12 @@ impl TranscriptView {
 
         let old_len = self.keys.len();
         let new_len = keys.len();
+        // The start of a long turn stays on top of what is loaded of it, so
+        // older steps come in under it: what the reader was at must not be
+        // pushed away by them.
+        let cut = matches!(self.rows.get(1), Some(ChatRow::Earlier));
+        let reading_on =
+            cut && !follow_tail && self.scroller.read(cx).logical_scroll_top().item_ix <= 1;
         let shortest = old_len.min(new_len);
         let prefix = (0..shortest)
             .take_while(|&index| self.keys[index] == keys[index])
@@ -304,6 +310,7 @@ impl TranscriptView {
             .count();
         let removed = prefix..old_len - suffix;
         let added = prefix..new_len - suffix;
+        let loaded = added.clone();
         // Rows that stayed but read differently: their height may have moved
         // too, whether or not other rows came or went.
         let redrawn: Vec<usize> = (0..prefix)
@@ -324,6 +331,8 @@ impl TranscriptView {
             }
             if follow_tail {
                 scroller.scroll_to_end(cx);
+            } else if reading_on && !loaded.is_empty() && suffix > 0 {
+                scroller.scroll_to_item(new_len - suffix, cx);
             }
         });
 
@@ -338,8 +347,10 @@ impl TranscriptView {
         clocks.follow(&rows);
         clocks.arrived.retain(|_, at| at.elapsed() < ARRIVING);
         // Rows under ones that were there are new; older history arrives
-        // above them, and a finished reply takes the streaming one's place.
-        if prefix > 0 {
+        // above them, or under the start of a long turn, and a finished reply
+        // takes the streaming one's place.
+        let older = cut && prefix <= 2 && suffix > 0;
+        if prefix > 0 && !older {
             clocks.arrived.extend(
                 keys[prefix..new_len - suffix]
                     .iter()
@@ -552,9 +563,14 @@ impl Render for TranscriptView {
                 && live.is_some_and(|live| matches!(live.status, SessionLiveStatus::Idle))
                 && store.last_message(&self.conversation_id).is_some();
             let last_error = || {
-                rows.iter().rposition(
+                let at = rows.iter().rposition(
                     |row| matches!(row, ChatRow::Error(error) if can_retry(error.category)),
-                )
+                )?;
+                // One the agent went on after has nothing to try again.
+                let went_on = rows[at..]
+                    .iter()
+                    .any(|row| matches!(row, ChatRow::Assistant { .. } | ChatRow::Activity(_)));
+                (!went_on).then_some(at)
             };
             (
                 running.map(|execution| execution.started_at.unwrap_or(execution.created_at)),

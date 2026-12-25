@@ -10,7 +10,7 @@ use agent::activity::ActivityStatus;
 use agent::events::{Missed, TranscriptEntry, TranscriptItem};
 use sessions::{MessageKind, SessionError};
 
-use super::helpers::read_newest_page;
+use super::helpers::{Page, read_newest_page};
 use super::sync::{new_message_for_entry, row_matches_entry, show_history};
 use super::*;
 
@@ -131,20 +131,20 @@ impl ChatStore {
                     .log_err("chat", "store what the provider did meanwhile")
                     .flatten()
             },
-            move |this, messages, cx| {
+            move |this, page, cx| {
                 let mut replied_at = before.replied_at;
-                if let (Some((messages, has_older)), Some(live)) =
-                    (&messages, this.chats.live_mut(&id))
-                {
-                    show_history(live, messages, *has_older, newest_id);
-                    replied_at = messages
+                let any = page.is_some();
+                if let (Some(page), Some(live)) = (page, this.chats.live_mut(&id)) {
+                    replied_at = page
+                        .messages
                         .last()
                         .filter(|message| message.kind == MessageKind::Assistant)
                         .map(|message| message.created_at);
+                    show_history(live, page, newest_id);
                 }
                 let finished = working_since_ms.is_none()
                     && replied_at.is_some_and(|at| this.finish_cut_off_turn(&id, at));
-                if messages.is_some() || finished {
+                if any || finished {
                     this.reload_row(&id, cx);
                     this.changed(cx);
                     this.transcript_changed(&id, cx);
@@ -215,14 +215,14 @@ impl ChatStore {
 
 /// Puts what the provider said and did since behind the stored history, and
 /// gives calls that were still running their result. Returns the newest
-/// `page` messages and whether older ones remain, when there was anything.
+/// `page` messages when there was anything.
 fn store_missed(
     db: &SessionStore,
     conversation_id: &str,
     kind: HarnessKind,
     items: &[TranscriptItem],
     page: usize,
-) -> Result<Option<(Vec<CanonicalMessage>, bool)>, SessionError> {
+) -> Result<Option<Page>, SessionError> {
     let known = db.messages_tail(conversation_id, KNOWN)?;
     let mut changed = false;
     // The history goes on behind the last thing that both have. Without one

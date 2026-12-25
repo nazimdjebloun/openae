@@ -13,9 +13,10 @@ use std::collections::HashMap;
 
 use agent::TranscriptItem;
 use agent::events::TranscriptEntry;
+use host::steps::COMPACTION;
 use sessions::{MessageKind, OrderedMessage, SessionError};
 
-use super::helpers::{newest_page, push_stored};
+use super::helpers::{Page, move_lines, newest_page, push_stored};
 use super::*;
 
 impl ChatStore {
@@ -125,12 +126,12 @@ impl ChatStore {
                     .log_err("chat", "store the provider's history")
                     .flatten()
             },
-            move |this, page_messages, cx| {
-                let Some((messages, has_older)) = page_messages else {
+            move |this, page, cx| {
+                let Some(page) = page else {
                     return;
                 };
                 if let Some(live) = this.chats.live_mut(&id) {
-                    show_history(live, &messages, has_older, newest_id);
+                    show_history(live, page, newest_id);
                 }
                 this.reload_row(&id, cx);
                 this.changed(cx);
@@ -142,7 +143,7 @@ impl ChatStore {
 }
 
 /// Merges a provider's transcript into the stored history. Returns the newest
-/// `page` messages and whether older ones remain, when that changed anything.
+/// `page` messages when that changed anything.
 fn merge_provider_history(
     db: &SessionStore,
     conversation_id: &str,
@@ -150,7 +151,7 @@ fn merge_provider_history(
     native_session_id: &str,
     items: &[TranscriptItem],
     page: usize,
-) -> Result<Option<(Vec<CanonicalMessage>, bool)>, SessionError> {
+) -> Result<Option<Page>, SessionError> {
     let messages = db.messages(conversation_id, None)?;
     // What comes before belongs to earlier providers or sessions, and stays as
     // it is.
@@ -162,27 +163,26 @@ fn merge_provider_history(
         return Ok(None);
     };
     let messages = db.replace_ordered_messages(conversation_id, &plan.ordered)?;
-    let (page_messages, has_older) = newest_page(&messages, page);
-    Ok(Some((page_messages.to_vec(), has_older)))
+    Ok(Some(newest_page(&messages, page)))
 }
 
 /// Replaces the live entries with the newest page of the stored history.
 /// What that doesn't have keeps its place: what only the live transcript has,
 /// such as reasoning or a tool still running, and messages stored since, whose
 /// ids are above `newest_id`.
-pub(super) fn show_history(
-    live: &mut LiveSession,
-    messages: &[CanonicalMessage],
-    has_older: bool,
-    newest_id: i64,
-) {
+pub(super) fn show_history(live: &mut LiveSession, page: Page, newest_id: i64) {
+    let before = live.entries.len();
     let kept = take_unread(live, newest_id);
-    live.oldest_seq = messages.first().map(|message| message.seq);
-    live.has_older = has_older;
-    for message in messages {
+    live.oldest_seq = page.messages.first().map(|message| message.seq);
+    live.has_older = page.has_older;
+    live.began = page.began;
+    for message in &page.messages {
         push_stored(live, message);
     }
     put_back(live, kept);
+    // They are about what happened lately, so they are found from the end.
+    let now = live.entries.len();
+    move_lines(live, |at| now.saturating_sub(before.saturating_sub(at)));
 }
 
 /// An entry that is not in the history that was read.
@@ -456,11 +456,26 @@ fn plan_provider_sync(
         if message.seq <= boundary || emitted_rows[row_index] || used[row_index] {
             continue;
         }
-        ordered.push(OrderedMessage::Existing {
-            id: message.id,
-            provider_key: message.provider_key.clone(),
-            refresh: None,
-        });
+        // Where the session was compacted is something only openAE keeps: it
+        // stays behind what it followed.
+        let compacted = message.tool_name.as_deref() == Some(COMPACTION);
+        let followed = row_index
+            .checked_sub(1)
+            .filter(|_| compacted)
+            .and_then(|before| {
+                let before = messages[before].id;
+                ordered.iter().position(
+                    |item| matches!(item, OrderedMessage::Existing { id, .. } if *id == before),
+                )
+            });
+        ordered.insert(
+            followed.map_or(ordered.len(), |at| at + 1),
+            OrderedMessage::Existing {
+                id: message.id,
+                provider_key: message.provider_key.clone(),
+                refresh: None,
+            },
+        );
     }
 
     // Detect reorders and length changes.
@@ -879,13 +894,12 @@ mod tests {
             row(1, 1, MessageKind::User, "one", None),
             row(8, 2, MessageKind::User, "two", None),
         ];
-        let (page, has_older) = newest_page(&history, HISTORY_PAGE);
-        show_history(&mut live, page, has_older, 5);
+        show_history(&mut live, newest_page(&history, HISTORY_PAGE), 5);
         assert_eq!(live.persisted, [Some(1), Some(8)]);
 
         live.entries.push(user("two"));
         live.persisted.push(Some(9));
-        show_history(&mut live, page, has_older, 5);
+        show_history(&mut live, newest_page(&history, HISTORY_PAGE), 5);
         assert_eq!(live.persisted, [Some(1), Some(8), Some(9)]);
         assert_eq!(live.entries, [user("one"), user("two"), user("two")]);
     }

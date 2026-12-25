@@ -261,8 +261,9 @@ pub enum ChatEvent {
     },
 }
 
-/// How many canonical messages a conversation opens with. Older messages
-/// are read as the reader scrolls toward the top.
+/// How many canonical messages a conversation opens with, and as many again
+/// at most when that is what it takes to start with the message that began a
+/// turn. Older messages are read as the reader scrolls toward the top.
 pub const HISTORY_PAGE: usize = 60;
 
 /// One openAE conversation's live state as the chat tab and the session list
@@ -339,6 +340,9 @@ pub struct LiveSession {
     pub has_older: bool,
     /// Sequence number of the oldest loaded canonical message, when any.
     pub oldest_seq: Option<i64>,
+    /// The user's message that began the turn the loaded entries start in the
+    /// middle of, when it isn't loaded itself.
+    pub began: Option<CanonicalMessage>,
 }
 
 impl LiveSession {
@@ -373,6 +377,7 @@ impl LiveSession {
             linked: HashSet::new(),
             has_older: false,
             oldest_seq: None,
+            began: None,
         }
     }
 
@@ -506,12 +511,14 @@ impl ConversationRow {
     }
 }
 
-/// One status line under the conversation, with the severity the provider
-/// gave it.
+/// One status line of the conversation, with the severity the provider gave
+/// it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct NoticeLine {
     pub text: String,
     pub level: NoticeLevel,
+    /// How many entries were there when it came: it stays behind those.
+    pub at: usize,
 }
 
 /// One failure shown as an expandable card in the transcript.
@@ -524,6 +531,8 @@ pub struct ErrorLine {
     pub context: Option<String>,
     /// The provider's or backend's own error text, revealed when expanded.
     pub detail: String,
+    /// How many entries were there when it came: it stays behind those.
+    pub at: usize,
 }
 
 impl ErrorLine {
@@ -533,7 +542,14 @@ impl ErrorLine {
             category,
             context: context.map(str::to_owned),
             detail: detail.into(),
+            at: 0,
         }
+    }
+
+    /// Whether both report the same failure, wherever they came.
+    fn says_same(&self, other: &Self) -> bool {
+        (self.category, &self.context, &self.detail)
+            == (other.category, &other.context, &other.detail)
     }
 }
 

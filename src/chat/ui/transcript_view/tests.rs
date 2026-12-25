@@ -193,9 +193,11 @@ fn realistic_long_conversation_renders_with_expanded_details(cx: &mut TestAppCon
                 },
                 cx,
             );
-            store.live_mut_for_test(&session).notices.push(NoticeLine {
+            let live = store.live_mut_for_test(&session);
+            live.notices.push(NoticeLine {
                 text: "Conversation compacted".to_owned(),
                 level: NoticeLevel::Info,
+                at: live.entries.len(),
             });
             cx.notify();
         });

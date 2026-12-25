@@ -12,6 +12,7 @@ use gpui_kit::{ClickEvent, Context, Div, Focusable as _, Window, div, px};
 
 use super::{Gallery, exhibit, noop};
 use crate::chat::store::{ErrorLine, HarnessKind, NoticeLine, PlaceChoice};
+use crate::chat::ui::activity::ToolState;
 use crate::chat::ui::composer::{
     Attachment, AttachmentKind, OnRemove, Removal, attachment_card, composer,
 };
@@ -30,6 +31,7 @@ impl Gallery {
         let notice = |text: &str, level| NoticeLine {
             text: text.to_owned(),
             level,
+            at: 0,
         };
         let toggle = |ix: usize| {
             cx.listener(move |this: &mut Self, _: &ClickEvent, _, cx| {
@@ -83,18 +85,22 @@ impl Gallery {
             "Here is the fix:\n```rust\nfn main() {\n    println!(\"hi\");\n}\n```\nIt compiles.",
         );
         let notices = stack()
-            .child(transcript::notice_line(
-                &notice("Compacting the conversation", NoticeLevel::Info),
-                true,
+            .child(transcript::compacted_line("a", ToolState::Running, ""))
+            .child(transcript::compacted_line("b", ToolState::Done, ""))
+            .child(transcript::compacted_line(
+                "c",
+                ToolState::Failed,
+                "too long",
             ))
-            .child(transcript::notice_line(
-                &notice("The session was compacted.", NoticeLevel::Info),
-                false,
-            ))
-            .child(transcript::notice_line(
-                &notice("The provider is slow to answer.", NoticeLevel::Warning),
-                false,
-            ))
+            .child(transcript::earlier_line())
+            .child(transcript::notice_line(&notice(
+                "Starting review",
+                NoticeLevel::Info,
+            )))
+            .child(transcript::notice_line(&notice(
+                "The provider is slow to answer.",
+                NoticeLevel::Warning,
+            )))
             .child(transcript::limit_line(
                 HarnessKind::Claude,
                 &LimitWarning {

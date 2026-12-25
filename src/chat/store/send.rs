@@ -10,8 +10,8 @@ use super::calls::SendTarget;
 use sessions::SessionError;
 
 use super::helpers::{
-    Steered, hold_request, is_meaningful_title, model_spec_from_ref, native_key, place_steered,
-    push_notice, push_said, turn_resumes,
+    Steered, hold_request, is_meaningful_title, model_spec_from_ref, move_lines, native_key,
+    place_steered, push_notice, push_said, turn_resumes,
 };
 use super::modes::new_chat_mode;
 use super::*;
@@ -56,10 +56,15 @@ impl ChatStore {
     /// that failed.
     pub fn last_message(&self, conversation_id: &str) -> Option<String> {
         let live = self.chats.live(conversation_id)?;
-        live.entries.iter().rev().find_map(|entry| match entry {
-            TranscriptEntry::User { text } => Some(text.clone()),
-            _ => None,
-        })
+        live.entries
+            .iter()
+            .rev()
+            .find_map(|entry| match entry {
+                TranscriptEntry::User { text } => Some(text.clone()),
+                _ => None,
+            })
+            // Only the end of a long turn may be loaded.
+            .or_else(|| Some(live.began.as_ref()?.text.clone()))
     }
 
     /// Sends the newest message once more. Nothing happens when there is
@@ -339,10 +344,10 @@ impl ChatStore {
         live.notices.clear();
         live.limits.clear();
         live.errors.clear();
+        push_said(live, message_id, text.clone(), now);
         for words in to_tell.into_iter().flatten() {
             push_notice(live, words, NoticeLevel::Warning);
         }
-        push_said(live, message_id, text.clone(), now);
         live.streaming_text.clear();
         live.streaming_thinking.clear();
         live.execution = Some(turn.clone());
@@ -427,6 +432,7 @@ impl ChatStore {
         {
             live.entries.remove(index);
             live.persisted.remove(index);
+            move_lines(live, |at| at - usize::from(at > index));
             live.said_at.remove(&message_id);
         }
     }

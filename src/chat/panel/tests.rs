@@ -87,6 +87,7 @@ fn copied_conversation_omits_private_reasoning() {
 
     let live = LiveSession {
         conversation_id: "test".to_owned(),
+        began: None,
         harness: HarnessKind::OpenCode,
         native_session_id: None,
         folder: Default::default(),

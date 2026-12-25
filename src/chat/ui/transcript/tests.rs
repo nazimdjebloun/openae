@@ -7,6 +7,7 @@ fn session(entries: Vec<TranscriptEntry>, status: SessionLiveStatus) -> LiveSess
     LiveSession {
         linked: Default::default(),
         conversation_id: "transcript-test".to_owned(),
+        began: None,
         harness: HarnessKind::OpenCode,
         native_session_id: None,
         folder: Default::default(),
@@ -201,6 +202,7 @@ fn retry_notices_and_row_keys_are_stable() {
     live.notices.push(NoticeLine {
         text: "Compacted".to_owned(),
         level: NoticeLevel::Info,
+        at: 1,
     });
     let rows = build_rows(&live);
     assert_eq!(rows.len(), 3);
@@ -210,9 +212,10 @@ fn retry_notices_and_row_keys_are_stable() {
         .map(|(index, row)| row_key(row, index))
         .collect();
     assert_eq!(keys[0], "user:0");
-    assert!(keys[1].starts_with("retry"));
-    assert!(keys[2].starts_with("notice:2"));
-    assert!(matches!(rows[1], ChatRow::Retry { attempt: 2, .. }));
+    // A notice stays where it came; what goes on now is last.
+    assert!(keys[1].starts_with("notice:"));
+    assert!(keys[2].starts_with("retry"));
+    assert!(matches!(rows[2], ChatRow::Retry { attempt: 2, .. }));
 }
 
 #[test]

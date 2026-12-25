@@ -20,9 +20,17 @@ pub(super) fn conversation_markdown(live: &LiveSession) -> String {
                 out.push_str("\n\n");
             }
             agent::events::TranscriptEntry::Reasoning { .. } => {}
+            agent::events::TranscriptEntry::Tool { name, .. }
+                if name == host::steps::COMPACTION =>
+            {
+                out.push_str("- The agent's session was compacted here\n");
+            }
             agent::events::TranscriptEntry::Tool {
                 name, ok, summary, ..
             } => {
+                // What it was about says it; the rest is what it printed.
+                let (about, printed) = agent::asked::split_asked(summary);
+                let summary = about.unwrap_or(printed);
                 let state = match ok {
                     Some(true) => "done",
                     Some(false) => "failed",
