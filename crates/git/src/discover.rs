@@ -72,6 +72,13 @@ fn walk(dir: &Path, depth: usize, common: Option<&Path>, found: &mut Vec<PathBuf
     if depth >= MAX_DEPTH || found.len() >= MAX_REPOS {
         return;
     }
+    // A Mac keeps what programs store in there, and asks the user before their
+    // calendars and contacts are looked into.
+    if cfg!(target_os = "macos")
+        && std::env::var_os("HOME").is_some_and(|home| dir == Path::new(&home).join("Library"))
+    {
+        return;
+    }
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
