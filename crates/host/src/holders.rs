@@ -1,8 +1,8 @@
 //! Which programs have something in a folder open, so that the user can be
 //! told what keeps it from being deleted.
 //!
-//! Only Windows refuses that. Elsewhere a folder goes whoever uses it, and
-//! nobody is named.
+//! Windows refuses to delete such a folder. Elsewhere it goes whoever uses it,
+//! so there this has to be asked before.
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -16,18 +16,12 @@ pub struct Holder {
     pub pid: u32,
 }
 
-/// The programs that keep the folder at `folder` from being deleted: they have
-/// something in it open, or work in it. Blocking, and looks no longer than a few seconds: of a very
+/// The programs that use the folder at `folder`: they have something in it
+/// open, or work in it. openAE itself isn't among them, nor are programs that
+/// only watch it. Blocking, and looks no longer than a few seconds: of a very
 /// large folder it may miss some.
 pub fn of_folder(folder: &Path) -> Vec<Holder> {
-    let found: BTreeSet<Holder> = system::users_of(folder)
-        .into_iter()
-        .map(|pid| Holder {
-            name: system::name_of(pid).unwrap_or_else(|| format!("process {pid}")),
-            pid,
-        })
-        .collect();
-    found.into_iter().collect()
+    system::of_folder(folder).into_iter().collect()
 }
 
 /// The names of `holders`, each once: `node.exe and cargo.exe`. `None` when
@@ -52,6 +46,8 @@ mod system {
     use std::os::windows::io::AsRawHandle as _;
     use std::path::{Path, PathBuf};
     use std::time::{Duration, Instant};
+
+    use super::Holder;
 
     /// `DELETE`: asking for the right to delete it, without doing so.
     const TO_DELETE: u32 = 0x0001_0000;
@@ -96,7 +92,17 @@ mod system {
         fn CloseHandle(handle: *mut c_void) -> i32;
     }
 
-    pub(super) fn users_of(folder: &Path) -> BTreeSet<u32> {
+    pub(super) fn of_folder(folder: &Path) -> BTreeSet<Holder> {
+        users_of(folder)
+            .into_iter()
+            .map(|pid| Holder {
+                name: name_of(pid).unwrap_or_else(|| format!("process {pid}")),
+                pid,
+            })
+            .collect()
+    }
+
+    fn users_of(folder: &Path) -> BTreeSet<u32> {
         let until = Instant::now() + LONGEST;
         let mut users = BTreeSet::new();
         let mut folders = vec![folder.to_path_buf()];
@@ -181,7 +187,7 @@ mod system {
             .collect()
     }
 
-    pub(super) fn name_of(pid: u32) -> Option<String> {
+    fn name_of(pid: u32) -> Option<String> {
         // SAFETY: takes plain numbers and gives a handle or null.
         let process = unsafe { OpenProcess(ONLY_NAME, 0, pid) };
         if process.is_null() {
@@ -203,16 +209,132 @@ mod system {
     }
 }
 
-#[cfg(not(windows))]
+/// Linux shows what each process has open as links.
+#[cfg(target_os = "linux")]
 mod system {
     use std::collections::BTreeSet;
+    use std::fs;
     use std::path::Path;
 
-    pub(super) fn users_of(_: &Path) -> BTreeSet<u32> {
-        BTreeSet::new()
+    use super::Holder;
+
+    pub(super) fn of_folder(folder: &Path) -> BTreeSet<Holder> {
+        let folder = fs::canonicalize(folder).unwrap_or_else(|_| folder.to_path_buf());
+        let own = std::process::id();
+        fs::read_dir("/proc")
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|entry| Some((entry.file_name().to_str()?.parse().ok()?, entry.path())))
+            // What other users run can't be looked into.
+            .filter(|(pid, about)| *pid != own && uses(about, &folder))
+            .map(|(pid, about)| Holder {
+                name: fs::read_to_string(about.join("comm")).map_or_else(
+                    |_| format!("process {pid}"),
+                    |name| name.trim_end().to_owned(),
+                ),
+                pid,
+            })
+            .collect()
     }
 
-    pub(super) fn name_of(_: u32) -> Option<String> {
-        None
+    fn uses(process: &Path, folder: &Path) -> bool {
+        let inside = |link: &Path| fs::read_link(link).is_ok_and(|to| to.starts_with(folder));
+        inside(&process.join("cwd"))
+            || inside(&process.join("exe"))
+            || fs::read_dir(process.join("fd"))
+                .into_iter()
+                .flatten()
+                .flatten()
+                // Who has a folder open only watches or lists it.
+                .any(|open| inside(&open.path()) && open.path().is_file())
+    }
+}
+
+/// A Mac's own `lsof` knows.
+#[cfg(all(unix, not(target_os = "linux")))]
+mod system {
+    use std::collections::BTreeSet;
+    use std::fs;
+    use std::io::Read as _;
+    use std::path::Path;
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+
+    use super::Holder;
+
+    /// How long is waited for it.
+    const LONGEST: Duration = Duration::from_secs(8);
+    const LOOK: Duration = Duration::from_millis(20);
+
+    pub(super) fn of_folder(folder: &Path) -> BTreeSet<Holder> {
+        let folder = fs::canonicalize(folder).unwrap_or_else(|_| folder.to_path_buf());
+        match open_files() {
+            Ok(listed) => holders(&listed, &folder),
+            Err(error) => {
+                crate::log::warn("worktrees", format_args!("who uses a folder: {error}"));
+                BTreeSet::new()
+            }
+        }
+    }
+
+    /// Everything the user's programs have open: a line for each process, its
+    /// name, and three for each file.
+    fn open_files() -> std::io::Result<String> {
+        // Whole names, no warnings, and no names of hosts and ports looked up.
+        let mut child = Command::new("/usr/sbin/lsof")
+            .args(["-n", "-P", "-w", "+c", "0", "-F", "pcftn"])
+            .current_dir("/")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()?;
+        let Some(mut out) = child.stdout.take() else {
+            return Ok(String::new());
+        };
+        let reader = std::thread::spawn(move || {
+            let mut said = Vec::new();
+            let _ = out.read_to_end(&mut said);
+            said
+        });
+        let until = Instant::now() + LONGEST;
+        while !reader.is_finished() && Instant::now() < until {
+            std::thread::sleep(LOOK);
+        }
+        // What it said until now counts if it takes too long.
+        let _ = child.kill();
+        let _ = child.wait();
+        let said = reader.join().unwrap_or_default();
+        Ok(String::from_utf8_lossy(&said).into_owned())
+    }
+
+    fn holders(listed: &str, folder: &Path) -> BTreeSet<Holder> {
+        let own = std::process::id();
+        let mut found = BTreeSet::new();
+        let (mut pid, mut name, mut way, mut kind) = (0, "", "", "");
+        for line in listed.lines() {
+            let Some((what, value)) = line.split_at_checked(1) else {
+                continue;
+            };
+            match what {
+                "p" => (pid, name) = (value.parse().unwrap_or(0), ""),
+                "c" => name = value,
+                "f" => (way, kind) = (value, ""),
+                "t" => kind = value,
+                // Who has a folder open only watches or lists it, unless it is
+                // the one it works in.
+                "n" if pid != own
+                    && (kind != "DIR" || way == "cwd")
+                    && Path::new(value).starts_with(folder) =>
+                {
+                    found.insert(Holder {
+                        name: name.replace("\\x20", " "),
+                        pid,
+                    });
+                }
+                _ => {}
+            }
+        }
+        found
     }
 }

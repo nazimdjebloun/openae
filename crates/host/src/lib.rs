@@ -4,7 +4,7 @@
 //!   would find them, without a console window flashing up;
 //! - [`user_env`]: the variables the user's shell sets, for an openAE that was
 //!   opened from the desktop;
-//! - [`holders`]: which programs keep a folder from being deleted;
+//! - [`holders`]: which programs use a folder that is to be deleted;
 //! - [`log`]: the log file every crate writes its failures to;
 //! - [`owner`]: telling whether another running openAE uses the same data;
 //! - [`running`]: one openAE per data folder, and what a second one says to it;

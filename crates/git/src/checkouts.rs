@@ -10,7 +10,7 @@ use std::fs;
 use std::io;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use parking_lot::Mutex;
 
@@ -920,8 +920,9 @@ fn in_use(holders: &[host::holders::Holder]) -> String {
 /// that such a folder ever was a worktree.
 ///
 /// Git deletes file by file, so a program still using the folder leaves half
-/// of it behind. Here the folder is moved aside first, which fails with
-/// nothing lost if anything in it is in use.
+/// of it behind. Here the folder is moved aside first, which on Windows fails
+/// with nothing lost if anything in it is in use. Elsewhere it never fails, so
+/// there it is asked first who uses it.
 ///
 /// # Errors
 ///
@@ -955,6 +956,12 @@ pub fn remove_worktree(main: &Path, folder: &Path, ours: bool) -> Result<(), Not
         name.to_string_lossy(),
         std::process::id()
     ));
+    if !cfg!(windows) {
+        let holders = holders_that_stay(folder);
+        if !holders.is_empty() {
+            return Err(NotRemoved::InUse(holders));
+        }
+    }
     // What a program that just ended had open is let go of a moment later.
     if let Err(err) = with_patience(|| fs::rename(folder, &aside)) {
         host::log::warn("worktrees", format!("{}: {err}", folder.display()));
@@ -1000,6 +1007,19 @@ fn sweep(home: &Path, aside: &Path) {
         if let Err(err) = deleted {
             host::log::warn("worktrees", format!("{}: {err}", folder.display()));
         }
+    }
+}
+
+/// Who uses `folder`, and still does a moment later: what openAE ran there
+/// may only just be ending.
+fn holders_that_stay(folder: &Path) -> Vec<host::holders::Holder> {
+    let until = Instant::now() + Duration::from_secs(2);
+    loop {
+        let holders = host::holders::of_folder(folder);
+        if holders.is_empty() || Instant::now() >= until {
+            return holders;
+        }
+        std::thread::sleep(Duration::from_millis(250));
     }
 }
 

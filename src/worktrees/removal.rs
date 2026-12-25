@@ -4,8 +4,9 @@
 //! The question can be asked in any window. Those that show the project leave
 //! the folder before it goes.
 //!
-//! A program that isn't openAE's can still use the folder, and Windows lets
-//! nobody delete it then. The user is told which one, and can have openAE
+//! A program that isn't openAE's can still use the folder. Windows lets nobody
+//! delete it then; elsewhere openAE itself doesn't, as the program would lose
+//! its files without a word. The user is told which one, and can have openAE
 //! delete the folder once it is free ([`finish_when_free`]), also after a
 //! restart. Only what they agreed to lose goes that way: when there is more by
 //! then, they are asked again.
@@ -519,7 +520,11 @@ impl Removal {
         /// OpenCode's service, which all its programs share. It watches the
         /// folders of its sessions without keeping them, so where another
         /// program has the same one open, it is that one.
-        const WATCHES: &str = "opencode.exe";
+        const WATCHES: &str = if cfg!(windows) {
+            "opencode.exe"
+        } else {
+            "opencode"
+        };
         let name = self.name();
         let mut keep: Vec<Holder> = holders.to_vec();
         if keep.iter().any(|holder| holder.name != WATCHES) {
