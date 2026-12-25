@@ -22,7 +22,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use parking_lot::Mutex;
 use serde_json::Map;
@@ -229,6 +229,24 @@ impl OpenCodeHarness {
         Ok(())
     }
 
+    /// Waits until the server has read the folder `location` names. One it
+    /// sees for the first time has no agents and no models for a moment, and
+    /// it doesn't say so. Its plugins, of which it has many of its own, are
+    /// what OpenCode's own commands go by too.
+    fn wait_for_folder(&self, location: &str) {
+        /// As long as OpenCode itself waits.
+        const LONGEST: Duration = Duration::from_secs(5);
+        const LOOK: Duration = Duration::from_millis(25);
+        let until = Instant::now() + LONGEST;
+        while let Ok(plugins) = self.get_json(&format!("/api/plugin{location}")) {
+            let ready = array_of(&plugins, "data").is_some_and(|plugins| !plugins.is_empty());
+            if ready || Instant::now() >= until {
+                return;
+            }
+            std::thread::sleep(LOOK);
+        }
+    }
+
     fn get_json(&self, path: &str) -> Result<Value, HarnessError> {
         let url = format!("{}{}", self.base, path);
         let mut request = self.http.get(&url);
@@ -359,6 +377,7 @@ impl Harness for OpenCodeHarness {
         // may do anything.
         let directory = directory.map_or_else(host::no_project::folder, Path::to_path_buf);
         let location = located(&directory.to_string_lossy());
+        self.wait_for_folder(&location);
         let agents = self.get_json(&format!("/api/agent{location}"))?;
         let models = self.get_json(&format!("/api/model{location}"))?;
         Ok(Catalog {
