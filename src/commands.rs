@@ -482,6 +482,33 @@ fn browser_bindings() -> Vec<KeyBinding> {
     bindings
 }
 
+actions!(
+    system,
+    [
+        /// Close every window and quit, asking first when that loses something.
+        Quit,
+        /// Hide openAE's windows.
+        Hide,
+        /// Hide the windows of every other program.
+        HideOthers,
+        /// Put the window in the Dock.
+        Minimize,
+        /// Make the window as large as it needs to be, or as it was.
+        Zoom,
+    ]
+);
+
+/// What every program on a Mac answers to, whatever has the keyboard. The menu
+/// bar has them too ([`crate::menu_bar`]).
+fn mac_bindings() -> Vec<KeyBinding> {
+    vec![
+        KeyBinding::new("cmd-q", Quit, None),
+        KeyBinding::new("cmd-h", Hide, None),
+        KeyBinding::new("alt-cmd-h", HideOthers, None),
+        KeyBinding::new("cmd-m", Minimize, None),
+    ]
+}
+
 /// Binds every command's default keys in the [`CONTEXT`] key context, the
 /// terminal's own in [`TERMINAL_CONTEXT`] and a browser tab's in
 /// [`BROWSER_CONTEXT`].
@@ -509,6 +536,9 @@ pub fn init(cx: &mut App) {
     cx.bind_keys(bindings);
     cx.bind_keys(terminal_bindings());
     cx.bind_keys(browser_bindings());
+    if cfg!(target_os = "macos") {
+        cx.bind_keys(mac_bindings());
+    }
 }
 
 /// The registry as palette groups, in [`COMMANDS`] order. Each row shows its

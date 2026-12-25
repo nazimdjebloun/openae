@@ -3,9 +3,10 @@
 //! the empty project prompt.
 
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::time::Duration;
 
-use gpui_kit::component::TitleBar;
+use gpui_kit::component::{TitleBar, WindowExt as _};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyWindowHandle, App, Bounds, DisplayId, Pixels, QuitMode, Task, WindowBounds, WindowOptions,
@@ -115,6 +116,7 @@ pub fn run() {
             crate::perf::span(|| "theme".into(), || crate::ui::theme::install(cx));
             crate::editor::highlight::warm_up(cx);
             crate::commands::init(cx);
+            crate::menu_bar::install(cx);
 
             // Quitting on the last window closing is ours to call (below),
             // not GPUI's automatic quit: that one fires on any moment with
@@ -448,6 +450,35 @@ fn quit_when_ended(sessions: Database, cx: &mut App) {
     .detach();
 }
 
+/// Closes every window and with that openAE. The user is asked first when that
+/// loses something.
+pub(crate) fn quit(cx: &mut App) {
+    match cx.try_global::<Stage>() {
+        Some(Stage::Open) => {}
+        Some(Stage::Ending) => return,
+        // Nothing is open yet that would end.
+        None => return cx.quit(),
+    }
+    let ends = crate::workspace::ends_with_openae(cx);
+    let front = crate::windows::last(cx).filter(|_| !ends.is_empty());
+    let Some(front) = front else {
+        return one_window::close_all(cx);
+    };
+    front
+        .update(cx, |_, window, cx| {
+            window.activate_window();
+            if window.has_active_dialog(cx) {
+                return;
+            }
+            let title = "Quit openAE?";
+            // This window closes too, so not from inside it.
+            crate::ui::confirm(window, cx, title, ends, "Quit", true, |_, cx| {
+                cx.defer(one_window::close_all);
+            });
+        })
+        .log_err("app", "ask whether openAE quits");
+}
+
 /// Puts panics in the log too: a release build has no console to show them.
 fn log_panics() {
     let print = std::panic::take_hook();
@@ -528,7 +559,8 @@ impl Launch {
         window
     }
 
-    /// Saves and quits once the last window is closed.
+    /// Saves and quits once the last window is closed, or when the system ends
+    /// openAE.
     fn end_with_last_window(
         &self,
         sessions: &Database,
@@ -538,6 +570,46 @@ impl Launch {
         let settings = self.settings.clone();
         let projects = projects.clone();
         let sessions = sessions.clone();
+        let end = {
+            let (projects, sessions) = (projects.clone(), sessions.clone());
+            Rc::new(move |cx: &mut App| {
+                cx.set_global(Stage::Ending);
+                projects.update(cx, |store, _| store.stop_setups());
+                crate::chat::at_work::end_all(cx);
+                crate::chat::pool::clear(cx);
+                crate::terminals::list::clear(cx);
+                crate::browser::list::clear(cx);
+                crate::chat::drafts::save_now(cx);
+                sessions.finish();
+                settings.update(cx, |store, _| store.flush_blocking());
+            })
+        };
+        // Quit in the Dock, or the user signs out: openAE goes with its
+        // windows open, and nobody is asked.
+        cx.on_app_quit({
+            let (end, sessions) = (end.clone(), sessions.clone());
+            move |cx| {
+                let open = cx.try_global::<Stage>() == Some(&Stage::Open);
+                if open {
+                    end(cx);
+                }
+                let sessions = sessions.clone();
+                async move {
+                    if open {
+                        // The windows have gone and saved by now. This holds
+                        // openAE up on purpose: it is gone right after.
+                        smol::block_on(smol::future::or(
+                            smol::unblock(crate::chat::store::wait_for_ends),
+                            async {
+                                smol::Timer::after(LONGEST_END).await;
+                            },
+                        ));
+                        sessions.finish();
+                    }
+                }
+            }
+        })
+        .detach();
         cx.on_window_closed(move |cx, window_id| {
             if let Some((project, root)) = crate::windows::closed(window_id, cx) {
                 let folders = project.as_ref().map_or_else(
@@ -552,15 +624,7 @@ impl Launch {
                 }
             }
             if cx.windows().is_empty() {
-                cx.set_global(Stage::Ending);
-                projects.update(cx, |store, _| store.stop_setups());
-                crate::chat::at_work::end_all(cx);
-                crate::chat::pool::clear(cx);
-                crate::terminals::list::clear(cx);
-                crate::browser::list::clear(cx);
-                crate::chat::drafts::save_now(cx);
-                sessions.finish();
-                settings.update(cx, |store, _| store.flush_blocking());
+                end(cx);
                 quit_when_ended(sessions.clone(), cx);
             }
         })

@@ -352,8 +352,7 @@ fn open_in_front(folder: &Path, cx: &mut App) -> bool {
     true
 }
 
-/// Closes every window, which saves and ends openAE. The user was asked in
-/// the other one.
+/// Closes for another build, in whose window the user was asked.
 fn close(cx: &mut App) {
     match cx.try_global::<Stage>() {
         Some(Stage::Ending) => return,
@@ -362,9 +361,14 @@ fn close(cx: &mut App) {
         None => return cx.quit(),
     }
     host::log::info("app", "closing for another build of openAE");
+    close_all(cx);
+}
+
+/// Closes every window without asking, which saves and ends openAE.
+pub(crate) fn close_all(cx: &mut App) {
     for window in cx.windows() {
         window
             .update(cx, |_, window, _| window.remove_window())
-            .log_err("app", "close a window for another build");
+            .log_err("app", "close a window");
     }
 }
