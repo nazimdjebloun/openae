@@ -1,11 +1,11 @@
 //! Reading folders off the UI thread, and the disk changes that read them
 //! again.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use std::collections::HashMap;
 
-use files_core::file_tree::{self, Entry, Gitignore, SortOrder};
+use files_core::file_tree::{self, Entry, Gitignore, ListOptions};
 use gpui_kit::prelude::*;
 
 use super::{FileTree, SYNC_INTERVAL};
@@ -24,18 +24,12 @@ impl Listing {
 
     /// Reads `root` and the `expanded` folders in it. Slow: it waits for the
     /// disk.
-    pub fn read(
-        root: PathBuf,
-        expanded: Vec<PathBuf>,
-        sort: SortOrder,
-        show_build_folders: bool,
-    ) -> Self {
-        let folders = std::iter::once(root).chain(expanded.into_iter().take(Self::MOST));
+    pub fn read(root: PathBuf, expanded: Vec<PathBuf>, options: ListOptions) -> Self {
+        let folders = std::iter::once(root.clone()).chain(expanded.into_iter().take(Self::MOST));
         Self(
             folders
                 .filter_map(|dir| {
-                    let entries =
-                        file_tree::read_dir_sorted_with(&dir, sort, show_build_folders).ok()?;
+                    let entries = file_tree::read_dir_sorted_with(&root, &dir, options).ok()?;
                     let rules = file_tree::read_ignore_file(&dir);
                     Some((dir, (rules, entries)))
                 })
@@ -60,19 +54,8 @@ impl FileTree {
     /// too. The listing reads them itself; the model needs them to judge
     /// disk changes.
     pub(super) fn load_parent_rules(&mut self, cx: &mut Context<Self>) {
-        let parents: Vec<PathBuf> = self
-            .model
-            .root()
-            .ancestors()
-            .skip(1)
-            .map(Path::to_path_buf)
-            .collect();
-        let read = cx.background_spawn(async move {
-            parents
-                .into_iter()
-                .filter_map(|dir| file_tree::read_ignore_file(&dir).map(|rules| (dir, rules)))
-                .collect::<Vec<_>>()
-        });
+        let root = self.model.root().to_path_buf();
+        let read = cx.background_spawn(async move { file_tree::rules_above(&root) });
         cx.spawn(async move |this, cx| {
             let rules = read.await;
             this.update(cx, |this, _| {
@@ -97,14 +80,14 @@ impl FileTree {
             }
             return;
         }
-        let (sort, show_build_folders) = (self.sort, self.show_build_folders);
+        let options = self.model.options();
         let read = cx.background_spawn({
-            let dir = dir.clone();
+            let (root, dir) = (self.model.root().to_path_buf(), dir.clone());
             async move {
                 let started = std::time::Instant::now();
                 let read = (
                     file_tree::read_ignore_file(&dir),
-                    file_tree::read_dir_sorted_with(&dir, sort, show_build_folders),
+                    file_tree::read_dir_sorted_with(&root, &dir, options),
                 );
                 perf::background(|| format!("list {}", dir.display()), started);
                 read
@@ -159,8 +142,7 @@ impl FileTree {
     }
 
     /// Re-reads the loaded folders a batch of disk changes touches, and
-    /// returns the changed paths the tree would show: hidden and ignored
-    /// paths are left out.
+    /// returns the changed paths the tree would show.
     pub fn apply_disk_changes(
         &mut self,
         paths: Vec<PathBuf>,

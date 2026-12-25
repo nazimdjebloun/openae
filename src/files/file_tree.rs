@@ -18,7 +18,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use files_core::file_tree::FileTreeModel;
+use files_core::file_tree::{FileTreeModel, ListOptions, SortOrder};
 use git::git_status::GitStatus;
 use gpui_kit::component::tree::{TreeEvent, TreeState};
 use gpui_kit::prelude::*;
@@ -45,24 +45,21 @@ pub enum FileTreeEvent {
     FileHistory(PathBuf),
 }
 
-/// Maps the settings sort choice onto the model's order.
-pub fn sort_order(sort: settings::ExplorerSort) -> files_core::file_tree::SortOrder {
-    match sort {
-        settings::ExplorerSort::Name => files_core::file_tree::SortOrder::Name,
-        settings::ExplorerSort::RecentlyModified => {
-            files_core::file_tree::SortOrder::RecentlyModified
-        }
-        settings::ExplorerSort::Extension => files_core::file_tree::SortOrder::Extension,
+/// What the settings have the tree list.
+pub fn list_options(settings: &settings::Settings) -> ListOptions {
+    ListOptions {
+        sort: match settings.explorer_sort {
+            settings::ExplorerSort::Name => SortOrder::Name,
+            settings::ExplorerSort::RecentlyModified => SortOrder::RecentlyModified,
+            settings::ExplorerSort::Extension => SortOrder::Extension,
+        },
+        build_folders: settings.show_build_folders,
+        ignored: settings.show_ignored,
     }
 }
 
 pub struct FileTree {
     model: FileTreeModel,
-    /// How folders are ordered when read.
-    sort: files_core::file_tree::SortOrder,
-    /// Whether `target`/`node_modules` are listed (mirrored into the model
-    /// for watcher visibility).
-    show_build_folders: bool,
     /// One click or two to open a file row.
     open_click: settings::OpenClick,
     state: Entity<TreeState>,
@@ -101,8 +98,7 @@ impl FileTree {
     pub fn new(
         root: PathBuf,
         expanded: Vec<PathBuf>,
-        sort: files_core::file_tree::SortOrder,
-        show_build_folders: bool,
+        options: ListOptions,
         open_click: settings::OpenClick,
         listing: Listing,
         cx: &mut Context<Self>,
@@ -127,12 +123,10 @@ impl FileTree {
         });
 
         let mut model = FileTreeModel::new(root.clone());
-        model.set_show_build_folders(show_build_folders);
+        model.set_options(options);
         model.expand_when_loaded(expanded);
         let mut this = Self {
             model,
-            sort,
-            show_build_folders,
             open_click,
             state,
             git: None,
@@ -152,24 +146,18 @@ impl FileTree {
         this
     }
 
-    /// Applies the listing settings (sort, build folders, click behavior).
-    /// A sort or visibility change re-reads every loaded folder; a click
-    /// change only affects the next rows drawn.
+    /// Applies the listing settings and click behavior. A change to what is
+    /// listed re-reads every loaded folder; a click change only affects the
+    /// next rows drawn.
     pub fn set_listing_options(
         &mut self,
-        sort: files_core::file_tree::SortOrder,
-        show_build_folders: bool,
+        options: ListOptions,
         open_click: settings::OpenClick,
         cx: &mut Context<Self>,
     ) {
-        let relist = sort != self.sort || show_build_folders != self.show_build_folders;
-        self.sort = sort;
         self.open_click = open_click;
-        if show_build_folders != self.show_build_folders {
-            self.show_build_folders = show_build_folders;
-            self.model.set_show_build_folders(show_build_folders);
-        }
-        if relist {
+        if options != self.model.options() {
+            self.model.set_options(options);
             self.reload_all(cx);
         }
         cx.notify();

@@ -319,8 +319,7 @@ impl Workspace {
             FileTree::new(
                 root.clone(),
                 expanded,
-                crate::files::file_tree::sort_order(settings_snapshot.explorer_sort),
-                settings_snapshot.show_build_folders,
+                crate::files::file_tree::list_options(&settings_snapshot),
                 settings_snapshot.open_click,
                 ahead.listing,
                 cx,
@@ -595,14 +594,9 @@ impl Workspace {
                 store.set_limit_warnings(settings.warn_limits, settings.hidden_limits.clone(), cx);
                 store.set_session_filter(settings.session_filter, cx);
             });
-            let sort = crate::files::file_tree::sort_order(settings.explorer_sort);
+            let options = crate::files::file_tree::list_options(&settings);
             this.tree.update(cx, |tree, cx| {
-                tree.set_listing_options(
-                    sort,
-                    settings.show_build_folders,
-                    settings.open_click,
-                    cx,
-                );
+                tree.set_listing_options(options, settings.open_click, cx);
             });
             this.apply_confirm_discard(settings.confirm_discard, cx);
             cx.notify();

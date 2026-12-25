@@ -6,7 +6,7 @@
 //! hands the result to [`FileTreeModel::finish_load`], and renders
 //! [`FileTreeModel::nodes`]. It also hands over each loaded folder's
 //! `.gitignore` ([`read_ignore_file`], [`FileTreeModel::set_ignore`]), so
-//! changes to ignored paths are never reported.
+//! changes to ignored paths are only reported when those are listed.
 //!
 //! Nodes live in an arena: each has a [`NodeId`] that stays the same while
 //! the node is in the tree, through reloads of its folder.
@@ -19,8 +19,9 @@ pub use ignore::gitignore::Gitignore;
 
 mod entries;
 pub use entries::{
-    BUILD_NAMES, Entry, HIDDEN_NAMES, IGNORE_FILE, SortOrder, is_hidden_name, is_hidden_name_in,
-    read_dir_sorted, read_dir_sorted_with, read_ignore_file, sort_entries, sort_entries_with,
+    BUILD_NAMES, Entry, HIDDEN_NAMES, IGNORE_FILE, ListOptions, SortOrder, is_hidden_name,
+    is_hidden_name_in, read_dir_sorted, read_dir_sorted_with, read_ignore_file, rules_above,
+    sort_entries, sort_entries_with,
 };
 
 mod disk;
@@ -65,8 +66,8 @@ pub struct FileTreeModel {
     /// Folders to open as soon as they appear (saved state being restored),
     /// by the folder holding them, so each load looks up only its own.
     pending: HashMap<PathBuf, HashSet<PathBuf>>,
-    /// Whether `target`/`node_modules` count as visible. `.git` never does.
-    show_build_folders: bool,
+    /// What counts as visible. `.git` never does.
+    options: ListOptions,
 }
 
 impl FileTreeModel {
@@ -83,13 +84,14 @@ impl FileTreeModel {
             index: HashMap::new(),
             ignores: HashMap::new(),
             pending: HashMap::new(),
-            show_build_folders: false,
+            options: ListOptions::default(),
         };
         this.root = this.alloc(Slot {
             entry: Entry {
                 path: root,
                 name,
                 is_dir: true,
+                ignored: false,
                 modified: None,
             },
             parent: None,
@@ -106,15 +108,23 @@ impl FileTreeModel {
         &self.slot(self.root).entry.path
     }
 
-    /// Whether `target` and `node_modules` count as visible paths.
-    pub fn show_build_folders(&self) -> bool {
-        self.show_build_folders
+    /// What the folders are read with.
+    pub fn options(&self) -> ListOptions {
+        self.options
     }
 
-    /// Sets whether build folders count as visible. Already-loaded folders
-    /// keep the entries they were read with; the caller re-reads them.
-    pub fn set_show_build_folders(&mut self, show: bool) {
-        self.show_build_folders = show;
+    /// Sets what the folders are read with. Those already loaded keep their
+    /// entries; the caller reads them again.
+    pub fn set_options(&mut self, options: ListOptions) {
+        self.options = options;
+    }
+
+    /// Whether the root has nothing to show.
+    pub fn is_empty(&self) -> bool {
+        self.slot(self.root)
+            .children
+            .as_ref()
+            .is_none_or(Vec::is_empty)
     }
 
     /// The node showing `path`, if it is in the tree.

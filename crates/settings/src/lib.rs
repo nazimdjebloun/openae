@@ -156,6 +156,9 @@ pub struct Settings {
     /// hidden either way.
     #[serde(default)]
     pub show_build_folders: bool,
+    /// Show what `.gitignore` leaves out in the explorer, in a quieter color.
+    #[serde(default = "yes")]
+    pub show_ignored: bool,
     /// How each explorer folder orders its entries.
     #[serde(default)]
     pub explorer_sort: ExplorerSort,
@@ -276,6 +279,7 @@ impl Default for Settings {
             sidebar_width: DEFAULT_SIDEBAR_WIDTH,
             sidebar_resizable: false,
             show_build_folders: false,
+            show_ignored: true,
             explorer_sort: ExplorerSort::default(),
             open_click: OpenClick::default(),
             inline_blame_default: true,

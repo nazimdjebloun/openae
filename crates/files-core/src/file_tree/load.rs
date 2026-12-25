@@ -80,7 +80,9 @@ impl FileTreeModel {
         previous.len() == entries.len()
             && previous.iter().zip(entries).all(|(&child, entry)| {
                 self.get(child).is_some_and(|slot| {
-                    slot.entry.is_dir == entry.is_dir && slot.entry.name == entry.name
+                    slot.entry.is_dir == entry.is_dir
+                        && slot.entry.ignored == entry.ignored
+                        && slot.entry.name == entry.name
                 })
             })
     }
@@ -124,7 +126,12 @@ impl FileTreeModel {
             .into_iter()
             .zip(matched)
             .map(|(entry, matched)| match matched {
-                Some(child) => child,
+                Some(child) => {
+                    if let Some(slot) = self.get_mut(child) {
+                        slot.entry = entry;
+                    }
+                    child
+                }
                 None => self.alloc(Slot {
                     entry,
                     parent: Some(parent),

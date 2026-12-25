@@ -8,7 +8,7 @@ use projects::state::{WorkspaceState, resolve_relative};
 use serde_json::Value;
 use settings::Settings;
 
-use crate::files::file_tree::{Listing, sort_order};
+use crate::files::file_tree::{Listing, list_options};
 
 /// The longest a switch waits for the files and the branch. On a slow disk
 /// they fill in after it, as they always could.
@@ -43,12 +43,7 @@ impl Wanted {
                 .branch
                 .then(|| git::current_branch(&self.root))
                 .flatten(),
-            listing: Listing::read(
-                self.root,
-                expanded,
-                sort_order(self.settings.explorer_sort),
-                self.settings.show_build_folders,
-            ),
+            listing: Listing::read(self.root, expanded, list_options(&self.settings)),
         }
     }
 }

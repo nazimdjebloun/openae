@@ -124,6 +124,7 @@ fn entries_sort_folders_first_then_name_ignoring_case() {
         path: PathBuf::from(name),
         name: name.to_string(),
         is_dir,
+        ignored: false,
         modified: None,
     };
     let mut entries = vec![

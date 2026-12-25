@@ -34,6 +34,7 @@ self.setting_row(&Setting { id: "sidebar-width", title: "Sidebar width", about: 
             group(
                 "Explorer",
                 vec![
+                    self.switch_row(Setting { id: "show-ignored", title: "Show ignored files", about: "List what .gitignore leaves out, such as .env and dist, in a quieter color. Build folders have their own switch.", get: |settings| settings.show_ignored, set: |settings, on| settings.show_ignored = on }, cx),
                     self.switch_row(Setting { id: "show-build-folders", title: "Show build folders", about: "List target and node_modules in the explorer. .git stays hidden either way.", get: |settings| settings.show_build_folders, set: |settings, on| settings.show_build_folders = on }, cx),
                     self.choice_row(Setting { id: "explorer-sort", title: "Sort folders by", about: "Folders always come first; this orders what follows.", get: |settings| settings.explorer_sort, set: |settings, choice| settings.explorer_sort = choice }, SORTS, cx),
                     self.choice_row(Setting { id: "open-click", title: "Open files on", about: "Single click opens at once. Double click selects first, then opens.", get: |settings| settings.open_click, set: |settings, choice| settings.open_click = choice }, CLICKS, cx),

@@ -48,13 +48,14 @@ impl Render for FileTree {
         let git = self.git.clone();
         let menu_git = self.git.clone();
         let menu_tree = this.clone();
+        let row_tree = this.clone();
         let open_click = self.open_click;
         let menu_open = self.menu_open.clone();
         let tooltip_menu_open = self.menu_open.clone();
         let root = self.model.root().to_path_buf();
 
         // A loaded-but-empty folder says so; a blank tree reads as broken.
-        let empty = !loading_root && self.model.visible_rows().is_empty();
+        let empty = !loading_root && self.model.is_empty();
         div()
             .size_full()
             .when(loading_root, |el| el.child(ui::note("Loading…")))
@@ -68,7 +69,7 @@ impl Render for FileTree {
             .children(self.shown.element())
             .when(!empty, |el| {
                 el.child(
-                    tree(&self.state, move |ix, entry, selected, _, _| {
+                    tree(&self.state, move |ix, entry, selected, _, cx| {
                         let item = entry.item();
                         let name = item.label.clone();
                         let (chevron, icon) = if entry.is_folder() {
@@ -92,6 +93,12 @@ impl Render for FileTree {
                         let label_color = match mark {
                             // A folder's dot carries its status; its name stays plain.
                             Some(status) if !entry.is_folder() => ui::git_color(status),
+                            _ if row_tree
+                                .upgrade()
+                                .is_some_and(|tree| tree.read(cx).is_ignored(&path)) =>
+                            {
+                                color::text_tertiary()
+                            }
                             _ if name.starts_with('.') => color::text_secondary(),
                             _ => color::text(),
                         };
@@ -234,6 +241,14 @@ fn text_width(text: SharedString, window: &mut Window) -> gpui_kit::Pixels {
 }
 
 impl FileTree {
+    /// Whether git ignores the entry the tree has for `path`.
+    fn is_ignored(&self, path: &Path) -> bool {
+        self.model
+            .id(path)
+            .and_then(|id| self.model.entry(id))
+            .is_some_and(|entry| entry.ignored)
+    }
+
     /// Hand the loaded model to the widget, keeping its selection.
     pub(super) fn sync_tree(&mut self, cx: &mut Context<Self>) {
         self.sync_due = false;

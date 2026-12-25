@@ -1,5 +1,5 @@
-//! What a batch of watcher paths means for the tree: hidden and
-//! `.gitignore`d paths drop out, and loaded folders they touch reload.
+//! What a batch of watcher paths means for the tree: paths it doesn't list
+//! drop out, and loaded folders they touch reload.
 
 use std::collections::BTreeSet;
 use std::ffi::OsStr;
@@ -7,13 +7,14 @@ use std::path::{Path, PathBuf};
 
 use ignore::gitignore::Gitignore;
 
+use super::entries::is_ignored;
 use super::{FileTreeModel, IGNORE_FILE, is_hidden_name_in};
 
 /// What a batch of watcher events means for the tree.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct DiskChanges {
-    /// Changed paths the tree would show (not hidden, not ignored), for open
-    /// files to reload.
+    /// Changed paths the tree would show: not hidden, and not ignored unless
+    /// those are listed too.
     pub visible: Vec<PathBuf>,
     /// Loaded folders to read again, in path order.
     pub reload: Vec<PathBuf>,
@@ -38,7 +39,9 @@ impl FileTreeModel {
     pub fn disk_changes(&self, paths: Vec<PathBuf>) -> DiskChanges {
         let visible: Vec<PathBuf> = paths
             .into_iter()
-            .filter(|path| !self.is_hidden(path) && !self.is_ignored(path))
+            .filter(|path| {
+                !self.is_hidden(path) && (self.options.ignored || !self.is_ignored(path))
+            })
             .collect();
         let mut reload = BTreeSet::new();
         for path in &visible {
@@ -51,6 +54,9 @@ impl FileTreeModel {
         let ignore_files = visible
             .iter()
             .filter(|path| path.file_name() == Some(OsStr::new(IGNORE_FILE)))
+            // Packages bring their own. In an ignored folder they change
+            // nothing.
+            .filter(|path| !self.is_ignored(path))
             .cloned()
             .collect();
         DiskChanges {
@@ -66,11 +72,10 @@ impl FileTreeModel {
         path.strip_prefix(self.root())
             .unwrap_or(path)
             .components()
-            .any(|component| is_hidden_name_in(component.as_os_str(), self.show_build_folders))
+            .any(|component| is_hidden_name_in(component.as_os_str(), self.options.build_folders))
     }
 
-    /// Whether a `.gitignore` in a folder above `path` ignores it. The
-    /// nearest file that has a say wins, as in git.
+    /// Whether a `.gitignore` in a folder above `path` ignores it.
     fn is_ignored(&self, path: &Path) -> bool {
         if self.ignores.is_empty() {
             return false;
@@ -82,18 +87,11 @@ impl FileTreeModel {
             .id(path)
             .and_then(|id| self.get(id))
             .is_some_and(|slot| slot.entry.is_dir);
-        for dir in path.ancestors().skip(1) {
-            let Some(rules) = self.ignores.get(dir) else {
-                continue;
-            };
-            let verdict = rules.matched_path_or_any_parents(path, is_dir);
-            if verdict.is_ignore() {
-                return true;
-            }
-            if verdict.is_whitelist() {
-                return false;
-            }
-        }
-        false
+        let rules: Vec<(&Path, &Gitignore)> = path
+            .ancestors()
+            .skip(1)
+            .filter_map(|dir| Some((dir, self.ignores.get(dir)?)))
+            .collect();
+        is_ignored(self.root(), path, is_dir, &rules)
     }
 }

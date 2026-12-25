@@ -53,6 +53,7 @@ fn apply(model: &mut FileTreeModel, op: Op) {
                             path: dir.join(format!("n{name}")),
                             name: format!("n{name}"),
                             is_dir,
+                            ignored: false,
                             modified: None,
                         })
                         .collect();
@@ -124,6 +125,7 @@ fn a_reloaded_folder_keeps_surviving_nodes() {
         path: root.join(name),
         name: name.into(),
         is_dir,
+        ignored: false,
         modified: None,
     };
     let mut model = FileTreeModel::new(root.clone());
@@ -152,6 +154,7 @@ fn a_load_says_whether_the_tree_changed() {
         path: root.join(name),
         name: name.into(),
         is_dir,
+        ignored: false,
         modified: None,
     };
     let mut model = FileTreeModel::new(root.clone());
