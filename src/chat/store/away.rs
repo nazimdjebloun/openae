@@ -10,6 +10,7 @@ use agent::activity::ActivityStatus;
 use agent::events::{Missed, TranscriptEntry, TranscriptItem};
 use sessions::{MessageKind, SessionError};
 
+use super::helpers::read_newest_page;
 use super::sync::{new_message_for_entry, row_matches_entry, show_history};
 use super::*;
 
@@ -132,8 +133,10 @@ impl ChatStore {
             },
             move |this, messages, cx| {
                 let mut replied_at = before.replied_at;
-                if let (Some(messages), Some(live)) = (&messages, this.chats.live_mut(&id)) {
-                    show_history(live, messages, page, newest_id);
+                if let (Some((messages, has_older)), Some(live)) =
+                    (&messages, this.chats.live_mut(&id))
+                {
+                    show_history(live, messages, *has_older, newest_id);
                     replied_at = messages
                         .last()
                         .filter(|message| message.kind == MessageKind::Assistant)
@@ -212,14 +215,14 @@ impl ChatStore {
 
 /// Puts what the provider said and did since behind the stored history, and
 /// gives calls that were still running their result. Returns the newest
-/// `page` messages when there was anything, and one more if there is one.
+/// `page` messages and whether older ones remain, when there was anything.
 fn store_missed(
     db: &SessionStore,
     conversation_id: &str,
     kind: HarnessKind,
     items: &[TranscriptItem],
     page: usize,
-) -> Result<Option<Vec<CanonicalMessage>>, SessionError> {
+) -> Result<Option<(Vec<CanonicalMessage>, bool)>, SessionError> {
     let known = db.messages_tail(conversation_id, KNOWN)?;
     let mut changed = false;
     // The history goes on behind the last thing that both have. Without one
@@ -260,7 +263,7 @@ fn store_missed(
     if !changed {
         return Ok(None);
     }
-    db.messages_tail(conversation_id, page + 1).map(Some)
+    read_newest_page(db, conversation_id, i64::MAX, page).map(Some)
 }
 
 /// Whether a stored message is this entry of the provider's history.

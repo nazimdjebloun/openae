@@ -428,12 +428,52 @@ pub(super) fn turn_ended(
     save_turn(db, turn);
 }
 
+/// Where the newest `page` messages start, moved back to the user message
+/// that began the oldest turn the page would cut in half.
+fn page_start(messages: &[CanonicalMessage], page: usize) -> usize {
+    let mut start = messages.len().saturating_sub(page);
+    while start > 0 && messages[start].kind != sessions::MessageKind::User {
+        start -= 1;
+    }
+    start
+}
+
 /// The newest `page` of `messages`, and whether there are more: one more than
-/// a page is read to know.
+/// a page is read to know. A page never starts in the middle of a turn: the
+/// user message that began the oldest turn it holds stays with its work.
 pub(super) fn newest_page(
     messages: &[CanonicalMessage],
     page: usize,
 ) -> (&[CanonicalMessage], bool) {
-    let over = messages.len().saturating_sub(page);
-    (&messages[over..], over > 0)
+    let start = page_start(messages, page);
+    (&messages[start..], start > 0)
+}
+
+/// Reads the newest `page` of a conversation's canonical history before
+/// `before_seq`, keeping the user message that began the oldest turn it
+/// holds. Returns the messages oldest first and whether older ones remain.
+pub(super) fn read_newest_page(
+    db: &SessionStore,
+    conversation_id: &str,
+    before_seq: i64,
+    page: usize,
+) -> Result<(Vec<CanonicalMessage>, bool), sessions::SessionError> {
+    let mut found: Vec<CanonicalMessage> = Vec::new();
+    let mut cursor = before_seq;
+    loop {
+        let mut chunk = db.messages_before(conversation_id, cursor, page + 1)?;
+        let got = chunk.len();
+        if let Some(first) = chunk.first() {
+            cursor = first.seq;
+        }
+        chunk.append(&mut found);
+        found = chunk;
+        let start = page_start(&found, page);
+        if start > 0 {
+            return Ok((found.split_off(start), true));
+        }
+        if got < page + 1 {
+            return Ok((found, false));
+        }
+    }
 }

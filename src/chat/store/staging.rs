@@ -2,7 +2,7 @@
 
 use super::activity::load_activities;
 use super::helpers::{
-    entry_from_canonical, model_ref_from_spec, model_spec_from_ref, newest_page, push_stored,
+    entry_from_canonical, model_ref_from_spec, model_spec_from_ref, push_stored, read_newest_page,
     remember_when_said, visible_handoff,
 };
 use super::*;
@@ -292,11 +292,11 @@ impl ChatStore {
         let conversation = id.clone();
         self.with_database(
             move |db| {
-                db.messages_before(&conversation, oldest_seq, HISTORY_PAGE + 1)
+                read_newest_page(db, &conversation, oldest_seq, HISTORY_PAGE)
                     .log_err("chat", "read older messages")
                     .unwrap_or_default()
             },
-            move |this, older, cx| {
+            move |this, (older, has_older), cx| {
                 if let Some(chat) = this.chats.get_mut(&id) {
                     chat.loading_older = false;
                 }
@@ -308,7 +308,7 @@ impl ChatStore {
                 else {
                     return;
                 };
-                add_older(live, &older);
+                add_older(live, &older, has_older);
                 this.changed(cx);
                 this.transcript_changed(&id, cx);
             },
@@ -330,11 +330,9 @@ impl ChatStore {
 /// the transcript is scrolled up.
 pub(super) fn read_live(db: &SessionStore, record: &ConversationRecord) -> LiveSession {
     let harness = HarnessKind::from_id(&record.active_provider).unwrap_or_default();
-    let messages = db
-        .messages_tail(&record.id, HISTORY_PAGE + 1)
+    let (messages, has_older) = read_newest_page(db, &record.id, i64::MAX, HISTORY_PAGE)
         .log_err("chat", "read the messages")
         .unwrap_or_default();
-    let (messages, has_older) = newest_page(&messages, HISTORY_PAGE);
     let folder = PathBuf::from(&record.folder);
     let mut live = LiveSession::blank(record.id.clone(), harness, folder);
     live.native_session_id = record.active_native_session_id.clone();
@@ -368,16 +366,14 @@ pub(super) fn read_live(db: &SessionStore, record: &ConversationRecord) -> LiveS
         .collect();
     live.oldest_seq = messages.first().map(|message| message.seq);
     live.has_older = has_older;
-    for message in messages {
+    for message in &messages {
         push_stored(&mut live, message);
     }
     live
 }
 
-/// Puts an older page of history in front of what is loaded. `older` has one
-/// message more than that when there are any left.
-fn add_older(live: &mut LiveSession, older: &[CanonicalMessage]) {
-    let (older, has_older) = newest_page(older, HISTORY_PAGE);
+/// Puts an older page of history in front of what is loaded.
+fn add_older(live: &mut LiveSession, older: &[CanonicalMessage], has_older: bool) {
     let Some(first) = older.first() else {
         live.has_older = false;
         return;

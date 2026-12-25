@@ -2125,6 +2125,56 @@ fn opening_a_long_chat_loads_the_latest_page_and_older_pages_on_demand(cx: &mut 
 }
 
 #[gpui_kit::test]
+fn a_long_turn_keeps_the_user_message_that_started_it(cx: &mut TestAppContext) {
+    let store = cx.new(|_| ChatStore::new(PathBuf::from("/project")));
+    let tool_steps = HISTORY_PAGE + 10;
+    let id = store.update(cx, |store, _| {
+        let mut messages = vec![
+            NewMessage::user("earlier question", Some("opencode".into()), 1),
+            NewMessage::assistant("earlier answer", Some("opencode".into()), 2),
+            NewMessage::user("do the long task", Some("opencode".into()), 3),
+        ];
+        for step in 0..tool_steps {
+            messages.push(NewMessage::tool(
+                "bash",
+                Some(true),
+                format!("step {step}"),
+                Some(format!("call-{step}")),
+                Some("opencode".into()),
+                4 + step as i64,
+            ));
+        }
+        store.seed_conversation_for_test(HarnessKind::OpenCode, "Long turn", messages)
+    });
+    cx.update(|cx| {
+        let state = store.read(cx);
+        let live = state.live(&id).expect("live");
+        assert_eq!(
+            live.entries.first(),
+            Some(&TranscriptEntry::User {
+                text: "do the long task".to_owned(),
+            })
+        );
+        assert_eq!(live.entries.len(), tool_steps + 1);
+        assert!(live.has_older);
+    });
+    // Loading the previous page stops at its own turn's first message.
+    cx.update(|cx| {
+        assert!(store.update(cx, |store, cx| store.load_older_messages(&id, cx)));
+        let state = store.read(cx);
+        let live = state.live(&id).expect("live");
+        assert_eq!(
+            live.entries.first(),
+            Some(&TranscriptEntry::User {
+                text: "earlier question".to_owned(),
+            })
+        );
+        assert_eq!(live.entries.len(), tool_steps + 3);
+        assert!(!live.has_older);
+    });
+}
+
+#[gpui_kit::test]
 fn opening_reconciles_provider_history_in_order_and_persists_provider_keys(
     cx: &mut TestAppContext,
 ) {

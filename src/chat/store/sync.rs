@@ -125,12 +125,12 @@ impl ChatStore {
                     .log_err("chat", "store the provider's history")
                     .flatten()
             },
-            move |this, messages, cx| {
-                let Some(messages) = messages else {
+            move |this, page_messages, cx| {
+                let Some((messages, has_older)) = page_messages else {
                     return;
                 };
                 if let Some(live) = this.chats.live_mut(&id) {
-                    show_history(live, &messages, page, newest_id);
+                    show_history(live, &messages, has_older, newest_id);
                 }
                 this.reload_row(&id, cx);
                 this.changed(cx);
@@ -142,7 +142,7 @@ impl ChatStore {
 }
 
 /// Merges a provider's transcript into the stored history. Returns the newest
-/// `page` messages when that changed anything, and one more if there is one.
+/// `page` messages and whether older ones remain, when that changed anything.
 fn merge_provider_history(
     db: &SessionStore,
     conversation_id: &str,
@@ -150,7 +150,7 @@ fn merge_provider_history(
     native_session_id: &str,
     items: &[TranscriptItem],
     page: usize,
-) -> Result<Option<Vec<CanonicalMessage>>, SessionError> {
+) -> Result<Option<(Vec<CanonicalMessage>, bool)>, SessionError> {
     let messages = db.messages(conversation_id, None)?;
     // What comes before belongs to earlier providers or sessions, and stays as
     // it is.
@@ -161,24 +161,22 @@ fn merge_provider_history(
     else {
         return Ok(None);
     };
-    let mut messages = db.replace_ordered_messages(conversation_id, &plan.ordered)?;
-    messages.drain(..messages.len().saturating_sub(page + 1));
-    Ok(Some(messages))
+    let messages = db.replace_ordered_messages(conversation_id, &plan.ordered)?;
+    let (page_messages, has_older) = newest_page(&messages, page);
+    Ok(Some((page_messages.to_vec(), has_older)))
 }
 
-/// Replaces the live entries with the newest `page` of the stored history, of
-/// which `messages` has one message more when there are any left.
+/// Replaces the live entries with the newest page of the stored history.
 /// What that doesn't have keeps its place: what only the live transcript has,
 /// such as reasoning or a tool still running, and messages stored since, whose
 /// ids are above `newest_id`.
 pub(super) fn show_history(
     live: &mut LiveSession,
     messages: &[CanonicalMessage],
-    page: usize,
+    has_older: bool,
     newest_id: i64,
 ) {
     let kept = take_unread(live, newest_id);
-    let (messages, has_older) = newest_page(messages, page);
     live.oldest_seq = messages.first().map(|message| message.seq);
     live.has_older = has_older;
     for message in messages {
@@ -881,12 +879,13 @@ mod tests {
             row(1, 1, MessageKind::User, "one", None),
             row(8, 2, MessageKind::User, "two", None),
         ];
-        show_history(&mut live, &history, HISTORY_PAGE, 5);
+        let (page, has_older) = newest_page(&history, HISTORY_PAGE);
+        show_history(&mut live, page, has_older, 5);
         assert_eq!(live.persisted, [Some(1), Some(8)]);
 
         live.entries.push(user("two"));
         live.persisted.push(Some(9));
-        show_history(&mut live, &history, HISTORY_PAGE, 5);
+        show_history(&mut live, page, has_older, 5);
         assert_eq!(live.persisted, [Some(1), Some(8), Some(9)]);
         assert_eq!(live.entries, [user("one"), user("two"), user("two")]);
     }
