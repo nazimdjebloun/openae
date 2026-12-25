@@ -172,6 +172,30 @@ pub fn kill_tree(child: &mut Child) {
     let _ = child.wait();
 }
 
+/// Lets openAE have as many files, pipes and terminals open as the system
+/// allows. A program opened from the Finder starts with 256.
+pub fn raise_file_limit() {
+    #[cfg(unix)]
+    {
+        /// What macOS takes at most, whatever it says the limit is.
+        const MOST: libc::rlim_t = 10_240;
+        let mut limit = libc::rlimit {
+            rlim_cur: 0,
+            rlim_max: 0,
+        };
+        // SAFETY: `limit` is ours to write in.
+        if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &raw mut limit) } != 0 {
+            return;
+        }
+        let wanted = limit.rlim_max.min(MOST);
+        if limit.rlim_cur < wanted {
+            limit.rlim_cur = wanted;
+            // SAFETY: only reads `limit`.
+            unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &raw const limit) };
+        }
+    }
+}
+
 /// Ending a program with all it started, which only Windows has a tool for.
 #[cfg(unix)]
 mod tree {

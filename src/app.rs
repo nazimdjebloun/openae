@@ -55,6 +55,7 @@ pub fn run() {
         host::pictures::keep_in(data.join(PICTURES));
     }
     log_panics();
+    host::process::raise_file_limit();
     host::user_env::begin();
     let cli_folder = std::env::args_os()
         .nth(1)
