@@ -22,6 +22,7 @@ pub mod pictures;
 pub mod runtime;
 pub mod theme;
 pub mod tokens;
+pub mod window_buttons;
 pub mod window_effects;
 
 pub use components::*;

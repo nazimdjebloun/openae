@@ -13,7 +13,7 @@ use crate::ui::Button;
 use agent_usage::{LimitWindow, Provider};
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::scroll::ScrollableElement as _;
-use gpui_kit::component::{Icon, TitleBar, h_flex, v_flex};
+use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::prelude::*;
 use gpui_kit::{
@@ -69,7 +69,7 @@ pub fn open(parent: &Window, settings: Entity<SettingsStore>, cx: &mut App) {
         is_minimizable: true,
         window_min_size: Some(tokens::usage::WINDOW_LEAST),
         window_background: crate::ui::theme::backdrop(),
-        ..TitleBar::window_options()
+        ..ui::window_buttons::in_header()
     };
     gpui_kit::open_window(options, cx, move |window, cx| {
         window.set_window_title("Usage");
@@ -285,7 +285,7 @@ impl UsageWindow {
         );
     }
 
-    fn top_bar(&self, any_allowed: bool, cx: &mut Context<Self>) -> Div {
+    fn top_bar(&self, any_allowed: bool, window: &Window, cx: &mut Context<Self>) -> Div {
         let refreshing = self
             .providers
             .iter()
@@ -301,7 +301,7 @@ impl UsageWindow {
         h_flex()
             .h(size::settings_header())
             .flex_shrink_0()
-            .pl(space::s6())
+            .pl(ui::window_buttons::header_start(window))
             .pr(space::s3())
             .gap(space::s1())
             .items_center()
@@ -349,10 +349,12 @@ impl UsageWindow {
                         })),
                 )
             })
-            .child(
-                ui::icon_button("usage-close", Lucide::Close, "Close (Esc)")
-                    .on_click(cx.listener(|this, _, window, _| this.close(window))),
-            )
+            .when(!ui::window_buttons::BY_SYSTEM, |bar| {
+                bar.child(
+                    ui::icon_button("usage-close", Lucide::Close, "Close (Esc)")
+                        .on_click(cx.listener(|this, _, window, _| this.close(window))),
+                )
+            })
     }
 
     fn body(&self, invert: bool) -> AnyElement {
@@ -426,13 +428,13 @@ impl Focusable for UsageWindow {
 }
 
 impl Render for UsageWindow {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let current = self.settings.read(cx).settings();
         let invert = current.invert_usage;
         let any_allowed = Provider::ALL
             .iter()
             .any(|provider| current.providers.usage_allowed(provider.id()));
-        let top = self.top_bar(any_allowed, cx);
+        let top = self.top_bar(any_allowed, window, cx);
         let body = if any_allowed {
             self.body(invert)
         } else {

@@ -7,7 +7,7 @@
 use std::path::PathBuf;
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{TitleBar, h_flex, v_flex};
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     Animation, AnimationExt as _, AnyElement, AnyWindowHandle, App, AsyncApp, Bounds, Context, Div,
@@ -137,7 +137,7 @@ fn open(
         ))),
         is_resizable: false,
         window_background: crate::ui::theme::backdrop(),
-        ..TitleBar::window_options()
+        ..ui::window_buttons::in_header()
     };
     gpui_kit::open_window(options, cx, move |window, cx| {
         window.set_window_title("openAE");
@@ -336,7 +336,7 @@ fn moving_bar() -> Div {
 }
 
 impl Render for OpeningWindow {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let body = match &self.showing {
             Showing::Working(step) => Self::working(*step),
             Showing::Failed(failure) => Self::failed(&failure.clone(), cx),
@@ -361,7 +361,7 @@ impl Render for OpeningWindow {
                 h_flex()
                     .h(size::settings_header())
                     .flex_shrink_0()
-                    .pl(space::s6())
+                    .pl(ui::window_buttons::header_start(window))
                     .pr(space::s3())
                     .items_center()
                     .child(
@@ -372,10 +372,12 @@ impl Render for OpeningWindow {
                             .window_control_area(WindowControlArea::Drag)
                             .child(wordmark(tokens::WORDMARK)),
                     )
-                    .child(
-                        ui::icon_button("opening-close", IconName::Close, "Quit")
-                            .on_click(|_, _, cx| cx.quit()),
-                    ),
+                    .when(!ui::window_buttons::BY_SYSTEM, |bar| {
+                        bar.child(
+                            ui::icon_button("opening-close", IconName::Close, "Quit")
+                                .on_click(|_, _, cx| cx.quit()),
+                        )
+                    }),
             )
             .child(
                 v_flex()
