@@ -1,6 +1,9 @@
 use super::*;
 use crate::ui::tokens;
 
+/// How often the times in the rows are looked at again.
+const TIMES_GROW: Duration = Duration::from_secs(60);
+
 impl Focusable for SessionList {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus.clone()
@@ -25,6 +28,15 @@ impl SessionList {
             } = event
             {
                 this.note_opened(conversation_id.clone(), cx);
+            }
+        });
+        // "2m" becomes "3m" though nothing happened in a chat.
+        let clock = cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(TIMES_GROW).await;
+                if this.update(cx, |_, cx| cx.notify()).is_err() {
+                    break;
+                }
             }
         });
         Self {
@@ -53,6 +65,7 @@ impl SessionList {
             open_agents: HashSet::new(),
             folding: HashSet::new(),
             menu: None,
+            _clock: clock,
             _subscriptions: vec![search_sub, store_sub, opened_sub],
         }
     }

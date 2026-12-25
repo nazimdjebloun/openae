@@ -7,8 +7,8 @@ use gpui_kit::component::{IconName, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Action, Animation, AnimationExt, CursorStyle, Div, Focusable, MouseButton, MouseDownEvent,
-    Pixels, Stateful, TestSupportExt, Window, div, px,
+    Action, Animation, AnimationExt, CursorStyle, Div, Entity, Focusable, MouseButton,
+    MouseDownEvent, Pixels, Stateful, StyleRefinement, TestSupportExt, Window, div, px,
 };
 use settings::SidebarSide;
 
@@ -287,7 +287,7 @@ impl Workspace {
                     .min_h_0()
                     .children(self.watcher.read(cx).error().map(ui::note_line))
                     .children(self.repo.read(cx).error().map(ui::note_line))
-                    .child(div().flex_1().min_h_0().child(self.tree.clone()))
+                    .child(reused(&self.tree))
                     .into_any_element(),
             ),
             Panel::SourceControl => (
@@ -325,7 +325,7 @@ impl Workspace {
                     .flex_1()
                     .min_h_0()
                     .children(self.repo_selector(cx))
-                    .child(self.source_control.clone())
+                    .child(reused(&self.source_control))
                     .into_any_element(),
             ),
             Panel::GitHub => (
@@ -339,7 +339,7 @@ impl Workspace {
                     .flex_1()
                     .min_h_0()
                     .children(self.repo_selector(cx))
-                    .child(self.selected_repo().github.clone())
+                    .child(reused(&self.selected_repo().github))
                     .into_any_element(),
             ),
             Panel::Chats => (
@@ -352,7 +352,7 @@ impl Workspace {
                     .min_w_0()
                     .w_full()
                     .overflow_hidden()
-                    .child(self.chats_list.clone())
+                    .child(reused(&self.chats_list))
                     .into_any_element(),
             ),
         };
@@ -430,6 +430,18 @@ impl Workspace {
         )
         .into_any_element()
     }
+}
+
+/// A panel of the sidebar, filling what is left of it. It is drawn again only
+/// when it says it changed (`cx.notify`), not with every change elsewhere in
+/// the window, so a panel must watch all that it shows.
+fn reused<V: Render>(panel: &Entity<V>) -> Div {
+    div()
+        .flex_1()
+        .min_h_0()
+        .min_w_0()
+        .w_full()
+        .child(panel.clone().cached(StyleRefinement::default().size_full()))
 }
 
 /// A sidebar resize under way. The width it is at stays here until the

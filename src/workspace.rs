@@ -599,7 +599,8 @@ impl Workspace {
                 tree.set_listing_options(options, settings.open_click, cx);
             });
             this.apply_confirm_discard(settings.confirm_discard, cx);
-            cx.notify();
+            // Panels that are reused as they were drawn read settings too.
+            window.refresh();
         });
         // Projects changing (a relink, rename, removal) update this window.
         let projects_changed = cx.observe_in(&projects, window, |this, _, window, cx| {

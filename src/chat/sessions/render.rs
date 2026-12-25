@@ -34,10 +34,8 @@ impl Render for SessionList {
         let pinned = self.pinned_sections(&mut contents, &context);
 
         v_flex()
-            .flex_1()
-            .min_h_0()
+            .size_full()
             .min_w_0()
-            .w_full()
             .overflow_hidden()
             .child(header)
             .child(scrolling)

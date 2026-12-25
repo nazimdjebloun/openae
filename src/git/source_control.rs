@@ -150,9 +150,11 @@ impl SourceControl {
                     cx.notify();
                 }
             }),
-            // Line counts arrive after the status, with a notify only.
+            // Line counts arrive after the status, with a notify only. So do
+            // errors and slow writes, which are read while drawing.
             cx.observe_in(&repo, window, |this, _, window, cx| {
                 this.refresh(window, cx);
+                cx.notify();
             }),
             cx.subscribe_in(
                 &repo,
