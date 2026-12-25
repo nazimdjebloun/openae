@@ -272,13 +272,7 @@ impl Page {
             if active {
                 return line.child(swap(
                     format!("activity-doing-{id}-{}", step.detail),
-                    shimmer(
-                        SharedString::from(format!("activity-words-{id}")),
-                        step.detail.clone(),
-                        color::text_tertiary(),
-                        color::text_secondary(),
-                        (at as f32 * 0.37).fract(),
-                    ),
+                    ongoing(step.detail.clone(), color::text_tertiary()),
                 ));
             }
             line.truncate()

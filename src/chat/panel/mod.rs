@@ -38,7 +38,7 @@ use crate::chat::ui::{
     self as chat_ui, COLUMN_WIDTH, HarnessPicker, ModePicker, TranscriptEvent, TranscriptView,
 };
 use crate::tab::{TabActivated, TabPanel};
-use crate::ui::glyph::{Glyph, glyph, resting, shimmer};
+use crate::ui::glyph::{Glyph, glyph, ongoing, resting};
 use crate::ui::{self, color, radius, size, space, text};
 use crate::when;
 use host::log::LogErr as _;

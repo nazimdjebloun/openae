@@ -2,9 +2,9 @@
 
 use forge::{CheckState, RunConclusion, RunStatus};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, ElementId, Rgba, SharedString, div};
+use gpui_kit::{AnyElement, ElementId, Rgba, div};
 
-use crate::ui::glyph::{Glyph, glyph, resting, shimmer, swap};
+use crate::ui::glyph::{Glyph, glyph, ongoing, resting, swap};
 use crate::ui::{check_tint, color, state_chip};
 
 /// See the module's docs.
@@ -72,17 +72,11 @@ impl Verdict {
         }
     }
 
-    /// Its word, with a light passing over it while it is going on. `key`
+    /// Its word, which slides in when it changes. `key`
     /// tells words in the same place apart.
     pub(crate) fn line(&self, key: &str) -> AnyElement {
         if self.moving {
-            return shimmer(
-                SharedString::from(format!("{key}-words")),
-                self.words,
-                self.tint,
-                color::text(),
-                0.,
-            );
+            return ongoing(self.words, self.tint);
         }
         swap(
             format!("{key}-words-{}", self.words),

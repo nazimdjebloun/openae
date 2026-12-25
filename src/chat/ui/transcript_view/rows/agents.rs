@@ -14,7 +14,7 @@ use super::{
 };
 use crate::chat::ui::activity_monitor::{agents_label, now_ms, step_mark, summarize_steps};
 use crate::chat::ui::transcript::{AgentStep, AgentsBlock};
-use crate::ui::glyph::{Glyph, glyph, resting, shimmer, swap};
+use crate::ui::glyph::{Glyph, glyph, ongoing, resting, swap};
 use crate::ui::{self, color, radius, space, text, tight};
 use crate::when;
 
@@ -43,13 +43,7 @@ impl RowView {
                     MARK,
                     color::accent(),
                 ),
-                shimmer(
-                    SharedString::from(format!("agents-words-{}", block.key)),
-                    label.clone(),
-                    color::text_secondary(),
-                    color::text(),
-                    0.,
-                ),
+                ongoing(label.clone(), color::text_secondary()),
             )
         } else {
             let mark = summarize_steps(&block.agents).ending_mark();
@@ -136,7 +130,7 @@ impl RowView {
                         agents[..shown]
                             .iter()
                             .enumerate()
-                            .map(|(at, agent)| self.agent(at, agent, at + 1 < shown, now)),
+                            .map(|(at, agent)| self.agent(agent, at + 1 < shown, now)),
                     )
                     .children((left > 0).then(|| {
                         step_line()
@@ -167,7 +161,7 @@ impl RowView {
 
     /// One sub-agent or background task. A click opens it in the panel, and
     /// another one closes that again.
-    fn agent(&self, at: usize, agent: &AgentStep, joined: bool, now: i64) -> AnyElement {
+    fn agent(&self, agent: &AgentStep, joined: bool, now: i64) -> AnyElement {
         let mark = step_mark("agent", agent);
         let active = agent.status.is_active();
         let detail = (!agent.detail.is_empty()).then(|| {
@@ -175,13 +169,7 @@ impl RowView {
             if active {
                 line.child(swap(
                     format!("agent-doing-{}-{}", agent.id, agent.detail),
-                    shimmer(
-                        SharedString::from(format!("agent-words-{}", agent.id)),
-                        agent.detail.clone(),
-                        color::text_tertiary(),
-                        color::text_secondary(),
-                        (at as f32 * 0.37).fract(),
-                    ),
+                    ongoing(agent.detail.clone(), color::text_tertiary()),
                 ))
             } else {
                 line.truncate()

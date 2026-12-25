@@ -67,6 +67,8 @@ openAE is open source, private and secure. Every change must keep these true:
 - Widgets are gpui-component widgets, configured once each in `src/ui/components/` and exported from its `mod.rs`. Build from plain elements only when there is no widget that fits.
 - Change theme colors with `Theme::update` (as `ui::theme::install` does), never `Theme::global_mut`: GPUI Kit stores each color twice and the two would drift.
 - Commands and their keys are declared only in `src/commands.rs`.
+- What keeps moving for as long as an agent works, or waits for the user, belongs in `ui/glyph/loops.rs`: pictures GPUI moves by itself. Never loop it with `with_animation`, which draws nearly the whole window again for every step and kept a good part of a core busy. `short_loop` is for what is soon over, like loading.
+- A sidebar panel is reused as it was drawn until it calls `cx.notify` (`reused` in `workspace/sidebar.rs`), so it must observe all that it shows.
 - Feature UI must not depend on unrelated feature state; shell wiring lives in `src/workspace/`. Logic that doesn't need GPUI goes in `crates/`.
 
 ## Build and verification

@@ -7,6 +7,7 @@
 //! model, pinned models and disabled models are saved in [`SettingsStore`].
 
 use crate::ui::Button;
+use crate::ui::glyph::short_loop;
 use agent::events::ModelRef;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::WindowExt as _;
@@ -18,7 +19,7 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Animation, AnimationExt as _, AnyElement, App, Context, Div, Entity, FontWeight, Hsla, Pixels,
+    AnimationExt as _, AnyElement, App, Context, Div, Entity, FontWeight, Hsla, Pixels,
     SharedString, TestSupportExt as _, Window, div, ease_in_out, px, relative,
 };
 use settings::{ProviderPreference, ProviderPreferences};
@@ -1000,9 +1001,7 @@ fn skeleton_list(kind: HarnessKind) -> impl IntoElement {
         .children((0..MODEL_LIST_ROWS).map(skeleton_row))
         .with_animation(
             SharedString::from(format!("provider-models-skeleton-{}", kind.id())),
-            Animation::new(motion::pulse())
-                .repeat()
-                .with_easing(ease_in_out),
+            short_loop(motion::pulse()).with_easing(ease_in_out),
             |list, delta| list.opacity(0.45 + 0.45 * delta),
         )
 }

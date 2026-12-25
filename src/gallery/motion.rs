@@ -7,7 +7,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, Div, Role, Window, div, px};
 
 use super::{columns, exhibit};
-use crate::ui::glyph::{Glyph, glyph, shimmer, swap};
+use crate::ui::glyph::{Glyph, glyph, ongoing, swap};
 use crate::ui::{
     Button, Picked, check_box, chevron, color, copy_button, hold_button, line_counts, radius,
     retry_icon, rolling, skeleton, space, text, unfold,
@@ -85,13 +85,7 @@ impl Motion {
             .map(|(ix, (kind, label))| {
                 cell(
                     glyph(("motion-activity", ix), kind, 16., color::accent()),
-                    shimmer(
-                        ("motion-activity-words", ix),
-                        label,
-                        color::text_secondary(),
-                        color::text(),
-                        (ix as f32 * 0.37).fract(),
-                    ),
+                    ongoing(label, color::text_secondary()),
                 )
             })
             .collect()
@@ -106,13 +100,7 @@ impl Motion {
             .child(glyph("motion-line", kind, 16., color::accent()))
             .child(div().flex_1().min_w_0().child(swap(
                 format!("motion-line-{label}"),
-                shimmer(
-                    "motion-line-words",
-                    label,
-                    color::text_secondary(),
-                    color::text(),
-                    0.,
-                ),
+                ongoing(label, color::text_secondary()),
             )))
             .child(
                 Button::new("motion-line-next")

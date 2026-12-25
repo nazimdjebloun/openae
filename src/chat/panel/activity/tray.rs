@@ -242,13 +242,7 @@ impl Page {
                 };
                 swap(
                     format!("tray-doing-{}-{words}", step.id),
-                    shimmer(
-                        "tray-doing-words",
-                        words,
-                        color::text_tertiary(),
-                        color::text_secondary(),
-                        0.,
-                    ),
+                    ongoing(words, color::text_tertiary()),
                 )
             });
         let toggle = self.on_view(ChatPanel::toggle_tray);
@@ -401,13 +395,7 @@ impl Page {
         let detail = if active && !step.detail.is_empty() {
             swap(
                 format!("tray-detail-{id}-{}", step.detail),
-                shimmer(
-                    SharedString::from(format!("tray-detail-words-{id}")),
-                    step.detail.clone(),
-                    color::text_tertiary(),
-                    color::text_secondary(),
-                    (at as f32 * 0.37).fract(),
-                ),
+                ongoing(step.detail.clone(), color::text_tertiary()),
             )
         } else {
             div()

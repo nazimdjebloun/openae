@@ -121,13 +121,7 @@ impl ChatPanel {
             let working = summary.active_total();
             let agents = Glyph::Agents(working.clamp(1, 6) as u8);
             let (mark, words) = if working > 0 {
-                let words = shimmer(
-                    "activity-working",
-                    format!("{working} running"),
-                    color::text_tertiary(),
-                    color::text(),
-                    0.,
-                );
+                let words = ongoing(format!("{working} running"), color::text_tertiary());
                 (glyph("activity-orbit", agents, 16., color::accent()), words)
             } else {
                 (

@@ -153,13 +153,7 @@ impl ChatPanel {
                                 status.tint,
                             ))
                             .child(if status.moving {
-                                shimmer(
-                                    "header-words",
-                                    status.label,
-                                    color::text_secondary(),
-                                    color::text(),
-                                    0.,
-                                )
+                                ongoing(status.label, color::text_secondary())
                             } else {
                                 div()
                                     .text_color(status.tint)

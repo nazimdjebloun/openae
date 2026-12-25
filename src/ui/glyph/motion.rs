@@ -6,9 +6,8 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Animation, AnimationExt as _, AnyElement, App, Div, ElementId, HighlightStyle, IntoElement,
-    Rgba, SharedString, SpringAnimation, SpringConfig, SpringPlayback, StyledText, Window, div,
-    ease_out_quint, px,
+    Animation, AnimationExt as _, AnyElement, App, Div, ElementId, IntoElement, Rgba, SharedString,
+    SpringAnimation, SpringConfig, SpringPlayback, Window, div, ease_out_quint, px,
 };
 
 use crate::ui::runtime;
@@ -84,6 +83,17 @@ impl<F: Fn(Div, f32) -> Div + 'static> RenderOnce for Entrance<F> {
 /// Whether an [`Entrance`] came up with its view.
 struct Settled(bool);
 
+/// A loop that has its view drawn again for each step, `period` long. Only
+/// for what is soon over, like something loading: all that can stay on screen
+/// for long moves by itself (`loops.rs`).
+pub fn short_loop(period: Duration) -> Animation {
+    const STEP: Duration = Duration::from_millis(50);
+    let steps = period.as_millis() / STEP.as_millis();
+    Animation::new(period)
+        .repeat_synced()
+        .with_steps(steps.max(1) as usize)
+}
+
 /// Whether the settings ask for reduced motion.
 pub fn still() -> bool {
     runtime::with(|runtime| runtime.reduced_motion)
@@ -124,49 +134,15 @@ pub fn on(on: bool) -> f32 {
     if on { 1. } else { 0. }
 }
 
-/// A label with a soft light passing over its letters, then a rest. The
-/// letters keep their place; only their color changes. `phase`, a share of
-/// the loop, keeps labels in a list from all lighting up together.
-pub fn shimmer(
-    id: impl Into<ElementId>,
-    label: impl Into<SharedString>,
-    base: Rgba,
-    bright: Rgba,
-    phase: f32,
-) -> AnyElement {
-    const REACH: f32 = 5.;
-    let label = label.into();
-    let line = div().min_w_0().truncate().text_color(base);
-    if still() {
-        return line.child(label).into_any_element();
-    }
-    line.with_animation(
-        id,
-        Animation::new(Duration::from_millis(2000)).repeat_synced(),
-        move |line, t| {
-            let t = (t + phase).fract();
-            let count = label.chars().count() as f32;
-            let light = -REACH + (count + 2. * REACH) * ease_in_out(t / 0.7);
-            let lit = label
-                .char_indices()
-                .enumerate()
-                .filter_map(|(ix, (at, letter))| {
-                    let glow = bump(ix as f32 - light, REACH);
-                    (glow > 0.01).then(|| {
-                        (
-                            at..at + letter.len_utf8(),
-                            HighlightStyle {
-                                color: Some(runtime::mix(base, bright, glow).into()),
-                                ..Default::default()
-                            },
-                        )
-                    })
-                })
-                .collect::<Vec<_>>();
-            line.child(StyledText::new(label.clone()).with_highlights(lit))
-        },
-    )
-    .into_any_element()
+/// The words for something going on. They hold still: the mark beside them
+/// moves, and words that change have their view drawn again each time.
+pub fn ongoing(words: impl Into<SharedString>, tint: Rgba) -> AnyElement {
+    div()
+        .min_w_0()
+        .truncate()
+        .text_color(tint)
+        .child(words.into())
+        .into_any_element()
 }
 
 /// Content that rises into place whenever `key` changes, for a label or a

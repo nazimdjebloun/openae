@@ -11,7 +11,7 @@ use gpui_kit::{
     SharedString, Window, canvas, div, ease_out_quint, px,
 };
 
-use crate::ui::glyph::{Glyph, glyph, once, shimmer};
+use crate::ui::glyph::{Glyph, glyph, once, ongoing};
 use crate::ui::tokens;
 use crate::ui::{self, Button, color, count_pill, radius, size, space, text};
 
@@ -131,7 +131,7 @@ pub(crate) fn trouble(
 }
 
 /// What a list or a page says when there is nothing to list. A title that
-/// ends in `…` is something still going on, so it moves.
+/// ends in `…` is something still going on.
 pub(crate) fn placeholder(
     kind: Glyph,
     title: impl Into<SharedString>,
@@ -140,13 +140,7 @@ pub(crate) fn placeholder(
 ) -> AnyElement {
     let title = title.into();
     let words = if title.ends_with('…') {
-        shimmer(
-            "placeholder-words",
-            title,
-            color::text_tertiary(),
-            color::text(),
-            0.,
-        )
+        ongoing(title, color::text_tertiary())
     } else {
         div()
             .text_center()

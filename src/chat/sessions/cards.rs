@@ -376,16 +376,10 @@ pub(super) fn external(
 }
 
 /// What the list says when it has no rows. A title that ends in `…` is
-/// something still going on, so it moves.
+/// something still going on.
 pub(super) fn empty_state(title: &str, detail: &str) -> AnyElement {
     let title = if title.ends_with('…') {
-        shimmer(
-            "sessions-looking",
-            title.to_owned(),
-            color::text_tertiary(),
-            color::text(),
-            0.,
-        )
+        ongoing(title.to_owned(), color::text_tertiary())
     } else {
         div()
             .text_color(color::text_secondary())

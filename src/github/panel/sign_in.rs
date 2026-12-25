@@ -12,7 +12,7 @@ use gpui_kit::{
 use super::GitHubPanel;
 use crate::github::account::GitHubAccount;
 use crate::github::widgets::{banner, framed, placeholder};
-use crate::ui::glyph::{Glyph, resting, shimmer};
+use crate::ui::glyph::{Glyph, glyph, ongoing, resting};
 use crate::ui::tokens;
 use crate::ui::{self, Button, PromptField, color, fonts, radius, size, space, text};
 
@@ -277,13 +277,18 @@ impl GitHubPanel {
                 v_flex()
                     .items_center()
                     .text_size(text::xs())
-                    .child(shimmer(
-                        "github-waiting",
-                        "Waiting for GitHub",
-                        color::text_tertiary(),
-                        color::text(),
-                        0.,
-                    ))
+                    .child(
+                        h_flex()
+                            .gap(space::s2())
+                            .items_center()
+                            .child(glyph(
+                                "github-waiting",
+                                Glyph::Spin,
+                                12.,
+                                color::text_tertiary(),
+                            ))
+                            .child(ongoing("Waiting for GitHub", color::text_tertiary())),
+                    )
                     .child(fine_print(format!(
                         "The code works for {minutes} more min."
                     ))),

@@ -13,7 +13,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Div, FontWeight, SharedString, Window, div};
 
 use crate::chat::store::{GoOn, Lost, Making, PlaceChoice};
-use crate::ui::glyph::{Glyph, glyph, shimmer};
+use crate::ui::glyph::{Glyph, glyph, ongoing};
 use crate::ui::{self, Button, SegmentItem, color, space, text, tight};
 
 /// What the user can say about a chat's folder.
@@ -112,13 +112,7 @@ pub fn making(making: &Making, on: &OnPlace) -> AnyElement {
         .items_center()
         .child(glyph("place-making", Glyph::Compact, 18., color::accent()))
         .child(two_lines(
-            div().child(shimmer(
-                "place-words",
-                words,
-                color::text_secondary(),
-                color::text(),
-                0.,
-            )),
+            div().child(ongoing(words, color::text_secondary())),
             about,
         ))
         .children(skip)

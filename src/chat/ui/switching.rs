@@ -17,7 +17,7 @@ use crate::chat::store::HarnessKind;
 use crate::chat::ui::brand::{Harness, display_model_name};
 use crate::chat::ui::steps::quiet_time;
 use crate::chat::ui::transcript;
-use crate::ui::glyph::{Glyph, glyph, shimmer};
+use crate::ui::glyph::{Glyph, glyph, ongoing};
 use crate::ui::{self, Button, color, radius, size, space, text, tight};
 use crate::when;
 
@@ -150,13 +150,7 @@ fn preparing(
             color::accent(),
         ))
         .child(two_lines(
-            div().child(shimmer(
-                "handoff-words",
-                words,
-                color::text_secondary(),
-                color::text(),
-                0.,
-            )),
+            div().child(ongoing(words, color::text_secondary())),
             about,
         ))
         .children(writer.map(|_| quiet_time(when::elapsed(waited))))

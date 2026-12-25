@@ -5,21 +5,12 @@ use gpui_kit::ease_out_quint;
 
 use super::super::data::Face;
 use super::super::*;
-use crate::ui::glyph::{bump, entrance, once, still, swap};
+use crate::ui::glyph::{entrance, glow, once, still, swap};
 
 /// The second line's words: what the thread is doing, or what it needs.
 pub(super) fn state_words(row: &RowData, face: &Face, key: &str) -> AnyElement {
     let words = if face.state.is_moving() {
-        let (base, bright) = (face.tint, color::text());
-        // Neighbours should not all light up together.
-        let phase = row.id.bytes().map(u32::from).sum::<u32>() % 100;
-        shimmer(
-            SharedString::from(format!("thread-words-{}", row.id)),
-            face.words.clone(),
-            base,
-            bright,
-            phase as f32 / 100.,
-        )
+        ongoing(face.words.clone(), face.tint)
     } else if face.state == State::Draft
         && let Some((draft, model)) = face.words.split_once(' ')
     {
@@ -79,17 +70,14 @@ pub(super) fn wash(face: &Face, key: &str) -> Option<AnyElement> {
     let id = SharedString::from(format!("thread-wash-{key}"));
     match face.state {
         State::Working | State::Waiting | State::Retrying | State::NeedsInput => {
-            let tint = face.tint;
             if still() {
-                return Some(layer.bg(tint.opacity(0.12)).into_any_element());
+                return Some(layer.bg(face.tint.opacity(0.12)).into_any_element());
             }
             Some(
                 layer
-                    .with_animation(
-                        id,
-                        Animation::new(Duration::from_millis(2400)).repeat_synced(),
-                        move |layer, t| layer.bg(tint.opacity(0.08 + 0.08 * bump(t - 0.3, 0.3))),
-                    )
+                    .overflow_hidden()
+                    .bg(face.tint.opacity(0.1))
+                    .child(glow(face.tint.opacity(0.14)))
                     .into_any_element(),
             )
         }

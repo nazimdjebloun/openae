@@ -24,7 +24,7 @@ use crate::chat::ui::sent::ChatChips;
 use crate::chat::ui::steps::{MARK, quiet_time, step, step_line};
 use crate::chat::ui::switching;
 use crate::chat::ui::transcript::{self, ChatRow, WorkingKind};
-use crate::ui::glyph::{Glyph, glyph, once, shimmer, swap};
+use crate::ui::glyph::{Glyph, glyph, once, ongoing, swap};
 use crate::ui::pictures::Picture;
 use crate::ui::{self, Button, CopyButton, color, motion, size, space, text, tight};
 use crate::when;
@@ -328,13 +328,7 @@ impl RowView {
             ))
             .child(swap(
                 format!("working-{label}"),
-                shimmer(
-                    "working-words",
-                    label,
-                    color::text_secondary(),
-                    color::text(),
-                    0.,
-                ),
+                ongoing(label, color::text_secondary()),
             ))
             .children(
                 self.turn_since

@@ -12,7 +12,7 @@ use super::{MARK, RowView, TranscriptView, quiet_time, step, step_line};
 use crate::chat::ui::activity::{self, ActivityGroup, ActivityTool, ToolState};
 use crate::chat::ui::steps::step_output;
 use crate::chat::ui::transcript_view::links::{Beside, link_key, open_picture};
-use crate::ui::glyph::{Glyph, glyph, resting, shimmer, swap};
+use crate::ui::glyph::{Glyph, glyph, ongoing, resting, swap};
 use crate::ui::pictures::Picture;
 use crate::ui::tokens;
 use crate::ui::{self, IconButton, color, radius, space, text, tight};
@@ -68,13 +68,7 @@ impl RowView {
                         MARK,
                         color::accent(),
                     ),
-                    shimmer(
-                        SharedString::from(format!("group-words-{}", group.key)),
-                        label,
-                        color::text_secondary(),
-                        color::text(),
-                        0.,
-                    ),
+                    ongoing(label, color::text_secondary()),
                 )
             }
             None => {
@@ -288,13 +282,7 @@ impl RowView {
             div()
                 .flex_1()
                 .min_w_0()
-                .child(shimmer(
-                    SharedString::from(format!("tool-words-{}-{at}", tool.key)),
-                    words,
-                    color::text_secondary(),
-                    color::text(),
-                    (at as f32 * 0.37).fract(),
-                ))
+                .child(ongoing(words, color::text_secondary()))
                 .into_any_element()
         } else {
             h_flex()

@@ -16,7 +16,7 @@ use super::rows::{file_link, took};
 use super::{LogState, RunPanel};
 use crate::github::panel::checks_words;
 use crate::github::widgets::{check_meter, fact, fold, framed, group_label, step_pips, verdict};
-use crate::ui::glyph::{Glyph, glyph, shimmer};
+use crate::ui::glyph::{Glyph, glyph, ongoing};
 use crate::ui::tokens;
 use crate::ui::{self, Button, InteractionExt as _, card_note, color, radius, space, text};
 
@@ -51,13 +51,7 @@ fn job_line(job: &Job) -> Option<AnyElement> {
             .steps
             .iter()
             .find(|step| step.status == RunStatus::InProgress)?;
-        return Some(shimmer(
-            SharedString::from(format!("run-job-now-{}", job.id)),
-            step.name.clone(),
-            color::text_tertiary(),
-            color::text(),
-            0.,
-        ));
+        return Some(ongoing(step.name.clone(), color::text_tertiary()));
     }
     let words: SharedString = match (job.check_state(), failed_step(job)) {
         (CheckState::Failure, Some(step)) => format!("{} at {}", face.words, step.name).into(),
@@ -225,7 +219,7 @@ impl RunPanel {
                     .text_size(text::xs())
                     .children(job_line(job)),
             )
-            .child(step_pips(&format!("run-job-{id}"), &job.steps))
+            .child(step_pips(&job.steps))
             .children(
                 time_of(job.status, job.started_at, job.completed_at)
                     .filter(|_| !face.quiet)
@@ -460,13 +454,7 @@ impl RunPanel {
                     15.,
                     color::text_tertiary(),
                 )),
-                shimmer(
-                    SharedString::from(format!("{key}-reading-words")),
-                    "Reading the log",
-                    color::text_tertiary(),
-                    color::text(),
-                    0.,
-                ),
+                ongoing("Reading the log", color::text_tertiary()),
                 None,
             ),
             Some(LogState::Failed { note: why, .. }) => note(

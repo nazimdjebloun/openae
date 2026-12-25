@@ -97,13 +97,7 @@ impl Page {
                         MARK,
                         color::accent(),
                     ))
-                    .child(shimmer(
-                        "activity-thinking-words",
-                        words,
-                        color::text_secondary(),
-                        color::text(),
-                        0.,
-                    ))
+                    .child(ongoing(words, color::text_secondary()))
             }))
     }
 
@@ -190,13 +184,12 @@ impl Page {
             .on_click(move |_, _, cx| flip(cx))
             .child(mark);
         let line = if tool.state.is_running() {
-            line.child(div().flex_1().min_w_0().child(shimmer(
-                SharedString::from(format!("activity-step-words-{}", tool.key)),
-                tool.doing().1,
-                color::text_secondary(),
-                color::text(),
-                0.,
-            )))
+            line.child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(ongoing(tool.doing().1, color::text_secondary())),
+            )
         } else {
             line.child(
                 div()

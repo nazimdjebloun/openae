@@ -10,16 +10,16 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Animation, AnimationExt as _, AnyElement, AnyWindowHandle, App, AsyncApp, Bounds, Context, Div,
-    Entity, EventEmitter, FontWeight, Render, SharedString, Task, Window, WindowBounds,
-    WindowControlArea, WindowOptions, div, relative,
+    AnimationExt as _, AnyElement, AnyWindowHandle, App, AsyncApp, Bounds, Context, Div, Entity,
+    EventEmitter, FontWeight, Render, SharedString, Task, Window, WindowBounds, WindowControlArea,
+    WindowOptions, div, relative,
 };
 use host::log::LogErr as _;
 use sessions::{Backup, OpenStep};
 use settings::Settings;
 
 use crate::ui::components::{dialog_primary_button, dialog_secondary_button};
-use crate::ui::glyph::still;
+use crate::ui::glyph::{short_loop, still};
 use crate::ui::tokens::opening as tokens;
 use crate::ui::{self, color, motion, size, space, text, wordmark};
 
@@ -314,15 +314,11 @@ fn moving_bar() -> Div {
     let part: AnyElement = if still() {
         part.w_full().into_any_element()
     } else {
-        part.with_animation(
-            "opening-bar",
-            Animation::new(motion::pulse()).repeat(),
-            |part, along| {
-                part.left(relative(
-                    along * (1. + tokens::MOVING_PART) - tokens::MOVING_PART,
-                ))
-            },
-        )
+        part.with_animation("opening-bar", short_loop(motion::pulse()), |part, along| {
+            part.left(relative(
+                along * (1. + tokens::MOVING_PART) - tokens::MOVING_PART,
+            ))
+        })
         .into_any_element()
     };
     div()

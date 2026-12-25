@@ -4,9 +4,9 @@ use std::time::Duration;
 
 use gpui_kit::component::v_flex;
 use gpui_kit::prelude::*;
-use gpui_kit::{Animation, AnimationExt as _, AnyElement, Div, ElementId, div, px, relative};
+use gpui_kit::{AnimationExt as _, AnyElement, Div, ElementId, div, px, relative};
 
-use crate::ui::glyph::{bump, once, still};
+use crate::ui::glyph::{bump, once, short_loop, still};
 use crate::ui::tokens::{color, space};
 
 /// Lets a light pass over `row`; `turn` is its place among its siblings,
@@ -17,7 +17,7 @@ pub fn skeleton(id: impl Into<ElementId>, turn: usize, row: Div) -> AnyElement {
     }
     row.with_animation(
         id,
-        Animation::new(Duration::from_millis(1300)).repeat_synced(),
+        short_loop(Duration::from_millis(1300)),
         move |row, t| row.opacity(0.45 + 0.55 * bump(t - 0.3 - 0.08 * (turn % 7) as f32, 0.3)),
     )
     .into_any_element()

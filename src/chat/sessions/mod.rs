@@ -45,7 +45,7 @@ use settings::SessionFilter;
 
 use crate::chat::store::{ChatEvent, ChatStore, ConversationRow, HarnessKind, Standing};
 use crate::chat::ui::brand::{Harness, display_model_name};
-use crate::ui::glyph::{Glyph, glyph, resting, shimmer};
+use crate::ui::glyph::{Glyph, glyph, ongoing, resting};
 use crate::ui::{self, ActionMenu, PromptField, color, radius, size, space, text};
 use crate::when;
 

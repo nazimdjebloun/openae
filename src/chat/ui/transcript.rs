@@ -36,7 +36,7 @@ use gpui_kit::{
 use crate::chat::store::{HarnessKind, NoticeLine};
 use crate::chat::ui::activity::ToolState;
 use crate::chat::ui::sent::{ChatChips, sent_files, split_files};
-use crate::ui::glyph::{Glyph, glyph, resting, shimmer};
+use crate::ui::glyph::{Glyph, glyph, ongoing, resting};
 use crate::ui::pictures;
 use crate::ui::runtime;
 use crate::ui::tokens::{color, radius, size, space, text};
@@ -408,13 +408,7 @@ pub fn compacted_line(id: &str, state: ToolState, why: &str) -> AnyElement {
             14.,
             color::accent(),
         );
-        let words = shimmer(
-            SharedString::from(format!("compacting-words-{id}")),
-            "Compacting the conversation…",
-            color::text_secondary(),
-            color::text(),
-            0.,
-        );
+        let words = ongoing("Compacting the conversation…", color::text_secondary());
         return marked_line(mark, color::text_secondary(), words);
     }
     let (tint, words) = match state {

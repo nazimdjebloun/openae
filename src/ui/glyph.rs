@@ -1,10 +1,11 @@
 //! Animated status glyphs and text, and the springs and one-shots every
 //! component moves with.
 //!
-//! Every glyph is painted as vector paths on one canvas instead of being
-//! built from moving `div`s: GPUI snaps a `div` to whole pixels, so a dot
-//! that travels three pixels steps through three positions and reads as
-//! jitter. Paths keep their sub-pixel position, so small motion stays smooth.
+//! A glyph that holds still or plays once is painted as vector paths on one
+//! canvas instead of being built from moving `div`s: GPUI snaps a `div` to
+//! whole pixels, so a dot that travels three pixels steps through three
+//! positions and reads as jitter. One that loops is a stack of pictures that
+//! move without a view being drawn again (`loops.rs`).
 //!
 //! The glyphs share a 16-unit box, one stroke weight and one timing idea: a
 //! quick move, then a rest. What an agent *does* is a 3×3 dot matrix whose
@@ -15,15 +16,19 @@
 use std::time::Duration;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{Animation, AnimationExt as _, AnyElement, Div, ElementId, Rgba, div, px};
+use gpui_kit::{Animation, AnyElement, Div, ElementId, Rgba, div, px};
 
 mod board;
+mod loops;
 mod motion;
 mod paint;
 mod pen;
 
 pub use board::{Board, board};
-pub use motion::{arrive, bump, entrance, on, once, pop, quick, shake, shimmer, snap, still, swap};
+pub use loops::{breathing_bar, glow};
+pub use motion::{
+    arrive, bump, entrance, on, once, ongoing, pop, quick, shake, short_loop, snap, still, swap,
+};
 pub use pen::{check, drawing};
 
 use paint::paint;
@@ -91,36 +96,13 @@ pub enum Glyph {
 }
 
 impl Glyph {
-    fn period(self) -> Duration {
-        Duration::from_millis(match self {
-            Self::Think => 1500,
-            Self::Search => 1500,
-            Self::Read => 1250,
-            Self::Edit => 1800,
-            Self::Run => 900,
-            Self::Test => 1900,
-            Self::Compact => 1800,
-            Self::Stream => 1700,
-            Self::Diff => 2000,
-            Self::Terminal => 1900,
-            Self::Browser => 1300,
-            Self::Agents(_) => 1100,
-            Self::Spin => 1400,
-            Self::Waiting => 1700,
-            Self::Ask | Self::Permission => 2400,
-            Self::Limit(_) => 12_000,
-            Self::Error => 3000,
-            Self::Queued => 2000,
-            Self::Paused => 3200,
-            Self::Stopped | Self::Draft => 3600,
-            Self::Done => 620,
-            Self::Halo => 1400,
-            Self::Ping => 420,
-        })
-    }
-
-    fn once(self) -> bool {
-        matches!(self, Self::Done | Self::Ping)
+    /// How long one that plays once takes; `None` for the others.
+    fn length(self) -> Option<Duration> {
+        match self {
+            Self::Done => Some(Duration::from_millis(620)),
+            Self::Ping => Some(Duration::from_millis(420)),
+            _ => None,
+        }
     }
 
     /// A number that tells glyphs apart, so a slot that changes glyph starts
@@ -168,21 +150,19 @@ impl Glyph {
     }
 }
 
-/// `kind` at `size` pixels square. The id keeps the animation's place, so a
-/// one-shot glyph replays when its id changes.
+/// `kind` at `size` pixels square. A one-shot glyph replays when its id
+/// changes.
 pub fn glyph(id: impl Into<ElementId>, kind: Glyph, size: f32, tint: Rgba) -> AnyElement {
-    let slot = div().flex_shrink_0().size(px(size));
     if still() {
-        return slot
-            .child(drawing(tint, move |pen| paint(kind, kind.still(), pen)))
-            .into_any_element();
+        return resting(kind, size, tint).into_any_element();
     }
-    let animation = Animation::new(kind.period());
-    let draw = move |slot: Div, t| slot.child(drawing(tint, move |pen| paint(kind, t, pen)));
-    if kind.once() {
-        return entrance(id, slot, animation, draw).into_any_element();
+    if let Some(length) = kind.length() {
+        let slot = div().flex_shrink_0().size(px(size));
+        let draw = move |slot: Div, t| slot.child(drawing(tint, move |pen| paint(kind, t, pen)));
+        return entrance(id, slot, Animation::new(length), draw).into_any_element();
     }
-    slot.with_animation(id, animation.repeat_synced(), draw)
+    loops::glyph(kind, size, tint)
+        .unwrap_or_else(|| resting(kind, size, tint))
         .into_any_element()
 }
 

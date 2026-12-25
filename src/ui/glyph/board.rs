@@ -6,7 +6,6 @@
 //! told apart without its color or its motion. Only a state something is
 //! going on in keeps moving; the others come to rest and cost nothing.
 
-use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use gpui_kit::prelude::*;
@@ -14,6 +13,7 @@ use gpui_kit::{
     Animation, AnimationExt as _, AnyElement, App, ElementId, IntoElement, Rgba, Window, div, px,
 };
 
+use super::loops;
 use super::motion::{bump, ease_in_out, ease_out, shake, still};
 use super::paint::around;
 use super::pen::drawing;
@@ -50,18 +50,16 @@ const TURN: f32 = 0.32;
 /// How long the longest entrance lasts, with the turn before it.
 const ENTRANCE: Duration = Duration::from_millis(720);
 /// The space between two dots, in the 16-unit box.
-const PITCH: f32 = 4.8;
+pub(super) const PITCH: f32 = 4.8;
 
 impl Board {
-    /// The length of its loop in seconds; `None` for one that rests.
-    fn period(self) -> Option<f32> {
+    /// The moment of its loop, from 0 to 1, that stands for a state while the
+    /// board turns into it, and when motion is off. `loops.rs` has the loop.
+    fn moment(self) -> f32 {
         match self {
-            Self::Working | Self::Retrying => Some(1.4),
-            Self::Asking => Some(2.),
-            Self::Waiting => Some(2.8),
-            Self::Limit => Some(2.8),
-            Self::Queued => Some(1.6),
-            Self::Idle | Self::Failed | Self::Stopped | Self::Done => None,
+            Self::Working | Self::Retrying => 0.28,
+            Self::Limit => 0.45,
+            _ => 0.,
         }
     }
 
@@ -77,9 +75,9 @@ impl Board {
         }
     }
 
-    /// How bright dot `ix` is, `t` through the loop and `since` seconds after
-    /// the state began.
-    fn light(self, ix: usize, t: f32, since: f32) -> f32 {
+    /// How bright dot `ix` is, `since` seconds after the state began.
+    fn light(self, ix: usize, since: f32) -> f32 {
+        let t = self.moment();
         let (column, row) = (ix % 3, ix / 3);
         let (x, y) = (column as f32 - 1., row as f32 - 1.);
         match self {
@@ -156,16 +154,6 @@ impl Board {
         }
     }
 
-    /// The light that stands for the state when motion is off.
-    fn resting_light(self, ix: usize) -> f32 {
-        let t = match self {
-            Self::Working | Self::Retrying => 0.28,
-            Self::Limit => 0.45,
-            _ => 0.,
-        };
-        self.light(ix, t, f32::MAX)
-    }
-
     /// How far apart the dots are: a stopped board draws in to a frame.
     fn spread(self) -> f32 {
         if self == Self::Stopped { 0.8 } else { 1. }
@@ -223,22 +211,21 @@ fn draw(id: ElementId, state: Board, size: f32, window: &mut Window, cx: &mut Ap
     });
     let slot = div().flex_shrink_0().size(px(size));
     let entering = turned.is_some_and(|at| at.elapsed() < ENTRANCE);
-    if still() || (state.period().is_none() && !entering) {
+    if still() || !entering {
+        if let Some(moving) = loops::board(state, size, state.tint()).filter(|_| !still()) {
+            return moving.into_any_element();
+        }
         return slot
             .child(drawing(state.tint(), move |pen| {
                 for ix in 0..9 {
-                    dot(pen, ix, state.resting_light(ix), state.spread(), 0.);
+                    dot(pen, ix, state.light(ix, f32::MAX), state.spread(), 0.);
                 }
             }))
             .into_any_element();
     }
-    let animation = match state.period() {
-        Some(period) => Animation::new(Duration::from_secs_f32(period)).repeat_synced(),
-        None => Animation::new(ENTRANCE),
-    };
     slot.with_animation(
         ElementId::from((id, format!("{turns}"))),
-        animation,
+        Animation::new(ENTRANCE),
         move |slot, _| slot.child(turning(before, state, turned)),
     )
     .into_any_element()
@@ -259,8 +246,8 @@ fn turning(before: Board, now: Board, turned: Option<Instant>) -> impl IntoEleme
             // The change spreads from the middle, like everything else here.
             let from_middle = ((ix % 3) as f32 - 1.).hypot((ix / 3) as f32 - 1.);
             let along = ease_out((since - from_middle * 0.05) / (TURN - 0.08));
-            let old = before.light(ix, phase(before), f32::MAX);
-            let new = now.light(ix, phase(now), since);
+            let old = before.light(ix, f32::MAX);
+            let new = now.light(ix, since);
             dot(pen, ix, old + (new - old) * along, spread, dx);
         }
     })
@@ -271,15 +258,4 @@ fn dot(pen: &mut super::pen::Pen, ix: usize, light: f32, spread: f32, dx: f32) {
     let x = 8. + ((ix % 3) as f32 - 1.) * PITCH * spread + dx;
     let y = 8. + ((ix / 3) as f32 - 1.) * PITCH * spread;
     pen.dot(x, y, 1.05 + 0.75 * light, 0.16 + 0.84 * light.min(1.));
-}
-
-/// How far a state's loop is, by one clock for every board: two chats at work
-/// move together, and a state left behind goes on from where it was.
-fn phase(state: Board) -> f32 {
-    static START: OnceLock<Instant> = OnceLock::new();
-    let Some(period) = state.period() else {
-        return 0.;
-    };
-    let run = START.get_or_init(Instant::now).elapsed().as_secs_f64();
-    (run / f64::from(period)).fract() as f32
 }

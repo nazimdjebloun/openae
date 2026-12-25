@@ -17,7 +17,7 @@ use gpui_kit::{
 use super::forge_store::ForgeStore;
 use super::panel::{Need, explain_write};
 use super::widgets::{fold, row_button};
-use crate::ui::glyph::{Glyph, glyph, on, shimmer, snap, swap};
+use crate::ui::glyph::{Glyph, glyph, on, ongoing, snap, swap};
 use crate::ui::runtime::mix;
 use crate::ui::{color, radius, space, text, tight};
 
@@ -100,12 +100,9 @@ impl Writes {
         };
         let words = &self.words;
         let line = if self.said == Stage::Busy {
-            shimmer(
-                "write-words",
+            ongoing(
                 words.trim_end_matches('…').to_owned(),
                 color::text_tertiary(),
-                color::text(),
-                0.,
             )
         } else {
             swap(

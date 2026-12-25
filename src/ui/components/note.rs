@@ -1,14 +1,14 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{Div, SharedString, Stateful, div, px};
 
-use crate::ui::glyph::{Glyph, glyph, shimmer};
+use crate::ui::glyph::{Glyph, glyph, ongoing};
 use crate::ui::tokens::{color, radius, space, text};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Icon, IconName, h_flex};
 
 /// One line of muted, centered text, for loading and empty notes. A message
-/// that ends in an ellipsis is about something still going on, so it moves:
-/// a reading glyph, and a light passing over the words.
+/// that ends in an ellipsis is about something still going on, so it gets a
+/// moving glyph.
 pub fn note(message: impl Into<SharedString>) -> Div {
     let message = message.into();
     let row = h_flex()
@@ -27,13 +27,7 @@ pub fn note(message: impl Into<SharedString>) -> Div {
                 16.,
                 color::text_secondary(),
             ))
-            .child(shimmer(
-                "note-words",
-                words.to_owned(),
-                color::text_tertiary(),
-                color::text(),
-                0.,
-            )),
+            .child(ongoing(words.to_owned(), color::text_tertiary())),
         None => row.child(message),
     }
 }
