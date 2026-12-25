@@ -14,10 +14,10 @@ workspace = true
 # elsewhere), as used by Alacritty.
 alacritty_terminal = { version = "0.26", default-features = false }
 futures.workspace = true
-host.workspace = true
 parking_lot.workspace = true
 
 [target.'cfg(windows)'.dependencies]
+host.workspace = true
 windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_Console", "Win32_System_Diagnostics_ToolHelp"] }
 
 [target.'cfg(unix)'.dependencies]

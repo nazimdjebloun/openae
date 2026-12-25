@@ -113,16 +113,29 @@ impl ShellProcess {
         if group == self.pid {
             return None;
         }
+        let both = format!("{group},{}", self.pid);
         let output = std::process::Command::new("ps")
-            .args(["-o", "comm=", "-p", &group.to_string()])
+            .args(["-o", "pid=,ppid=,comm=", "-p", &both])
             .output()
             .ok()?;
-        let name = String::from_utf8_lossy(&output.stdout);
-        let name = name.trim().rsplit('/').next().unwrap_or_default();
-        Some(if name.is_empty() {
-            "a program".to_owned()
-        } else {
-            name.to_owned()
-        })
+        let listed = String::from_utf8_lossy(&output.stdout);
+        let programs: Vec<(u32, u32, &str)> = listed.lines().filter_map(program).collect();
+        let of = |pid: u32| programs.iter().find(|(other, ..)| *other == pid);
+        let Some((_, parent, name)) = of(group) else {
+            return Some("a program".to_owned());
+        };
+        // A Mac's `login` starts the shell and stays above it, so there the
+        // shell itself is what `login` started.
+        let by_login = of(self.pid).is_some_and(|(.., name)| *name == "login");
+        (!by_login || *parent != self.pid).then(|| (*name).to_owned())
     }
+}
+
+/// A line of `ps`: a process, its parent, and its program's name.
+#[cfg(unix)]
+fn program(line: &str) -> Option<(u32, u32, &str)> {
+    let (pid, rest) = line.trim().split_once(char::is_whitespace)?;
+    let (parent, path) = rest.trim_start().split_once(char::is_whitespace)?;
+    let name = path.trim().rsplit('/').next()?;
+    Some((pid.parse().ok()?, parent.parse().ok()?, name))
 }
