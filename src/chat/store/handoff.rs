@@ -173,6 +173,11 @@ impl ChatStore {
         }
 
         let title = record.title;
+        let moved = plan
+            .destination
+            .as_ref()
+            .map(|to| to.about.clone())
+            .filter(|about| !about.is_empty());
         let project_root = plan.folder.to_string_lossy().into_owned();
         let returning = plan.earlier_session.is_some();
         let stored = self
@@ -200,6 +205,7 @@ impl ChatStore {
                     messages: snapshot.messages,
                     returning: snapshot.returning,
                     written: None,
+                    moved,
                     budget_chars: budget,
                 };
                 let (mut input, fits) = smol::unblock(move || {
@@ -699,6 +705,8 @@ struct Prepared {
 pub(super) struct Destination {
     pub(super) checkout: i64,
     pub(super) folder: PathBuf,
+    /// What the agent is told of the move.
+    pub(super) about: String,
 }
 
 /// What a provider switch was asked to do, fixed when it starts.

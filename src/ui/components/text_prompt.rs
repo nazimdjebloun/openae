@@ -11,7 +11,7 @@ use gpui_kit::{App, Entity, Focusable as _, SharedString, Window, div, px};
 
 use super::dialog::{
     CONFIRM_WIDTH, DIALOG_WIDTH, confirmation_card, dialog_frame, dialog_primary_button,
-    dialog_secondary_button, styled_dialog,
+    dialog_secondary_button, question_card, styled_dialog,
 };
 use crate::ui::tokens::{color, space, text};
 
@@ -233,6 +233,51 @@ pub fn confirm_with_choice(
         danger: true,
     };
     ask(window, cx, question, on_ok);
+}
+
+/// One way out of a [`decide`] dialog: its button, and what that does.
+pub type Answer = (SharedString, Rc<dyn Fn(&mut Window, &mut App)>);
+
+/// Tells the user of something with two ways on, besides leaving it: the
+/// `first`, which Enter takes, and the `second`.
+pub fn decide(
+    window: &mut Window,
+    cx: &mut App,
+    title: impl Into<SharedString>,
+    body: impl Into<SharedString>,
+    first: Answer,
+    second: Option<Answer>,
+) {
+    let (title, body): (SharedString, SharedString) = (title.into(), body.into());
+    window.open_dialog(cx, move |dialog, _, _| {
+        let on_enter = first.1.clone();
+        let (first_label, on_first) = first.clone();
+        let mut answers = vec![dialog_secondary_button(
+            "decide-cancel",
+            "Cancel",
+            |_, window, cx| window.close_dialog(cx),
+        )];
+        answers.extend(second.clone().map(|(label, act)| {
+            dialog_secondary_button("decide-second", label, move |_, window, cx| {
+                window.close_dialog(cx);
+                act(window, cx);
+            })
+        }));
+        answers.push(dialog_primary_button(
+            "decide-first",
+            first_label,
+            move |_, window, cx| {
+                window.close_dialog(cx);
+                on_first(window, cx);
+            },
+        ));
+        styled_dialog(dialog, DIALOG_WIDTH)
+            .on_ok(move |_, window, cx| {
+                on_enter(window, cx);
+                true
+            })
+            .child(question_card(title.clone(), body.clone(), None, answers))
+    });
 }
 
 struct Question {

@@ -70,5 +70,7 @@ pub use side_panel::{SLIDE, SidePanelState, side_panel, side_panel_header};
 pub use skeleton::skeleton;
 pub use surface::{card, main_card, main_card_corners};
 pub use tabs::{TabEnd, tab, tab_strip};
-pub use text_prompt::{PromptField, alert, alert_error, confirm, confirm_with_choice, text_prompt};
+pub use text_prompt::{
+    Answer, PromptField, alert, alert_error, confirm, confirm_with_choice, decide, text_prompt,
+};
 pub use wordmark::wordmark;

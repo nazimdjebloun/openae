@@ -1,6 +1,6 @@
 //! What openAE itself offers its agents: terminals, a browser, the tabs of
-//! its window, the project's repo on GitHub, other chats, and the one they
-//! work in.
+//! its window, the project's repo on GitHub, other chats, the one they work
+//! in, and a worktree that is done with.
 //!
 //! They are for showing the user something and for what an agent can't do
 //! with its own tools. There are none for reading files, searching or running
@@ -32,6 +32,7 @@ mod tabs;
 mod terminals;
 #[cfg(test)]
 mod tests;
+mod worktrees;
 
 pub(crate) use chats::told as told_chat;
 pub(crate) use github::{RepoAsk, ShownRepo};
@@ -137,6 +138,7 @@ pub(crate) fn offered() -> Vec<ToolSpec> {
     tools.extend(tabs::specs());
     tools.extend(github::specs());
     tools.extend(chats::specs());
+    tools.extend(worktrees::specs());
     tools.push(conversation::spec());
     tools
 }
@@ -253,6 +255,7 @@ enum Kit {
     GitHub,
     Chats,
     ThisChat,
+    Worktrees,
 }
 
 impl Kit {
@@ -260,6 +263,7 @@ impl Kit {
     fn of(tool: &str) -> Self {
         match tool {
             sessions::READ_TOOL => Self::ThisChat,
+            "worktree_remove" => Self::Worktrees,
             "file_open" | "file_note" | "diff_open" | "history_open" | "tab_list" | "tab_show"
             | "tab_close" => Self::Tabs,
             "github_open" | "github_list" | "pr_read" | "pr_reply" | "pr_draft" | "issue_read"
@@ -285,7 +289,8 @@ fn answer(
             let allow_all = caller.as_ref().is_some_and(|caller| caller.allow_all);
             let consent = match &caller {
                 Some(caller) => match kit {
-                    Kit::Tabs | Kit::ThisChat => Task::ready(Consent::Free),
+                    // The user is asked for good when it comes to it.
+                    Kit::Tabs | Kit::ThisChat | Kit::Worktrees => Task::ready(Consent::Free),
                     Kit::GitHub => github::consent(caller, tool, arguments, cx),
                     Kit::Chats => chats::consent(store, caller, tool, arguments, cx),
                     Kit::Browser => Task::ready(browser::consent(caller, tool, arguments, cx)),
@@ -312,6 +317,7 @@ fn answer(
             let given = match &caller {
                 Some(caller) => match kit {
                     Kit::ThisChat => conversation::call(store, caller, arguments, cx),
+                    Kit::Worktrees => worktrees::call(store, caller, arguments, cx),
                     Kit::Tabs => tabs::call(caller, tool, arguments, cx),
                     Kit::GitHub => github::call(caller, tool, arguments, cx),
                     Kit::Chats => chats::call(store, caller, tool, arguments, cx),

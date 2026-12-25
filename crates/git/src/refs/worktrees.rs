@@ -4,6 +4,7 @@ use std::path::PathBuf;
 
 use gix::bstr::ByteSlice;
 
+use crate::checkouts::MADE;
 use crate::error::GitError;
 use crate::repo::{Head, RepoInfo, WorktreeId, clean, head, open_gix, read_error};
 
@@ -24,6 +25,8 @@ pub struct WorktreeEntry {
     pub locked: Option<String>,
     /// Its folder is gone, so `git worktree prune` would remove it.
     pub prunable: bool,
+    /// openAE made it ([`crate::mark_made`]).
+    pub made: bool,
 }
 
 /// The main worktree, then the linked ones in git-dir order.
@@ -47,6 +50,7 @@ pub(crate) fn read_worktrees_in(
         is_main: true,
         locked: None,
         prunable: false,
+        made: false,
     }];
     for proxy in repo.worktrees().map_err(|err| error(err.to_string()))? {
         let id = WorktreeId(clean(proxy.git_dir()));
@@ -58,6 +62,7 @@ pub(crate) fn read_worktrees_in(
                 .unwrap_or_default()
         });
         let prunable = proxy.is_prunable();
+        let made = proxy.git_dir().join(MADE).is_file();
         let head = proxy
             .into_repo_with_possibly_inaccessible_worktree()
             .ok()
@@ -70,6 +75,7 @@ pub(crate) fn read_worktrees_in(
             is_main: false,
             locked,
             prunable,
+            made,
         });
     }
     Ok(worktrees)

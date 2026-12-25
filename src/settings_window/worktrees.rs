@@ -23,6 +23,7 @@ use projects::folder_name;
 use super::SettingsWindow;
 use super::controls::{Setting, group, stacked_row};
 use crate::chat::at_work;
+use crate::chat::store::FolderChats;
 use crate::project_store::ProjectStore;
 use crate::settings_store::SettingsStore;
 use crate::ui::{self, Button, color, space, text};
@@ -31,8 +32,11 @@ use crate::worktrees::places::{Found, Place, PlaceKind, Step, Wanted};
 use crate::worktrees::rows::{Line, RowAction, count, disk_size};
 use crate::worktrees::{self, removal};
 
-/// The user wants to work in a worktree.
-pub(super) struct OpenWorktree(PathBuf);
+/// The user wants to work in a worktree, maybe in a window of its own.
+pub(super) struct OpenWorktree {
+    path: PathBuf,
+    new_window: bool,
+}
 
 /// All worktrees there are, as the page lists them.
 pub(super) struct WorktreesPage {
@@ -44,6 +48,8 @@ pub(super) struct WorktreesPage {
     places: Option<Vec<Place>>,
     unknown: Vec<PathBuf>,
     states: HashMap<PathBuf, Option<WorktreeState>>,
+    /// The folders that were left behind when Git let go of their worktree.
+    leftovers: HashSet<PathBuf>,
     sizes: HashMap<PathBuf, u64>,
     /// Sizes are still being added up.
     reading: bool,
@@ -83,6 +89,7 @@ impl WorktreesPage {
             places: None,
             unknown: Vec::new(),
             states: HashMap::new(),
+            leftovers: HashSet::new(),
             sizes: HashMap::new(),
             reading: false,
             stop: Arc::default(),
@@ -170,10 +177,16 @@ impl WorktreesPage {
                     found.map(|found| &found.path).chain(&unknown).collect();
                 self.sizes.retain(|path, _| listed.contains(path));
                 self.states.retain(|path, _| listed.contains(path));
+                self.leftovers.retain(|path| listed.contains(path));
                 self.places = Some(places);
                 self.unknown = unknown;
             }
-            Step::State(path, state) => {
+            Step::State(path, state, leftover) => {
+                if leftover {
+                    self.leftovers.insert(path.clone());
+                } else {
+                    self.leftovers.remove(&path);
+                }
                 self.states.insert(path, state);
             }
             Step::Size(path, size) => {
@@ -184,7 +197,13 @@ impl WorktreesPage {
 
     fn act(&mut self, path: &Path, action: RowAction, cx: &mut Context<Self>) {
         match action {
-            RowAction::Open => cx.emit(OpenWorktree(path.to_path_buf())),
+            RowAction::Open | RowAction::OpenWindow => cx.emit(OpenWorktree {
+                path: path.to_path_buf(),
+                new_window: action == RowAction::OpenWindow,
+            }),
+            RowAction::Stay => removal::stay(path, &self.projects, cx),
+            // These rows name neither.
+            RowAction::OpenChat(_) | RowAction::OpenPull(_) => {}
             RowAction::Remove => removal::ask(path, &self.projects, self.window, cx),
             RowAction::CleanUp => removal::clean_up(path, &self.projects, self.window, cx),
         }
@@ -206,13 +225,24 @@ impl WorktreesPage {
             let store = at_work::store_of(&found.project.1, cx)?;
             Some(store.read(cx).chats_in(checkout.id))
         });
+        // The chats themselves are for the project's own tab.
+        let chats = chats.map(|chats| FolderChats {
+            chats: Vec::new(),
+            ..chats
+        });
+        let leftover = self.leftovers.contains(&found.path);
         Line {
             path: found.path.clone(),
             name: folder_name(&found.path).into(),
             there: found.there,
             locked: found.locked,
             ours: found.ours,
-            repo_gone: found.there && !found.repo_there,
+            leftover,
+            leaving: found
+                .checkout
+                .as_ref()
+                .is_some_and(|checkout| self.is_leaving(checkout.id, cx)),
+            repo_gone: found.there && !found.repo_there && !leftover,
             unread: match (state, &known) {
                 (_, Some(_)) => None,
                 (None, None) => Some("Looking…"),
@@ -226,6 +256,11 @@ impl WorktreesPage {
             doing: worktrees::doing(self.projects.read(cx), &found.path, found.checkout.as_ref()),
             ..Line::default()
         }
+    }
+
+    fn is_leaving(&self, checkout: i64, cx: &App) -> bool {
+        let checkout = self.projects.read(cx).checkout(checkout);
+        checkout.is_some_and(|checkout| checkout.leaving)
     }
 
     fn section(&self, id: usize, place: &Place, cx: &App) -> Section {
@@ -360,7 +395,7 @@ impl SettingsWindow {
         let (settings, handle) = (self.settings.clone(), window.window_handle());
         let page = cx.new(|cx| WorktreesPage::new(settings, projects, handle, cx));
         cx.subscribe_in(&page, window, |this, _, open: &OpenWorktree, window, cx| {
-            let path = open.0.clone();
+            let (path, new_window) = (open.path.clone(), open.new_window);
             if let Some((target, workspace)) = this.workspace(cx) {
                 this.close(window);
                 cx.defer(move |cx| {
@@ -368,7 +403,11 @@ impl SettingsWindow {
                         .update(cx, |_, window, cx| {
                             window.activate_window();
                             workspace.update(cx, |workspace, cx| {
-                                workspace.open_path(path, window, cx);
+                                if new_window {
+                                    workspace.open_path_window(path, window, cx);
+                                } else {
+                                    workspace.open_path(path, window, cx);
+                                }
                             });
                         })
                         .ok();

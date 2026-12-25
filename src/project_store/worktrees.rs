@@ -11,6 +11,7 @@ use std::sync::Arc;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, SharedString, Task};
+use host::log::LogErr as _;
 use projects::state::{CheckoutLayout, WorkspaceState};
 use projects::{Project, ProjectId, folder_name, path_key};
 use sessions::{Worktree, WorktreeSetup};
@@ -30,6 +31,10 @@ pub struct Checkout {
     pub ours: bool,
     /// The branch it was made from.
     pub base_branch: Option<String>,
+    /// The branch checked out there, as far as openAE knows.
+    pub branch: Option<String>,
+    /// It goes as soon as no program uses its folder.
+    pub leaving: bool,
     /// It was removed; its chats can still be read.
     pub removed: bool,
 }
@@ -52,7 +57,67 @@ impl Checkout {
             is_main: false,
             ours: worktree.ours,
             base_branch: worktree.base_branch.clone(),
+            branch: worktree.branch.clone(),
+            leaving: worktree.removal.is_some(),
             removed: worktree.removed_at.is_some(),
+        }
+    }
+
+    /// The branch it had. openAE names a worktree's folder after its branch,
+    /// which is what is left of those made before branches were kept.
+    pub fn branch_name(&self) -> String {
+        self.branch
+            .clone()
+            .unwrap_or_else(|| folder_name(&self.path))
+    }
+}
+
+/// What a new worktree is to have checked out.
+#[derive(Clone, Debug)]
+pub enum NewWorktree {
+    /// A new branch, named after the work these words ask for.
+    Work(String),
+    /// What the user typed: a branch that is there already, or the name of a
+    /// new one, or words about the work. In a folder of theirs, if they gave
+    /// one.
+    Typed {
+        text: String,
+        folder: Option<PathBuf>,
+    },
+    /// A branch that is there already, in this folder if it is free.
+    Branch { name: String, folder: PathBuf },
+}
+
+impl NewWorktree {
+    /// Makes it for the repo at `main`. Blocking.
+    fn make(
+        &self,
+        main: &Path,
+        root: &Path,
+        copy: &[String],
+    ) -> Result<git::MadeWorktree, git::GitError> {
+        match self {
+            Self::Work(words) => {
+                git::make_worktree(main, root, &git::worktree_name(words), None, copy)
+            }
+            Self::Branch { name, folder } => {
+                git::make_worktree_of(main, root, name, Some(folder), copy)
+            }
+            Self::Typed { text, folder } => {
+                let (text, folder) = (text.trim(), folder.as_deref());
+                if git::find_branch(main, text).is_some() {
+                    return git::make_worktree_of(main, root, text, folder, copy);
+                }
+                // One word is a name to take as it is: `feature/login`.
+                let is_name =
+                    !text.contains(char::is_whitespace) && git::branch_name_problem(text).is_none();
+                let name = if is_name {
+                    text.to_owned()
+                } else {
+                    git::worktree_name(text)
+                };
+                git::make_worktree(main, root, &name, folder, copy)
+            }
         }
     }
 }
@@ -78,6 +143,45 @@ impl ProjectStore {
         main.into_iter().chain(worktrees).collect()
     }
 
+    /// The ones of [`Self::checkouts`] that can be gone to: a folder may have
+    /// been deleted behind openAE's back.
+    pub fn checkouts_there(&self, project: &ProjectId) -> Vec<Checkout> {
+        let mut found = self.checkouts(project);
+        found.retain(|checkout| !self.gone.contains(&checkout.id));
+        found
+    }
+
+    /// Looks which worktrees still have their folder, in the background.
+    pub(super) fn look_at_worktrees(&mut self, cx: &mut Context<Self>) {
+        let folders: Vec<(i64, PathBuf)> = self
+            .worktrees
+            .iter()
+            .filter(|worktree| worktree.removed_at.is_none())
+            .map(|worktree| (worktree.id, worktree.path.clone()))
+            .collect();
+        if folders.is_empty() {
+            return;
+        }
+        let look = cx.background_spawn(async move {
+            folders
+                .into_iter()
+                .filter(|(_, folder)| !folder.is_dir())
+                .map(|(id, _)| id)
+                .collect()
+        });
+        cx.spawn(async move |this, cx| {
+            let gone = look.await;
+            this.update(cx, |this, cx| {
+                if this.gone != gone {
+                    this.gone = gone;
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     /// The project's own folder.
     pub fn main_checkout(&self, project: &ProjectId) -> Option<Checkout> {
         self.registry.get(project).map(|project| Checkout {
@@ -87,6 +191,8 @@ impl ProjectStore {
             is_main: true,
             ours: false,
             base_branch: None,
+            branch: None,
+            leaving: false,
             removed: false,
         })
     }
@@ -296,7 +402,9 @@ impl ProjectStore {
                 path: projects::normalize_path(path),
                 base_branch: None,
                 base_commit: None,
+                branch: None,
                 ours,
+                removal: None,
                 created_at: unix_now_ms(),
                 removed_at: None,
             },
@@ -329,20 +437,61 @@ impl ProjectStore {
         cx.notify();
     }
 
-    /// Makes a worktree of `project` for the work `words` ask for, from the
-    /// last commit in its folder. `chosen` is the place the settings name.
+    /// What the user was told would be lost with the worktree `id`, which goes
+    /// as soon as its folder is free.
+    pub fn agreed_loss(&self, id: i64) -> Option<git::AtStake> {
+        let worktree = self.worktrees.iter().find(|worktree| worktree.id == id)?;
+        serde_json::from_str(worktree.removal.as_deref()?)
+            .log_err("worktrees", "read what a worktree's removal was agreed on")
+    }
+
+    /// Has the worktree `id` go once its folder is free, with what the user
+    /// was told would be lost, or has it stay after all.
+    pub fn set_leaving(&mut self, id: i64, agreed: Option<&git::AtStake>, cx: &mut Context<Self>) {
+        let agreed = agreed.and_then(|agreed| {
+            serde_json::to_string(agreed).log_err("worktrees", "keep what a removal was agreed on")
+        });
+        let Some(worktree) = self
+            .worktrees
+            .iter_mut()
+            .find(|worktree| worktree.id == id && worktree.removal != agreed)
+        else {
+            return;
+        };
+        worktree.removal.clone_from(&agreed);
+        self.store(cx, move |db| db.set_worktree_removal(id, agreed.as_deref()));
+        cx.notify();
+    }
+
+    /// Keeps which branch is checked out in the worktree `id`, for when it is
+    /// gone and a chat wants it back.
+    pub fn keep_branch(&mut self, id: i64, branch: &str, cx: &mut Context<Self>) {
+        let Some(worktree) = self
+            .worktrees
+            .iter_mut()
+            .find(|worktree| worktree.id == id && worktree.branch.as_deref() != Some(branch))
+        else {
+            return;
+        };
+        worktree.branch = Some(branch.to_owned());
+        let branch = branch.to_owned();
+        self.store(cx, move |db| db.set_worktree_branch(id, &branch));
+    }
+
+    /// Makes a worktree of `project` with `what` checked out. A new branch
+    /// starts from the last commit in the project's folder. `chosen` is the
+    /// place the settings name.
     /// The project's files come along as set up; its command is not run.
     pub fn make_worktree(
         &mut self,
         project: &ProjectId,
-        words: &str,
+        what: NewWorktree,
         chosen: Option<PathBuf>,
         cx: &mut Context<Self>,
     ) -> Task<Result<NewCheckout, String>> {
         let Some(main) = self.main_checkout(project) else {
             return Task::ready(Err("That project is no longer in the list.".to_owned()));
         };
-        let name = git::worktree_name(words);
         let copy = self.worktree_setup(project).copy;
         let project = project.clone();
         // One after the other: two at once could pick the same name.
@@ -350,7 +499,7 @@ impl ProjectStore {
         let made = cx.background_spawn(async move {
             let _turn = turn.lock().await;
             let root = crate::worktrees::root_for(&main.path, chosen.as_deref());
-            git::make_worktree(&main.path, &root, &name, &copy)
+            what.make(&main.path, &root, &copy)
         });
         cx.spawn(async move |this, cx| {
             let made = made.await.map_err(|error| error.to_string())?;
@@ -367,7 +516,9 @@ impl ProjectStore {
                         path: projects::normalize_path(&made.path),
                         base_branch: made.base_branch,
                         base_commit: Some(made.base_commit),
+                        branch: Some(made.branch),
                         ours: true,
+                        removal: None,
                         created_at: unix_now_ms(),
                         removed_at: None,
                     },
@@ -401,6 +552,7 @@ impl ProjectStore {
             return;
         };
         worktree.removed_at = Some(now);
+        worktree.removal = None;
         self.layouts.remove(&id);
         self.store(cx, move |db| db.remove_worktree(id, now).map(drop));
         cx.notify();

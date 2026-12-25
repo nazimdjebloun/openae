@@ -3,16 +3,46 @@
 use crate::ui::Button;
 use gpui_kit::component::IconName;
 use gpui_kit::component::dock::DockPlacement;
+use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{TitleBar, h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, ClickEvent, Div, FontWeight, div, hsla};
+use gpui_kit::{AnyElement, ClickEvent, Div, FontWeight, Rgba, SharedString, div, hsla};
 
+use crate::chat::store::FolderChats;
 use crate::commands::{self, ShowWorktrees};
-use crate::project_store::Folder;
+use crate::project_store::{Checkout, Folder};
 use crate::ui::{self, color, size, space, text};
+use crate::worktrees::rows::count;
 
-use super::{Panel, Workspace, dispatch, new_tab};
+use super::{Panel, Workspace, new_tab};
+
+/// What goes on in a folder of the project, for the menu that lists them.
+fn folder_words(folder: &Checkout, chats: &FolderChats) -> (SharedString, Rgba) {
+    let quiet = color::text_tertiary();
+    if folder.leaving {
+        return ("Goes once no program uses its folder".into(), quiet);
+    }
+    if let [kind, more @ ..] = &chats.waiting[..] {
+        let words = match more.len() {
+            0 => format!("{} is waiting for you", kind.label()),
+            more => format!("{} agents are waiting for you", more + 1),
+        };
+        return (words.into(), color::warning());
+    }
+    if let [kind, more @ ..] = &chats.working[..] {
+        let words = match more.len() {
+            0 => format!("{} is working", kind.label()),
+            more => format!("{} agents are working", more + 1),
+        };
+        return (words.into(), color::accent());
+    }
+    let words = match chats.count {
+        0 => "No chats".to_owned(),
+        many => count(many, "chat"),
+    };
+    (words.into(), quiet)
+}
 
 impl Workspace {
     // Rendering --------------------------------------------------------------
@@ -87,25 +117,81 @@ impl Workspace {
         )
     }
 
-    /// Which of the project's folders is on show, once it has more than its
-    /// own. It opens the tab that lists them.
+    /// Which of the project's folders is on show, and the way to its others:
+    /// for any project that can have worktrees.
     fn folder_button(&self, cx: &Context<Self>) -> Option<impl IntoElement> {
         let shown = self.checkout.as_ref()?;
-        let others = self.projects.read(cx).checkouts(&shown.project).len() > 1;
-        (others || !shown.is_main).then(|| {
+        let folders = self.projects.read(cx).checkouts_there(&shown.project);
+        if folders.len() < 2 && !self.chats.read(cx).can_have_worktrees() {
+            return None;
+        }
+        let (this, chats, current) = (cx.weak_entity(), self.chats.clone(), shown.id);
+        let button = Button::new("title-folder")
+            .label(shown.name())
+            .ghost()
+            .xsmall()
+            .dropdown_caret(true)
+            .tooltip("Project folder and worktrees")
+            .dropdown_menu(move |mut menu, _, cx| {
+                for folder in &folders {
+                    let doing = folder_words(folder, &chats.read(cx).chats_in(folder.id));
+                    let name = folder.name();
+                    let (this, folder) = (this.clone(), folder.clone());
+                    menu = menu.item(
+                        PopupMenuItem::element(move |_, _| {
+                            let (words, tint) = doing.clone();
+                            v_flex()
+                                .child(name.clone())
+                                .child(div().text_size(text::xs()).text_color(tint).child(words))
+                        })
+                        .checked(folder.id == current)
+                        .on_click(move |event, window, cx| {
+                            let apart = event.modifiers().secondary(cx);
+                            this.update(cx, |this, cx| {
+                                if apart {
+                                    this.open_checkout_window(&folder, cx);
+                                } else {
+                                    this.open_checkout(folder.clone(), window, cx);
+                                }
+                            })
+                            .ok();
+                        }),
+                    );
+                }
+                let new = this.clone();
+                let key = if cfg!(target_os = "macos") {
+                    "\u{2318}"
+                } else {
+                    "Ctrl"
+                };
+                let apart = format!("{key}-click opens it in a new window");
+                menu.separator()
+                    .item(
+                        PopupMenuItem::new("New worktree…").on_click(move |_, window, cx| {
+                            new.update(cx, |this, cx| this.new_worktree_dialog(None, window, cx))
+                                .ok();
+                        }),
+                    )
+                    .menu("Manage worktrees", Box::new(ShowWorktrees))
+                    .when(folders.len() > 1, |menu| {
+                        menu.separator().item(
+                            PopupMenuItem::element(move |_, _| {
+                                div()
+                                    .text_size(text::xs())
+                                    .text_color(color::text_tertiary())
+                                    .child(apart.clone())
+                            })
+                            .disabled(true),
+                        )
+                    })
+            });
+        Some(
             h_flex()
                 .gap(space::s2())
                 .items_center()
                 .child(div().text_color(color::text_tertiary()).child("/"))
-                .child(
-                    Button::new("title-folder")
-                        .label(shown.name())
-                        .ghost()
-                        .xsmall()
-                        .tooltip("Show the project's worktrees")
-                        .on_click(dispatch(ShowWorktrees)),
-                )
-        })
+                .child(button),
+        )
     }
 
     /// The dock, the empty state, or the prompt for a missing or absent

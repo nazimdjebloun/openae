@@ -29,9 +29,14 @@ CREATE TABLE checkouts (
   -- What a worktree was branched from.
   base_branch TEXT,
   base_commit TEXT,
+  -- The branch a worktree was made with, to bring it back after it is gone.
+  branch      TEXT,
   -- Whether openAE made the worktree, and so may delete it.
   ours        INTEGER NOT NULL DEFAULT 0 CHECK (ours IN (0, 1)),
   created_at  INTEGER NOT NULL,
+  -- The user wants it gone and a program still uses its folder: what they were
+  -- told would be lost, so that nothing more is deleted when it is free.
+  removal     TEXT CHECK (removal IS NULL OR json_valid(removal)),
   -- The worktree is gone; its chats can still be read.
   removed_at  INTEGER,
   -- Lets a chat name its checkout and its project as one.

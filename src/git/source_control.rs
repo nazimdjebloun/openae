@@ -66,6 +66,8 @@ pub enum SourceControlEvent {
     FileHistory(PathBuf),
     /// Open another folder (a worktree) in this window.
     OpenFolder(PathBuf),
+    /// Make a worktree, for this branch if one was picked.
+    NewWorktree(Option<String>),
     /// Delete a worktree, after asking.
     RemoveWorktree(PathBuf),
     /// Show all the project's worktrees in a tab.
@@ -169,12 +171,12 @@ impl SourceControl {
             cx.subscribe_in(
                 &branch_picker,
                 window,
-                |this, _, event: &BranchPickerEvent, window, cx| match event {
+                |_, _, event: &BranchPickerEvent, _, cx| match event {
                     BranchPickerEvent::OpenFolder(path) => {
                         cx.emit(SourceControlEvent::OpenFolder(path.clone()));
                     }
                     BranchPickerEvent::AddWorktree(name) => {
-                        this.add_worktree(Some(name.clone()), window, cx);
+                        cx.emit(SourceControlEvent::NewWorktree(Some(name.clone())));
                     }
                 },
             ),

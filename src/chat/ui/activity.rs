@@ -1105,6 +1105,11 @@ fn own_words(name: &str) -> Option<OwnWords> {
         "chat_look" => words("Looking at another chat", "", "Looked at the chat"),
         "chat_wait" => words("Waiting for another agent", "", "Waited for the chat"),
         "chat_send" => words("Writing in another chat", "", "Wrote in the chat"),
+        "worktree_remove" => words(
+            "Asking to remove a worktree",
+            "Asking to remove",
+            "Asked to remove a worktree",
+        ),
         // One this version doesn't know, such as in a chat a newer one kept.
         _ if own.is_some() => words("Using openAE", "", "Used openAE"),
         _ => None,
@@ -1122,6 +1127,8 @@ fn own_category(tool: &str) -> ToolCategory {
         ToolCategory::GitHub
     } else if starts("chat_") {
         ToolCategory::Chat
+    } else if starts("worktree_") {
+        ToolCategory::Other
     } else {
         ToolCategory::Tab
     }

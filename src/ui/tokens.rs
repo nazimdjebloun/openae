@@ -26,6 +26,7 @@ pub mod picture;
 pub mod settings;
 pub mod terminal;
 pub mod usage;
+pub mod worktrees;
 
 pub mod color {
     use super::{Rgba, runtime};
@@ -530,6 +531,10 @@ pub mod size {
             width: px(640.),
             height: px(400.),
         }
+    }
+    /// How far a window opens from the one it would lie right on.
+    pub fn window_step() -> Pixels {
+        px(32.)
     }
     /// A line that divides, one pixel thick.
     pub fn hairline() -> Pixels {

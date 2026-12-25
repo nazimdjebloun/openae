@@ -444,6 +444,15 @@ pub(super) fn retire(harness: Arc<dyn Harness>) {
     end(harness, Vec::new());
 }
 
+/// What ends each thing `live` runs in the background.
+pub(super) fn stop_handles(live: &LiveSession) -> Vec<String> {
+    live.activities
+        .iter()
+        .filter(|activity| activity.status.is_active())
+        .filter_map(|activity| activity.stop_handle.clone())
+        .collect()
+}
+
 /// What a session is on: its turn, and what it runs in the background by
 /// their stop handles.
 pub(super) struct Work {

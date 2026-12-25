@@ -18,7 +18,7 @@ use gpui_kit::{
     Window, div,
 };
 
-use crate::chat::at_work::AgentsAtWork;
+use crate::chat::at_work::{self, AgentsAtWork};
 use crate::chat::unsent_projects::UnsentProjects;
 use crate::chat::{ChatEvent, ChatStore, Folders, SessionList, pool};
 use crate::editor::status_bar::{self};
@@ -192,6 +192,8 @@ pub struct Workspace {
     last_chat: Option<PanelId>,
     /// The chat to open once the project it is in is on show.
     chat_to_open: Option<(ProjectId, String)>,
+    /// The chat whose tab goes along to this checkout, once that is shown.
+    chat_along: Option<(i64, String)>,
     /// The unfinished tabs of folders that aren't on show.
     kept: kept::Kept,
     /// Those of this folder, until they are back in their panes.
@@ -265,6 +267,21 @@ impl Workspace {
                     .filter(|checkout| &checkout.project == id && !checkout.removed)
                     .or_else(|| store.main_checkout(id))
             });
+        let here = window.window_handle().window_id();
+        // Another window may show the one that was on show last.
+        let (checkout, saved) = match checkout {
+            Some(taken) if crate::windows::window_on(taken.id, Some(here), cx).is_some() => {
+                let store = projects.read(cx);
+                let free = store
+                    .checkouts(&taken.project)
+                    .into_iter()
+                    .find(|other| crate::windows::window_on(other.id, Some(here), cx).is_none())
+                    .unwrap_or(taken);
+                let saved = store.load_checkout(&free);
+                (Some(free), saved)
+            }
+            checkout => (checkout, saved),
+        };
         let root = checkout
             .as_ref()
             .map_or_else(placeholder_root, |checkout| checkout.path.clone());
@@ -272,7 +289,7 @@ impl Workspace {
         let settings_snapshot = settings.read(cx).settings().clone();
         // A window that only turns to another project looks as it should
         // already. Setting its glass again makes all of it flicker.
-        if !crate::windows::is_known(window.window_handle().window_id(), cx) {
+        if !crate::windows::is_known(here, cx) {
             crate::ui::theme::apply_live(&settings_snapshot, window, cx);
         }
         window.set_window_title(&window_title(project.as_ref(), checkout.as_ref()));
@@ -376,6 +393,13 @@ impl Workspace {
             _ => root.clone(),
         };
         let (same_chats, same_list) = same_chats.unzip();
+        // Another window on the project has its chats.
+        let shared = project_id
+            .as_ref()
+            .filter(|_| same_chats.is_none() && missing.is_none())
+            .and_then(|id| crate::windows::window_showing(id, Some(here), cx))
+            .and_then(|_| at_work::store_of(&main_root, cx));
+        let same_chats = same_chats.or(shared);
         let chats_stay = same_chats.is_some();
         // A store whose agents kept working while this project was away.
         let chats = same_chats
@@ -434,6 +458,22 @@ impl Workspace {
             &chats,
             window,
             |this, _, event: &ChatEvent, window, cx| match event {
+                // Every window on the project hears of it, and one acts.
+                ChatEvent::Opened {
+                    conversation_id: chat,
+                    ..
+                }
+                | ChatEvent::OpenFile {
+                    conversation_id: chat,
+                    ..
+                }
+                | ChatEvent::OpenWeb {
+                    conversation_id: chat,
+                    ..
+                }
+                | ChatEvent::OpenLinked { from: chat, .. }
+                    if !this.acts_for(chat, window, cx) => {}
+                ChatEvent::OpenElsewhere { .. } if !this.turned_to_last(window, cx) => {}
                 ChatEvent::Opened {
                     conversation_id,
                     title,
@@ -472,6 +512,13 @@ impl Workspace {
                 }),
                 ChatEvent::TerminalOpened => this.adopt_terminals(window, cx),
                 ChatEvent::PageOpened => this.adopt_pages(window, cx),
+                ChatEvent::FolderGone { checkout } => {
+                    this.projects
+                        .update(cx, |store, cx| store.look_at_folders(cx));
+                    if this.checkout.as_ref().map(|shown| shown.id) == Some(*checkout) {
+                        this.look_at_worktree(window, cx);
+                    }
+                }
                 ChatEvent::TabMoved {
                     conversation_id,
                     tab,
@@ -566,6 +613,11 @@ impl Workspace {
         // Coming back to openAE is when a folder may have come or gone.
         let activated = cx.observe_window_activation(window, |this, window, cx| {
             if window.is_window_active() {
+                crate::windows::turned_to(window.window_handle().window_id(), cx);
+                // New chats work in the folder the user looks at.
+                let shown = this.checkout.clone();
+                this.chats
+                    .update(cx, |store, _| store.show_checkout(shown.as_ref()));
                 this.projects
                     .update(cx, |store, cx| store.look_at_folders(cx));
                 this.look_at_worktree(window, cx);
@@ -623,6 +675,7 @@ impl Workspace {
             active_panel: None,
             last_chat: None,
             chat_to_open: None,
+            chat_along: None,
             kept,
             returning: kept::Returning::new(returning.into()),
             tab_menu: None,
@@ -664,7 +717,7 @@ impl Workspace {
         this.update_marks(cx);
         // Nothing reads for a GitHub panel that doesn't know it shows.
         this.update_github_visibility(cx);
-        this.clear_empty_chats(cx);
+        this.clear_empty_chats(window, cx);
         this.sync_repos(window, cx);
         this.adopt_terminals(window, cx);
         this.adopt_pages(window, cx);
@@ -673,6 +726,7 @@ impl Workspace {
             window.window_handle().window_id(),
             crate::windows::Shown {
                 project: this.project_id.clone(),
+                checkout: this.checkout.as_ref().map(|checkout| checkout.id),
                 root: main_root,
                 workspace: cx.weak_entity(),
             },
@@ -733,7 +787,18 @@ impl Workspace {
             if self.missing.is_none() && !(path_changed && now_missing.is_some()) {
                 self.save(cx);
             }
-            let saved = self.projects.read(cx).load_state(&id);
+            let store = self.projects.read(cx);
+            // The folder this window shows, which needn't be the one the
+            // project was last looked at in.
+            let shown = self
+                .checkout
+                .as_ref()
+                .and_then(|shown| store.checkout(shown.id))
+                .filter(|shown| !shown.removed);
+            let saved = match shown {
+                Some(shown) => store.load_checkout(&shown),
+                None => store.load_state(&id),
+            };
             self.rebuild_with(Some(id), saved, window, cx);
         } else if self.worktree_is_gone(cx) {
             self.show_project_folder(window, cx);
@@ -774,7 +839,12 @@ impl Workspace {
                 project.map(|project| project.path) == self.project_path
             });
         let chats = stays.then(|| (self.chats.clone(), self.chats_list.clone()));
-        if !stays {
+        let here = window.window_handle().window_id();
+        let shown_elsewhere = self
+            .project_id
+            .as_ref()
+            .is_some_and(|id| crate::windows::window_showing(id, Some(here), cx).is_some());
+        if !stays && !shown_elsewhere {
             pool::park(self.chats.clone(), cx);
         }
         let settings = self.settings.clone();

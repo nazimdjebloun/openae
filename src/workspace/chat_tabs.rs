@@ -68,24 +68,11 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let tab = self.find_tab(cx, |chat: &ChatPanel| {
-            chat.conversation_id() == conversation_id
-        });
-        if let Some(tab) = tab {
-            if let Some(chat) = self
-                .panel(tab, cx)
-                .and_then(|panel| panel.as_any().downcast_ref::<Entity<ChatPanel>>().cloned())
-            {
-                chat.update(cx, |chat, _| chat.let_go());
-            }
-            if self.active_panel == Some(tab) {
-                self.close_now(tab, window, cx);
-            } else {
-                self.remove_panel(tab, window, cx);
-                cx.notify();
-            }
+        let reopen = self.close_chat_tab(conversation_id, window, cx);
+        // Only the window the user is in says so.
+        if !self.turned_to_last(window, cx) {
+            return;
         }
-        let reopen = tab.is_some();
         let id = conversation_id.to_owned();
         let chats = self.chats.clone();
         match how {
@@ -109,10 +96,37 @@ impl Workspace {
         }
     }
 
-    /// Removes the empty chats an earlier run left behind without a tab.
-    pub(super) fn clear_empty_chats(&mut self, cx: &mut Context<Self>) {
-        let open: Vec<String> = self
-            .panes(cx)
+    /// Closes the chat's tab, if it has one here. The chat goes on.
+    fn close_chat_tab(
+        &mut self,
+        conversation_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let tab = self.find_tab(cx, |chat: &ChatPanel| {
+            chat.conversation_id() == conversation_id
+        });
+        let Some(tab) = tab else {
+            return false;
+        };
+        if let Some(chat) = self
+            .panel(tab, cx)
+            .and_then(|panel| panel.as_any().downcast_ref::<Entity<ChatPanel>>().cloned())
+        {
+            chat.update(cx, |chat, _| chat.let_go());
+        }
+        if self.active_panel == Some(tab) {
+            self.close_now(tab, window, cx);
+        } else {
+            self.remove_panel(tab, window, cx);
+            cx.notify();
+        }
+        true
+    }
+
+    /// The chats with a tab in this window.
+    pub(super) fn open_chats(&self, cx: &App) -> Vec<String> {
+        self.panes(cx)
             .into_iter()
             .flat_map(|pane| pane.panels)
             .filter_map(|panel| self.panel(panel, cx))
@@ -120,7 +134,20 @@ impl Workspace {
                 let chat = panel.as_any().downcast_ref::<Entity<ChatPanel>>()?;
                 Some(chat.read(cx).conversation_id().to_owned())
             })
-            .collect();
+            .collect()
+    }
+
+    /// Removes the empty chats an earlier run left behind without a tab.
+    pub(super) fn clear_empty_chats(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let here = window.window_handle().window_id();
+        let mut open = self.open_chats(cx);
+        if let Some(project) = &self.project_id {
+            for other in crate::windows::others_on(project, here, cx) {
+                if let Some(other) = other.upgrade() {
+                    open.extend(other.read(cx).open_chats(cx));
+                }
+            }
+        }
         self.chats
             .update(cx, |store, cx| store.clear_left_empty(&open, cx));
     }

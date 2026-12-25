@@ -458,14 +458,6 @@ fn send(
         let sent = async {
             let record = found(looked, &own).await?;
             let home = PathBuf::from(&record.project_root);
-            let there = PathBuf::from(&record.folder);
-            let is_there = cx
-                .background_executor()
-                .spawn(async move { there.is_dir() })
-                .await;
-            if !is_there {
-                return Err("The folder that chat works in isn't there any more.".to_owned());
-            }
             let on_its_way = cx.update(|cx| {
                 let this = this.upgrade()?;
                 let message = this.read(cx).signed_by(&own, &home, &message);
@@ -484,7 +476,7 @@ fn send(
                 .recv()
                 .await
                 .map_err(|_| gone())??;
-            Ok(record)
+            Ok::<_, String>(record)
         };
         match sent.await {
             Ok(record) => ToolAnswer::text(about(&record, "Sent.", "chat_wait gives its answer.")),

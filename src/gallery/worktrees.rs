@@ -4,19 +4,20 @@
 use std::rc::Rc;
 
 use forge::PrState;
+use git::BranchLeft;
 use gpui_kit::component::v_flex;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Div, SharedString, div, px};
 use sessions::{HandoffRecord, HandoffState};
 
 use super::{exhibit, group_label};
-use crate::chat::store::{FolderChats, HarnessKind, Making};
+use crate::chat::store::{ChatDoing, FolderChat, FolderChats, GoOn, HarnessKind, Lost, Making};
 use crate::chat::ui::place::{self, OnPlace};
 use crate::chat::ui::switching::{self, OnSwitch};
 use crate::ui::{color, radius, space};
 use crate::when;
 use crate::worktrees::overview::{self, OnFolder, OnRow, ProjectLines, Section};
-use crate::worktrees::rows::{Line, row};
+use crate::worktrees::rows::{Line, Standing, group_head, list_card, row};
 
 /// How wide the drawer is in a chat, the tab's list, and the settings page.
 const DRAWER: f32 = 748.;
@@ -33,7 +34,7 @@ pub(super) fn samples() -> Div {
 }
 
 fn drawer() -> Div {
-    let on: OnPlace = Rc::new(|_, _| {});
+    let on: OnPlace = Rc::new(|_, _, _| {});
     let on_switch: OnSwitch = Rc::new(|_, _| {});
     let setup = Making::Setup {
         checkout: 1,
@@ -57,12 +58,13 @@ fn drawer() -> Div {
     let states = [
         (
             "Its worktree is made",
-            Some(place::making(&Making::Worktree, &on)),
+            Some(place::making(&Making::Worktree { slow: true }, &on)),
         ),
         ("The setup command runs", Some(place::making(&setup, &on))),
+        ("Its worktree was removed", Some(place::lost(&lost(3), &on))),
         (
-            "Its worktree was removed",
-            Some(place::lost("fix-login", true, &on)),
+            "The same, with its work merged",
+            Some(place::lost(&lost(0), &on)),
         ),
         (
             "Going on somewhere else",
@@ -73,6 +75,25 @@ fn drawer() -> Div {
         .w_full()
         .gap(space::s6())
         .children(states.into_iter().map(|(name, card)| state(name, card)))
+}
+
+/// A chat whose worktree is gone, with this many commits left on its branch.
+fn lost(commits: usize) -> Lost {
+    let (left, ways) = match commits {
+        0 => (BranchLeft::Merged, vec![GoOn::Main, GoOn::New]),
+        more => (
+            BranchLeft::Ahead(more),
+            vec![GoOn::Back, GoOn::Main, GoOn::New],
+        ),
+    };
+    Lost {
+        name: "fix-login".into(),
+        branch: "fix-login".into(),
+        base: Some("main".into()),
+        left: Some(left),
+        again: false,
+        ways,
+    }
 }
 
 fn state(name: &'static str, card: Option<AnyElement>) -> Div {
@@ -95,86 +116,129 @@ fn state(name: &'static str, card: Option<AnyElement>) -> Div {
         )
 }
 
+fn chat(title: &'static str, doing: ChatDoing) -> FolderChat {
+    FolderChat {
+        id: title.to_owned(),
+        title: title.into(),
+        doing,
+    }
+}
+
 fn list() -> Div {
+    let line = |name: &'static str| Line {
+        path: format!("C:\\Users\\you\\openAE-worktrees\\ADE\\{name}").into(),
+        name: name.into(),
+        there: true,
+        ours: true,
+        branch: Some(name.to_owned()),
+        ..Line::default()
+    };
+    let main = Line {
+        path: "D:\\code\\ADE".into(),
+        name: "ADE".into(),
+        is_main: true,
+        shown: true,
+        ours: false,
+        branch: Some("main".to_owned()),
+        chats: FolderChats {
+            count: 1,
+            working: vec![HarnessKind::Claude],
+            waiting: Vec::new(),
+            chats: vec![chat("Faster search", ChatDoing::Working)],
+        },
+        ..line("ADE")
+    };
     let lines = [
         Line {
-            name: "ADE".into(),
-            is_main: true,
-            shown: true,
-            there: true,
-            branch: Some("main".to_owned()),
-            chats: FolderChats {
-                count: 3,
-                working: vec![HarnessKind::Claude],
-                waiting: Vec::new(),
-            },
-            ..Line::default()
-        },
-        Line {
-            name: "fix-login".into(),
-            there: true,
-            ours: true,
-            branch: Some("fix-login".to_owned()),
             changed: 4,
             chats: FolderChats {
-                count: 1,
+                count: 4,
                 working: Vec::new(),
                 waiting: vec![HarnessKind::Codex],
+                chats: vec![
+                    chat("Fix the login on slow networks", ChatDoing::Waiting),
+                    chat("Review the login fix", ChatDoing::Nothing),
+                    chat("Write a test for it", ChatDoing::Done),
+                    chat("Rename the session table", ChatDoing::Done),
+                ],
             },
-            ..Line::default()
+            ..line("fix-login")
         },
         Line {
-            name: "settings-page".into(),
-            there: true,
-            ours: true,
-            branch: Some("settings-page".to_owned()),
+            leftover: true,
+            branch: None,
+            ..line("try-something")
+        },
+        Line {
+            there: false,
+            ..line("old-test")
+        },
+        Line {
+            own_commits: 3,
+            pull: Some((14, PrState::Open)),
+            chats: FolderChats {
+                count: 1,
+                chats: vec![chat("New settings page", ChatDoing::Nothing)],
+                ..FolderChats::default()
+            },
+            ..line("settings-page")
+        },
+        Line {
+            doing: Some("Running npm install".into()),
+            ..line("docs")
+        },
+        Line {
+            leaving: true,
+            ..line("icons")
+        },
+        Line {
+            ours: false,
+            locked: true,
+            own_commits: 1,
+            branch: Some("agent/try".to_owned()),
+            ..line("agent-experiment")
+        },
+        Line {
             own_commits: 3,
             pull: Some((12, PrState::Merged)),
             size: Some(6_657_199_309),
             chats: FolderChats {
-                count: 2,
-                ..FolderChats::default()
-            },
-            ..Line::default()
-        },
-        Line {
-            name: "docs".into(),
-            there: true,
-            ours: true,
-            branch: Some("docs".to_owned()),
-            doing: Some("Running npm install".into()),
-            ..Line::default()
-        },
-        Line {
-            name: "agent-experiment".into(),
-            there: true,
-            locked: true,
-            branch: Some("try-something".to_owned()),
-            own_commits: 1,
-            ..Line::default()
-        },
-        Line {
-            name: "old-test".into(),
-            ours: true,
-            chats: FolderChats {
                 count: 1,
+                chats: vec![chat("Dark theme", ChatDoing::Done)],
                 ..FolderChats::default()
             },
-            ..Line::default()
+            ..line("dark-theme")
         },
     ];
+    let groups = Standing::ALL.into_iter().map(|standing| {
+        let of: Vec<&Line> = lines
+            .iter()
+            .filter(|line| line.standing() == standing)
+            .collect();
+        let first = 100 * (standing as usize + 1);
+        v_flex()
+            .w_full()
+            .gap(space::s2())
+            .child(group_head(
+                standing.label(),
+                of.len(),
+                standing.tint(),
+                None,
+            ))
+            .child(
+                list_card().children(
+                    of.into_iter()
+                        .enumerate()
+                        .map(|(at, line)| row(first, at, line, |_, _| {})),
+                ),
+            )
+    });
     v_flex()
         .w(px(LIST))
         .max_w_full()
-        .rounded(radius::LG)
-        .border_1()
-        .border_color(color::border_subtle())
-        .children(
-            lines
-                .iter()
-                .enumerate()
-                .map(|(ix, line)| row(ix, line, |_, _| {})),
-        )
+        .gap(space::s6())
+        .child(list_card().child(row(0, 0, &main, |_, _| {})))
+        .children(groups)
 }
 
 fn places() -> Div {

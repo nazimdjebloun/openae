@@ -143,6 +143,8 @@ fn a_project_has_one_main_folder_and_worktrees_that_leave_their_row() {
         base_branch: Some("main".into()),
         base_commit: None,
         ours: true,
+        branch: None,
+        removal: None,
         created_at: 2,
         removed_at: None,
     };
@@ -918,6 +920,8 @@ fn a_chat_works_in_a_checkout_of_its_own_project() {
         base_branch: None,
         base_commit: None,
         ours: true,
+        branch: None,
+        removal: None,
         created_at: 2,
         removed_at: None,
     };

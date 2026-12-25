@@ -602,7 +602,7 @@ pub(super) fn render_row(
         }
         Row::Worktree(worktree) => {
             let can_open = worktree.path.is_some() && !worktree.is_current && !worktree.prunable;
-            let can_remove = !worktree.is_main && !worktree.is_current;
+            let can_remove = worktree.ours && !worktree.is_current && !worktree.prunable;
             let open = can_open.then(|| {
                 let (owner, row) = (owner.clone(), worktree.clone());
                 ui::icon_button(("scm-worktree-open", ix), Lucide::FolderOpen, "Open here")
@@ -727,11 +727,11 @@ fn header_buttons(owner: &WeakEntity<SourceControl>, group: Group, ix: usize, sh
                             .ok();
                     });
             buttons.child(show_all).child(
-                ui::icon_button(("scm-worktree-add", ix), Lucide::Plus, "Add worktree…").on_click(
-                    move |_, window, cx| {
+                ui::icon_button(("scm-worktree-add", ix), Lucide::Plus, "New worktree…").on_click(
+                    move |_, _, cx| {
                         cx.stop_propagation();
                         owner
-                            .update(cx, |this, cx| this.add_worktree(None, window, cx))
+                            .update(cx, |_, cx| cx.emit(SourceControlEvent::NewWorktree(None)))
                             .ok();
                     },
                 ),

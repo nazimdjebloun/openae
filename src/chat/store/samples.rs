@@ -171,6 +171,7 @@ impl ChatStore {
                 messages: db.messages(SWITCHING, None)?,
                 returning: false,
                 written: Some(SUMMARY.to_owned()),
+                moved: None,
                 budget_chars: handoff_budget(None),
             }),
             native_session_id: format!("{}-after", native(SWITCHING)),

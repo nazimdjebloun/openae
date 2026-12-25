@@ -59,8 +59,13 @@ pub struct Worktree {
     pub base_branch: Option<String>,
     /// The commit it was made from.
     pub base_commit: Option<String>,
+    /// The branch that was checked out there last, as far as openAE knows.
+    pub branch: Option<String>,
     /// Whether openAE made it, and so may delete it.
     pub ours: bool,
+    /// The user wants it gone as soon as no program uses its folder: what they
+    /// were told would be lost, as JSON.
+    pub removal: Option<String>,
     /// When it was made, Unix milliseconds.
     pub created_at: i64,
     /// When it was removed. Its chats can still be read.
@@ -234,8 +239,8 @@ impl SessionStore {
         self.connection.lock().execute(
             "INSERT INTO checkouts
                 (id, project_id, path, path_key, is_main, base_branch, base_commit, ours,
-                 created_at, removed_at)
-             VALUES (?1, ?2, ?3, ?4, 0, ?5, ?6, ?7, ?8, ?9)",
+                 created_at, removed_at, branch, removal)
+             VALUES (?1, ?2, ?3, ?4, 0, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
             params![
                 worktree.id,
                 worktree.project.as_str(),
@@ -246,7 +251,32 @@ impl SessionStore {
                 worktree.ours,
                 worktree.created_at,
                 worktree.removed_at,
+                worktree.branch,
+                worktree.removal,
             ],
+        )?;
+        Ok(())
+    }
+
+    /// Remembers which branch is checked out in a worktree.
+    pub fn set_worktree_branch(&self, checkout: i64, branch: &str) -> Result<(), SessionError> {
+        self.connection.lock().execute(
+            "UPDATE checkouts SET branch = ?2 WHERE id = ?1 AND is_main = 0",
+            params![checkout, branch],
+        )?;
+        Ok(())
+    }
+
+    /// Remembers that a worktree goes once its folder is free, with the JSON
+    /// of what the user was told would be lost, or that it stays after all.
+    pub fn set_worktree_removal(
+        &self,
+        checkout: i64,
+        shown: Option<&str>,
+    ) -> Result<(), SessionError> {
+        self.connection.lock().execute(
+            "UPDATE checkouts SET removal = ?2 WHERE id = ?1 AND is_main = 0",
+            params![checkout, shown],
         )?;
         Ok(())
     }
@@ -255,7 +285,7 @@ impl SessionStore {
     /// again. `false` when there is no such worktree.
     pub fn remove_worktree(&self, checkout: i64, now: i64) -> Result<bool, SessionError> {
         let changed = self.connection.lock().execute(
-            "UPDATE checkouts SET removed_at = ?2
+            "UPDATE checkouts SET removed_at = ?2, removal = NULL
              WHERE id = ?1 AND is_main = 0 AND removed_at IS NULL",
             params![checkout, now],
         )?;
@@ -289,7 +319,7 @@ impl SessionStore {
 
 /// What [`worktree_from_row`] reads.
 const WORKTREE: &str =
-    "id, project_id, path, base_branch, base_commit, ours, created_at, removed_at";
+    "id, project_id, path, base_branch, base_commit, branch, ours, removal, created_at, removed_at";
 
 fn worktree_from_row(row: &Row<'_>) -> rusqlite::Result<Worktree> {
     Ok(Worktree {
@@ -298,7 +328,9 @@ fn worktree_from_row(row: &Row<'_>) -> rusqlite::Result<Worktree> {
         path: PathBuf::from(row.get::<_, String>("path")?),
         base_branch: row.get("base_branch")?,
         base_commit: row.get("base_commit")?,
+        branch: row.get("branch")?,
         ours: row.get("ours")?,
+        removal: row.get("removal")?,
         created_at: row.get("created_at")?,
         removed_at: row.get("removed_at")?,
     })

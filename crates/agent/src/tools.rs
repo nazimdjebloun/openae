@@ -30,6 +30,8 @@ const GUIDE: &str = "These belong to openAE, the app the user talks to you in: i
     offer it. A browser page you may open by yourself to test what you build. \
     When you name a pull request, an issue or a CI run, link it to its page on GitHub, as in \
     [PR #12](https://github.com/owner/repo/pull/12): the user opens it beside the chat. \
+    When the user wants the worktree you work in deleted, call worktree_remove instead of deleting \
+    it: they are asked once your turn is over. \
     When you tell the user about a terminal, a page or a tab, use its name: the user sees neither \
     tool names, their arguments, nor ids such as p1, t1 or f2.";
 

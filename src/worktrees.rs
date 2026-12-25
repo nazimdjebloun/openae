@@ -36,7 +36,7 @@ pub(crate) mod places;
 pub(crate) mod removal;
 pub(crate) mod rows;
 
-use rows::{Line, RowAction};
+use rows::{Line, RowAction, Standing, disk_size};
 
 /// Where the folder of all worktrees is, when the settings name a place.
 #[derive(Default)]
@@ -102,8 +102,18 @@ pub(crate) fn doing(
 pub enum WorktreesEvent {
     /// Show the folder in this window.
     Open(PathBuf),
+    /// Show it in a window of its own.
+    OpenWindow(PathBuf),
+    /// Turn to a chat, in the folder it works in.
+    OpenChat(String),
+    /// Show a pull request.
+    OpenPull(u64),
     /// Delete the worktree, after asking.
     Remove(PathBuf),
+    /// Delete all of these, after asking once: nothing would be missed.
+    RemoveAll(Vec<PathBuf>),
+    /// One that was to go once its folder is free stays.
+    Stay(PathBuf),
     /// Forget a worktree whose folder is gone.
     CleanUp(PathBuf),
     /// Make one.
@@ -128,6 +138,8 @@ struct Found {
     own_commits: usize,
     /// It is there, but Git can't say how it stands.
     unread: bool,
+    /// Git has let go of it, and its folder was left behind.
+    leftover: bool,
 }
 
 pub struct WorktreesPanel {
@@ -392,6 +404,8 @@ impl WorktreesPanel {
                     there: found.there,
                     locked: found.locked,
                     ours: checkout.is_some_and(|known| known.ours),
+                    leftover: found.leftover,
+                    leaving: checkout.is_some_and(|known| known.leaving),
                     branch: found.branch.clone(),
                     changed: found.changed,
                     own_commits: found.own_commits,
@@ -420,6 +434,10 @@ impl WorktreesPanel {
         let path = path.to_path_buf();
         cx.emit(match action {
             RowAction::Open => WorktreesEvent::Open(path),
+            RowAction::OpenWindow => WorktreesEvent::OpenWindow(path),
+            RowAction::OpenChat(chat) => WorktreesEvent::OpenChat(chat),
+            RowAction::OpenPull(number) => WorktreesEvent::OpenPull(number),
+            RowAction::Stay => WorktreesEvent::Stay(path),
             RowAction::Remove => WorktreesEvent::Remove(path),
             RowAction::CleanUp => WorktreesEvent::CleanUp(path),
         });
@@ -435,11 +453,12 @@ impl WorktreesPanel {
         h_flex()
             .w_full()
             .gap(space::s2())
-            .items_center()
+            .items_start()
             .child(
                 v_flex()
                     .flex_1()
                     .min_w_0()
+                    .gap(space::s1())
                     .child(
                         div()
                             .truncate()
@@ -474,6 +493,97 @@ impl WorktreesPanel {
                     .primary()
                     .small()
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(WorktreesEvent::New))),
+            )
+    }
+
+    /// The folder on show, and the project's own if that is another.
+    fn on_show(&self, lines: &[Line], cx: &mut Context<Self>) -> AnyElement {
+        let mut top: Vec<&Line> = lines.iter().filter(|line| line.shown).collect();
+        top.extend(lines.iter().filter(|line| line.is_main && !line.shown));
+        self.list(0, &top, cx)
+    }
+
+    /// The worktrees that stand alike, under what that is.
+    fn group(
+        &self,
+        standing: Standing,
+        lines: &[Line],
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let of: Vec<&Line> = lines
+            .iter()
+            .filter(|line| !line.shown && !line.is_main && line.standing() == standing)
+            .collect();
+        if of.is_empty() {
+            return None;
+        }
+        let all = (standing == Standing::Safe).then(|| {
+            let paths: Vec<PathBuf> = of.iter().map(|line| line.path.clone()).collect();
+            let size: u64 = of.iter().filter_map(|line| line.size).sum();
+            let what = match paths.len() {
+                1 => "Remove it".to_owned(),
+                many => format!("Remove all {many}"),
+            };
+            let words = if size > 0 {
+                format!("{what} · frees {}", disk_size(size))
+            } else {
+                what
+            };
+            Button::new("worktrees-remove-all")
+                .label(words)
+                .secondary()
+                .small()
+                .on_click(cx.listener(move |_, _, _, cx| {
+                    cx.emit(WorktreesEvent::RemoveAll(paths.clone()));
+                }))
+        });
+        let head = rows::group_head(standing.label(), of.len(), standing.tint(), all);
+        let first = 100 * (standing as usize + 1);
+        Some(
+            v_flex()
+                .w_full()
+                .gap(space::s2())
+                .child(head)
+                .child(self.list(first, &of, cx))
+                .into_any_element(),
+        )
+    }
+
+    /// `lines` in one card. `first` keeps their ids apart from other cards'.
+    fn list(&self, first: usize, lines: &[&Line], cx: &mut Context<Self>) -> AnyElement {
+        let view = cx.weak_entity();
+        rows::list_card()
+            .children(lines.iter().enumerate().map(|(at, line)| {
+                let (view, path) = (view.clone(), line.path.clone());
+                rows::row(first, at, line, move |action, cx| {
+                    view.update(cx, |this, cx| this.act(&path, action, cx)).ok();
+                })
+            }))
+            .into_any_element()
+    }
+
+    /// Said while there are none.
+    fn none_yet(&self) -> impl IntoElement + use<> {
+        v_flex()
+            .w_full()
+            .py(space::s8())
+            .gap(space::s1())
+            .items_center()
+            .text_center()
+            .child(
+                div()
+                    .font_weight(FontWeight::MEDIUM)
+                    .child("No worktrees yet"),
+            )
+            .child(
+                div()
+                    .max_w(size::prompt())
+                    .text_size(text::sm())
+                    .text_color(color::text_secondary())
+                    .child(
+                        "Make one here, or pick \u{201c}New worktree\u{201d} under the message of \
+                         a new chat.",
+                    ),
             )
     }
 
@@ -571,8 +681,11 @@ fn look(path: &Path, is_main: bool, locked: bool, base: Option<&str>) -> Found {
     let state = there
         .then(|| git::worktree_state(path, base).ok())
         .flatten();
-    // The project's own folder may be no repo.
-    let unread = there && !is_main && state.is_none();
+    let leftover = there && !is_main && git::is_leftover(path);
+    // One that was left behind isn't what a repo around it says. The project's
+    // own folder may be no repo.
+    let state = state.filter(|_| !leftover);
+    let unread = there && !is_main && !leftover && state.is_none();
     let state = state.unwrap_or_default();
     Found {
         path: projects::normalize_path(path),
@@ -583,6 +696,7 @@ fn look(path: &Path, is_main: bool, locked: bool, base: Option<&str>) -> Found {
         changed: state.changed,
         own_commits: state.own_commits,
         unread,
+        leftover,
     }
 }
 
@@ -590,50 +704,33 @@ impl Render for WorktreesPanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let lines = self.lines(cx);
         let only_main = self.found.is_some() && lines.len() < 2;
-        let view = cx.weak_entity();
-        let list = v_flex()
+        let groups: Vec<AnyElement> = Standing::ALL
+            .into_iter()
+            .filter_map(|standing| self.group(standing, &lines, cx))
+            .collect();
+        let page = v_flex()
             .w_full()
-            .rounded(ui::radius::LG)
-            .border_1()
-            .border_color(color::border_subtle())
-            .overflow_hidden()
-            .children(lines.iter().enumerate().map(|(ix, line)| {
-                let (view, path) = (view.clone(), line.path.clone());
-                rows::row(ix, line, move |action, cx| {
-                    view.update(cx, |this, cx| this.act(&path, action, cx)).ok();
-                })
-            }));
+            .max_w(tokens::worktrees::PAGE)
+            .p(space::s6())
+            .gap(space::s6())
+            .child(self.header(cx))
+            .children(self.error.clone().map(ui::note_error))
+            .children(
+                (self.found.is_none() && self.error.is_none())
+                    .then(|| ui::note("Reading the worktrees…")),
+            )
+            .when(self.found.is_some(), |page| {
+                page.child(self.on_show(&lines, cx))
+            })
+            .children(groups)
+            .when(only_main, |page| page.child(self.none_yet()))
+            .child(div().w_full().h(size::hairline()).bg(color::separator()))
+            .child(self.setup(cx));
         div()
             .id("worktrees-scroll")
             .size_full()
             .track_focus(&self.focus)
             .overflow_y_scrollbar()
-            .child(
-                v_flex()
-                    .w_full()
-                    .max_w(tokens::github::REPO_PAGE)
-                    .p(space::s4())
-                    .gap(space::s4())
-                    .child(self.header(cx))
-                    .children(self.error.clone().map(ui::note_error))
-                    .children(
-                        (self.found.is_none() && self.error.is_none())
-                            .then(|| ui::note("Reading the worktrees…")),
-                    )
-                    .when(self.found.is_some(), |page| page.child(list))
-                    .when(only_main, |page| {
-                        page.child(
-                            div()
-                                .text_size(text::sm())
-                                .text_color(color::text_tertiary())
-                                .child(
-                                    "There are none yet. A new chat can get one too: pick \
-                                     “New worktree” over its message.",
-                                ),
-                        )
-                    })
-                    .child(div().w_full().h(size::hairline()).bg(color::separator()))
-                    .child(self.setup(cx)),
-            )
+            .child(h_flex().w_full().items_start().justify_center().child(page))
     }
 }

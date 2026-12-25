@@ -4,10 +4,11 @@
 //! A chat belongs to one of the folders, so opening one shows that folder.
 //! Removing one is [`removal`]'s part.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use gpui_kit::component::WindowExt as _;
-use gpui_kit::component::dock::PanelId;
+use gpui_kit::component::dock::BasePanelView;
 use gpui_kit::component::notification::Notification;
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Entity, Window};
@@ -15,9 +16,9 @@ use sessions::WorktreeSetup;
 
 use super::Workspace;
 use crate::chat::ChatPanel;
-use crate::project_store::{Checkout, ProjectStore, SetupEnd};
+use crate::project_store::{Checkout, NewWorktree, ProjectStore, SetupEnd};
 use crate::ui::{self, PromptField};
-use crate::worktrees::{WorktreesEvent, WorktreesPanel, removal};
+use crate::worktrees::{self, WorktreesEvent, WorktreesPanel, removal};
 
 impl Workspace {
     // Which folder is on show --------------------------------------------------
@@ -69,22 +70,56 @@ impl Workspace {
         if self.active_panel != Some(tab) {
             return cx.notify();
         }
-        self.take_chat_along(tab, window, cx);
+        // The tab stays until its new folder is read, and then goes there in
+        // the same step ([`Self::carry_chat`]).
+        self.chat_along = Some((checkout.id, conversation_id.to_owned()));
         self.chat_to_open = Some((checkout.project.clone(), conversation_id.to_owned()));
         self.open_checkout(checkout, window, cx);
     }
 
-    /// Takes a chat's tab out of this folder. The chat goes on.
-    fn take_chat_along(&mut self, tab: PanelId, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(view) = self.panel(tab, cx) else {
-            return;
-        };
-        if let Some(chat) = view.as_any().downcast_ref::<Entity<ChatPanel>>() {
+    /// Takes the tab of the chat that moved to `checkout` out of this folder
+    /// and sets it aside for that one, which is shown next. The user sees one
+    /// and the same tab stay where it is.
+    pub(super) fn carry_chat(
+        &mut self,
+        checkout: &Checkout,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(view) = self.take_chat_out(checkout, window, cx) {
+            self.keep_for(checkout.path.clone(), view);
+        }
+    }
+
+    /// Takes the tab of the chat that moved to `checkout` out of its pane.
+    pub(super) fn take_chat_out(
+        &mut self,
+        checkout: &Checkout,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Arc<dyn BasePanelView>> {
+        let (_, conversation) = self
+            .chat_along
+            .take()
+            .filter(|(to, _)| *to == checkout.id)?;
+        let tab = self
+            .find_tab(cx, |chat: &ChatPanel| {
+                chat.conversation_id() == conversation
+            })
+            // The user turned to something else meanwhile.
+            .filter(|tab| self.active_panel == Some(*tab));
+        let view = self.panel(tab?, cx)?;
+        let chat = view.as_any().downcast_ref::<Entity<ChatPanel>>().cloned();
+        if let Some(chat) = &chat {
             chat.update(cx, |chat, cx| chat.go_along(cx));
         }
         self.dock
             .update(cx, |dock, cx| crate::tab::remove(&view, dock, window, cx));
         self.active_panel = None;
+        if let Some(chat) = &chat {
+            chat.update(cx, |chat, _| chat.arrive());
+        }
+        Some(view)
     }
 
     /// Whether the worktree on show was removed.
@@ -123,15 +158,105 @@ impl Workspace {
         .detach();
     }
 
-    /// Shows the project's own folder.
+    /// Shows the project's own folder. When another window does already, this
+    /// one takes a folder that still has unfinished tabs here, or closes. A
+    /// chat the user looks at stays in front of them.
     pub(super) fn show_project_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let main = self
-            .project_id
-            .as_ref()
-            .and_then(|id| self.projects.read(cx).main_checkout(id));
-        if let Some(main) = main {
-            self.show(&main, window, cx);
+        let here = window.window_handle().window_id();
+        let Some(project) = self.project_id.clone() else {
+            return;
+        };
+        let folders = self.projects.read(cx).checkouts(&project);
+        let free =
+            |folder: &&Checkout| crate::windows::window_on(folder.id, Some(here), cx).is_none();
+        let next = folders
+            .iter()
+            .filter(free)
+            .find(|folder| folder.is_main || self.kept.contains_key(&folder.path))
+            .cloned();
+        let chat = self
+            .active_panel
+            .and_then(|tab| self.panel(tab, cx))
+            .and_then(|tab| tab.as_any().downcast_ref::<Entity<ChatPanel>>().cloned())
+            .map(|chat| chat.read(cx).conversation_id().to_owned());
+        self.chat_to_open = chat.clone().map(|chat| (project.clone(), chat));
+        if let Some(next) = next {
+            self.chat_along = chat.map(|chat| (next.id, chat));
+            return self.show(&next, window, cx);
         }
+        let main = folders.iter().find(|folder| folder.is_main);
+        let other = main.and_then(|main| crate::windows::window_on(main.id, Some(here), cx));
+        if let Some(other) = other {
+            self.hand_chat_to(other, cx);
+        }
+        self.closing = true;
+        window.defer(cx, move |window, cx| {
+            window.remove_window();
+            if let Some(other) = other {
+                crate::windows::focus(other, cx);
+            }
+        });
+    }
+
+    /// Shows the folder `checkout` in a window of its own, or brings the one
+    /// that does to the front.
+    pub(crate) fn open_checkout_window(&self, checkout: &Checkout, cx: &mut Context<Self>) {
+        let (settings, projects) = (self.settings.clone(), self.projects.clone());
+        let checkout = checkout.clone();
+        cx.defer(move |cx| {
+            if let Some(shown) = crate::windows::window_on(checkout.id, None, cx) {
+                return crate::windows::focus(shown, cx);
+            }
+            crate::app::open_checkout_window(settings, projects, &checkout, cx)
+                .detach_and_log_err(cx);
+        });
+    }
+
+    /// The folder at `path` in a window of its own.
+    pub(crate) fn open_path_window(
+        &mut self,
+        path: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let folder = path.clone();
+        let repo = cx.background_spawn(async move { git::folders_of_worktree(&folder) });
+        cx.spawn_in(window, async move |this, cx| {
+            let repo = repo.await;
+            this.update_in(cx, |this, window, cx| {
+                let opened = this
+                    .projects
+                    .update(cx, |store, cx| store.open_folder(&path, &repo, cx));
+                match opened {
+                    Ok(checkout) => this.open_checkout_window(&checkout, cx),
+                    Err(message) => {
+                        ui::alert_error(window, cx, "Couldn't open the folder", message, "OK");
+                    }
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Whether the user turned to this window last, of those on its project.
+    pub(super) fn turned_to_last(&self, window: &Window, cx: &App) -> bool {
+        let Some(project) = &self.project_id else {
+            return true;
+        };
+        let here = window.window_handle().window_id();
+        crate::windows::window_for(project, None, cx).is_none_or(|window| window == here)
+    }
+
+    /// Whether this window is the one that acts on what happens in the chat:
+    /// more than one can show the project, and all of them hear of it.
+    pub(super) fn acts_for(&self, conversation_id: &str, window: &Window, cx: &App) -> bool {
+        let Some(project) = &self.project_id else {
+            return true;
+        };
+        let checkout = self.chats.read(cx).checkout_of(conversation_id);
+        let here = window.window_handle().window_id();
+        crate::windows::window_for(project, checkout, cx).is_none_or(|window| window == here)
     }
 
     // The tab --------------------------------------------------------------------
@@ -187,11 +312,23 @@ impl Workspace {
             let event = event.clone();
             cx.defer_in(window, move |this, window, cx| match event {
                 WorktreesEvent::Open(path) => this.open_path(path, window, cx),
+                WorktreesEvent::OpenWindow(path) => this.open_path_window(path, window, cx),
+                WorktreesEvent::OpenChat(chat) => this
+                    .chats
+                    .update(cx, |store, cx| store.open_conversation(&chat, cx)),
+                WorktreesEvent::OpenPull(number) => {
+                    let forge = this.repos[0].forge.clone();
+                    this.open_pull_request(&forge, number, window, cx);
+                }
+                WorktreesEvent::RemoveAll(paths) => {
+                    removal::ask_all(paths, &this.projects, window.window_handle(), cx);
+                }
+                WorktreesEvent::Stay(path) => removal::stay(&path, &this.projects, cx),
                 WorktreesEvent::Remove(path) => this.ask_to_remove_worktree(&path, window, cx),
                 WorktreesEvent::CleanUp(path) => {
                     removal::clean_up(&path, &this.projects, window.window_handle(), cx);
                 }
-                WorktreesEvent::New => this.new_worktree_dialog(window, cx),
+                WorktreesEvent::New => this.new_worktree_dialog(None, window, cx),
                 WorktreesEvent::Setup => this.worktree_setup_dialog(window, cx),
             });
         })
@@ -200,33 +337,53 @@ impl Workspace {
 
     // Making one -----------------------------------------------------------------
 
-    /// Asks what the worktree is for, then makes and shows it.
-    pub(super) fn new_worktree_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Asks what the worktree is for, then makes and shows it. The one way to
+    /// ask for it, wherever it is asked from. `branch` fills the words in.
+    pub(super) fn new_worktree_dialog(
+        &mut self,
+        branch: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(main) = self.project(cx).map(|project| project.path) else {
+            return;
+        };
         let this = cx.weak_entity();
+        let usual = worktrees::usual_folder(&main, "fix-login", cx);
         ui::text_prompt(
             window,
             cx,
             "New worktree",
-            "Create",
+            "Create and open",
             vec![
-                PromptField::new("What it is for, which names its folder and branch")
-                    .placeholder("fix login"),
+                PromptField::new("What it is for, or a branch")
+                    .placeholder("fix login, or feature/login")
+                    .value(branch.unwrap_or_default()),
+                PromptField::new("Folder")
+                    .placeholder(usual.display().to_string())
+                    .optional(),
             ],
             move |values, window, cx| {
-                let words = values.into_iter().next().unwrap_or_default();
-                this.update(cx, |this, cx| this.make_worktree(&words, window, cx))
+                let mut values = values.into_iter();
+                let text = values.next().unwrap_or_default();
+                let folder = values
+                    .next()
+                    .filter(|folder| !folder.is_empty())
+                    .map(PathBuf::from);
+                let what = NewWorktree::Typed { text, folder };
+                this.update(cx, |this, cx| this.make_worktree(what, window, cx))
                     .ok();
             },
         );
     }
 
-    fn make_worktree(&mut self, words: &str, window: &mut Window, cx: &mut Context<Self>) {
+    fn make_worktree(&mut self, what: NewWorktree, window: &mut Window, cx: &mut Context<Self>) {
         let Some(project) = self.project_id.clone() else {
             return;
         };
         let chosen = self.settings.read(cx).settings().chosen_worktree_folder();
         let made = self.projects.update(cx, |projects, cx| {
-            projects.make_worktree(&project, words, chosen, cx)
+            projects.make_worktree(&project, what, chosen, cx)
         });
         cx.spawn_in(window, async move |this, cx| {
             let made = made.await;
@@ -382,6 +539,7 @@ impl Workspace {
         if path == self.root {
             self.show_project_folder(window, cx);
         }
+        // Showing another folder keeps what was unfinished in this one.
         self.kept.remove(path);
     }
 

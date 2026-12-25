@@ -459,7 +459,7 @@ impl Workspace {
     /// only the one on show can ask.
     pub(super) fn source_control_event(
         &mut self,
-        _: &Entity<SourceControl>,
+        panel: &Entity<SourceControl>,
         event: &SourceControlEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -472,6 +472,15 @@ impl Workspace {
             SourceControlEvent::FileHistory(path) => self.open_file_history(path, window, cx),
             SourceControlEvent::OpenMerge(path) => self.open_merge(path, window, cx),
             SourceControlEvent::ShowWorktrees => self.open_worktrees(window, cx),
+            SourceControlEvent::NewWorktree(branch) => {
+                // The first is the project's own repo.
+                if self.repos[0].panel == *panel {
+                    self.new_worktree_dialog(branch.clone(), window, cx);
+                } else {
+                    let branch = branch.clone();
+                    panel.update(cx, |panel, cx| panel.add_worktree(branch, window, cx));
+                }
+            }
             SourceControlEvent::RemoveWorktree(path) => {
                 self.ask_to_remove_worktree(path, window, cx);
             }

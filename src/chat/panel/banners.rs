@@ -4,6 +4,7 @@
 use std::rc::Rc;
 
 use super::*;
+use crate::chat::store::Making;
 use crate::chat::ui::place::{self, OnPlace, PlaceAction};
 use crate::chat::ui::switching::{self, OnSwitch, SwitchAction};
 
@@ -42,7 +43,10 @@ impl ChatPanel {
 
     /// The pick of a folder, until the first message is sent.
     pub(super) fn place_choice(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let choice = self.store.read(cx).place_choice(&self.conversation_id)?;
+        let choice = self
+            .store
+            .read(cx)
+            .place_choice(&self.conversation_id, cx)?;
         Some(place::choice(&choice, &Self::on_place(cx)))
     }
 
@@ -54,8 +58,10 @@ impl ChatPanel {
     ) -> Option<AnyElement> {
         let on = Self::on_place(cx);
         let store = self.store.read(cx);
-        if let Some(making) = store.making(&self.conversation_id) {
-            return Some(place::making(making, &on));
+        match store.making(&self.conversation_id) {
+            Some(Making::Worktree { slow: false }) => return None,
+            Some(making) => return Some(place::making(making, &on)),
+            None => {}
         }
         // Moving out of it is under way, or failed and says so itself.
         let moving = snapshot.handoff.as_ref().is_some_and(|handoff| {
@@ -64,25 +70,26 @@ impl ChatPanel {
                 HandoffState::Preparing | HandoffState::Failed
             )
         });
-        let lost = store
-            .lost_folder(&self.conversation_id)
-            .filter(|_| !moving)?;
-        Some(place::lost(&lost, store.can_have_worktrees(), &on))
+        let lost = store.lost(&self.conversation_id, cx).filter(|_| !moving)?;
+        Some(place::lost(&lost, &on))
     }
 
     fn on_place(cx: &mut Context<Self>) -> OnPlace {
         let panel = cx.weak_entity();
-        Rc::new(move |action, cx| {
+        Rc::new(move |action, window, cx| {
             panel
                 .update(cx, |this, cx| {
+                    // The next thing is to write, wherever it goes.
+                    this.focus_composer(window, cx);
                     let id = this.conversation_id.clone();
                     this.store.update(cx, |store, cx| match action {
                         PlaceAction::Pick { new_worktree } => {
                             store.want_worktree(&id, new_worktree, cx);
                         }
+                        PlaceAction::Folder(checkout) => store.work_in(&id, checkout, cx),
                         PlaceAction::SkipSetup => store.skip_setup(&id, cx),
-                        PlaceAction::GoOn { new_worktree } => {
-                            store.go_on_in(&id, new_worktree, cx);
+                        PlaceAction::GoOn(way) => {
+                            store.go_on_in(&id, way, None, cx);
                         }
                     });
                 })

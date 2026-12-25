@@ -1,13 +1,13 @@
-//! Worktrees from the panel: open one in this window, add one for a
-//! branch, remove, lock, unlock and prune.
+//! Worktrees from the panel: open one in this window, remove, lock, unlock
+//! and prune.
 //!
 //! Opening a worktree shows its folder in the window, with its own status,
 //! tabs and layout. It stays the same project, with the same chats. The one
 //! open here is never offered again.
 //!
-//! Adding asks for a branch (an existing one, a remote one, or a new name)
-//! and a folder (where the settings put them by default), then offers to open
-//! it. Removing is the window's part, which knows what runs in the folder.
+//! Making and removing one is the window's part, which knows the project and
+//! what runs in the folder. Only for a repo inside the project, whose
+//! worktrees are no folders of the project, is it asked and made here.
 
 use std::path::PathBuf;
 
@@ -65,8 +65,8 @@ impl SourceControl {
         ui::text_prompt(
             window,
             cx,
-            "Add a worktree",
-            "Add worktree",
+            "New worktree",
+            "Create",
             vec![
                 PromptField::new("Branch: an existing one, a remote one, or a new name")
                     .placeholder("feature/login")
@@ -179,6 +179,9 @@ impl SourceControl {
         if event.error.is_some() {
             return;
         }
+        let made = path.clone();
+        cx.background_spawn(async move { git::mark_made(&made) })
+            .detach();
         let name = path.file_name().map_or_else(
             || path.display().to_string(),
             |name| name.to_string_lossy().into_owned(),
@@ -249,7 +252,7 @@ impl SourceControl {
                 },
             ));
         }
-        if !worktree.is_main && !worktree.is_current {
+        if worktree.ours && !worktree.is_current && !worktree.prunable {
             let (remove, row) = (this.clone(), worktree.clone());
             menu = menu.item(PopupMenuItem::new("Remove…").on_click(move |_, _, cx| {
                 remove

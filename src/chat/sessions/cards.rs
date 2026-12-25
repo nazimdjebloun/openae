@@ -191,7 +191,6 @@ fn thread_row(context: &RowContext, row: &RowData) -> AnyElement {
         .children(
             row.worktree
                 .as_ref()
-                .filter(|_| !hovered)
                 .map(|name| worktree_mark(name.clone())),
         )
         .children(

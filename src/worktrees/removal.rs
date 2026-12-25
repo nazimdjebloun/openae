@@ -1,24 +1,37 @@
 //! Removing a worktree: it is asked first, with what would be lost for good,
 //! then all that runs in it ends, and only then is the folder deleted.
 //!
-//! The question can be asked in any window. The one that shows the project,
-//! if one does, leaves the folder before it goes.
+//! The question can be asked in any window. Those that show the project leave
+//! the folder before it goes.
+//!
+//! A program that isn't openAE's can still use the folder, and Windows lets
+//! nobody delete it then. The user is told which one, and can have openAE
+//! delete the folder once it is free ([`finish_when_free`]), also after a
+//! restart. Only what they agreed to lose goes that way: when there is more by
+//! then, they are asked again.
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::time::Duration;
 
-use git::AtStake;
+use git::{AtStake, NotRemoved};
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::notification::Notification;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyWindowHandle, App, AsyncApp, Entity, SharedString, Window};
+use gpui_kit::{AnyWindowHandle, App, AsyncApp, Entity, Global, SharedString, Task, Window};
+use host::holders::{self, Holder};
 use host::log::LogErr as _;
 
+use super::rows::count;
 use crate::chat::at_work;
 use crate::chat::store::{ChatStore, FolderChats};
 use crate::project_store::{Checkout, ProjectStore};
 use crate::workspace::Workspace;
 use crate::{browser, terminals, ui, windows};
+
+/// How often it is looked at whether a folder is free by now.
+const LOOK_AGAIN: Duration = Duration::from_secs(10);
 
 /// A worktree that may go.
 #[derive(Clone)]
@@ -32,6 +45,24 @@ struct Removal {
     projects: Entity<ProjectStore>,
     /// Where the user is asked and told.
     window: AnyWindowHandle,
+}
+
+/// What is to be deleted, as it was read.
+#[derive(Clone, Default)]
+struct Read {
+    at_stake: AtStake,
+    /// Git has let go of it: a folder with what an earlier removal left.
+    leftover: bool,
+}
+
+/// What came of deleting one.
+enum Outcome {
+    Gone,
+    /// There is more in it than the user was told. Nothing was deleted.
+    More(Read),
+    /// These use the folder. Nothing was deleted.
+    InUse(Vec<Holder>),
+    Failed(String),
 }
 
 /// Asks in `window` whether the worktree at `path` goes, and has it go.
@@ -50,15 +81,96 @@ pub(crate) fn ask(
         return;
     }
     let folder = removal.path.clone();
-    let read = cx.background_spawn(async move { git::worktree_at_stake(&folder) });
+    let read = cx.background_spawn(async move { read(&folder) });
     cx.spawn(async move |cx| match read.await {
-        Ok(at_stake) => cx.update(|cx| removal.confirm(at_stake, None, cx)),
+        Ok(read) => cx.update(|cx| removal.confirm(read, None, cx)),
         Err(error) => removal.say(cx, move |window, cx| {
             let title = "Couldn't look at the worktree";
             ui::alert_error(window, cx, title, error.to_string(), "OK");
         }),
     })
     .detach();
+}
+
+/// Asks once whether all the worktrees at `paths` go, whose work is somewhere
+/// else, and has them go one after the other.
+pub(crate) fn ask_all(
+    paths: Vec<PathBuf>,
+    projects: &Entity<ProjectStore>,
+    window: AnyWindowHandle,
+    cx: &mut App,
+) {
+    if let [path] = &paths[..] {
+        return ask(path, projects, window, cx);
+    }
+    let removals: Vec<Removal> = paths
+        .iter()
+        .filter(|path| !projects.read(cx).is_removing(path))
+        .map(|path| Removal::of(path, projects, window, cx))
+        .filter(|removal| removal.main.as_ref() != Some(&removal.path))
+        .collect();
+    let read = cx.background_spawn(async move {
+        removals
+            .into_iter()
+            .filter_map(|removal| {
+                let read = read(&removal.path).ok()?;
+                // Something came into it since the list was read.
+                let safe = read.at_stake.changed.is_empty() && read.at_stake.loose_commits == 0;
+                (safe && !read.leftover).then_some((removal, read))
+            })
+            .collect::<Vec<_>>()
+    });
+    cx.spawn(async move |cx| {
+        let going = read.await;
+        window
+            .update(cx, |_, window, cx| confirm_all(going, window, cx))
+            .log_err("worktrees", "ask whether worktrees go");
+    })
+    .detach();
+}
+
+fn confirm_all(going: Vec<(Removal, Read)>, window: &mut Window, cx: &mut App) {
+    if going.is_empty() {
+        let why = "Something changed in each of them. The list shows what.";
+        return ui::alert(window, cx, "None of them is safe to remove now", why, "OK");
+    }
+    let mut words = String::from("This deletes the folders of:");
+    for (removal, read) in &going {
+        let _ = write!(words, "\n• {}", removal.name());
+        if !read.at_stake.ignored.is_empty() {
+            let _ = write!(words, ", with {}", named(&read.at_stake.ignored));
+        }
+    }
+    words.push_str(
+        "\n\nTheir work is saved elsewhere. Their branches, what is committed on them and their \
+         chats stay. What Git ignores there is lost for good.",
+    );
+    let title = format!("Remove {}?", count(going.len(), "worktree"));
+    ui::confirm(
+        window,
+        cx,
+        title,
+        words,
+        "Remove all",
+        true,
+        move |_, cx| {
+            let going = going.clone();
+            cx.spawn(async move |cx| {
+                let mut gone = Vec::new();
+                for (removal, read) in going {
+                    match removal.go(&read.at_stake, cx).await {
+                        Outcome::Gone => gone.push(removal),
+                        other => removal.tell(other, read.at_stake, cx),
+                    }
+                }
+                if let Some(first) = gone.first() {
+                    let title = format!("{} removed", count(gone.len(), "worktree"));
+                    first.notice(title, "Their branches and chats are still there.", cx);
+                }
+            })
+            .detach();
+        },
+    );
 }
 
 /// Forgets the worktree at `path`, whose folder is gone. Its chats stay.
@@ -75,7 +187,7 @@ pub(crate) fn clean_up(
             let there = folder.exists();
             if let Some(main) = main.filter(|_| !there) {
                 // Git may have forgotten it already.
-                git::remove_worktree(&main, &folder).ok();
+                git::remove_worktree(&main, &folder, false).ok();
             }
             there
         })
@@ -88,10 +200,103 @@ pub(crate) fn clean_up(
         }
         cx.update(|cx| {
             removal.forget(cx);
-            removal.in_workspace(cx, |workspace, _, cx| workspace.refresh_repos(cx));
+            removal.in_workspaces(cx, |workspace, _, cx| workspace.refresh_repos(cx));
         });
     })
     .detach();
+}
+
+/// The worktree at `path`, which was to go once it is free, stays.
+pub(crate) fn stay(path: &Path, projects: &Entity<ProjectStore>, cx: &mut App) {
+    projects.update(cx, |projects, cx| {
+        if let Some(checkout) = projects.worktree_at(path) {
+            projects.set_leaving(checkout.id, None, cx);
+        }
+    });
+}
+
+/// Whether what waits for its folder is being looked after.
+#[derive(Default)]
+struct Waiting(Option<Task<()>>);
+
+impl Global for Waiting {}
+
+/// Deletes the worktrees that are to go once no program uses them, as soon as
+/// that is so. Does nothing while there are none.
+pub(crate) fn finish_when_free(projects: &Entity<ProjectStore>, cx: &mut App) {
+    if cx.default_global::<Waiting>().0.is_some() {
+        return;
+    }
+    let projects = projects.clone();
+    let look = cx.spawn(async move |cx| {
+        loop {
+            let leaving: Vec<Checkout> = cx.update(|cx| {
+                let known = projects.read(cx).all_worktrees();
+                known
+                    .into_iter()
+                    .filter(|checkout| checkout.leaving)
+                    .collect()
+            });
+            if leaving.is_empty() {
+                break;
+            }
+            cx.background_executor().timer(LOOK_AGAIN).await;
+            for checkout in leaving {
+                try_again(&checkout, &projects, cx).await;
+            }
+        }
+        cx.update(|cx| cx.default_global::<Waiting>().0 = None);
+    });
+    cx.default_global::<Waiting>().0 = Some(look);
+}
+
+/// Deletes the worktree `checkout`, unless something still uses it.
+async fn try_again(checkout: &Checkout, projects: &Entity<ProjectStore>, cx: &mut AsyncApp) {
+    let found = cx.update(|cx| {
+        let known = projects.read(cx);
+        let agreed = known.agreed_loss(checkout.id)?;
+        // The user went back into it, or works there with an agent.
+        if known.is_removing(&checkout.path) || windows::window_on(checkout.id, None, cx).is_some()
+        {
+            return None;
+        }
+        let removal = Removal::of(&checkout.path, projects, windows::last(cx)?, cx);
+        let ends = removal.ends(cx);
+        let rests = ends.chats.working.is_empty()
+            && ends.chats.waiting.is_empty()
+            && ends.unfinished == 0
+            && ends.running == 0;
+        rests.then_some((removal, agreed))
+    });
+    let Some((removal, agreed)) = found else {
+        return;
+    };
+    let folder = removal.path.clone();
+    // On a drive that isn't connected it is not gone, only out of reach.
+    let within_reach =
+        smol::unblock(move || folder.exists() || folder.parent().is_some_and(Path::exists));
+    if !within_reach.await {
+        return;
+    }
+    match removal.go(&agreed, cx).await {
+        Outcome::InUse(_) => {}
+        other => {
+            cx.update(|cx| {
+                projects.update(cx, |projects, cx| {
+                    projects.set_leaving(checkout.id, None, cx);
+                });
+            });
+            removal.tell(other, agreed, cx);
+        }
+    }
+}
+
+/// What would go with the folder at `path`. Blocking.
+fn read(path: &Path) -> Result<Read, git::GitError> {
+    Ok(Read {
+        at_stake: git::worktree_at_stake(path)?,
+        leftover: git::is_leftover(path),
+    })
 }
 
 impl Removal {
@@ -118,11 +323,34 @@ impl Removal {
         projects::folder_name(&self.path).into()
     }
 
-    /// Does `what` in the window the user is asked in, unless it is closed.
+    /// The window the user is asked in, or another when that has closed: one
+    /// that showed the folder may.
+    fn window(&self, cx: &App) -> Option<AnyWindowHandle> {
+        if cx.windows().contains(&self.window) {
+            return Some(self.window);
+        }
+        let project = self.checkout.as_ref().map(|checkout| &checkout.project);
+        project
+            .and_then(|project| windows::window_showing(project, None, cx))
+            .or_else(|| windows::last(cx))
+    }
+
+    /// Does `what` in the window the user is asked in.
     fn say(&self, cx: &mut AsyncApp, what: impl FnOnce(&mut Window, &mut App)) {
-        self.window
-            .update(cx, |_, window, cx| what(window, cx))
-            .log_err("worktrees", "say how removing a worktree went");
+        cx.update(|cx| {
+            if let Some(window) = self.window(cx) {
+                window
+                    .update(cx, |_, window, cx| what(window, cx))
+                    .log_err("worktrees", "say how removing a worktree went");
+            }
+        });
+    }
+
+    fn notice(&self, title: String, words: impl Into<SharedString>, cx: &mut AsyncApp) {
+        let notice = Notification::success(words.into())
+            .title(title)
+            .autohide(true);
+        self.say(cx, |window, cx| window.push_notification(notice, cx));
     }
 
     /// The chats of its project, while they are in memory.
@@ -130,41 +358,66 @@ impl Removal {
         at_work::store_of(self.main.as_ref()?, cx)
     }
 
-    /// Does `what` in the workspace that shows its project, if one does. Not
-    /// from inside that window.
-    fn in_workspace<R>(
+    /// Does `what` in the workspaces that show its project. Not from inside
+    /// one of them.
+    fn in_workspaces<R>(
         &self,
         cx: &mut App,
-        what: impl FnOnce(&mut Workspace, &mut Window, &mut Context<Workspace>) -> R,
-    ) -> Option<R> {
-        let project = &self.checkout.as_ref()?.project;
-        let window = windows::window_showing(project, None, cx)?;
-        let workspace = windows::workspace_in(window, cx)?;
-        window
-            .update(cx, |_, window, cx| {
-                workspace.update(cx, |workspace, cx| what(workspace, window, cx))
+        what: impl Fn(&mut Workspace, &mut Window, &mut Context<Workspace>) -> R,
+    ) -> Vec<R> {
+        let Some(checkout) = &self.checkout else {
+            return Vec::new();
+        };
+        windows::all_on(&checkout.project, cx)
+            .into_iter()
+            .filter_map(|window| {
+                let workspace = windows::workspace_in(window, cx)?;
+                window
+                    .update(cx, |_, window, cx| {
+                        workspace.update(cx, |workspace, cx| what(workspace, window, cx))
+                    })
+                    .ok()?
+                    .ok()
             })
-            .ok()?
-            .ok()
+            .collect()
     }
 
-    /// Asks whether it goes. `at_stake` is what the words name of its files,
-    /// and `first` what they begin with.
-    fn confirm(&self, at_stake: AtStake, first: Option<&str>, cx: &mut App) {
+    /// Asks whether it goes. `read` is what the words name of its files, and
+    /// `first` what they begin with.
+    fn confirm(&self, read: Read, first: Option<&str>, cx: &mut App) {
         let ends = self.ends(cx);
-        let words = words_of_loss(&self.path, &at_stake, &ends);
+        let words = words_of_loss(&self.path, &read, &ends);
         let words = first.map_or_else(|| words.clone(), |first| format!("{first}\n\n{words}"));
-        let title = format!("Remove {}?", self.name());
+        let (title, button) = if read.leftover {
+            (
+                format!("Delete what is left of {}?", self.name()),
+                "Delete folder",
+            )
+        } else {
+            (format!("Remove {}?", self.name()), "Remove")
+        };
         let removal = self.clone();
-        self.window
+        let Some(window) = self.window(cx) else {
+            return;
+        };
+        window
             .update(cx, |_, window, cx| {
-                ui::confirm(window, cx, title, words, "Remove", true, move |_, cx| {
-                    let (removal, shown) = (removal.clone(), at_stake.clone());
-                    cx.spawn(async move |cx| removal.go(shown, cx).await)
-                        .detach();
+                ui::confirm(window, cx, title, words, button, true, move |_, cx| {
+                    removal.start(read.at_stake.clone(), cx);
                 });
             })
             .log_err("worktrees", "ask whether a worktree goes");
+    }
+
+    /// Has it go, and tells the user what came of it. `shown` is what they
+    /// agreed to lose.
+    fn start(&self, shown: AtStake, cx: &mut App) {
+        let removal = self.clone();
+        cx.spawn(async move |cx| {
+            let outcome = removal.go(&shown, cx).await;
+            removal.tell(outcome, shown, cx);
+        })
+        .detach();
     }
 
     /// What ends when it goes.
@@ -177,22 +430,23 @@ impl Removal {
         Ends {
             chats,
             unfinished: self
-                .in_workspace(cx, |workspace, _, cx| {
+                .in_workspaces(cx, |workspace, _, cx| {
                     workspace.unfinished_in(&self.path, cx)
                 })
-                .unwrap_or(0),
+                .into_iter()
+                .sum(),
             running: terminals::list::busy_in(|root| root == self.path, cx),
         }
     }
 
     /// Ends all that runs in it, then deletes it. What ran there may have
-    /// written more than was `shown` to the user, who is asked again then.
-    async fn go(self, shown: AtStake, cx: &mut AsyncApp) {
+    /// written more than was `shown` to the user, and then it stays.
+    async fn go(&self, shown: &AtStake, cx: &mut AsyncApp) -> Outcome {
         let left = cx.update(|cx| {
             self.projects.update(cx, |projects, cx| {
                 projects.set_removing(&self.path, true, cx);
             });
-            self.in_workspace(cx, |workspace, window, cx| {
+            self.in_workspaces(cx, |workspace, window, cx| {
                 workspace.leave_folder(&self.path, window, cx);
             });
             let left = self.checkout.as_ref().map(|checkout| {
@@ -215,48 +469,101 @@ impl Removal {
             }
             setup.await;
         }
-        let (folder, main) = (self.path.clone(), self.main.clone());
-        let removed = smol::unblock(move || {
-            // One without its folder has nothing to lose.
-            if folder.exists() {
-                let now = git::worktree_at_stake(&folder)?;
-                if now.is_more_than(&shown) {
-                    return Ok(Some(now));
-                }
-            }
-            // It may be of a repo inside the project.
-            let of = git::folders_of_worktree(&folder).into_iter().next();
-            let of = of.or(main).unwrap_or_else(|| folder.clone());
-            git::remove_worktree(&of, &folder).map(|()| None)
-        })
-        .await;
+        let (folder, main, shown) = (self.path.clone(), self.main.clone(), shown.clone());
+        let ours = self.checkout.as_ref().is_some_and(|checkout| checkout.ours);
+        let (branch, outcome) =
+            smol::unblock(move || delete(&folder, main.as_deref(), &shown, ours)).await;
         cx.update(|cx| {
-            if matches!(removed, Ok(None)) {
+            // A chat that wants it back needs to know which it was.
+            if let (Some(checkout), Some(branch)) = (&self.checkout, branch) {
+                self.projects.update(cx, |projects, cx| {
+                    projects.keep_branch(checkout.id, &branch, cx);
+                });
+            }
+            if matches!(outcome, Outcome::Gone) {
                 self.forget(cx);
             }
             self.projects.update(cx, |projects, cx| {
                 projects.set_removing(&self.path, false, cx);
             });
-            self.in_workspace(cx, |workspace, _, cx| workspace.refresh_repos(cx));
+            self.in_workspaces(cx, |workspace, _, cx| workspace.refresh_repos(cx));
         });
+        outcome
+    }
+
+    /// Tells the user what came of it.
+    fn tell(&self, outcome: Outcome, shown: AtStake, cx: &mut AsyncApp) {
         let name = self.name();
-        match removed {
-            Ok(None) => self.say(cx, |window, cx| {
-                let notice = Notification::success("Its branch and its chats are still there.")
-                    .title(format!("{name} was removed"))
-                    .autohide(true);
-                window.push_notification(notice, cx);
-            }),
-            Ok(Some(now)) => cx.update(|cx| {
+        match outcome {
+            Outcome::Gone => self.notice(
+                format!("{name} was removed"),
+                "Its branch and its chats are still there.",
+                cx,
+            ),
+            Outcome::More(now) => cx.update(|cx| {
                 let first = "More was written there since you were asked, so nothing was deleted \
                              yet.";
                 self.confirm(now, Some(first), cx);
             }),
-            Err(error) => self.say(cx, |window, cx| {
+            Outcome::InUse(holders) => self.offer_to_wait(&holders, shown, cx),
+            Outcome::Failed(error) => self.say(cx, |window, cx| {
                 let title = format!("Couldn't remove {name}");
-                ui::alert_error(window, cx, title, error.to_string(), "OK");
+                ui::alert_error(window, cx, title, error, "OK");
             }),
         }
+    }
+
+    /// Says which programs keep the folder from being deleted, and what can
+    /// be done about it.
+    fn offer_to_wait(&self, holders: &[Holder], shown: AtStake, cx: &mut AsyncApp) {
+        /// OpenCode's service, which all its programs share. It watches the
+        /// folders of its sessions without keeping them, so where another
+        /// program has the same one open, it is that one.
+        const WATCHES: &str = "opencode.exe";
+        let name = self.name();
+        let mut keep: Vec<Holder> = holders.to_vec();
+        if keep.iter().any(|holder| holder.name != WATCHES) {
+            keep.retain(|holder| holder.name != WATCHES);
+        }
+        let who = match holders::names(&keep) {
+            Some(names) => {
+                format!("This folder is still used by {names}, so nothing was deleted yet:")
+            }
+            None => "A program still uses this folder, so nothing was deleted yet:".to_owned(),
+        };
+        let words = format!(
+            "{who}\n{}\n\nClose it and try again, or let openAE delete the folder once nothing \
+             uses it any more.",
+            self.path.display()
+        );
+        let again: ui::Answer = {
+            let (removal, shown) = (self.clone(), shown.clone());
+            (
+                "Try again".into(),
+                Rc::new(move |_, cx| removal.start(shown.clone(), cx)),
+            )
+        };
+        // Only of one openAE has in its list can it know that after a restart.
+        let later = self.checkout.clone().map(|checkout| -> ui::Answer {
+            let (projects, name) = (self.projects.clone(), name.clone());
+            (
+                "Finish when it's free".into(),
+                Rc::new(move |window, cx| {
+                    projects.update(cx, |projects, cx| {
+                        projects.set_leaving(checkout.id, Some(&shown), cx);
+                    });
+                    finish_when_free(&projects, cx);
+                    let notice = Notification::info("Nothing else is needed from you.")
+                        .title(format!("{name} goes once its folder is free"))
+                        .autohide(true);
+                    window.push_notification(notice, cx);
+                }),
+            )
+        });
+        self.say(cx, |window, cx| {
+            let title = format!("{name} is still in use");
+            ui::decide(window, cx, title, words, again, later);
+        });
     }
 
     /// Takes it off the project's list. Its chats stay.
@@ -270,6 +577,37 @@ impl Removal {
     }
 }
 
+/// Deletes the worktree at `folder`, unless there is more in it than was
+/// `shown`. Gives the branch it had too. Blocking.
+fn delete(
+    folder: &Path,
+    main: Option<&Path>,
+    shown: &AtStake,
+    ours: bool,
+) -> (Option<String>, Outcome) {
+    let state = (!git::is_leftover(folder)).then(|| git::worktree_state(folder, None));
+    let branch = state.and_then(Result::ok).and_then(|state| state.branch);
+    // One without its folder has nothing to lose.
+    if folder.exists() {
+        match read(folder) {
+            Ok(now) if now.at_stake.is_more_than(shown) => return (branch, Outcome::More(now)),
+            Ok(_) => {}
+            Err(error) => return (branch, Outcome::Failed(error.to_string())),
+        }
+    }
+    // It may be of a repo inside the project.
+    let of = git::folders_of_worktree(folder).into_iter().next();
+    let of = of
+        .or_else(|| main.map(Path::to_path_buf))
+        .unwrap_or_else(|| folder.to_path_buf());
+    let outcome = match git::remove_worktree(&of, folder, ours) {
+        Ok(()) => Outcome::Gone,
+        Err(NotRemoved::InUse(holders)) => Outcome::InUse(holders),
+        Err(NotRemoved::Git(error)) => Outcome::Failed(error.to_string()),
+    };
+    (branch, outcome)
+}
+
 /// What ends when a worktree goes.
 struct Ends {
     chats: FolderChats,
@@ -279,16 +617,25 @@ struct Ends {
     running: usize,
 }
 
-fn words_of_loss(path: &Path, at_stake: &AtStake, ends: &Ends) -> String {
-    let mut words = format!(
-        "This deletes the folder:\n{}\n\nIts branch, what is committed on it and its chats stay.",
-        path.display()
-    );
+fn words_of_loss(path: &Path, read: &Read, ends: &Ends) -> String {
+    let path = path.display();
+    let mut words = if read.leftover {
+        format!(
+            "Git has already let go of this worktree. Its folder was left behind:\n{path}\n\nIts \
+             branch, what is committed on it and its chats stay."
+        )
+    } else {
+        format!(
+            "This deletes the folder:\n{path}\n\nIts branch, what is committed on it and its \
+             chats stay."
+        )
+    };
     let AtStake {
         changed,
         ignored,
         loose_commits,
-    } = at_stake;
+        left,
+    } = &read.at_stake;
     let mut lost = Vec::new();
     if !changed.is_empty() {
         lost.push(format!("changes that aren't committed: {}", named(changed)));
@@ -296,13 +643,11 @@ fn words_of_loss(path: &Path, at_stake: &AtStake, ends: &Ends) -> String {
     if !ignored.is_empty() {
         lost.push(format!("files Git ignores: {}", named(ignored)));
     }
+    if !left.is_empty() {
+        lost.push(format!("what is still in the folder: {}", named(left)));
+    }
     if *loose_commits > 0 {
-        let what = if *loose_commits == 1 {
-            "commit"
-        } else {
-            "commits"
-        };
-        lost.push(format!("{loose_commits} {what} on no branch"));
+        lost.push(format!("{} on no branch", count(*loose_commits, "commit")));
     }
     if ends.unfinished > 0 {
         lost.push("what you haven't finished in its tabs".to_owned());

@@ -411,6 +411,7 @@ impl Launch {
         // show initials until they arrive.
         projects.update(cx, |store, cx| store.look_at_folders(cx));
         self.end_with_last_window(&database, &projects, cx);
+        crate::worktrees::removal::finish_when_free(&projects, cx);
         let project_id = projects.update(cx, |store, cx| {
             let added = self.cli_folder.as_ref().and_then(|folder| {
                 let checkout = store
@@ -489,6 +490,29 @@ pub(crate) type WindowTask = Task<
     )>,
 >;
 
+/// Opens a window on the folder `checkout` of a project that may be on show in
+/// another one already.
+pub(crate) fn open_checkout_window(
+    settings: gpui_kit::Entity<SettingsStore>,
+    projects: gpui_kit::Entity<ProjectStore>,
+    checkout: &crate::project_store::Checkout,
+    cx: &mut App,
+) -> WindowTask {
+    let mut saved = projects.read(cx).load_checkout(checkout);
+    let project = Some(checkout.project.clone());
+    // Not right over the one the project is in.
+    if let Some(bounds) = saved
+        .as_mut()
+        .and_then(|saved| saved.view.window_bounds.as_mut())
+    {
+        let step = f32::from(size::window_step());
+        bounds.maximized = false;
+        bounds.x += step;
+        bounds.y += step;
+    }
+    open_window_on(settings, projects, project, saved, cx)
+}
+
 /// Opens a window on `project_id` (or the empty project prompt), restoring
 /// its saved layout and window bounds when there are some.
 pub(crate) fn open_project_window(
@@ -500,6 +524,16 @@ pub(crate) fn open_project_window(
     let saved = project_id
         .as_ref()
         .and_then(|id| projects.read(cx).load_state(id));
+    open_window_on(settings, projects, project_id, saved, cx)
+}
+
+fn open_window_on(
+    settings: gpui_kit::Entity<SettingsStore>,
+    projects: gpui_kit::Entity<ProjectStore>,
+    project_id: Option<projects::ProjectId>,
+    saved: Option<projects::state::WorkspaceState>,
+    cx: &mut App,
+) -> WindowTask {
     // openAE starts where it was closed, whichever project it opens. One more
     // window goes where its project was.
     let last = projects

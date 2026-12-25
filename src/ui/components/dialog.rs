@@ -148,6 +148,21 @@ pub fn confirmation_card(
     } else {
         confirm.primary()
     };
+    question_card(
+        title,
+        description,
+        choice,
+        cancel.into_iter().chain([confirm.on_click(on_confirm)]),
+    )
+}
+
+/// The compact card with any `answers`, the main one last.
+pub(super) fn question_card(
+    title: SharedString,
+    description: SharedString,
+    choice: Option<AnyElement>,
+    answers: impl IntoIterator<Item = Button>,
+) -> Div {
     v_flex()
         .w_full()
         .bg(color::dialog())
@@ -163,11 +178,7 @@ pub fn confirmation_card(
                 })
                 .children(choice.map(|choice| div().pt(space::s2()).child(choice))),
         )
-        .child(
-            footer_band()
-                .children(cancel)
-                .child(confirm.on_click(on_confirm)),
-        )
+        .child(footer_band().children(answers))
 }
 
 /// Secondary button for dialog footers, in the shared dialog size.

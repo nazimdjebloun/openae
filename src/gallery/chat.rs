@@ -139,7 +139,7 @@ impl Gallery {
                 "[about: cargo test]\ntest result: ok. 5 passed",
             ));
         let view = cx.weak_entity();
-        let pick: OnPlace = Rc::new(move |action, cx| {
+        let pick: OnPlace = Rc::new(move |action, _, cx| {
             if let PlaceAction::Pick { new_worktree } = action {
                 view.update(cx, |this, cx| {
                     this.in_worktree = new_worktree;
@@ -156,6 +156,7 @@ impl Gallery {
                 &PlaceChoice {
                     here: "Project folder".into(),
                     new_worktree: self.in_worktree,
+                    others: vec![(2, "fix-login".into())],
                 },
                 &pick,
             )),

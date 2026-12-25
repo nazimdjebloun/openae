@@ -134,6 +134,7 @@ impl ChatStore {
         let mut transcript_ids: Vec<String> = Vec::new();
         let mut sync_ids: Vec<String> = Vec::new();
         let mut refresh: Option<HarnessKind> = None;
+        let mut ended: Vec<String> = Vec::new();
         let mut lost: Option<String> = None;
         let mut resumed = false;
         for update in coalesce_updates(updates) {
@@ -190,6 +191,7 @@ impl ChatStore {
                 if effect.refresh_sessions.is_some() {
                     refresh = effect.refresh_sessions;
                     self.untold.insert(conversation_id.clone());
+                    ended.push(conversation_id.clone());
                 }
                 if effect.sync_transcript && !sync_ids.contains(&conversation_id) {
                     sync_ids.push(conversation_id);
@@ -209,6 +211,17 @@ impl ChatStore {
         }
         if changed {
             self.changed(cx);
+        }
+        for conversation_id in ended {
+            let id = conversation_id.clone();
+            let look = move |this: &mut Self, cx: &mut Context<Self>| {
+                if this.lost_folder(&id).is_some()
+                    && let Some(checkout) = this.checkout_of(&id)
+                {
+                    cx.emit(ChatEvent::FolderGone { checkout });
+                }
+            };
+            self.look_at_folder(&conversation_id, look, cx);
         }
         for conversation_id in transcript_ids {
             cx.emit(ChatEvent::TranscriptUpdated { conversation_id });

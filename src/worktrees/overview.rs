@@ -160,7 +160,9 @@ fn project_block(ix: usize, project: &ProjectLines, on: &OnRow) -> impl IntoElem
             .border_t_1()
             .border_color(color::separator())
             // The first of a list has no line over it, and all have one here.
-            .child(rows::row(0, line, move |action, cx| on(&path, action, cx)))
+            .child(rows::row(0, 0, line, move |action, cx| {
+                on(&path, action, cx)
+            }))
             .id(("worktree-line", ix))
     });
     v_flex()

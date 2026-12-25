@@ -78,7 +78,7 @@ impl Workspace {
         if self.closing {
             return true;
         }
-        let Some(warning) = self.stakes(cx).warning() else {
+        let Some(warning) = self.stakes(window, cx).warning() else {
             return true;
         };
         let this = cx.weak_entity();
@@ -97,12 +97,21 @@ impl Workspace {
         false
     }
 
-    fn stakes(&self, cx: &App) -> Stakes {
+    fn stakes(&self, window: &Window, cx: &App) -> Stakes {
         let mut stakes = Stakes {
-            here: self.chats.read(cx).working_agents(),
             unsaved: self.unsaved_tabs(cx) + self.kept_tabs(),
             ..Stakes::default()
         };
+        // What runs in the project goes on in another window on it.
+        let here = window.window_handle().window_id();
+        let goes_on = self
+            .project_id
+            .as_ref()
+            .is_some_and(|id| windows::window_showing(id, Some(here), cx).is_some());
+        if goes_on {
+            return stakes;
+        }
+        stakes.here = self.chats.read(cx).working_agents();
         let mine = self
             .project_id
             .as_ref()

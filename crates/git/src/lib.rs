@@ -51,8 +51,9 @@ pub use branch::{
     BranchWrite, SwitchTo, branch_name_problem, is_blocked_by_changes, is_unmerged, write_branch,
 };
 pub use checkouts::{
-    AtStake, InRoot, MadeWorktree, WorktreeInRoot, WorktreeState, copy_files, folder_size,
-    folders_of_worktree, free_worktree_folder, keep_out_of_git, make_worktree, mark_made,
+    AtStake, BranchLeft, FoundBranch, InRoot, MadeWorktree, NotRemoved, WorktreeInRoot,
+    WorktreeState, branch_left, copy_files, find_branch, folder_size, folders_of_worktree,
+    free_worktree_folder, is_leftover, keep_out_of_git, make_worktree, make_worktree_of, mark_made,
     project_folder_name, read_root, remove_worktree, root_of_worktree, worktree_at_stake,
     worktree_folder, worktree_home, worktree_name, worktree_state, worktrees_root,
 };

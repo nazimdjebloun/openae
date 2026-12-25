@@ -322,10 +322,6 @@ impl ChatPanel {
             return;
         }
         let store = self.store.read(cx);
-        // The drawer asks where it goes on.
-        if store.lost_folder(conversation_id).is_some() {
-            return;
-        }
         if !store.steers(conversation_id) && store.send_blocked(conversation_id).is_some() {
             self.hold_message(cx);
             return;
@@ -682,12 +678,18 @@ impl ChatPanel {
         &self.conversation_id
     }
 
-    /// The conversation works in another folder now. This tab goes, and one
-    /// there takes over what is typed in it.
+    /// The conversation works in another folder now, and this tab goes there
+    /// with it: leaving this one lets go of nothing.
     pub(crate) fn go_along(&mut self, cx: &mut Context<Self>) {
         self.keep_draft(cx);
         self.put_away = true;
         self.goes_along = true;
+    }
+
+    /// The tab is in its new folder, where it is a tab like any other.
+    pub(crate) fn arrive(&mut self) {
+        self.put_away = false;
+        self.goes_along = false;
     }
 
     /// The conversation left the list, and this tab is about to close.
@@ -895,12 +897,7 @@ impl Render for ChatPanel {
         let mode_picker = self.mode_picker.clone();
         let focused = self.focus.is_focused(window);
         let written = !input.read(cx).value().trim().is_empty() || !self.attachments.is_empty();
-        let lost = self
-            .store
-            .read(cx)
-            .lost_folder(&self.conversation_id)
-            .is_some();
-        let can_send = written && !preparing && !lost && (!execution_active || steers);
+        let can_send = written && !preparing && (!execution_active || steers);
         let place = self.place_choice(cx);
         let send = cx.listener(|this, _, window, cx| {
             let conversation_id = this.conversation_id.clone();

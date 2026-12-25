@@ -67,8 +67,9 @@ pub(crate) struct Found {
 pub(crate) enum Step {
     /// All there is, with the folders in a root that are no worktrees.
     Listed(Vec<Place>, Vec<PathBuf>),
-    /// How a worktree stands. `None` when Git can't say.
-    State(PathBuf, Option<WorktreeState>),
+    /// How a worktree stands. `None` when Git can't say, as of one it has let
+    /// go of, whose folder was left behind.
+    State(PathBuf, Option<WorktreeState>, bool),
     Size(PathBuf, u64),
 }
 
@@ -135,7 +136,9 @@ impl Wanted {
                 .repo_there
                 .then(|| git::worktree_state(&found.path, base).ok())
                 .flatten();
-            tell(Step::State(found.path.clone(), state));
+            let leftover = found.ours && git::is_leftover(&found.path);
+            let state = state.filter(|_| !leftover);
+            tell(Step::State(found.path.clone(), state, leftover));
         }
         for folder in there.into_iter().map(|found| found.path).chain(unknown) {
             if measured.contains(&folder) {

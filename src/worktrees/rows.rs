@@ -1,17 +1,26 @@
-//! One folder in the Worktrees tab: what it is called, what is in it, who
-//! works there, and what can be done with it. They only draw.
+//! One worktree in the Worktrees tab and in its settings page: what it is
+//! called, how it stands, who works there, and what can be done with it. They
+//! only draw.
+//!
+//! A row says one thing about how it stands, the one that matters most. What
+//! else is known is quieter, under it.
 
 use std::path::PathBuf;
 use std::rc::Rc;
 
 use forge::PrState;
 use gpui_kit::assets::IconName;
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, FontWeight, Rgba, SharedString, div};
+use gpui_kit::{AnyElement, App, Div, FontWeight, Rgba, SharedString, div};
 
-use crate::chat::store::FolderChats;
-use crate::ui::{Button, chip, color, size, space, text};
+use crate::chat::store::{ChatDoing, FolderChat, FolderChats};
+use crate::ui::tokens::worktrees::{CHAT, CHAT_MOST, STATE_DOT};
+use crate::ui::{self, Button, InteractionExt as _, chip, color, radius, size, space, text};
+
+/// How many chats a row shows by name.
+const NAMED_CHATS: usize = 3;
 
 /// What a row says.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -28,6 +37,10 @@ pub struct Line {
     pub locked: bool,
     /// openAE made it, and so may remove it.
     pub ours: bool,
+    /// Git has let go of it, and its folder was left behind.
+    pub leftover: bool,
+    /// It goes once no program uses its folder.
+    pub leaving: bool,
     pub branch: Option<String>,
     /// Files that aren't committed.
     pub changed: usize,
@@ -45,93 +58,150 @@ pub struct Line {
     pub unread: Option<&'static str>,
 }
 
-/// What a row's buttons do.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// What a click in a row does.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RowAction {
     Open,
+    /// Open it in a window of its own.
+    OpenWindow,
+    /// Turn to one of its chats.
+    OpenChat(String),
+    /// Show its pull request.
+    OpenPull(u64),
     Remove,
     CleanUp,
+    /// Have it stay after all.
+    Stay,
+}
+
+/// Where a worktree stands, which is the group it is listed in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Standing {
+    /// Something in it waits for the user.
+    NeedsYou,
+    InProgress,
+    /// Nothing would be missed if it went.
+    Safe,
+}
+
+impl Standing {
+    pub const ALL: [Self; 3] = [Self::NeedsYou, Self::InProgress, Self::Safe];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::NeedsYou => "Needs you",
+            Self::InProgress => "In progress",
+            Self::Safe => "Safe to remove",
+        }
+    }
+
+    pub fn tint(self) -> Rgba {
+        match self {
+            Self::NeedsYou => color::warning(),
+            Self::InProgress => color::accent(),
+            Self::Safe => color::success(),
+        }
+    }
 }
 
 impl Line {
     /// Whether nothing would be missed if it went: all of its work is
     /// somewhere else, and nobody works in it.
     pub fn safe(&self) -> bool {
-        let merged = matches!(self.pull, Some((_, PrState::Merged)));
         self.ours
             && self.there
             && !self.locked
+            && !self.leftover
+            && !self.leaving
             && self.doing.is_none()
             && self.unread.is_none()
             && self.changed == 0
-            && (merged || self.own_commits == 0)
+            && (self.merged() || self.own_commits == 0)
             && self.chats.working.is_empty()
             && self.chats.waiting.is_empty()
     }
 
-    /// What there is to say about it, each in its color.
-    fn facts(&self) -> Vec<(String, Rgba)> {
+    fn merged(&self) -> bool {
+        matches!(self.pull, Some((_, PrState::Merged)))
+    }
+
+    /// The group it is in.
+    pub fn standing(&self) -> Standing {
+        let broken = !self.there || self.leftover || self.repo_gone;
+        if self.doing.is_none() && (broken || !self.chats.waiting.is_empty()) && !self.leaving {
+            Standing::NeedsYou
+        } else if self.safe() {
+            Standing::Safe
+        } else {
+            Standing::InProgress
+        }
+    }
+
+    /// The one thing to know about it.
+    fn state(&self) -> (SharedString, Rgba) {
         let quiet = color::text_secondary();
         if let Some(doing) = &self.doing {
-            return vec![(doing.to_string(), color::accent())];
+            return (doing.clone(), color::accent());
         }
-        let mut facts = Vec::new();
-        if self.is_main {
-            facts.push(("project folder".to_owned(), quiet));
+        if !self.there {
+            return ("Its folder is gone".into(), color::warning());
+        }
+        if self.leaving {
+            return ("Goes once no program uses its folder".into(), quiet);
+        }
+        if self.leftover {
+            return (
+                "Git let go of it, but its folder was left behind".into(),
+                color::warning(),
+            );
         }
         if self.repo_gone {
-            facts.push(("its repository is gone".to_owned(), color::warning()));
-        } else if let Some(why) = self.unread.filter(|_| self.there) {
-            facts.push((why.to_owned(), color::text_tertiary()));
-        } else if self.there {
-            // Its folder is named after it, unless Git was told otherwise.
-            let branch = self
-                .branch
-                .as_ref()
-                .filter(|branch| self.is_main || **branch != *self.name);
-            facts.extend(branch.map(|branch| (branch.clone(), quiet)));
-            if self.changed > 0 {
-                facts.push((count(self.changed, "changed file"), color::warning()));
-            }
-            if let Some((number, state)) = self.pull {
-                let (words, tint) = match state {
-                    PrState::Open => ("open", color::success()),
-                    PrState::Merged => ("merged", color::accent()),
-                    PrState::Closed => ("closed", color::danger()),
-                };
-                facts.push((format!("PR #{number} {words}"), tint));
-            }
-            let merged = matches!(self.pull, Some((_, PrState::Merged)));
-            if self.own_commits > 0 && !self.is_main && !merged {
-                let words = count(self.own_commits, "commit");
-                facts.push((format!("{words} only here"), quiet));
-            }
-            if !self.is_main && self.changed == 0 && self.own_commits == 0 && self.pull.is_none() {
-                facts.push(("no changes".to_owned(), quiet));
-            }
-        } else {
-            facts.push(("folder not found".to_owned(), color::warning()));
+            return ("Its repository is gone".into(), color::warning());
         }
-        if self.chats.count > 0 {
-            facts.push((count(self.chats.count, "chat"), quiet));
+        if let [kind, more @ ..] = &self.chats.waiting[..] {
+            let words = if more.is_empty() {
+                format!("{} is waiting for you", kind.label())
+            } else {
+                format!("{} agents are waiting for you", more.len() + 1)
+            };
+            return (words.into(), color::warning());
         }
-        for kind in &self.chats.waiting {
-            facts.push((
-                format!("{} waiting for you", kind.label()),
-                color::warning(),
-            ));
+        if let [kind, more @ ..] = &self.chats.working[..] {
+            let words = if more.is_empty() {
+                format!("{} is working", kind.label())
+            } else {
+                format!("{} agents are working", more.len() + 1)
+            };
+            return (words.into(), color::accent());
         }
-        for kind in &self.chats.working {
-            facts.push((format!("{} working", kind.label()), color::accent()));
+        if let Some(why) = self.unread {
+            return (why.into(), color::text_tertiary());
         }
-        facts.extend(self.size.map(|size| (disk_size(size), quiet)));
-        if self.safe() {
-            facts.push(("safe to remove".to_owned(), color::success()));
+        let own = (self.own_commits > 0 && !self.is_main && !self.merged())
+            .then(|| count(self.own_commits, "commit"));
+        if self.changed > 0 {
+            let files = count(self.changed, "file");
+            let words = match own {
+                Some(own) => format!("{files} not committed, {own} only here"),
+                None => format!("{files} not committed"),
+            };
+            return (words.into(), color::warning());
         }
-        if self.locked {
-            facts.push(("locked".to_owned(), quiet));
-        }
-        facts
+        let words = match (self.pull, own) {
+            (Some((_, PrState::Merged)), _) => "Merged, so all of its work is saved".to_owned(),
+            (Some((_, PrState::Open)), _) => "In review".to_owned(),
+            (_, Some(own)) => format!("{own} only here"),
+            (_, None) if self.is_main => "Nothing uncommitted".to_owned(),
+            (_, None) => "No work of its own".to_owned(),
+        };
+        let tint = if self.safe() { color::success() } else { quiet };
+        (words.into(), tint)
+    }
+
+    /// The branch, unless the folder is named after it.
+    fn branch_shown(&self) -> Option<SharedString> {
+        let branch = self.branch.as_ref()?;
+        (self.is_main || **branch != *self.name).then(|| branch.clone().into())
     }
 }
 
@@ -150,100 +220,310 @@ pub(crate) fn disk_size(bytes: u64) -> String {
     }
 }
 
-/// Row `ix` of the list.
-pub fn row(ix: usize, line: &Line, on: impl Fn(RowAction, &mut App) + 'static) -> AnyElement {
-    let on = Rc::new(on);
-    let button = |id: &'static str, label: &'static str, action: RowAction| {
-        let on = on.clone();
-        Button::new((id, ix))
-            .label(label)
-            .small()
-            .on_click(move |_, _, cx| on(action, cx))
-    };
-    let resting = line.doing.is_none() && !line.repo_gone;
-    let icon = if line.is_main {
-        IconName::Folder
-    } else {
-        IconName::GitBranch
-    };
-    let facts = line.facts();
-    let last = facts.len().saturating_sub(1);
-    let words = h_flex()
+type On = Rc<dyn Fn(RowAction, &mut App)>;
+
+/// The card a list of rows is in.
+pub fn list_card() -> Div {
+    v_flex()
+        .w_full()
+        .rounded(radius::LG)
+        .bg(color::group())
+        .border_1()
+        .border_color(color::border_subtle())
+        .overflow_hidden()
+}
+
+/// The words over a card: what its worktrees have in common, how many they
+/// are, and what can be done with all of them.
+pub fn group_head(label: &'static str, many: usize, tint: Rgba, all: Option<Button>) -> Div {
+    h_flex()
+        .w_full()
+        .min_h(size::control_sm())
+        .px(space::s1())
+        .gap(space::s2())
+        .items_center()
+        .child(
+            div()
+                .text_size(text::sm())
+                .font_weight(FontWeight::MEDIUM)
+                .child(label),
+        )
+        .child(ui::count_pill(many, tint))
+        .child(div().flex_1())
+        .children(all)
+}
+
+/// Row `at` of a list. The whole of it opens the folder; what is in it opens
+/// itself. `first` keeps its ids apart from those of other lists.
+pub fn row(
+    first: usize,
+    at: usize,
+    line: &Line,
+    on: impl Fn(RowAction, &mut App) + 'static,
+) -> AnyElement {
+    let ix = first + at;
+    let on: On = Rc::new(on);
+    let can_open = line.there && !line.shown && !line.leftover && !line.repo_gone;
+    let resting = line.doing.is_none();
+    let (state, tint) = line.state();
+    let state = h_flex()
         .w_full()
         .min_w_0()
-        .flex_wrap()
+        .gap(space::s2())
+        .items_center()
         .text_size(text::sm())
-        .children(facts.into_iter().enumerate().map(|(at, (fact, tint))| {
+        .child(div().min_w_0().truncate().text_color(tint).child(state))
+        .children(
+            line.pull
+                .map(|(number, state)| pull(ix, number, state, &on)),
+        )
+        .when(line.locked, |row| {
+            row.child(
+                Icon::new(IconName::Lock)
+                    .size(size::icon_xs())
+                    .text_color(color::text_tertiary()),
+            )
+        });
+    let title = h_flex()
+        .w_full()
+        .min_w_0()
+        .gap(space::s2())
+        .items_center()
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .font_weight(FontWeight::MEDIUM)
+                .child(line.name.clone()),
+        )
+        .children(line.branch_shown().map(|branch| {
             h_flex()
-                .flex_shrink_0()
-                .child(div().text_color(tint).child(fact))
-                .when(at < last, |fact| {
-                    fact.child(
-                        div()
-                            .px(space::s1())
-                            .text_color(color::text_tertiary())
-                            .child("·"),
-                    )
-                })
-        }));
-    let path = line.path.display().to_string();
+                .min_w_0()
+                .gap(space::s1())
+                .items_center()
+                .text_size(text::sm())
+                .text_color(color::text_tertiary())
+                .child(
+                    Icon::new(IconName::GitBranch)
+                        .size(size::icon_xs())
+                        .flex_shrink_0(),
+                )
+                .child(div().min_w_0().truncate().child(branch))
+        }))
+        .when(line.shown, |title| {
+            title.child(chip("Open here", color::accent()))
+        });
     h_flex()
         .id(("worktree", ix))
         .w_full()
         .min_w_0()
-        .px(space::s3())
-        .py(space::s2())
+        .px(space::s4())
+        .py(space::s3())
         .gap(space::s3())
-        .items_center()
-        .when(ix > 0, |row| {
+        .items_start()
+        .when(at > 0, |row| {
             row.border_t_1().border_color(color::separator())
         })
+        .when(can_open && resting, |row| {
+            let on = on.clone();
+            row.clickable_row()
+                .on_click(move |_, _, cx| on(RowAction::Open, cx))
+        })
         .child(
-            Icon::new(icon)
-                .size(size::icon())
-                .flex_shrink_0()
-                .text_color(color::text_secondary()),
+            // As high as the first line, to stand in its middle.
+            h_flex().h(size::row_button()).items_center().child(
+                div()
+                    .size(STATE_DOT)
+                    .flex_shrink_0()
+                    .rounded_full()
+                    .bg(tint),
+            ),
         )
         .child(
             v_flex()
                 .flex_1()
                 .min_w_0()
-                .child(
-                    h_flex()
-                        .min_w_0()
-                        .gap(space::s2())
-                        .items_center()
-                        .child(
-                            div()
-                                .id(("worktree-name", ix))
-                                .min_w_0()
-                                .truncate()
-                                .font_weight(FontWeight::MEDIUM)
-                                .tooltip(move |window, cx| {
-                                    gpui_kit::component::tooltip::Tooltip::new(path.clone())
-                                        .build(window, cx)
-                                })
-                                .child(line.name.clone()),
-                        )
-                        .when(line.shown, |name| {
-                            name.child(chip("Open here", color::accent()))
-                        }),
-                )
-                .child(words),
-        )
-        .child(
-            h_flex()
-                .flex_shrink_0()
                 .gap(space::s1())
-                .when(line.there && !line.shown && resting, |row| {
-                    row.child(button("worktree-open", "Open", RowAction::Open).secondary())
-                })
-                .when(line.there && line.ours && resting, |row| {
-                    row.child(button("worktree-remove", "Remove", RowAction::Remove).ghost())
-                })
-                .when(!line.there && !line.is_main && resting, |row| {
-                    row.child(button("worktree-clean", "Clean up", RowAction::CleanUp).secondary())
-                }),
+                .child(title.min_h(size::row_button()))
+                .child(state)
+                .children(chats(ix, &line.chats, &on))
+                .child(whereabouts(ix, line)),
         )
+        .child(buttons(ix, line, can_open, resting, &on))
+        .into_any_element()
+}
+
+/// Its pull request, which a click opens.
+fn pull(ix: usize, number: u64, state: PrState, on: &On) -> AnyElement {
+    let (words, tint) = match state {
+        PrState::Open => ("open", color::success()),
+        PrState::Merged => ("merged", color::accent()),
+        PrState::Closed => ("closed", color::danger()),
+    };
+    let on = on.clone();
+    h_flex()
+        .id(("worktree-pull", ix))
+        .flex_shrink_0()
+        .px(space::s1())
+        .gap(space::s1())
+        .items_center()
+        .rounded(radius::SM)
+        .text_color(tint)
+        .child(Icon::new(IconName::GitPullRequest).size(size::icon_xs()))
+        .child(format!("#{number} {words}"))
+        .clickable_row()
+        .on_click(move |_, _, cx| {
+            cx.stop_propagation();
+            on(RowAction::OpenPull(number), cx);
+        })
+        .into_any_element()
+}
+
+/// The chats that work in it, the ones that matter most by name.
+fn chats(ix: usize, chats: &FolderChats, on: &On) -> Option<AnyElement> {
+    if chats.chats.is_empty() {
+        return None;
+    }
+    let more = chats.chats.len().saturating_sub(NAMED_CHATS);
+    let named = chats
+        .chats
+        .iter()
+        .take(NAMED_CHATS)
+        .enumerate()
+        .map(|(at, one)| chat(ix, at, one, on));
+    let all = h_flex()
+        .w_full()
+        .min_w_0()
+        .py(space::s1())
+        .flex_wrap()
+        .gap(space::s1())
+        .children(named)
+        .when(more > 0, |row| {
+            row.child(
+                div()
+                    .px(space::s1())
+                    .text_size(text::sm())
+                    .text_color(color::text_tertiary())
+                    .child(format!("and {more} more")),
+            )
+        });
+    Some(all.into_any_element())
+}
+
+fn chat(ix: usize, at: usize, one: &FolderChat, on: &On) -> AnyElement {
+    let tint = match one.doing {
+        ChatDoing::Waiting => color::warning(),
+        ChatDoing::Working => color::accent(),
+        ChatDoing::Done => color::success(),
+        ChatDoing::Nothing => color::text_tertiary(),
+    };
+    let (on, id) = (on.clone(), one.id.clone());
+    h_flex()
+        .id(SharedString::from(format!("worktree-chat-{ix}-{at}")))
+        .h(CHAT)
+        .max_w(CHAT_MOST)
+        .min_w_0()
+        .px(space::s2())
+        .gap(space::s1())
+        .items_center()
+        .rounded(radius::MD)
+        .border_1()
+        .border_color(color::border_subtle())
+        .text_size(text::sm())
+        .text_color(color::text_secondary())
+        .child(
+            Icon::new(IconName::MessageSquare)
+                .size(size::icon_xs())
+                .flex_shrink_0()
+                .text_color(tint),
+        )
+        .child(div().min_w_0().truncate().child(one.title.clone()))
+        .clickable_row()
+        .on_click(move |_, _, cx| {
+            cx.stop_propagation();
+            on(RowAction::OpenChat(id.clone()), cx);
+        })
+        .into_any_element()
+}
+
+/// Where it is and what it takes, for whoever looks for it.
+fn whereabouts(ix: usize, line: &Line) -> AnyElement {
+    let path = line.path.display().to_string();
+    let words = match line.size {
+        Some(size) => format!("{} · {path}", disk_size(size)),
+        None => path.clone(),
+    };
+    div()
+        .id(("worktree-path", ix))
+        .w_full()
+        .min_w_0()
+        .truncate()
+        .text_size(text::xs())
+        .text_color(color::text_tertiary())
+        .tooltip(move |window, cx| Tooltip::new(path.clone()).build(window, cx))
+        .child(words)
+        .into_any_element()
+}
+
+fn buttons(ix: usize, line: &Line, can_open: bool, resting: bool, on: &On) -> AnyElement {
+    let labelled = |id: &'static str, label: &'static str, action: RowAction| {
+        let on = on.clone();
+        Button::new((id, ix))
+            .label(label)
+            .secondary()
+            .small()
+            .on_click(move |_, _, cx| {
+                cx.stop_propagation();
+                on(action.clone(), cx);
+            })
+    };
+    let quiet = |id: &'static str, icon: IconName, tip: &'static str, action: RowAction| {
+        let on = on.clone();
+        ui::icon_button((id, ix), icon, tip).on_click(move |_, _, cx| {
+            cx.stop_propagation();
+            on(action.clone(), cx);
+        })
+    };
+    let buttons = h_flex().flex_shrink_0().gap(space::s1()).items_center();
+    if !resting {
+        return buttons.into_any_element();
+    }
+    if line.leaving {
+        return buttons
+            .child(labelled("worktree-stay", "Keep it", RowAction::Stay))
+            .into_any_element();
+    }
+    if line.leftover && line.ours {
+        return buttons
+            .child(labelled(
+                "worktree-remove",
+                "Delete folder…",
+                RowAction::Remove,
+            ))
+            .into_any_element();
+    }
+    buttons
+        .when(can_open, |row| {
+            row.child(quiet(
+                "worktree-window",
+                IconName::ExternalLink,
+                "Open in a new window",
+                RowAction::OpenWindow,
+            ))
+        })
+        .when(line.there && line.ours && !line.repo_gone, |row| {
+            row.child(
+                quiet(
+                    "worktree-remove",
+                    IconName::Trash,
+                    "Remove…",
+                    RowAction::Remove,
+                )
+                .danger(),
+            )
+        })
+        .when(!line.there && !line.is_main && !line.repo_gone, |row| {
+            row.child(labelled("worktree-clean", "Clean up", RowAction::CleanUp))
+        })
         .into_any_element()
 }

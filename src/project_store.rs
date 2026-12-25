@@ -22,7 +22,7 @@ use crate::when::unix_now_ms;
 mod setup;
 mod worktrees;
 pub use setup::SetupEnd;
-pub use worktrees::{Checkout, NewCheckout};
+pub use worktrees::{Checkout, NewCheckout, NewWorktree};
 
 /// How long opening a project waits for its folder to answer. A folder on
 /// this computer takes microseconds; Windows needs 20 seconds to give up on a
@@ -66,6 +66,8 @@ pub struct ProjectStore {
     setting_up: HashMap<i64, setup::SetupRun>,
     /// The worktrees that are being deleted, by [`path_key`].
     removing: HashSet<String>,
+    /// The worktrees whose folder wasn't there when last looked.
+    gone: HashSet<i64>,
     /// Held while a worktree is being made.
     making: Arc<smol::lock::Mutex<()>>,
     /// What each project's folder was when last looked at. Drawing only reads
@@ -101,6 +103,7 @@ impl ProjectStore {
             setups,
             setting_up: HashMap::new(),
             removing: HashSet::new(),
+            gone: HashSet::new(),
             making: Arc::default(),
             folders: HashMap::new(),
             looking: HashMap::new(),
@@ -167,6 +170,7 @@ impl ProjectStore {
         for project in self.registry.projects.clone() {
             self.look_at_folder(&project, cx);
         }
+        self.look_at_worktrees(cx);
     }
 
     fn look_at_folder(&mut self, project: &Project, cx: &mut Context<Self>) {

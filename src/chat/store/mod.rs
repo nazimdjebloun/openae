@@ -225,6 +225,12 @@ pub enum ChatEvent {
     },
     /// An agent opened a terminal, which needs a tab.
     TerminalOpened,
+    /// A chat's turn is over and the worktree it worked in isn't there any
+    /// more: the agent may have deleted it.
+    FolderGone {
+        /// The worktree.
+        checkout: i64,
+    },
     /// An agent opened a browser page, which needs a tab.
     PageOpened,
     /// An agent wants an open tab somewhere else.
@@ -584,6 +590,10 @@ pub struct ChatStore {
     /// chat didn't find.
     removed: HashSet<i64>,
     missing: HashSet<i64>,
+    /// How the branches of those stand, as far as that was read.
+    branches_left: HashMap<i64, git::BranchLeft>,
+    /// The worktrees agents want the user asked about, once they are done.
+    to_remove: HashSet<PathBuf>,
     /// The session database. What is stored and read goes through its queue.
     db: Database,
     /// The provider new chats start on.
@@ -678,7 +688,7 @@ mod unsent;
 
 pub use connect::ModelsRead;
 pub use database::Database;
-pub use folders::{FolderChats, Folders, Making, PlaceChoice};
+pub use folders::{ChatDoing, FolderChat, FolderChats, Folders, GoOn, Lost, Making, PlaceChoice};
 use lists::{Lists, Stale};
 pub use manage::FiledAs;
 pub use modes::{EffortChoice, ModeChoice};
@@ -717,6 +727,8 @@ impl ChatStore {
             is_repo: false,
             removed: HashSet::new(),
             missing: HashSet::new(),
+            branches_left: HashMap::new(),
+            to_remove: HashSet::new(),
             db,
             harness_kind: HarnessKind::default(),
             default_chat: None,
@@ -845,12 +857,7 @@ impl ChatStore {
                     session: SessionRef {
                         provider_session_id: live.native_session_id.clone()?,
                     },
-                    background: live
-                        .activities
-                        .iter()
-                        .filter(|activity| activity.status.is_active())
-                        .filter_map(|activity| activity.stop_handle.clone())
-                        .collect(),
+                    background: connect::stop_handles(live),
                 })
             })
             .collect()

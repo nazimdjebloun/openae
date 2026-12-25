@@ -2,9 +2,9 @@
 //! adding a folder, creating a new project, relinking, renaming, icons and
 //! removal.
 //!
-//! A project shows in at most one window: every way of opening one brings
-//! the window already showing it to the front instead, since two windows on
-//! one project would save over each other's layout.
+//! Opening a project brings the window already showing it to the front. Only
+//! its worktrees can be opened in windows of their own, each folder in one at
+//! most (see [`crate::windows`]).
 
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
@@ -18,8 +18,9 @@ use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{Icon, WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AbsoluteLength, AnyElement, App, ClickEvent, Entity, Focusable, FontWeight, PathPromptOptions,
-    Rgba, SharedString, Subscription, TestSupportExt as _, WeakEntity, Window, div,
+    AbsoluteLength, AnyElement, AnyWindowHandle, App, ClickEvent, Entity, Focusable, FontWeight,
+    PathPromptOptions, Rgba, SharedString, Subscription, TestSupportExt as _, WeakEntity, Window,
+    div,
 };
 use projects::{
     COLOR_COUNT, PROJECT_COLORS, Project, ProjectIcon, ProjectId, is_icon_file, normalize_path,
@@ -122,7 +123,8 @@ impl Workspace {
     }
 
     /// Shows the project folder or the worktree `checkout`: in the window
-    /// that shows its project, or else here.
+    /// that shows it, or else this one if it has the same project on show, or
+    /// else the one that does, or else here.
     pub(crate) fn open_checkout(
         &mut self,
         checkout: Checkout,
@@ -136,14 +138,30 @@ impl Workspace {
             return;
         }
         let here = window.window_handle().window_id();
-        if let Some(other) = crate::windows::window_showing(&checkout.project, Some(here), cx) {
+        if let Some(other) = crate::windows::window_on(checkout.id, Some(here), cx) {
+            self.switching_to = None;
+            // It is a tab over there from now on.
+            self.take_chat_out(&checkout, window, cx);
+            self.hand_chat_to(other, cx);
+            crate::windows::focus(other, cx);
+            return;
+        }
+        let same = self.missing.is_none() && self.project_id.as_ref() == Some(&checkout.project);
+        let other = (!same)
+            .then(|| crate::windows::window_showing(&checkout.project, Some(here), cx))
+            .flatten();
+        if let Some(other) = other {
             let workspace = crate::windows::workspace_in(other, cx);
+            let chat = self.chat_to_open.take();
             other
                 .update(cx, |_, window, cx| {
                     window.activate_window();
                     if let Some(workspace) = workspace {
                         workspace
-                            .update(cx, |this, cx| this.open_checkout(checkout, window, cx))
+                            .update(cx, |this, cx| {
+                                this.chat_to_open = chat;
+                                this.open_checkout(checkout, window, cx);
+                            })
                             .ok();
                     }
                 })
@@ -151,6 +169,30 @@ impl Workspace {
             return;
         }
         self.read_then_show(checkout, window, cx);
+    }
+
+    /// The chat that was to be opened here is in a folder `other` shows, so
+    /// it opens there.
+    pub(super) fn hand_chat_to(&mut self, other: AnyWindowHandle, cx: &mut Context<Self>) {
+        let Some((_, chat)) = self.chat_to_open.take() else {
+            return;
+        };
+        let title = self
+            .chats
+            .read(cx)
+            .title_of(&chat)
+            .unwrap_or_default()
+            .to_owned();
+        let Some(workspace) = crate::windows::workspace_in(other, cx) else {
+            return;
+        };
+        other
+            .update(cx, |_, window, cx| {
+                workspace
+                    .update(cx, |this, cx| this.open_chat_tab(chat, title, window, cx))
+                    .ok();
+            })
+            .ok();
     }
 
     /// Shows `checkout` once its chats, its files and its branch are read.
@@ -219,6 +261,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.carry_chat(checkout, window, cx);
         self.save(cx);
         let saved = self.projects.update(cx, |store, cx| {
             store.touch_opened(&checkout.project, cx);

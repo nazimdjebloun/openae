@@ -64,6 +64,8 @@ pub struct CompactionInput {
     pub returning: bool,
     /// The summary the provider being left wrote, if it did.
     pub written: Option<String>,
+    /// What became of the folder it worked in, when it goes on in another.
+    pub moved: Option<String>,
     /// Maximum summary length in characters.
     pub budget_chars: usize,
 }
@@ -196,9 +198,14 @@ fn about(input: &CompactionInput) -> String {
     } else {
         "This is new to you."
     };
+    let moved = input
+        .moved
+        .as_ref()
+        .map(|moved| format!("\n\n{moved}"))
+        .unwrap_or_default();
     format!(
         "Title: {}\nProject folder: `{}`\nProviders: {}\n{covers} Private reasoning is not \
-         included.",
+         included.{moved}",
         one_line(&input.title, 120),
         input.project_root,
         path.join(" → ")
@@ -643,6 +650,7 @@ mod tests {
             messages,
             returning: false,
             written: None,
+            moved: None,
             budget_chars,
         }
     }
@@ -774,6 +782,7 @@ mod tests {
     fn a_written_summary_goes_in_front_and_leaves_room_for_messages() {
         let input = CompactionInput {
             written: Some("The goal is a session store. ".repeat(400)),
+            moved: None,
             ..sample_input(3_000)
         };
         let summary = compact_conversation(&input);

@@ -82,6 +82,20 @@ impl Workspace {
             .insert(self.root.clone(), KeptFolder { repos, tabs });
     }
 
+    /// Sets `view` aside for the folder at `path`, which is shown next, to be
+    /// its tab on show.
+    pub(super) fn keep_for(&mut self, path: PathBuf, view: Arc<dyn BasePanelView>) {
+        let waiting = self.kept.entry(path).or_insert_with(|| KeptFolder {
+            repos: Vec::new(),
+            tabs: Vec::new(),
+        });
+        waiting.tabs.push(KeptTab {
+            view,
+            pane: 0,
+            shown: true,
+        });
+    }
+
     /// Puts back the tabs that waited and that the saved layout didn't have.
     pub(super) fn bring_back_kept(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         for tab in self.returning.take() {

@@ -24,7 +24,7 @@ const LONGEST_NAME: usize = 24;
 /// What the folder is called that holds all worktrees.
 const ROOT: &str = "openAE-worktrees";
 /// The file in Git's folder about a worktree that says openAE made it.
-const MADE: &str = "made-by-openae";
+pub(crate) const MADE: &str = "made-by-openae";
 /// How many names are tried before giving up.
 const MOST_NAMES: usize = 200;
 /// Held while a worktree is removed: each also deletes what others left.
@@ -68,7 +68,8 @@ pub struct WorktreeState {
 }
 
 /// What goes with a worktree's folder when it is deleted.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct AtStake {
     /// Files with changes that were never committed.
     pub changed: Vec<String>,
@@ -76,6 +77,9 @@ pub struct AtStake {
     pub ignored: Vec<String>,
     /// Commits no branch, tag or remote holds.
     pub loose_commits: usize,
+    /// What is still in a folder Git has let go of, so that nothing says
+    /// what became of it.
+    pub left: Vec<String>,
 }
 
 impl AtStake {
@@ -84,6 +88,7 @@ impl AtStake {
         let new = |now: &[String], before: &[String]| now.iter().any(|file| !before.contains(file));
         new(&self.changed, &shown.changed)
             || new(&self.ignored, &shown.ignored)
+            || new(&self.left, &shown.left)
             || self.loose_commits > shown.loose_commits
     }
 }
@@ -352,7 +357,8 @@ pub fn worktree_name(words: &str) -> String {
 /// Makes a worktree for the repo at `main`, on a new branch from the commit
 /// checked out there. It goes in the project's folder in `root`
 /// ([`worktree_home`]) and is called `name`, or `name-2` and so on if that is
-/// taken. The files `copy` lists come along ([`copy_files`]).
+/// taken. `wanted` puts it in a folder of the user's instead. The files `copy`
+/// lists come along ([`copy_files`]).
 ///
 /// # Errors
 ///
@@ -361,49 +367,212 @@ pub fn make_worktree(
     main: &Path,
     root: &Path,
     name: &str,
+    wanted: Option<&Path>,
     copy: &[String],
 ) -> Result<MadeWorktree, GitError> {
-    let failed = |message: &str| GitError::Command {
-        command: "git worktree add".to_owned(),
-        message: message.to_owned(),
-    };
-    let info = open(main)?
-        .ok_or_else(|| failed("This folder isn't a Git repository, so it can't have worktrees."))?;
-    let Some(commit) = info.head.commit() else {
-        return Err(failed(
-            "A worktree starts from a commit, and this repository has none yet.",
-        ));
-    };
-    let base_commit = commit.hex();
+    let (base_branch, base_commit) = start_of(main)?;
     let home = worktree_home(root, main);
     let name = free_name(main, &home, name)
-        .ok_or_else(|| failed("Every name for a new worktree is taken."))?;
-    let path = worktree_folder(&home, &name);
-    keep_out_of_git(root);
-    run_git(
-        main,
-        &[
-            "worktree",
-            "add",
-            "-b",
-            &name,
-            &path.to_string_lossy(),
-            &base_commit,
-        ],
-        None,
-    )?;
-    mark_made(&path);
-    let not_copied = copy_files(main, &path, copy);
+        .ok_or_else(|| no_worktree("Every name for a new worktree is taken."))?;
+    let path = wanted.map_or_else(|| worktree_folder(&home, &name), Path::to_path_buf);
+    add_and_fill(main, root, &path, &["-b", &name], &base_commit, copy).map(|not_copied| {
+        MadeWorktree {
+            path,
+            branch: name,
+            base_branch,
+            base_commit,
+            not_copied,
+        }
+    })
+}
+
+/// Makes a worktree for the repo at `main` with the branch `branch` checked
+/// out, which is there already: here, or on a remote it was fetched from. Its
+/// folder is `wanted` if that is free, and otherwise named after the branch
+/// like any other.
+///
+/// # Errors
+///
+/// There is no such branch, it is checked out somewhere else, or git's own
+/// words.
+pub fn make_worktree_of(
+    main: &Path,
+    root: &Path,
+    branch: &str,
+    wanted: Option<&Path>,
+    copy: &[String],
+) -> Result<MadeWorktree, GitError> {
+    let (base_branch, base_commit) = start_of(main)?;
+    let found = find_branch(main, branch)
+        .ok_or_else(|| no_worktree(&format!("There is no branch {branch} any more.")))?;
+    let home = worktree_home(root, main);
+    let path = match wanted.filter(|wanted| !wanted.exists()) {
+        Some(wanted) => wanted.to_path_buf(),
+        None => free_worktree_folder(&home, &worktree_name(&found.name)),
+    };
+    // Git still knows one whose folder was deleted by hand, and gives neither
+    // the folder nor the branch away again.
+    if let Some(wanted) = wanted.filter(|wanted| !wanted.exists()) {
+        let gone = wanted.to_string_lossy();
+        run_git(main, &["worktree", "remove", "--force", &gone], None).ok();
+    }
+    // What it was made from is where it left the branch it goes back to.
+    let base_commit = run_git(main, &["merge-base", "HEAD", &found.start], None)
+        .map(|commit| commit.trim().to_owned())
+        .ok()
+        .filter(|commit| !commit.is_empty())
+        .unwrap_or(base_commit);
+    let not_copied = if found.is_local {
+        add_and_fill(main, root, &path, &[], &found.name, copy)?
+    } else {
+        let new = ["--track", "-b", &found.name];
+        add_and_fill(main, root, &path, &new, &found.start, copy)?
+    };
     Ok(MadeWorktree {
         path,
-        branch: name,
-        base_branch: match info.head {
-            Head::Branch { name, .. } => Some(name),
-            _ => None,
-        },
+        branch: found.name,
+        base_branch,
         base_commit,
         not_copied,
     })
+}
+
+/// A branch that is there already.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FoundBranch {
+    /// Its name, without that of a remote.
+    pub name: String,
+    /// It is in this repo, not only on a remote.
+    pub is_local: bool,
+    /// What Git finds it by: `fix-login`, or `origin/fix-login`.
+    start: String,
+}
+
+/// The branch the user means by `name`: `fix-login` here or on a remote, or
+/// `origin/fix-login`.
+pub fn find_branch(main: &Path, name: &str) -> Option<FoundBranch> {
+    let name = name.trim();
+    if name.is_empty() || name.starts_with('-') || name.contains(char::is_whitespace) {
+        return None;
+    }
+    let is_there = |of: &str| run_git(main, &["show-ref", "--verify", "--quiet", of], None).is_ok();
+    if is_there(&format!("refs/heads/{name}")) {
+        return Some(FoundBranch {
+            name: name.to_owned(),
+            is_local: true,
+            start: name.to_owned(),
+        });
+    }
+    let remotes = run_git(main, &["remote"], None).unwrap_or_default();
+    remotes.lines().map(str::trim).find_map(|remote| {
+        let short = name
+            .strip_prefix(remote)
+            .and_then(|rest| rest.strip_prefix('/'))
+            .unwrap_or(name);
+        is_there(&format!("refs/remotes/{remote}/{short}")).then(|| {
+            // One of that name may be here even so.
+            let is_local = is_there(&format!("refs/heads/{short}"));
+            FoundBranch {
+                name: short.to_owned(),
+                is_local,
+                start: if is_local {
+                    short.to_owned()
+                } else {
+                    format!("{remote}/{short}")
+                },
+            }
+        })
+    })
+}
+
+/// How the branch of a worktree that is gone stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BranchLeft {
+    /// It was deleted too.
+    Gone,
+    /// Everything on it is in the branch it was made from.
+    Merged,
+    /// It has this many commits that one doesn't.
+    Ahead(usize),
+}
+
+/// How `branch` stands against `base`, or against what is checked out at
+/// `main` if that isn't known or is gone.
+pub fn branch_left(main: &Path, branch: &str, base: Option<&str>) -> BranchLeft {
+    let there = format!("refs/heads/{branch}");
+    if run_git(main, &["show-ref", "--verify", "--quiet", &there], None).is_err() {
+        return BranchLeft::Gone;
+    }
+    let ahead_of = |base: &str| {
+        run_git(
+            main,
+            &[
+                "rev-list",
+                "--count",
+                "--cherry-pick",
+                "--right-only",
+                "--no-merges",
+                &format!("{base}...{there}"),
+            ],
+            None,
+        )
+        .ok()
+        .and_then(|count| count.trim().parse::<usize>().ok())
+    };
+    let ahead = base
+        .and_then(|base| ahead_of(&format!("refs/heads/{base}")))
+        .or_else(|| ahead_of("HEAD"));
+    match ahead {
+        Some(0) => BranchLeft::Merged,
+        // Better one too many than work nobody hears of.
+        Some(ahead) => BranchLeft::Ahead(ahead),
+        None => BranchLeft::Ahead(1),
+    }
+}
+
+fn no_worktree(message: &str) -> GitError {
+    GitError::Command {
+        command: "git worktree add".to_owned(),
+        message: message.to_owned(),
+    }
+}
+
+/// The branch and the commit checked out at `main`.
+fn start_of(main: &Path) -> Result<(Option<String>, String), GitError> {
+    let info = open(main)?.ok_or_else(|| {
+        no_worktree("This folder isn't a Git repository, so it can't have worktrees.")
+    })?;
+    let Some(commit) = info.head.commit() else {
+        return Err(no_worktree(
+            "A worktree starts from a commit, and this repository has none yet.",
+        ));
+    };
+    let commit = commit.hex();
+    let branch = match info.head {
+        Head::Branch { name, .. } => Some(name),
+        _ => None,
+    };
+    Ok((branch, commit))
+}
+
+/// Adds the worktree at `path` with what `how` says from `start`, and copies
+/// the files it needs.
+fn add_and_fill(
+    main: &Path,
+    root: &Path,
+    path: &Path,
+    how: &[&str],
+    start: &str,
+    copy: &[String],
+) -> Result<Vec<String>, GitError> {
+    keep_out_of_git(root);
+    let folder = path.to_string_lossy();
+    let mut args = vec!["worktree", "add"];
+    args.extend(how);
+    args.extend([folder.as_ref(), start]);
+    run_git(main, &args, None)?;
+    mark_made(path);
+    Ok(copy_files(main, path, copy))
 }
 
 /// `name`, or the first of `name-2`, `name-3`… that is neither a folder in
@@ -419,10 +588,11 @@ fn free_name(main: &Path, home: &Path, name: &str) -> Option<String> {
     let taken = taken.to_lowercase();
     let is_taken = |name: &str| {
         // A branch `a/b` is a folder of refs, so `a` can't be one too.
-        let below = format!("{name}/");
+        let lower = name.to_lowercase();
+        let below = format!("{lower}/");
         taken
             .lines()
-            .any(|branch| branch == name || branch.starts_with(&below))
+            .any(|branch| branch == lower || branch.starts_with(&below))
             || worktree_folder(home, name).exists()
     };
     numbers(name).find(|name| !is_taken(name))
@@ -606,6 +776,12 @@ pub fn worktree_state(folder: &Path, base: Option<&str>) -> Result<WorktreeState
 ///
 /// Git's own words.
 pub fn worktree_at_stake(folder: &Path) -> Result<AtStake, GitError> {
+    if is_leftover(folder) {
+        return Ok(AtStake {
+            left: left_in(folder),
+            ..AtStake::default()
+        });
+    }
     let status = run_git(
         folder,
         &["status", "--porcelain=v1", "-z", "--ignored"],
@@ -652,6 +828,53 @@ fn entries(status: &str) -> impl Iterator<Item = (&str, &str)> {
     })
 }
 
+/// Whether `folder` was a worktree and Git has let go of it, while something
+/// is still there. Git deletes a worktree file by file and forgets it even if
+/// the folder can't go, because a program sits in it.
+pub fn is_leftover(folder: &Path) -> bool {
+    if !folder.is_dir() {
+        return false;
+    }
+    let dot_git = folder.join(".git");
+    match fs::read_to_string(&dot_git) {
+        // It names Git's folder about the worktree, which is gone.
+        Ok(text) => text
+            .trim()
+            .strip_prefix("gitdir:")
+            .is_some_and(|git_dir| !folder.join(git_dir.trim()).exists()),
+        // A repo of its own has a folder there, which is no file to read.
+        Err(err) => err.kind() == io::ErrorKind::NotFound && !dot_git.exists(),
+    }
+}
+
+/// The files still in the folder at `folder`, by their path inside it. Of a
+/// folder with very many, the first ones and a line for the rest.
+fn left_in(folder: &Path) -> Vec<String> {
+    const MOST: usize = 2_000;
+    let mut found = Vec::new();
+    let mut folders = vec![folder.to_path_buf()];
+    while let Some(dir) = folders.pop() {
+        for entry in fs::read_dir(&dir).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                folders.push(path);
+                continue;
+            }
+            let inside = path.strip_prefix(folder).unwrap_or(&path);
+            if inside == Path::new(".git") {
+                continue;
+            }
+            if found.len() == MOST {
+                found.push("more files".to_owned());
+                return found;
+            }
+            found.push(inside.to_string_lossy().replace('\\', "/"));
+        }
+    }
+    found.sort();
+    found
+}
+
 /// How much disk `folder` takes, not following links. `None` if `stop` was
 /// set before it was known.
 pub fn folder_size(folder: &Path, stop: &AtomicBool) -> Option<u64> {
@@ -672,8 +895,29 @@ pub fn folder_size(folder: &Path, stop: &AtomicBool) -> Option<u64> {
     Some(size)
 }
 
+/// Why a worktree wasn't removed.
+#[derive(Debug, thiserror::Error)]
+pub enum NotRemoved {
+    /// A program has the folder open. Nothing was deleted.
+    #[error("{}", in_use(.0))]
+    InUse(Vec<host::holders::Holder>),
+    /// Git's own words, or the system's.
+    #[error(transparent)]
+    Git(#[from] GitError),
+}
+
+/// What to say of `holders`, which have a folder open.
+fn in_use(holders: &[host::holders::Holder]) -> String {
+    match host::holders::names(holders) {
+        Some(names) => format!("{names} is still using the folder, so nothing was deleted."),
+        None => "A program is still using the folder, so nothing was deleted.".to_owned(),
+    }
+}
+
 /// Removes the worktree at `folder` from the repo at `main` and deletes the
-/// folder, with everything in it. Its branch stays.
+/// folder, with everything in it. Its branch stays. If it is `ours`, what is
+/// left of one Git has forgotten ([`is_leftover`]) goes too: nothing else says
+/// that such a folder ever was a worktree.
 ///
 /// Git deletes file by file, so a program still using the folder leaves half
 /// of it behind. Here the folder is moved aside first, which fails with
@@ -683,7 +927,7 @@ pub fn folder_size(folder: &Path, stop: &AtomicBool) -> Option<u64> {
 ///
 /// The folder is in use, or git's own words (it is locked, say). Everything
 /// is still there then.
-pub fn remove_worktree(main: &Path, folder: &Path) -> Result<(), GitError> {
+pub fn remove_worktree(main: &Path, folder: &Path, ours: bool) -> Result<(), NotRemoved> {
     let _alone = REMOVAL.lock();
     let failed = |message: String| GitError::Command {
         command: "git worktree remove".to_owned(),
@@ -692,17 +936,19 @@ pub fn remove_worktree(main: &Path, folder: &Path) -> Result<(), GitError> {
     let text = folder.to_string_lossy();
     let forget = || run_git(main, &["worktree", "remove", "--force", &text], None);
     if !folder.exists() {
-        return forget().map(drop);
+        return Ok(forget().map(drop)?);
     }
+    let leftover = ours && is_leftover(folder);
     // The main worktree and an unrelated repo have a `.git` folder instead.
-    if folders_of_worktree(folder).is_empty() {
+    if !leftover && folders_of_worktree(folder).is_empty() {
         return Err(failed(format!(
             "{} isn't a worktree openAE can remove.",
             folder.display()
-        )));
+        ))
+        .into());
     }
     let (Some(home), Some(name)) = (folder.parent(), folder.file_name()) else {
-        return Err(failed(format!("{} can't be removed.", folder.display())));
+        return Err(failed(format!("{} can't be removed.", folder.display())).into());
     };
     let aside = home.join(format!(
         "{REMOVING}{}-{}",
@@ -711,19 +957,22 @@ pub fn remove_worktree(main: &Path, folder: &Path) -> Result<(), GitError> {
     ));
     // What a program that just ended had open is let go of a moment later.
     if let Err(err) = with_patience(|| fs::rename(folder, &aside)) {
-        return Err(failed(format!(
-            "A program is still using {}, so nothing was deleted. Close it and try again. ({err})",
-            folder.display()
-        )));
+        host::log::warn("worktrees", format!("{}: {err}", folder.display()));
+        return Err(NotRemoved::InUse(host::holders::of_folder(folder)));
     }
-    if let Err(err) = forget() {
-        if let Err(back) = fs::rename(&aside, folder) {
-            return Err(failed(format!(
-                "{err}\nThe folder's files are now in {} ({back}).",
-                aside.display()
-            )));
+    match forget() {
+        Err(err) if !leftover => {
+            if let Err(back) = fs::rename(&aside, folder) {
+                return Err(failed(format!(
+                    "{err}\nThe folder's files are now in {} ({back}).",
+                    aside.display()
+                ))
+                .into());
+            }
+            return Err(err.into());
         }
-        return Err(err);
+        // Git had forgotten a leftover already.
+        _ => {}
     }
     sweep(home, &aside);
     // The project's folder and the one around it, each only if it is empty.

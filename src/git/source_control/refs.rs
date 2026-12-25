@@ -458,8 +458,8 @@ impl SourceControl {
             }))
             .separator()
             .label("Worktrees")
-            .item(item("Add worktree…", |panel, window, cx| {
-                panel.add_worktree(None, window, cx);
+            .item(item("New worktree…", |_, _, cx| {
+                cx.emit(SourceControlEvent::NewWorktree(None));
             }))
             .item(item("Prune missing worktrees", |panel, _, cx| {
                 panel.prune_worktrees(cx)

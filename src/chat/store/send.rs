@@ -50,6 +50,14 @@ impl ChatStore {
             self.note(conversation_id, reason, cx);
             return false;
         }
+        // Its folder is gone: it goes on where that makes most sense, which
+        // the drawer said.
+        if let Some(way) = self
+            .lost(conversation_id, cx)
+            .and_then(|lost| lost.ways.first().copied())
+        {
+            return self.go_on_in(conversation_id, way, Some(text), cx);
+        }
         // A conversation that has not started yet has no session to switch:
         // its picked provider/model only choose where the first message
         // goes, and no handoff is ever prepared for it.
@@ -106,9 +114,6 @@ impl ChatStore {
             if chat.creating {
                 return Some("Starting the agent session. Sending is paused for a moment.");
             }
-        }
-        if self.lost_folder(conversation_id).is_some() {
-            return Some("The folder this chat worked in is gone. Pick where it goes on.");
         }
         if self.turn_active(conversation_id) {
             return Some("A turn is already running. Wait for it to finish or stop it first.");

@@ -301,6 +301,8 @@ pub struct WorktreeRow {
     pub locked: bool,
     /// Its folder is gone.
     pub prunable: bool,
+    /// openAE made it, and so may delete it.
+    pub ours: bool,
 }
 
 /// What the panel shows besides the status, stashes, tags and worktrees.
@@ -425,6 +427,7 @@ fn worktree_row(worktree: &WorktreeEntry) -> Row {
         is_current: worktree.is_current,
         locked: worktree.locked.is_some(),
         prunable: worktree.prunable,
+        ours: worktree.made,
     })
 }
 

@@ -158,6 +158,10 @@ fn words(tool: &str, input: &Value) -> String {
         }),
         "ci_rerun" => Some("CI".to_owned()),
         "chat_start" => text("title").map(quoted),
+        "worktree_remove" => text("folder")
+            .as_deref()
+            .and_then(|folder| folder.rsplit(['/', '\\']).find(|name| !name.is_empty()))
+            .map(str::to_owned),
         // What is filled in may be a password: it isn't repeated.
         _ => None,
     };
