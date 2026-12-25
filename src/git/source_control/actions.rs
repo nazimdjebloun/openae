@@ -12,7 +12,7 @@ use gpui_kit::{App, ClipboardItem, Entity, SharedString, WeakEntity, Window};
 use super::rows::file_row;
 use super::{FileRow, Group, Row, Rows, SourceControl, SourceControlEvent};
 use crate::git::diff_panel::{DiffSource, DiffTarget};
-use crate::git::repo_store::GitWrite;
+use crate::git::repo_store::{BIN, GitWrite};
 
 /// What a row's buttons (and its menu) do to its files.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -40,13 +40,6 @@ fn discard_write(files: &[FileRow]) -> GitWrite {
         GitWrite::Discard(files.iter().map(|file| file.repo_path.clone()).collect())
     }
 }
-
-/// Where untracked files go when discarded, as the platform calls it.
-pub(super) const BIN: &str = if cfg!(windows) {
-    "Recycle Bin"
-} else {
-    "Trash"
-};
 
 impl Group {
     /// What its files can have done to them, in button order.

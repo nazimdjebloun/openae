@@ -51,7 +51,7 @@ use write::Remove;
 use write::delete;
 #[cfg(not(test))]
 use write::to_trash;
-pub use write::{GitWrite, WriteFinished};
+pub use write::{BIN, GitWrite, WriteFinished};
 mod caches;
 pub use caches::BlameRead;
 pub(crate) mod memory;

@@ -95,13 +95,30 @@ pub struct WriteFinished {
     pub note: Option<SharedString>,
 }
 
-/// How untracked files are thrown away: the Recycle Bin in the app, a plain
+/// Where untracked files go when discarded, as the platform calls it.
+pub const BIN: &str = if cfg!(windows) {
+    "Recycle Bin"
+} else {
+    "Trash"
+};
+
+/// How untracked files are thrown away: into the [`BIN`] in the app, a plain
 /// delete in tests (which mustn't fill the real one).
 pub(super) type Remove = fn(&[PathBuf]) -> Result<(), String>;
 
 #[cfg_attr(test, allow(dead_code))]
 pub(super) fn to_trash(paths: &[PathBuf]) -> Result<(), String> {
-    trash::delete_all(paths).map_err(|err| format!("Couldn't move to the Recycle Bin: {err}"))
+    #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
+    let mut bin = trash::TrashContext::new();
+    // The usual way asks the Finder, for which the user has to allow openAE to
+    // control it.
+    #[cfg(target_os = "macos")]
+    {
+        use trash::macos::{DeleteMethod, TrashContextExtMacos as _};
+        bin.set_delete_method(DeleteMethod::NsFileManager);
+    }
+    bin.delete_all(paths)
+        .map_err(|err| format!("Couldn't move to the {BIN}: {err}"))
 }
 
 #[cfg(test)]
