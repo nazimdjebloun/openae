@@ -25,6 +25,7 @@ use crate::chat::ui::steps::{MARK, quiet_time, step, step_line};
 use crate::chat::ui::switching;
 use crate::chat::ui::transcript::{self, ChatRow, WorkingKind};
 use crate::ui::glyph::{Glyph, glyph, once, shimmer, swap};
+use crate::ui::pictures::Picture;
 use crate::ui::{self, Button, CopyButton, color, motion, size, space, text, tight};
 use crate::when;
 
@@ -43,6 +44,8 @@ pub(super) struct RowView {
     pub(super) root: Rc<Path>,
     pub(super) opened: Rc<Opened>,
     pub(super) links: Rc<Links>,
+    /// The pictures each tool call looked at, by its key.
+    pub(super) pictures: Rc<HashMap<String, Vec<Picture>>>,
     /// Replies with their files as links.
     pub(super) replies: Rc<HashMap<u64, Option<SharedString>>>,
     pub(super) clocks: Rc<Clocks>,

@@ -51,8 +51,8 @@ pub(super) struct ActivityPanel {
     /// What it showed when it was closed, while it slides out.
     leaving: Option<String>,
     filter: Filter,
-    /// Sections turned from how they start.
-    flipped: HashSet<&'static str>,
+    /// Sections and steps turned from how they start.
+    flipped: HashSet<SharedString>,
     /// Where the list of what is over is scrolled to.
     over: ScrollHandle,
     /// How tall the tab is.
@@ -161,8 +161,9 @@ impl ChatPanel {
         cx.notify();
     }
 
-    fn flip_section(&mut self, key: &'static str, cx: &mut Context<Self>) {
-        if !self.activity.flipped.remove(key) {
+    fn flip_section(&mut self, key: impl Into<SharedString>, cx: &mut Context<Self>) {
+        let key = key.into();
+        if !self.activity.flipped.remove(&key) {
             self.activity.flipped.insert(key);
         }
         cx.notify();
@@ -292,6 +293,11 @@ impl ChatPanel {
             filter: self.activity.filter,
             flipped: self.activity.flipped.clone(),
             over: self.activity.over.clone(),
+            root: self
+                .store
+                .read(cx)
+                .folder_of(&self.conversation_id)
+                .to_path_buf(),
             tall: self.activity.tall,
             console: self.activity.console.clone(),
         }

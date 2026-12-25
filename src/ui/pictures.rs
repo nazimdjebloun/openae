@@ -67,6 +67,11 @@ impl Picture {
         }
     }
 
+    /// The file it is in.
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
     /// openAE's own copy of a picture that came from `original`, whose name it
     /// goes by.
     pub fn copy_of(original: PathBuf, copy: PathBuf) -> Self {

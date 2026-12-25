@@ -28,18 +28,54 @@ pub struct Seen {
     pub bare: bool,
 }
 
-/// Finds the pictures of a tool call that says `summary` and came with
-/// `copies`. Asks the disk, so call it off the UI thread.
-pub fn seen(root: &Path, category: ToolCategory, summary: &str, copies: &[PathBuf]) -> Seen {
+/// What a tool call says that may be about pictures, to take along to another
+/// thread.
+#[derive(Clone, Debug)]
+pub struct Said {
+    pub category: ToolCategory,
+    pub about: Option<String>,
+    pub summary: String,
+    /// openAE's copies of the pictures it came with.
+    pub copies: Vec<PathBuf>,
+}
+
+impl Said {
+    pub fn of(tool: &ActivityTool) -> Self {
+        Self {
+            category: tool.category,
+            about: tool.about.clone(),
+            summary: tool.summary.clone(),
+            copies: tool.images.clone(),
+        }
+    }
+}
+
+/// Finds the pictures of a tool call. Asks the disk, so call it off the UI
+/// thread.
+pub fn seen(root: &Path, said: &Said) -> Seen {
+    let Said {
+        category,
+        about,
+        summary,
+        copies,
+    } = said;
+    // What a file says names pictures nobody looked at.
+    let is_file = matches!(category, ToolCategory::Read | ToolCategory::Edit);
+    let about = about.as_deref().filter(|_| is_file);
+
     // A listing or a command's output names files the agent did not look at.
     let looked = !matches!(
         category,
         ToolCategory::Run | ToolCategory::Search | ToolCategory::Inspect | ToolCategory::Terminal
     );
-    let (names, whole) = if looked {
-        named(root, summary)
-    } else {
-        (Vec::new(), false)
+    let (names, whole) = match about {
+        Some(about) => {
+            let (names, _) = named(root, about);
+            let text = summary.trim();
+            (names, text.is_empty() || text.starts_with(OPENCODE_READ))
+        }
+        None if looked => named(root, summary),
+        None => (Vec::new(), false),
     };
     let pictures: Vec<Picture> = if copies.is_empty() {
         names
@@ -60,11 +96,6 @@ pub fn seen(root: &Path, category: ToolCategory, summary: &str, copies: &[PathBu
         bare: whole && !pictures.is_empty(),
         pictures,
     }
-}
-
-/// What [`seen`] needs of a tool, to take along to another thread.
-pub fn question(tool: &ActivityTool) -> (ToolCategory, String, Vec<PathBuf>) {
-    (tool.category, tool.summary.clone(), tool.images.clone())
 }
 
 /// The picture paths in a text, and whether the text is one path and nothing

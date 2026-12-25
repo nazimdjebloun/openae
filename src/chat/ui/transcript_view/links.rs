@@ -14,7 +14,7 @@ use super::TranscriptView;
 use crate::agent_tools::{chat_at, github::remote_of};
 use crate::agent_tools::{file_address, file_at};
 use crate::chat::ui::activity::{ActivityTool, ToolCategory, listed_file, resolve_mention};
-use crate::chat::ui::seen::{self, Seen};
+use crate::chat::ui::seen::{self, Said, Seen};
 use crate::chat::ui::sent;
 use crate::chat::ui::transcript::ChatRow;
 use crate::ui::pictures::{self, Picture};
@@ -22,9 +22,78 @@ use crate::ui::pictures::{self, Picture};
 /// What a tool's text turned out to name.
 #[derive(Clone, Default)]
 pub(super) struct Named {
-    /// A file and the line to show.
+    /// The file it is about and the line to show.
     pub(super) file: Option<(PathBuf, Option<u32>)>,
     pub(super) seen: Seen,
+}
+
+/// What a step can be opened beside the chat as.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum Beside {
+    /// A file, or what changed in it.
+    File {
+        path: PathBuf,
+        line: Option<u32>,
+        edited: bool,
+    },
+    Chat(String),
+    Web(WebLink),
+}
+
+impl Beside {
+    /// What `tool` is about, with what was looked up about it.
+    pub(super) fn of(tool: &ActivityTool, named: Option<&Named>) -> Option<Self> {
+        if let Some((chat, _)) = tool.chat() {
+            return Some(Self::Chat(chat));
+        }
+        if let Some(link) = tool.web_link() {
+            return Some(Self::Web(link));
+        }
+        let named = named?;
+        if let Some((path, line)) = named.file.clone() {
+            let edited = tool.category == ToolCategory::Edit;
+            return Some(Self::File { path, line, edited });
+        }
+        // A picture without a file of its own, such as a screenshot.
+        let picture = named.seen.pictures.first()?;
+        Some(Self::File {
+            path: picture.path().to_path_buf(),
+            line: None,
+            edited: false,
+        })
+    }
+
+    /// What its button says it does.
+    pub(super) fn tip(&self, root: &Path) -> String {
+        match self {
+            Self::File { path, .. } if host::pictures::is_kept(path) => {
+                "Open the picture beside the chat".to_owned()
+            }
+            Self::File { path, edited, .. } => {
+                let name = path.strip_prefix(root).unwrap_or(path).display();
+                if *edited {
+                    format!("Show what changed in {name} beside the chat")
+                } else {
+                    format!("Open {name} beside the chat")
+                }
+            }
+            Self::Chat(_) => "Open that chat beside this one".to_owned(),
+            Self::Web(link) => match &link.item {
+                WebItem::Run(_) => "Open the CI run beside the chat".to_owned(),
+                item => format!("Open {} beside the chat", item.label()),
+            },
+        }
+    }
+
+    pub(super) fn open(&self, view: &WeakEntity<TranscriptView>, cx: &mut App) {
+        match self.clone() {
+            Self::File { path, line, edited } => {
+                super::rows::open_listed_file(view, path, line, edited, cx);
+            }
+            Self::Chat(chat) => open_chat(view, &chat, cx),
+            Self::Web(link) => open_web(view, link, cx),
+        }
+    }
 }
 
 /// The answers so far, by [`link_key`].
@@ -39,12 +108,20 @@ pub(super) struct FileLinks {
     /// The files tools named, which replies often call by name alone, and
     /// whether one changed them.
     files: Vec<(PathBuf, bool)>,
+    /// The pictures each call saw, by its key, as last looked up. A call that
+    /// ends reads differently and is looked up again; what it showed stays
+    /// meanwhile.
+    pictures: Rc<HashMap<String, Vec<Picture>>>,
     lookup: Option<Task<()>>,
 }
 
 impl FileLinks {
     pub(super) fn found(&self) -> Rc<Links> {
         self.found.clone()
+    }
+
+    pub(super) fn pictures(&self) -> Rc<HashMap<String, Vec<Picture>>> {
+        self.pictures.clone()
     }
 
     pub(super) fn replies(&self) -> Rc<HashMap<u64, Option<SharedString>>> {
@@ -57,6 +134,7 @@ impl FileLinks {
 pub(super) fn link_key(tool: &ActivityTool) -> u64 {
     let mut hasher = DefaultHasher::new();
     tool.key.hash(&mut hasher);
+    tool.about.hash(&mut hasher);
     tool.summary.hash(&mut hasher);
     tool.images.hash(&mut hasher);
     (tool.state as u8).hash(&mut hasher);
@@ -342,7 +420,10 @@ impl TranscriptView {
             .flatten()
             .map(|tool| (link_key(tool), tool))
             .filter(|(key, _)| !self.links.found.contains_key(key))
-            .map(|(key, tool)| (key, seen::question(tool), tool.row_detail()))
+            .map(|(key, tool)| {
+                let call = (tool.key.clone(), tool.is_of_file(), tool.row_detail());
+                (key, Said::of(tool), call)
+            })
             .collect();
         let replies: Vec<_> = self
             .rows
@@ -370,13 +451,19 @@ impl TranscriptView {
         let read = cx.background_executor().spawn(async move {
             let links = wanted
                 .into_iter()
-                .map(|(key, (category, summary, copies), detail)| {
-                    let file = listed_file(&root, &summary).or_else(|| listed_file(&root, &detail));
+                .map(|(key, said, (call, is_of_file, detail))| {
+                    let file = match said.about.as_deref().filter(|_| is_of_file) {
+                        Some(about) => listed_file(&root, about),
+                        None => listed_file(&root, &said.summary)
+                            .or_else(|| listed_file(&root, &detail)),
+                    };
                     if let Some((path, _)) = &file {
-                        files.push((path.clone(), category == ToolCategory::Edit));
+                        files.push((path.clone(), said.category == ToolCategory::Edit));
                     }
-                    let seen = seen::seen(&root, category, &summary, &copies);
-                    (key, Named { file, seen })
+                    let seen = seen::seen(&root, &said);
+                    // A listing names many files, and is about none of them.
+                    let file = file.filter(|_| is_of_file);
+                    (key, call, Named { file, seen })
                 })
                 .collect::<Vec<_>>();
             // Only a reply that names a number needs it.
@@ -400,7 +487,16 @@ impl TranscriptView {
             let (links, replies, files) = read.await;
             this.update(cx, |this, cx| {
                 this.links.lookup = None;
-                Rc::make_mut(&mut this.links.found).extend(links);
+                let (found, pictures) = (
+                    Rc::make_mut(&mut this.links.found),
+                    Rc::make_mut(&mut this.links.pictures),
+                );
+                for (key, call, named) in links {
+                    if !named.seen.pictures.is_empty() {
+                        pictures.insert(call, named.seen.pictures.clone());
+                    }
+                    found.insert(key, named);
+                }
                 Rc::make_mut(&mut this.links.replies).extend(replies);
                 this.links.files = files;
                 cx.notify();

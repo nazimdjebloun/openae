@@ -509,7 +509,7 @@ impl Page {
                 peeked,
                 window,
                 cx,
-                |_, _| self.glimpse(info),
+                |window, cx| self.glimpse(info, window, cx),
             ))
             .children(
                 tray.peeked_at
@@ -532,7 +532,7 @@ impl Page {
 
     /// The latest of one activity: a sub-agent's steps, then its answer; the
     /// end of anything else's output.
-    fn glimpse(&self, info: &ActivityInfo) -> AnyElement {
+    fn glimpse(&self, info: &ActivityInfo, window: &mut Window, cx: &mut App) -> AnyElement {
         let slot = div()
             .w_full()
             .min_w_0()
@@ -544,7 +544,9 @@ impl Page {
         let is_agent = info.kind == ActivityKind::Subagent;
         let answered = !info.output.trim().is_empty();
         if is_agent && (active || (!answered && !info.tools.is_empty())) {
-            return slot.child(self.last_steps(info, STEPS)).into_any_element();
+            return slot
+                .child(self.last_steps(info, STEPS, window, cx))
+                .into_any_element();
         }
         if !answered {
             return slot

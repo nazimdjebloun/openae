@@ -1,6 +1,7 @@
 //! What the panel's two pages share: what they know, and sections that fold.
 
 use std::collections::HashSet;
+use std::path::PathBuf;
 
 use gpui_kit::{Role, ScrollHandle, WeakEntity, Window};
 
@@ -12,9 +13,11 @@ pub(super) struct Page {
     pub(super) view: WeakEntity<ChatPanel>,
     pub(super) now: i64,
     pub(super) filter: Filter,
-    pub(super) flipped: HashSet<&'static str>,
+    pub(super) flipped: HashSet<SharedString>,
     /// Where the list of what is over is scrolled to.
     pub(super) over: ScrollHandle,
+    /// The project's folder, which files are named from.
+    pub(super) root: PathBuf,
     /// How tall the chat's tab is.
     pub(super) tall: Pixels,
     pub(super) console: ScrollHandle,
@@ -70,7 +73,7 @@ impl Page {
     }
 
     /// Whether what `key` folds shows, given how it starts.
-    pub(super) fn is_open(&self, key: &'static str, starts_open: bool) -> bool {
+    pub(super) fn is_open(&self, key: &str, starts_open: bool) -> bool {
         starts_open != self.flipped.contains(key)
     }
 

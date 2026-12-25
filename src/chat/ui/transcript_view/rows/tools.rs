@@ -3,18 +3,19 @@
 
 use std::path::PathBuf;
 
-use forge::WebItem;
-use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Role, SharedString, WeakEntity, Window, div, px, relative};
+use gpui_kit::{AnyElement, App, Div, Role, SharedString, WeakEntity, Window, div, px};
 
 use super::{MARK, RowView, TranscriptView, quiet_time, step, step_line};
-use crate::chat::ui::activity::{self, ActivityGroup, ActivityTool, ToolCategory, ToolState};
-use crate::chat::ui::transcript_view::links::{link_key, open_chat, open_picture, open_web};
+use crate::chat::ui::activity::{self, ActivityGroup, ActivityTool, ToolState};
+use crate::chat::ui::steps::step_output;
+use crate::chat::ui::transcript_view::links::{Beside, link_key, open_picture};
 use crate::ui::glyph::{Glyph, glyph, resting, shimmer, swap};
+use crate::ui::pictures::Picture;
 use crate::ui::tokens;
-use crate::ui::{self, color, radius, size, space, text, tight};
+use crate::ui::{self, IconButton, color, radius, space, text, tight};
 use crate::when;
 
 /// How many tool rows an activity group shows before folding the rest behind
@@ -137,6 +138,10 @@ impl RowView {
                 }
                 .map(|took| quiet_time(brief(took))),
             )
+            .children(
+                self.group_beside(group)
+                    .map(|beside| self.beside_button(format!("group-beside-{index}"), beside)),
+            )
             .child(ui::chevron(
                 SharedString::from(format!("group-chevron-{}", group.key)),
                 open,
@@ -146,11 +151,29 @@ impl RowView {
         let body = ui::unfold(fold_key, open, window, cx, |window, cx| {
             self.steps(index, group, window, cx)
         });
+        // Folded, the group's line stands for all of its steps.
+        let looking = group.tools.iter().enumerate().filter(|_| !open);
+        let looking = self.looking_at(
+            index,
+            format!("group-looking-{}", group.key),
+            looking,
+            window,
+            cx,
+        );
         v_flex()
             .w_full()
             .child(header)
+            .child(looking)
             .child(body)
             .into_any_element()
+    }
+
+    /// What a whole group can be opened as: all of its steps that are about
+    /// something are about the same.
+    fn group_beside(&self, group: &ActivityGroup) -> Option<Beside> {
+        let mut all = group.tools.iter().filter_map(|tool| self.beside(tool));
+        let first = all.next()?;
+        all.all(|other| other == first).then_some(first)
     }
 
     /// The steps under a group's line, and what shows the ones left out.
@@ -224,8 +247,9 @@ impl RowView {
             .into_any_element()
     }
 
-    /// One tool call: its glyph, what it did and to what, and how long it
-    /// took. A click unfolds its output.
+    /// One tool call: its glyph, what it did and to what, how long it took,
+    /// and a button that opens what it is about beside the chat. A click
+    /// anywhere else on it unfolds what came of it.
     fn tool(
         &self,
         index: usize,
@@ -236,7 +260,7 @@ impl RowView {
         cx: &mut App,
     ) -> AnyElement {
         let expanded = self.opened.tools.contains(&tool.key);
-        let detail = tool.row_detail();
+        let detail = tool.row_detail_in(&self.root);
         let seen = self.clocks.took(&tool.key);
         let mark_id =
             |kind: Glyph| SharedString::from(format!("tool-mark-{}-{at}-{}", tool.key, kind.key()));
@@ -285,7 +309,17 @@ impl RowView {
                         .text_color(color::text())
                         .child(tool.verb.clone()),
                 )
-                .child(self.tool_detail(index, at, tool, detail.clone()))
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .text_color(if tool.state == ToolState::Failed {
+                            color::danger()
+                        } else {
+                            color::text_tertiary()
+                        })
+                        .child(detail.clone()),
+                )
                 .into_any_element()
         };
         let time = seen
@@ -311,6 +345,10 @@ impl RowView {
             .child(mark)
             .child(words)
             .children(time)
+            .children(
+                self.beside(tool)
+                    .map(|beside| self.beside_button(format!("tool-beside-{index}-{at}"), beside)),
+            )
             .child(ui::chevron(
                 SharedString::from(format!("tool-chevron-{}-{at}", tool.key)),
                 expanded,
@@ -322,130 +360,101 @@ impl RowView {
             cx,
             |_, _| self.tool_result(index, at, tool),
         );
-        step(joined).child(header).child(output).into_any_element()
+        // Unfolded, it shows them anyway.
+        let looking = (!expanded).then_some((at, tool)).into_iter();
+        let looking = self.looking_at(
+            index,
+            format!("tool-looking-{}-{at}", tool.key),
+            looking,
+            window,
+            cx,
+        );
+        step(joined)
+            .child(header)
+            .child(looking)
+            .child(output)
+            .into_any_element()
     }
 
-    /// What an unfolded tool call shows: the pictures it saw, and what it
-    /// printed unless that only named them.
+    /// What an unfolded tool call shows: the pictures it saw, and what came of
+    /// it unless that only named them.
     fn tool_result(&self, index: usize, at: usize, tool: &ActivityTool) -> AnyElement {
+        let id = format!("tool-{index}-{at}");
         let seen = self.links.get(&link_key(tool)).map(|named| &named.seen);
         let Some(seen) = seen.filter(|seen| !seen.pictures.is_empty()) else {
-            return tool_output(index, at, tool);
+            return step_output(&id, tool, &self.root);
         };
-        let view = self.view.clone();
         let words = !tool.summary.trim().is_empty() && !seen.bare;
         v_flex()
             .w_full()
             .min_w_0()
-            .child(
-                // Under the words, as the output is.
-                div()
-                    .pl(space::s2() + px(MARK) + space::s2())
-                    .pr(space::s2())
-                    .pt(space::s1())
-                    .pb(space::s2())
-                    .child(ui::pictures::previews(
-                        format!("seen-{index}-{at}"),
-                        seen.pictures.clone(),
-                        move |picture, window, cx| {
-                            open_picture(&view, index, at, picture, window, cx);
-                        },
-                    )),
-            )
-            .children(words.then(|| tool_output(index, at, tool)))
+            .child(self.previews(index, at, "seen", seen.pictures.clone()))
+            .children(words.then(|| step_output(&id, tool, &self.root)))
             .into_any_element()
     }
 
-    /// What the tool worked on. A file that exists opens at a click, and so
-    /// does a pull request, an issue or a CI run, which look like the links
-    /// they are.
-    fn tool_detail(
+    /// Pictures under the words of the call at `at`. A click opens the viewer.
+    fn previews(&self, index: usize, at: usize, id: &str, pictures: Vec<Picture>) -> Div {
+        let view = self.view.clone();
+        // Under the words, as the output is.
+        div()
+            .pl(space::s2() + px(MARK) + space::s2())
+            .pr(space::s2())
+            .pt(space::s1())
+            .pb(space::s2())
+            .child(ui::pictures::previews(
+                format!("{id}-{index}-{at}"),
+                pictures,
+                move |picture, window, cx| {
+                    open_picture(&view, index, at, picture, window, cx);
+                },
+            ))
+    }
+
+    /// The pictures the agent looks at right now, under the line they belong
+    /// to. They fold away by themselves a moment after it is done with them.
+    fn looking_at<'a>(
         &self,
         index: usize,
-        at: usize,
-        tool: &ActivityTool,
-        detail: String,
+        id: String,
+        calls: impl DoubleEndedIterator<Item = (usize, &'a ActivityTool)>,
+        window: &mut Window,
+        cx: &mut App,
     ) -> AnyElement {
-        let words = div().min_w_0().truncate();
-        if let Some((chat, _)) = tool.chat() {
-            let tip = "Open that chat";
-            let click_view = self.view.clone();
-            return words
-                .id(SharedString::from(format!("tool-chat-{index}-{at}")))
-                .role(Role::Link)
-                .aria_label(tip)
-                .cursor_pointer()
-                .text_color(color::link())
-                .underline()
-                .tooltip(move |window, cx| Tooltip::new(tip).build(window, cx))
-                .on_click(move |_, _, cx| {
-                    open_chat(&click_view, &chat, cx);
-                    cx.stop_propagation();
-                })
-                .child(detail)
-                .into_any_element();
-        }
-        if let Some(link) = tool.web_link() {
-            let what = match link.item {
-                WebItem::Run(_) => "the CI run".to_owned(),
-                item => item.label(),
-            };
-            let tip = format!("Open {what} beside the chat");
-            let click_view = self.view.clone();
-            return words
-                .id(SharedString::from(format!("tool-web-{index}-{at}")))
-                .role(Role::Link)
-                .aria_label(tip.clone())
-                .cursor_pointer()
-                .text_color(color::link())
-                .underline()
-                .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
-                .on_click(move |_, _, cx| {
-                    open_web(&click_view, link.clone(), cx);
-                    cx.stop_propagation();
-                })
-                .child(detail)
-                .into_any_element();
-        }
-        let named = self.links.get(&link_key(tool));
-        // What GitHub gave can name files too: they aren't what this is about.
-        let named = named.filter(|_| tool.category != ToolCategory::GitHub);
-        let Some((path, line)) = named.and_then(|named| named.file.clone()) else {
-            return words
-                .text_color(if tool.state == ToolState::Failed {
-                    color::danger()
-                } else {
-                    color::text_tertiary()
-                })
-                .child(detail)
-                .into_any_element();
-        };
-        let label = path
-            .strip_prefix(&self.root)
-            .unwrap_or(&path)
-            .display()
-            .to_string();
-        let edited = tool.category == ToolCategory::Edit;
-        let tip = if edited {
-            format!("Show what changed in {label}")
-        } else {
-            format!("Open {label} beside the chat")
-        };
-        let click_view = self.view.clone();
-        words
-            .id(SharedString::from(format!("tool-file-{index}-{at}")))
-            .role(Role::Button)
-            .aria_label(tip.clone())
-            .cursor_pointer()
-            .text_color(color::text_secondary())
-            .hover(|file| file.text_color(color::accent()))
-            .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
-            .on_click(move |_, _, cx| {
-                open_listed_file(&click_view, path.clone(), line, edited, cx);
-                cx.stop_propagation();
-            })
-            .child(detail)
-            .into_any_element()
+        let newest = calls.rev().find_map(|(at, tool)| {
+            let pictures = self.pictures.get(&tool.key)?;
+            self.clocks
+                .showed_pictures(&tool.key)
+                .then_some((at, tool, pictures))
+        });
+        let open = newest.is_some_and(|(_, tool, _)| self.clocks.shows_pictures(&tool.key));
+        ui::unfold(id, open, window, cx, |_, _| match newest {
+            Some((at, _, pictures)) => self
+                .previews(index, at, "looking", pictures.clone())
+                .into_any_element(),
+            None => div().into_any_element(),
+        })
+    }
+
+    /// What `tool` can be opened beside the chat as.
+    fn beside(&self, tool: &ActivityTool) -> Option<Beside> {
+        Beside::of(tool, self.links.get(&link_key(tool)))
+    }
+
+    /// The button that opens it, there without unfolding anything.
+    fn beside_button(&self, id: String, beside: Beside) -> IconButton {
+        let view = self.view.clone();
+        ui::icon_button(
+            SharedString::from(id),
+            Lucide::PanelRightOpen,
+            beside.tip(&self.root),
+        )
+        .compact()
+        .on_click(move |_, _, cx| {
+            // The line it is on folds at a click.
+            cx.stop_propagation();
+            beside.open(&view, cx);
+        })
     }
 }
 
@@ -459,71 +468,6 @@ fn brief(time: std::time::Duration) -> String {
     } else {
         when::elapsed(seconds as i64)
     }
-}
-
-/// What a tool call printed, with a button to copy it.
-fn tool_output(index: usize, at: usize, tool: &ActivityTool) -> AnyElement {
-    let output = tool.output();
-    let has_output = !output.trim().is_empty();
-    let label = match tool.state {
-        ToolState::Running => "Progress",
-        ToolState::Stopped => "Details",
-        ToolState::Done | ToolState::Failed => "Output",
-    };
-    let copy = has_output.then(|| {
-        let output = output.clone();
-        ui::copy_button(
-            SharedString::from(format!("tool-copy-{index}-{at}")),
-            "Copy output",
-            move |_| output.clone(),
-        )
-    });
-    v_flex()
-        // Under the words, clear of the line joining the steps.
-        .ml(space::s2() + px(MARK) + space::s2())
-        .mr(space::s2())
-        .mt(space::s1())
-        .mb(space::s2())
-        .min_w_0()
-        .rounded(radius::MD)
-        .bg(color::sunken())
-        .border_1()
-        .border_color(color::border_subtle())
-        .child(
-            h_flex()
-                .min_w_0()
-                .h(size::control())
-                .pl(space::s3())
-                .pr(tight::XXS)
-                .gap(space::s1())
-                .items_center()
-                .text_size(text::xs())
-                .text_color(color::text_tertiary())
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .child(format!("{label} · {}", tool.title())),
-                )
-                .children(copy),
-        )
-        .child(
-            div()
-                .min_w_0()
-                .px(space::s3())
-                .pb(space::s3())
-                .font_family(ui::fonts::code())
-                .text_size(text::xs())
-                .line_height(relative(1.6))
-                .text_color(color::text_secondary())
-                .child(if has_output {
-                    output
-                } else {
-                    "No output was recorded.".to_owned()
-                }),
-        )
-        .into_any_element()
 }
 
 pub(in crate::chat::ui::transcript_view) fn open_listed_file(

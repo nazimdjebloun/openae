@@ -1,7 +1,7 @@
 //! The pieces of a conversation that don't need one: messages, notices,
 //! attachments, errors, the composer and the empty state.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use agent::events::{ErrorCategory, LimitWarning, NoticeLevel};
@@ -12,13 +12,14 @@ use gpui_kit::{ClickEvent, Context, Div, Focusable as _, Window, div, px};
 
 use super::{Gallery, exhibit, noop};
 use crate::chat::store::{ErrorLine, HarnessKind, NoticeLine, PlaceChoice};
-use crate::chat::ui::activity::ToolState;
+use crate::chat::ui::activity::{ActivityTool, ToolState};
 use crate::chat::ui::composer::{
     Attachment, AttachmentKind, OnRemove, Removal, attachment_card, composer,
 };
 use crate::chat::ui::from_chat::{OnOpenChat, Sender, from_chat_card};
 use crate::chat::ui::place::{self, OnPlace, PlaceAction};
 use crate::chat::ui::sent::{self, ChatChips};
+use crate::chat::ui::steps::step_output;
 use crate::chat::ui::transcript::{self, RetryState};
 use crate::ui::pictures::{self, Picture};
 use crate::ui::{Button, color, space};
@@ -110,6 +111,33 @@ impl Gallery {
                 },
                 |_, _, _| {},
             ));
+        let step = |id: &str, name: &str, summary: &str| {
+            let tool = ActivityTool::new(
+                id.to_owned(),
+                name.to_owned(),
+                summary.to_owned(),
+                Some(true),
+                false,
+            );
+            step_output(id, &tool, Path::new("/home/me/project"))
+        };
+        let steps = stack()
+            .child(step(
+                "gallery-edit",
+                "Edit",
+                "[about: /home/me/project/src/list.rs]\n@@ -12,3 +12,4 @@\n fn list() {\n-    \
+                 rows()\n+    let rows = rows();\n+    skeleton(rows)\n }",
+            ))
+            .child(step(
+                "gallery-read",
+                "Read",
+                "[about: /home/me/project/src/list.rs]\n12  fn list() {\n13      rows()\n14  }",
+            ))
+            .child(step(
+                "gallery-command",
+                "Bash",
+                "[about: cargo test]\ntest result: ok. 5 passed",
+            ));
         let view = cx.weak_entity();
         let pick: OnPlace = Rc::new(move |action, cx| {
             if let PlaceAction::Pick { new_worktree } = action {
@@ -169,6 +197,7 @@ impl Gallery {
                 transcript::agent_message(CHARTS),
             ))
             .child(exhibit("Notices", notices))
+            .child(exhibit("What a step unfolds", steps))
             .child(exhibit("Attachments", attachments()))
             .child(exhibit("Error, with a way out", error))
             .child(exhibit("Limit, running down", retry))

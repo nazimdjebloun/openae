@@ -6,8 +6,10 @@ use gpui_kit::{AnimationExt as _, Role, Window, ease_out_quint};
 
 use super::super::*;
 use super::page::Page;
-use crate::chat::ui::activity::{ActivityTool, ToolCategory, ToolState, glyph_of};
-use crate::chat::ui::steps::{MARK, step, step_line};
+use crate::chat::ui::activity::{
+    ActivityTool, ToolCategory, ToolState, glyph_of, one_line, within,
+};
+use crate::chat::ui::steps::{MARK, step, step_line, step_output};
 use crate::ui::glyph::{once, swap};
 use crate::ui::motion;
 
@@ -30,11 +32,11 @@ impl Page {
         let earlier = tools.len().saturating_sub(NEWEST);
         let hidden = (earlier > 0).then(|| {
             let all = self.is_open("earlier-steps", false);
-            let rest = ui::unfold("activity-earlier-steps", all, window, cx, |_, _| {
+            let rest = ui::unfold("activity-earlier-steps", all, window, cx, |window, cx| {
                 v_flex()
                     .w_full()
                     .min_w_0()
-                    .children((0..earlier).map(|at| self.step(at, &tools[at], true)))
+                    .children((0..earlier).map(|at| self.step(at, &tools[at], true, window, cx)))
                     .into_any_element()
             });
             v_flex()
@@ -46,29 +48,42 @@ impl Page {
             .w_full()
             .min_w_0()
             .children(hidden)
-            .child(self.steps_from(earlier, &tools, info.status))
+            .child(self.steps_from(earlier, &tools, info.status, window, cx))
             .into_any_element()
     }
 
     /// The last `count` steps, for where there is no room for all.
-    pub(super) fn last_steps(&self, info: &ActivityInfo, count: usize) -> Div {
+    pub(super) fn last_steps(
+        &self,
+        info: &ActivityInfo,
+        count: usize,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Div {
         let active = info.status.is_active();
         let calls = &info.tools[info.tools.len().saturating_sub(count)..];
         let tools: Vec<ActivityTool> = calls.iter().map(|call| as_tool(call, active)).collect();
-        self.steps_from(0, &tools, info.status)
+        self.steps_from(0, &tools, info.status, window, cx)
     }
 
-    fn steps_from(&self, first: usize, tools: &[ActivityTool], status: ActivityStatus) -> Div {
+    fn steps_from(
+        &self,
+        first: usize,
+        tools: &[ActivityTool],
+        status: ActivityStatus,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Div {
         // Between two tools the agent thinks.
         let running = tools.last().is_some_and(|tool| tool.state.is_running());
         let thinking = status.is_active() && !running;
         v_flex()
             .w_full()
             .min_w_0()
-            .children(
-                (first..tools.len())
-                    .map(|at| self.step(at, &tools[at], at + 1 < tools.len() || thinking)),
-            )
+            .children((first..tools.len()).map(|at| {
+                let joined = at + 1 < tools.len() || thinking;
+                self.step(at, &tools[at], joined, window, cx)
+            }))
             .children(thinking.then(|| {
                 let words = if status == ActivityStatus::Queued {
                     "Waiting to start"
@@ -124,8 +139,23 @@ impl Page {
             .child(swap(format!("activity-earlier-{label}"), label))
     }
 
-    fn step(&self, at: usize, tool: &ActivityTool, joined: bool) -> AnyElement {
-        let detail = tool.row_detail();
+    /// One step. A click unfolds what came of it.
+    fn step(
+        &self,
+        at: usize,
+        tool: &ActivityTool,
+        joined: bool,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> AnyElement {
+        let detail = tool.row_detail_in(&self.root);
+        let failed = tool.state == ToolState::Failed;
+        let key = SharedString::from(format!("step:{}", tool.key));
+        let open = self.is_open(&key, false);
+        let flip = {
+            let key = key.clone();
+            self.on_view(move |view, cx| view.flip_section(key.clone(), cx))
+        };
         let mark = match tool.state {
             ToolState::Running => {
                 let kind = glyph_of(&tool.name, tool.category, &detail);
@@ -144,7 +174,21 @@ impl Page {
                 resting(Glyph::Stopped, MARK, color::text_tertiary()).into_any_element()
             }
         };
-        let line = step_line().child(mark);
+        let line = step_line()
+            .id(SharedString::from(format!(
+                "activity-step-row-{}",
+                tool.key
+            )))
+            .test_support()
+            .role(Role::Button)
+            .aria_label(format!("{} {}, {}", tool.verb, detail, tool.state.word()))
+            .aria_expanded(open)
+            .rounded(radius::MD)
+            .cursor_pointer()
+            .hover(|row| row.bg(color::hover()))
+            .active(|row| row.bg(color::pressed()))
+            .on_click(move |_, _, cx| flip(cx))
+            .child(mark);
         let line = if tool.state.is_running() {
             line.child(div().flex_1().min_w_0().child(shimmer(
                 SharedString::from(format!("activity-step-words-{}", tool.key)),
@@ -162,10 +206,34 @@ impl Page {
                     .text_color(color::text())
                     .child(tool.verb.clone()),
             )
-            .child(self.step_detail(at, tool, detail))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_color(if failed {
+                        color::danger()
+                    } else {
+                        color::text_tertiary()
+                    })
+                    .child(detail),
+            )
         };
+        let line = line.children(self.step_beside(at, tool)).child(ui::chevron(
+            SharedString::from(format!("activity-step-chevron-{}", tool.key)),
+            open,
+        ));
+        let id = format!("activity-step-{at}");
+        let output = ui::unfold(
+            format!("activity-step-fold-{}", tool.key),
+            open,
+            window,
+            cx,
+            |_, _| step_output(&id, tool, &self.root),
+        );
         step(joined)
             .child(line)
+            .child(output)
             .with_animation(
                 SharedString::from(format!("activity-step-in-{}", tool.key)),
                 once(260).with_easing(ease_out_quint()),
@@ -174,47 +242,39 @@ impl Page {
             .into_any_element()
     }
 
-    /// What a step worked on. A file opens beside the chat: what changed in
-    /// it after an edit, the file itself after a read.
-    fn step_detail(&self, at: usize, tool: &ActivityTool, detail: String) -> AnyElement {
-        let words = div().flex_1().min_w_0().truncate();
+    /// The button that opens the file a step is about beside the chat: what
+    /// changed in it after an edit, the file itself after a read.
+    fn step_beside(&self, at: usize, tool: &ActivityTool) -> Option<impl IntoElement> {
         let edited = tool.category == ToolCategory::Edit;
         let is_file = edited || tool.category == ToolCategory::Read;
-        let failed = tool.state == ToolState::Failed;
-        if !is_file || failed || tool.summary.trim().is_empty() {
-            return words
-                .text_color(if failed {
-                    color::danger()
-                } else {
-                    color::text_tertiary()
-                })
-                .child(detail)
-                .into_any_element();
+        let about = tool.about.as_ref().unwrap_or(&tool.summary);
+        if !is_file || tool.state == ToolState::Failed || about.trim().is_empty() {
+            return None;
         }
+        let name = within(&self.root, &one_line(about));
         let tip = if edited {
-            format!("Show what changed in {detail}")
+            format!("Show what changed in {name} beside the chat")
         } else {
-            format!("Open {detail} beside the chat")
+            format!("Open {name} beside the chat")
         };
-        let (view, named) = (self.view.clone(), tool.summary.clone());
-        words
-            .id(SharedString::from(format!("activity-step-file-{at}")))
-            .test_support()
-            .role(Role::Button)
-            .aria_label(tip.clone())
-            .cursor_pointer()
-            .text_color(color::text_secondary())
-            .hover(|file| file.text_color(color::accent()))
-            .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+        let (view, named) = (self.view.clone(), about.clone());
+        Some(
+            ui::icon_button(
+                SharedString::from(format!("activity-step-beside-{at}")),
+                Lucide::PanelRightOpen,
+                tip,
+            )
+            .compact()
             .on_click(move |_, window, cx| {
+                // The line it is on folds at a click.
+                cx.stop_propagation();
                 let named = named.clone();
                 view.update(cx, |view, cx| {
                     view.open_named_file(named, edited, window, cx);
                 })
                 .ok();
-            })
-            .child(detail)
-            .into_any_element()
+            }),
+        )
     }
 }
 

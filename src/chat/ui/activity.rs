@@ -301,9 +301,36 @@ impl ActivityTool {
         }
     }
 
+    /// The same with files named as seen from the project's folder `root`.
+    pub fn row_detail_in(&self, root: &Path) -> String {
+        let detail = self.row_detail();
+        match self.category {
+            ToolCategory::Read | ToolCategory::Edit | ToolCategory::Inspect => {
+                within(root, &detail)
+            }
+            _ => detail,
+        }
+    }
+
     /// What it reads as while it runs, as [`doing`] says it.
     pub fn doing(&self) -> (Glyph, String) {
         doing_about(&self.name, self.about.as_deref(), &self.summary)
+    }
+
+    /// Whether what came of it is what an edit changed, line by line.
+    pub fn is_change(&self) -> bool {
+        self.category == ToolCategory::Edit
+            && self.summary.lines().any(|line| line.starts_with("@@ "))
+    }
+
+    /// Whether it is about one file, which can be opened: one it read or
+    /// changed, or one it showed the user. What a command printed or a search
+    /// found may name files too, but isn't about them.
+    pub fn is_of_file(&self) -> bool {
+        matches!(
+            self.category,
+            ToolCategory::Read | ToolCategory::Edit | ToolCategory::Tab
+        )
     }
 
     /// Whether it is one of openAE's own tools.
@@ -517,6 +544,29 @@ fn capitalize_first(text: &mut str) {
     if let Some(first) = text.get_mut(0..1) {
         first.make_ascii_uppercase();
     }
+}
+
+/// `text` with the paths it starts with, or lists, as seen from the folder
+/// `root`.
+pub fn within(root: &Path, text: &str) -> String {
+    let root = root.to_string_lossy().replace('\\', "/");
+    let root = root.trim_end_matches('/');
+    let short = |path: &str| {
+        let start = path.get(..root.len()).filter(|_| !root.is_empty());
+        let inside = start.is_some_and(|start| {
+            let start = start.replace('\\', "/");
+            if cfg!(windows) {
+                start.eq_ignore_ascii_case(root)
+            } else {
+                start == root
+            }
+        });
+        match path.get(root.len()..) {
+            Some(rest) if inside && rest.starts_with(['/', '\\']) => rest[1..].to_owned(),
+            _ => path.to_owned(),
+        }
+    };
+    text.split(", ").map(short).collect::<Vec<_>>().join(", ")
 }
 
 /// Collapses whitespace to one line, for the compact tool row.

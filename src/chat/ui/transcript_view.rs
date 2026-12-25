@@ -13,6 +13,7 @@ mod rows;
 mod tests;
 
 use std::collections::{HashMap, HashSet};
+use std::path::Path;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -29,6 +30,7 @@ use crate::chat::store::{ChatEvent, ChatStore};
 use crate::chat::ui::activity::ActivityTool;
 use crate::chat::ui::sent;
 use crate::chat::ui::transcript::{self, ChatRow, RowMark};
+use crate::ui::pictures::is_picture;
 use crate::ui::space;
 
 /// What the transcript asks of the tab around it.
@@ -40,6 +42,9 @@ pub enum TranscriptEvent {
 /// How long a row that just arrived may play its entrance.
 const ARRIVING: Duration = Duration::from_millis(600);
 
+/// How long a picture stays on show once the agent has looked at it.
+const LOOKING: Duration = Duration::from_secs(4);
+
 /// The times nobody sends along: openAE measures how long a tool call takes
 /// from what it sees, so calls from an old session have none.
 #[derive(Clone, Default)]
@@ -48,6 +53,8 @@ struct Clocks {
     running: HashMap<String, Instant>,
     /// How long calls took that ended while this view was there.
     took: HashMap<String, Duration>,
+    /// When those calls ended that looked at pictures, for a moment.
+    looked: HashMap<String, Instant>,
     /// Rows that arrived in front of the reader.
     arrived: HashMap<String, Instant>,
     /// The row keys, in order.
@@ -78,8 +85,26 @@ impl Clocks {
             .is_some_and(|at| at.elapsed() < ARRIVING)
     }
 
-    /// Starts and stops the clocks of `rows`' tool calls.
-    fn follow(&mut self, rows: &[ChatRow]) {
+    /// Whether the pictures a call looks at show by themselves: while it
+    /// runs, and a moment longer, as most are over before anyone saw them.
+    fn shows_pictures(&self, tool: &str) -> bool {
+        self.running.contains_key(tool)
+            || self
+                .looked
+                .get(tool)
+                .is_some_and(|ended| ended.elapsed() < LOOKING)
+    }
+
+    /// Whether they show, or just folded away.
+    fn showed_pictures(&self, tool: &str) -> bool {
+        self.running.contains_key(tool) || self.looked.contains_key(tool)
+    }
+
+    /// Starts and stops the clocks of `rows`' tool calls. Returns whether one
+    /// ended that looked at a picture.
+    fn follow(&mut self, rows: &[ChatRow]) -> bool {
+        self.looked.retain(|_, at| at.elapsed() < LOOKING * 2);
+        let mut looked = false;
         let tools = rows.iter().filter_map(|row| match row {
             ChatRow::Activity(group) => Some(&group.tools),
             _ => None,
@@ -91,8 +116,14 @@ impl Clocks {
                     .or_insert_with(Instant::now);
             } else if let Some(started) = self.running.remove(&tool.key) {
                 self.took.insert(tool.key.clone(), started.elapsed());
+                let path = tool.about.as_deref().unwrap_or(&tool.summary);
+                if !tool.images.is_empty() || is_picture(Path::new(path.trim())) {
+                    self.looked.insert(tool.key.clone(), Instant::now());
+                    looked = true;
+                }
             }
         }
+        looked
     }
 }
 
@@ -344,7 +375,7 @@ impl TranscriptView {
         }
 
         let clocks = Rc::make_mut(&mut self.clocks);
-        clocks.follow(&rows);
+        let looked = clocks.follow(&rows);
         clocks.arrived.retain(|_, at| at.elapsed() < ARRIVING);
         // Rows under ones that were there are new; older history arrives
         // above them, or under the start of a long turn, and a finished reply
@@ -359,6 +390,9 @@ impl TranscriptView {
             );
         }
         clocks.keys.clone_from(&keys);
+        if looked {
+            self.fold_pictures_later(cx);
+        }
 
         self.rows = Rc::new(rows);
         self.keys = keys;
@@ -369,6 +403,17 @@ impl TranscriptView {
             self.look_up_names(cx);
         }
         true
+    }
+
+    /// Draws again once pictures that just showed have to fold away.
+    fn fold_pictures_later(&self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            // A little more than it takes, so that it is over by then.
+            let wait = LOOKING + Duration::from_millis(50);
+            cx.background_executor().timer(wait).await;
+            this.update(cx, |_, cx| cx.notify()).ok();
+        })
+        .detach();
     }
 
     /// Looks up what the other chats named here are called now.
@@ -582,6 +627,7 @@ impl Render for TranscriptView {
             root: self.store.read(cx).folder_of(&self.conversation_id).into(),
             opened: self.opened.clone(),
             links: self.links.found(),
+            pictures: self.links.pictures(),
             replies: self.links.replies(),
             clocks: self.clocks.clone(),
             conversation: self.conversation_id.as_str().into(),
