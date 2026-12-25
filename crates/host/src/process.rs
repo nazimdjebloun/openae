@@ -19,7 +19,7 @@ const ENDINGS: [&str; 1] = [""];
 /// Where `program` is on `PATH`, without starting it: the first folder that
 /// has it wins, so openAE runs the same copy the user's terminal does.
 pub fn find_program(program: &str) -> Option<PathBuf> {
-    let path = std::env::var_os("PATH")?;
+    let path = crate::user_env::var_os("PATH")?;
     std::env::split_paths(&path).find_map(|dir| {
         ENDINGS
             .iter()
@@ -108,8 +108,15 @@ pub fn command(program: &str) -> Command {
         Some(path) => Command::new(path),
         None => Command::new(program),
     };
-    hide_window(&mut command);
+    prepare(&mut command);
     command
+}
+
+/// Sets `command` up as every program openAE starts is: without a console
+/// window, and with what the user's shell sets.
+pub fn prepare(command: &mut Command) {
+    hide_window(command);
+    crate::user_env::apply(command);
 }
 
 /// Runs `command` without opening a console window on Windows.

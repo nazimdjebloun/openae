@@ -187,7 +187,7 @@ fn follows_stable(program: &Path) -> bool {
     if parts.any(|part| part == "Caskroom") {
         return parts.next().is_some_and(|cask| cask == "claude-code");
     }
-    let dir = std::env::var_os("CLAUDE_CONFIG_DIR")
+    let dir = host::user_env::var_os("CLAUDE_CONFIG_DIR")
         .map(PathBuf::from)
         .or_else(|| dirs::home_dir().map(|home| home.join(".claude")));
     dir.and_then(|dir| std::fs::read_to_string(dir.join("settings.json")).ok())

@@ -54,12 +54,12 @@ pub(crate) fn read() -> Result<Vec<LimitWindow>, UsageError> {
 
 /// The OAuth access token from the credentials file Claude Code writes.
 fn access_token() -> Option<String> {
-    if let Some(path) = std::env::var_os("CLAUDE_CREDENTIALS_PATH")
+    if let Some(path) = host::user_env::var_os("CLAUDE_CREDENTIALS_PATH")
         && let Some(token) = token_from_file(PathBuf::from(path))
     {
         return Some(token);
     }
-    if let Some(dir) = std::env::var_os("CLAUDE_CONFIG_DIR")
+    if let Some(dir) = host::user_env::var_os("CLAUDE_CONFIG_DIR")
         && let Some(token) = token_from_file(PathBuf::from(dir).join(".credentials.json"))
     {
         return Some(token);

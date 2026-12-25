@@ -57,7 +57,7 @@ pub(super) fn simple_hash(name: &str) -> String {
 }
 
 pub(super) fn config_dir() -> Option<PathBuf> {
-    if let Some(dir) = std::env::var_os("CLAUDE_CONFIG_DIR")
+    if let Some(dir) = host::user_env::var_os("CLAUDE_CONFIG_DIR")
         && !dir.is_empty()
     {
         return Some(PathBuf::from(dir));

@@ -43,6 +43,11 @@ const LONGEST_END: Duration = Duration::from_secs(5);
 /// `openae [folder]`. Without a folder, openAE reopens the last project when
 /// "Reopen last project" is on, or shows the project prompt.
 pub fn run() {
+    // The user's shell was asked for its variables, and started this to say
+    // them.
+    if host::user_env::said() {
+        return;
+    }
     crate::perf::launched();
     let folders = Folders::find();
     if let Some(data) = &folders.data {
@@ -50,6 +55,7 @@ pub fn run() {
         host::pictures::keep_in(data.join(PICTURES));
     }
     log_panics();
+    host::user_env::begin();
     let cli_folder = std::env::args_os()
         .nth(1)
         .map(PathBuf::from)

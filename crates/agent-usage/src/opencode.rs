@@ -174,8 +174,8 @@ fn reset_of(value: &Value) -> Option<SystemTime> {
 /// key saved in OpenCode's `auth.json`.
 fn go_api_key() -> Option<String> {
     for name in ["OPENCODE_API_KEY", "ZEN_API_KEY"] {
-        if let Some(key) = std::env::var(name)
-            .ok()
+        if let Some(key) = host::user_env::var_os(name)
+            .and_then(|key| key.into_string().ok())
             .map(|key| key.trim().to_owned())
             .filter(|key| !key.is_empty())
         {
@@ -198,10 +198,10 @@ fn go_api_key() -> Option<String> {
 
 fn auth_paths() -> Vec<PathBuf> {
     let mut paths = Vec::new();
-    if let Some(path) = std::env::var_os("OPENCODE_AUTH_JSON") {
+    if let Some(path) = host::user_env::var_os("OPENCODE_AUTH_JSON") {
         paths.push(PathBuf::from(path));
     }
-    if let Some(data) = std::env::var_os("XDG_DATA_HOME") {
+    if let Some(data) = host::user_env::var_os("XDG_DATA_HOME") {
         paths.push(PathBuf::from(data).join("opencode").join("auth.json"));
     }
     if let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")) {

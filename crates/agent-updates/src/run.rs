@@ -45,7 +45,7 @@ impl Said {
 /// Runs `program` with `args` and waits for it, at most `limit`.
 pub(crate) fn run(program: &Path, args: &[&str], limit: Duration) -> Result<Said, String> {
     let mut command = Command::new(program);
-    host::process::hide_window(&mut command);
+    host::process::prepare(&mut command);
     let mut child = command
         .args(args)
         .env("NO_COLOR", "1")

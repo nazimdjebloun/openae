@@ -24,7 +24,7 @@ pub struct ProviderAccount {
 /// under `oauthAccount` (`emailAddress` and `organizationType`).
 pub fn claude_account() -> ProviderAccount {
     let mut candidates = Vec::new();
-    if let Some(dir) = std::env::var_os("CLAUDE_CONFIG_DIR") {
+    if let Some(dir) = host::user_env::var_os("CLAUDE_CONFIG_DIR") {
         let dir = PathBuf::from(dir);
         candidates.push(dir.join(".claude.json"));
         candidates.push(dir.join("claude.json"));
@@ -45,7 +45,7 @@ pub fn claude_account() -> ProviderAccount {
 /// `~/.codex/auth.json`). The OAuth `id_token` carries the email and plan.
 pub fn codex_account() -> ProviderAccount {
     let home = dirs::home_dir();
-    let path = std::env::var_os("CODEX_HOME")
+    let path = host::user_env::var_os("CODEX_HOME")
         .map(PathBuf::from)
         .or_else(|| home.map(|home| home.join(".codex")))
         .map(|dir| dir.join("auth.json"));

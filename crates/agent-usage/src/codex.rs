@@ -57,7 +57,7 @@ struct Credentials {
 }
 
 fn credentials() -> Option<Credentials> {
-    let path = if let Some(dir) = std::env::var_os("CODEX_HOME") {
+    let path = if let Some(dir) = host::user_env::var_os("CODEX_HOME") {
         PathBuf::from(dir).join("auth.json")
     } else {
         let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))?;

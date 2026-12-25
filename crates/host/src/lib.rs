@@ -2,6 +2,8 @@
 //!
 //! - [`process`]: launching command-line programs the way the user's shell
 //!   would find them, without a console window flashing up;
+//! - [`user_env`]: the variables the user's shell sets, for an openAE that was
+//!   opened from the desktop;
 //! - [`holders`]: which programs keep a folder from being deleted;
 //! - [`log`]: the log file every crate writes its failures to;
 //! - [`owner`]: telling whether another running openAE uses the same data;
@@ -17,3 +19,4 @@ pub mod pictures;
 pub mod process;
 pub mod running;
 pub mod steps;
+pub mod user_env;

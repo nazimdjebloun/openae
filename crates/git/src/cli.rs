@@ -327,7 +327,7 @@ fn command<S: AsRef<OsStr>>(workdir: &Path, args: &[S], env: &[(&str, &str)]) ->
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    host::process::hide_window(&mut command);
+    host::process::prepare(&mut command);
     command
 }
 
