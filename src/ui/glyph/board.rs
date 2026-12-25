@@ -65,9 +65,9 @@ impl Board {
 
     fn tint(self) -> Rgba {
         match self {
-            Self::Working => color::accent(),
+            Self::Working => color::success(),
             Self::Asking => color::info(),
-            Self::Waiting => color::text_secondary(),
+            Self::Waiting => color::success(),
             Self::Limit => color::warning(),
             Self::Failed => color::danger(),
             Self::Done => color::success(),
@@ -88,7 +88,7 @@ impl Board {
                     0.16
                 }
             }
-            Self::Working => bump(around(t, 0.15 + x.hypot(y) * 0.3), 0.3),
+            Self::Working => 0.35 + 0.65 * bump(around(t, 0.15 + x.hypot(y) * 0.3), 0.3),
             Self::Asking => {
                 let knock = bump(t - 0.1, 0.09) + bump(t - 0.27, 0.09);
                 let cross = column == 1 || row == 1;

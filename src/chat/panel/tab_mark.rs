@@ -116,7 +116,7 @@ impl TabMark {
             Self::Done => dots(Board::Done),
             Self::Permission => moving(Glyph::Permission, color::permission()),
             Self::Question => moving(Glyph::Ask, color::info()),
-            Self::Waiting => moving(Glyph::Waiting, color::text_secondary()),
+            Self::Waiting => moving(Glyph::Waiting, color::success()),
             Self::Queued => moving(Glyph::Queued, color::text_tertiary()),
             Self::Draft => resting(Glyph::Draft, SIZE, color::draft()).into_any_element(),
             Self::Failed => resting(Glyph::Error, SIZE, color::danger()).into_any_element(),

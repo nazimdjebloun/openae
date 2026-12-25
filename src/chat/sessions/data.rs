@@ -151,7 +151,16 @@ impl RowData {
             (active.len(), oldest)
         });
         let waiting_title = match active.as_slice() {
-            [only] => Some(one_line(&only.title)),
+            [only] => Some(
+                match only
+                    .command
+                    .as_deref()
+                    .filter(|command| !command.trim().is_empty())
+                {
+                    Some(command) => activity::command_words(command),
+                    None => one_line(&only.title),
+                },
+            ),
             _ => None,
         };
         let agents = active
@@ -341,7 +350,7 @@ fn waiting_face(row: &RowData) -> Option<Face> {
     Some(Face {
         state: State::Waiting,
         glyph: Glyph::Waiting,
-        tint: color::text_secondary(),
+        tint: color::success(),
         tooltip: format!(
             "The turn is over; {count} background {} still going",
             if count == 1 { "task is" } else { "tasks are" }
@@ -456,7 +465,7 @@ pub(super) fn face(row: &RowData, now: i64) -> Face {
         Face {
             state: State::Working,
             glyph,
-            tint: color::accent(),
+            tint: color::success(),
             tooltip: words.clone(),
             words,
             since,

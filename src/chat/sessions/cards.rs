@@ -137,9 +137,9 @@ fn thread_row(context: &RowContext, row: &RowData) -> AnyElement {
         face.words.clone_from(model);
     }
 
-    // At work the mark says at what, a permission has its key and a draft its
-    // pencil; every other state is on the board.
-    let mark = if state == State::Working || face.glyph == Glyph::Permission {
+    // A permission has its key and a draft its pencil; every other state,
+    // working included, is on the board, solid like a failure's cross.
+    let mark = if face.glyph == Glyph::Permission {
         glyph(
             SharedString::from(format!("thread-glyph-{key}-{}", face.glyph.key())),
             face.glyph,

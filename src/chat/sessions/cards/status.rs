@@ -10,11 +10,7 @@ use crate::ui::glyph::{bump, entrance, on, once, still, swap};
 /// The second line's words: what the thread is doing, or what it needs.
 pub(super) fn state_words(row: &RowData, face: &Face, key: &str) -> AnyElement {
     let words = if face.state.is_moving() {
-        let (base, bright) = if face.state == State::Working {
-            (color::text_secondary(), color::text())
-        } else {
-            (color::text_tertiary(), color::text_secondary())
-        };
+        let (base, bright) = (color::success(), color::text());
         // Neighbours should not all light up together.
         let phase = row.id.bytes().map(u32::from).sum::<u32>() % 100;
         shimmer(

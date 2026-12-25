@@ -109,6 +109,9 @@ fn doing_about(name: &str, about: Option<&str>, summary: &str) -> (Glyph, String
             .next()
             .unwrap_or_default()
             .to_owned(),
+        // A command run through a shell wrapper says the script or command
+        // it runs, not the wrapper's flags.
+        ToolCategory::Run => command_words(&line),
         ToolCategory::Other => humanize_tool(name),
         _ => line,
     };
@@ -492,6 +495,230 @@ fn capitalize_first(text: &mut str) {
 /// Collapses whitespace to one line, for the compact tool row.
 pub fn one_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// A shell command as a short row label. A script run through a shell
+/// wrapper goes by its file, and an inline command by the command itself:
+/// `powershell -NoProfile -ExecutionPolicy Bypass -File tick.ps1` is
+/// "tick.ps1", not a row of PowerShell flags.
+pub fn command_words(command: &str) -> String {
+    let line = one_line(command);
+    if line.is_empty() {
+        return line;
+    }
+    let tokens = shell_tokens(&line);
+    let mut first = 0;
+    while first < tokens.len() && is_env_assignment(&tokens[first]) {
+        first += 1;
+    }
+    let tokens = &tokens[first..];
+    let Some(program) = tokens.first() else {
+        return line;
+    };
+    let words = if program == "&"
+        && let Some(script) = tokens.get(1)
+    {
+        script_file(script)
+    } else {
+        match program_name(program).as_str() {
+            "powershell" | "pwsh" => powershell_words(&tokens[1..]),
+            "cmd" => cmd_words(&tokens[1..]),
+            "bash" | "sh" | "zsh" | "fish" => posix_shell_words(&tokens[1..]),
+            _ => None,
+        }
+    };
+    words.unwrap_or(line)
+}
+
+/// Splits a command into words, keeping quoted runs together.
+fn shell_tokens(line: &str) -> Vec<String> {
+    let mut tokens = Vec::new();
+    let mut word = String::new();
+    let mut started = false;
+    let mut quote: Option<char> = None;
+    let mut chars = line.chars().peekable();
+    while let Some(ch) = chars.next() {
+        match quote {
+            Some(open) => {
+                if ch == open {
+                    quote = None;
+                } else if open == '"' && ch == '\\' && matches!(chars.peek(), Some('"' | '\\')) {
+                    word.push(chars.next().unwrap_or('\\'));
+                } else {
+                    word.push(ch);
+                }
+            }
+            None if ch == '"' || ch == '\'' => {
+                quote = Some(ch);
+                started = true;
+            }
+            None if ch.is_whitespace() => {
+                if started {
+                    tokens.push(std::mem::take(&mut word));
+                    started = false;
+                }
+            }
+            None => {
+                word.push(ch);
+                started = true;
+            }
+        }
+    }
+    if started {
+        tokens.push(word);
+    }
+    tokens
+}
+
+fn is_env_assignment(token: &str) -> bool {
+    let Some((name, _)) = token.split_once('=') else {
+        return false;
+    };
+    !name.is_empty()
+        && name
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
+}
+
+fn program_name(token: &str) -> String {
+    let base = token
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(token)
+        .to_ascii_lowercase();
+    base.strip_suffix(".exe").unwrap_or(&base).to_owned()
+}
+
+fn script_file(token: &str) -> Option<String> {
+    let name = token.rsplit(['/', '\\']).next().unwrap_or(token);
+    (!name.is_empty()).then(|| name.to_owned())
+}
+
+fn powershell_flag_takes_value(name: &str) -> bool {
+    matches!(
+        name,
+        "-executionpolicy"
+            | "-ep"
+            | "-windowstyle"
+            | "-w"
+            | "-workingdirectory"
+            | "-wd"
+            | "-inputformat"
+            | "-if"
+            | "-outputformat"
+            | "-of"
+            | "-configurationname"
+            | "-config"
+            | "-settingsfile"
+            | "-version"
+            | "-v"
+            | "-psconsolefile"
+            | "-custompipename"
+            | "-configurationfile"
+    )
+}
+
+fn powershell_words(args: &[String]) -> Option<String> {
+    let mut at = 0;
+    while at < args.len() {
+        let arg = &args[at];
+        let lower = arg.to_ascii_lowercase();
+        let name = lower.split([':', '=']).next().unwrap_or(lower.as_str());
+        match name {
+            "-file" | "-f" => return script_file(args.get(at + 1)?),
+            "-command" | "-c" | "-cmd" => {
+                let rest = &args[at + 1..];
+                return (!rest.is_empty()).then(|| command_text_words(&rest.join(" ")));
+            }
+            "-encodedcommand" | "-enc" | "-e" | "-ec" => {
+                return Some("a script".to_owned());
+            }
+            _ => {}
+        }
+        if lower.starts_with('-') {
+            let attached = lower.contains([':', '=']);
+            at += if powershell_flag_takes_value(name) && !attached {
+                2
+            } else {
+                1
+            };
+        } else {
+            return script_file(arg);
+        }
+    }
+    None
+}
+
+fn cmd_words(args: &[String]) -> Option<String> {
+    let mut at = 0;
+    while at < args.len() {
+        let lower = args[at].to_ascii_lowercase();
+        if lower == "/c" || lower == "/k" {
+            let rest = &args[at + 1..];
+            return (!rest.is_empty()).then(|| command_text_words(&rest.join(" ")));
+        }
+        if !lower.starts_with('/') {
+            return Some(command_text_words(&args[at..].join(" ")));
+        }
+        at += 1;
+    }
+    None
+}
+
+fn posix_shell_words(args: &[String]) -> Option<String> {
+    let mut at = 0;
+    while at < args.len() {
+        let arg = &args[at];
+        if arg == "--" {
+            return args.get(at + 1).and_then(|script| script_file(script));
+        }
+        if arg.starts_with("--") {
+            at += if matches!(arg.as_str(), "--rcfile" | "--init-file") {
+                2
+            } else {
+                1
+            };
+            continue;
+        }
+        if arg.starts_with('-') && arg.len() > 1 {
+            let flags = &arg[1..];
+            if flags.contains('c') {
+                let command = args.get(at + 1)?;
+                return Some(command_text_words(command));
+            }
+            at += if flags == "o" { 2 } else { 1 };
+            continue;
+        }
+        return script_file(arg);
+    }
+    None
+}
+
+/// The command inside a shell's `-Command` or `-c`, without its call syntax.
+fn command_text_words(text: &str) -> String {
+    let line = one_line(text);
+    let tokens = shell_tokens(&line);
+    if let Some(first) = tokens.first()
+        && (first == "&" || first == ".")
+        && let Some(script) = tokens.get(1).and_then(|script| script_file(script))
+    {
+        return script;
+    }
+    if let Some(first) = tokens.first()
+        && looks_like_script(first)
+        && let Some(script) = script_file(first)
+    {
+        return script;
+    }
+    line
+}
+
+fn looks_like_script(token: &str) -> bool {
+    let lower = token.to_ascii_lowercase();
+    let name = lower.rsplit(['/', '\\']).next().unwrap_or(&lower);
+    [".ps1", ".bat", ".cmd", ".sh"]
+        .iter()
+        .any(|extension| name.ends_with(extension))
 }
 
 /// What `detail` says beyond `title`, which stands right before it. Providers
@@ -969,6 +1196,39 @@ mod tests {
         assert_eq!(
             humanize_tool("mcp__github__create_issue"),
             "Create issue (github)"
+        );
+    }
+
+    #[test]
+    fn shell_commands_read_as_what_they_run() {
+        assert_eq!(
+            command_words(r"powershell -NoProfile -ExecutionPolicy Bypass -File C:\tools\tick.ps1"),
+            "tick.ps1"
+        );
+        assert_eq!(
+            command_words(r#"pwsh.exe -NoLogo -NoProfile -Command "Get-Process""#),
+            "Get-Process"
+        );
+        assert_eq!(
+            command_words(r#"powershell -NoProfile -Command "& 'C:\\tools\\tick.ps1' -Quiet""#),
+            "tick.ps1"
+        );
+        assert_eq!(
+            command_words(r#"bash -lc "cargo test --workspace""#),
+            "cargo test --workspace"
+        );
+        assert_eq!(command_words(r"cmd /c npm run build"), "npm run build");
+        assert_eq!(
+            command_words(r"powershell -NoProfile -EncodedCommand ZQBjAGgAbwA="),
+            "a script"
+        );
+        assert_eq!(command_words("cargo check"), "cargo check");
+        assert_eq!(
+            doing(
+                "bash",
+                r"powershell -NoProfile -ExecutionPolicy Bypass -File tick.ps1"
+            ),
+            (Glyph::Run, "Running tick.ps1".to_owned())
         );
     }
 

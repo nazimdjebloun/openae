@@ -3,9 +3,10 @@ use super::*;
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use agent::events::AgentEvent;
-use gpui_kit::TestAppContext;
+use agent::activity::{ActivityInfo, ActivityKind};
+use agent::events::{AgentEvent, TurnOutcome};
 use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::{TestAppContext, VisualTestContext};
 use sessions::{DiscoveredSessionInput, NewMessage};
 
 fn participation(provider_id: &str, first_used_at: i64) -> ProviderParticipation {
@@ -205,5 +206,122 @@ fn sidebar_renders_all_groups_long_titles_three_providers_and_external_sessions(
     });
     cx.update(|window, cx| {
         let _ = window.draw(cx);
+    });
+}
+
+#[gpui_kit::test]
+fn a_background_shell_script_reads_as_its_script_name(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::ui::theme::install(cx);
+    });
+    let now = when::unix_now();
+    let store = cx.new(|_| ChatStore::new(std::path::PathBuf::from("/project")));
+    let id = store.update(cx, |store, cx| {
+        let id = store.seed_conversation_for_test(
+            HarnessKind::OpenCode,
+            "Green status indicator for the sidebar",
+            vec![NewMessage::user(
+                "Run the script",
+                Some("opencode".to_owned()),
+                now,
+            )],
+        );
+        store.apply_event_for_test(&id, AgentEvent::TurnStarted, cx);
+        let command = r"powershell -NoProfile -ExecutionPolicy Bypass -File C:\tools\tick.ps1";
+        let mut info = ActivityInfo::new(
+            "opencode:shell:1",
+            "opencode",
+            ActivityKind::Process,
+            command,
+        );
+        info.command = Some(command.to_owned());
+        info.started_at_ms = Some(now * 1000);
+        store.apply_event_for_test(&id, AgentEvent::ActivityUpdated(info), cx);
+        store.apply_event_for_test(&id, AgentEvent::TurnCompleted(TurnOutcome::Completed), cx);
+        id
+    });
+    let face = store.read_with(cx, |store, cx| {
+        let now = when::unix_now();
+        let row = store
+            .conversations()
+            .iter()
+            .find(|row| row.record.id == id)
+            .expect("seeded row");
+        let data = RowData::from_row(store, row, now, cx);
+        face(&data, now)
+    });
+    assert_eq!(face.state, State::Waiting);
+    assert_eq!(face.words, "Running tick.ps1");
+}
+
+#[gpui_kit::test]
+fn a_long_shell_command_leaves_a_visible_clickable_sub_agent_pill(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::ui::theme::install(cx);
+    });
+    let now = when::unix_now();
+    let store = cx.new(|_| ChatStore::new(std::path::PathBuf::from("/project")));
+    let id = store.update(cx, |store, cx| {
+        let id = store.seed_conversation_for_test(
+            HarnessKind::OpenCode,
+            "Green status indicator for the sidebar",
+            vec![NewMessage::user(
+                "Fix the sidebar",
+                Some("opencode".to_owned()),
+                now,
+            )],
+        );
+        store.apply_event_for_test(&id, AgentEvent::TurnStarted, cx);
+        store.apply_event_for_test(
+            &id,
+            AgentEvent::ToolStarted {
+                id: "shell-1".to_owned(),
+                title: Some("bash".to_owned()),
+                summary: r"powershell -NoProfile -ExecutionPolicy Bypass -File C:\tools\tick.ps1"
+                    .to_owned(),
+            },
+            cx,
+        );
+        let mut agent = ActivityInfo::new(
+            "sub-1",
+            "opencode",
+            ActivityKind::Subagent,
+            "Explore the sidebar rows",
+        );
+        agent.started_at_ms = Some(now * 1000);
+        store.apply_event_for_test(&id, AgentEvent::ActivityUpdated(agent), cx);
+        id
+    });
+    let built = Rc::new(RefCell::new(None));
+    let built_in_window = built.clone();
+    let window = cx.open_window(gpui_kit::size(px(280.), px(720.)), move |window, cx| {
+        let view = cx.new(|cx| SessionList::new(store.clone(), window, cx));
+        *built_in_window.borrow_mut() = Some(view.clone());
+        gpui_kit::component::Root::new(view, window, cx)
+    });
+    let list = built.borrow_mut().take().expect("window built");
+    let mut cx = VisualTestContext::from_window(window.into(), cx);
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        let card = window.find(format!("conversation-{id}"));
+        let pill = window.find(format!("thread-agents-{id}"));
+        assert!(pill.visible(), "the sub-agent pill is not visible");
+        assert!(
+            pill.bounds().left() >= card.bounds().left()
+                && pill.bounds().right() <= card.bounds().right(),
+            "the sub-agent pill is outside the row: pill {:?}, row {:?}",
+            pill.bounds(),
+            card.bounds()
+        );
+    });
+    cx.update(|window, cx| {
+        window.click(format!("thread-agents-{id}"), cx);
+    });
+    cx.run_until_parked();
+    cx.update(|_, cx| {
+        assert!(list.read(cx).open_agents.contains(&id));
     });
 }
