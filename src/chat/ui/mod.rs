@@ -44,7 +44,7 @@ use gpui_kit::{Pixels, px};
 
 pub use harness_picker::HarnessPicker;
 pub use mode_picker::ModePicker;
-pub use transcript_view::{TranscriptEvent, TranscriptView};
+pub use transcript_view::{ActivityPage, TranscriptEvent, TranscriptView};
 
 /// The widest the conversation column (header contents, transcript and
 /// composer) grows. Narrower panes use their full width.

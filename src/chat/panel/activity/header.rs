@@ -179,6 +179,7 @@ impl ChatPanel {
             let to = ordered[to % count].id.clone();
             ui::icon_button(id, icon, tip).on_click(cx.listener(move |this, _, _, cx| {
                 this.activity.turn_to(Some(to.clone()), forward);
+                this.mark_beside(cx);
                 cx.notify();
             }))
         };

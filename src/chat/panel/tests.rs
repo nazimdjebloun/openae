@@ -421,6 +421,16 @@ fn activity_strip_opens_the_panel_and_detail_stays_put(cx: &mut TestAppContext) 
             Some("opencode:sub:ses_child")
         );
     });
+    // Clicked again, its row closes the panel, and once more opens it.
+    for open in [false, true] {
+        slide_in(cx);
+        cx.update(|window, cx| {
+            let _ = window.draw(cx);
+            window.click("activity-strip-row-opencode:sub:ses_child", cx);
+        });
+        cx.run_until_parked();
+        cx.update(|_, cx| assert_eq!(panel.read(cx).activity.side.open, open));
+    }
     // Back returns to the overview without closing the panel.
     slide_in(cx);
     cx.update(|window, cx| {

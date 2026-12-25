@@ -35,9 +35,13 @@ use crate::ui::space;
 
 /// What the transcript asks of the tab around it.
 pub enum TranscriptEvent {
-    /// Show the activity panel, at one activity when it names one.
-    OpenActivity(Option<String>),
+    /// Show the activity panel, at one activity when it names one, or close
+    /// it when that is what it shows.
+    ToggleActivity(Option<String>),
 }
+
+/// A page of the activity panel: one activity by its id, or all of them.
+pub type ActivityPage = Option<String>;
 
 /// How long a row that just arrived may play its entrance.
 const ARRIVING: Duration = Duration::from_millis(600);
@@ -164,6 +168,8 @@ pub struct TranscriptView {
     /// The files the tool rows name, looked up off the UI thread.
     links: FileLinks,
     clocks: Rc<Clocks>,
+    /// What the activity panel beside shows; `None` while it is closed.
+    beside: Option<ActivityPage>,
     /// The chats the agent may see, for the chips that name them.
     linked: Rc<HashSet<String>>,
     /// What the other chats named here are called now, by conversation. Their
@@ -215,6 +221,7 @@ impl TranscriptView {
             }),
             links: FileLinks::default(),
             clocks: Rc::default(),
+            beside: None,
             linked: Rc::default(),
             names: Rc::default(),
             named: HashSet::new(),
@@ -228,6 +235,14 @@ impl TranscriptView {
         };
         this.sync(cx);
         this
+    }
+
+    /// Marks the row whose page the activity panel shows.
+    pub fn show_beside(&mut self, beside: Option<ActivityPage>, cx: &mut Context<Self>) {
+        if self.beside != beside {
+            self.beside = beside;
+            cx.notify();
+        }
     }
 
     /// Syncs once after the running round of events: one change usually
@@ -640,6 +655,7 @@ impl Render for TranscriptView {
             pictures: self.links.pictures(),
             replies: self.links.replies(),
             clocks: self.clocks.clone(),
+            beside: self.beside.clone(),
             conversation: self.conversation_id.as_str().into(),
             linked: self.linked.clone(),
             names: self.names.clone(),

@@ -27,6 +27,7 @@ use gpui_kit::{
 };
 
 use super::*;
+use crate::chat::ui::ActivityPage;
 use crate::chat::ui::activity::listed_file;
 use crate::chat::ui::activity_monitor::now_ms;
 use crate::ui::SidePanelState;
@@ -118,7 +119,28 @@ impl ChatPanel {
         if let Some(id) = select {
             self.activity.turn_to(Some(id), true);
         }
+        self.mark_beside(cx);
         cx.notify();
+    }
+
+    /// Opens the panel at `page`, turns it there, or closes it when that is
+    /// what it shows.
+    pub(super) fn toggle_activity_page(&mut self, page: ActivityPage, cx: &mut Context<Self>) {
+        if self.activity.side.open && self.activity.selected == page {
+            self.close_activity_panel(cx);
+        } else {
+            if page.is_none() {
+                self.activity.turn_to(None, false);
+            }
+            self.open_activity_panel(page, cx);
+        }
+    }
+
+    /// Has the transcript mark the row the panel is about.
+    fn mark_beside(&self, cx: &mut Context<Self>) {
+        let beside = (self.activity.side.open).then(|| self.activity.selected.clone());
+        self.transcript
+            .update(cx, |transcript, cx| transcript.show_beside(beside, cx));
     }
 
     /// Opens it at the sub-agent clicked in the agent sidebar, if one was.
@@ -138,6 +160,7 @@ impl ChatPanel {
     pub(super) fn close_activity_panel(&mut self, cx: &mut Context<Self>) {
         self.activity.side.close();
         self.activity.leaving = self.activity.selected.take();
+        self.mark_beside(cx);
         cx.notify();
         // Once it is out of sight there is nothing left to draw.
         cx.spawn(async move |this, cx| {
@@ -158,6 +181,7 @@ impl ChatPanel {
     /// Goes from one activity back to all of them.
     fn back_to_activity_overview(&mut self, cx: &mut Context<Self>) {
         self.activity.turn_to(None, false);
+        self.mark_beside(cx);
         cx.notify();
     }
 

@@ -198,7 +198,7 @@ impl ChatPanel {
         let transcript =
             cx.new(|cx| TranscriptView::new(store.clone(), conversation_id.clone(), cx));
         cx.subscribe(&transcript, |this, _, event, cx| match event {
-            TranscriptEvent::OpenActivity(id) => this.open_activity_panel(id.clone(), cx),
+            TranscriptEvent::ToggleActivity(page) => this.toggle_activity_page(page.clone(), cx),
         })
         .detach();
         // The composer says what the mode being looked at means.

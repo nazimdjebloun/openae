@@ -16,7 +16,7 @@ use gpui_kit::{
 };
 
 use super::links::{Links, follow, open_chat, open_picture, text_key};
-use super::{Clocks, Opened, TranscriptEvent, TranscriptView};
+use super::{ActivityPage, Clocks, Opened, TranscriptEvent, TranscriptView};
 use crate::agent_tools::TabLink;
 use crate::chat::ui::COLUMN_WIDTH;
 use crate::chat::ui::from_chat::from_chat_card;
@@ -49,6 +49,8 @@ pub(super) struct RowView {
     /// Replies with their files as links.
     pub(super) replies: Rc<HashMap<u64, Option<SharedString>>>,
     pub(super) clocks: Rc<Clocks>,
+    /// What the activity panel shows, while it is open.
+    pub(super) beside: Option<ActivityPage>,
     /// The conversation shown.
     pub(super) conversation: Rc<str>,
     /// The chats its agent may see.

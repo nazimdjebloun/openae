@@ -5,10 +5,13 @@ use agent::activity::ActivityStatus;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Role, SharedString, TestSupportExt as _, WeakEntity, Window, div, px, relative,
+    AnyElement, App, ClickEvent, Role, SharedString, TestSupportExt as _, WeakEntity, Window, div,
+    px, relative,
 };
 
-use super::{MARK, RowView, TranscriptEvent, TranscriptView, quiet_time, step, step_line};
+use super::{
+    ActivityPage, MARK, RowView, TranscriptEvent, TranscriptView, quiet_time, step, step_line,
+};
 use crate::chat::ui::activity_monitor::{agents_label, now_ms, step_mark, summarize_steps};
 use crate::chat::ui::transcript::{AgentStep, AgentsBlock};
 use crate::ui::glyph::{Glyph, glyph, resting, shimmer, swap};
@@ -107,7 +110,11 @@ impl RowView {
                     .text_color(color::text_tertiary())
                     .hover(|link| link.bg(color::hover()).text_color(color::text()))
                     .focus_visible(|link| link.bg(color::selected()))
-                    .on_click(move |_, _, cx| open_activity(&all_view, None, cx))
+                    .aria_expanded(self.beside == Some(None))
+                    .when(self.beside == Some(None), |link| {
+                        link.bg(color::selected()).text_color(color::text())
+                    })
+                    .on_click(move |click, _, cx| toggle_activity(&all_view, None, click, cx))
                     .child("Details"),
             );
         let body = ui::unfold(
@@ -142,7 +149,9 @@ impl RowView {
                             .text_size(text::xs())
                             .text_color(color::text_tertiary())
                             .hover(|row| row.bg(color::hover()).text_color(color::text()))
-                            .on_click(move |_, _, cx| open_activity(&more_view, None, cx))
+                            .on_click(move |click, _, cx| {
+                                toggle_activity(&more_view, None, click, cx);
+                            })
                             .child(div().w(px(MARK)).flex_shrink_0())
                             .child(format!("{left} more"))
                     }))
@@ -156,7 +165,8 @@ impl RowView {
             .into_any_element()
     }
 
-    /// One sub-agent or background task. A click opens it in the panel.
+    /// One sub-agent or background task. A click opens it in the panel, and
+    /// another one closes that again.
     fn agent(&self, at: usize, agent: &AgentStep, joined: bool, now: i64) -> AnyElement {
         let mark = step_mark("agent", agent);
         let active = agent.status.is_active();
@@ -184,6 +194,7 @@ impl RowView {
             }
         });
         let (view, id) = (self.view.clone(), agent.id.clone());
+        let beside = matches!(&self.beside, Some(Some(shown)) if *shown == id);
         step(joined)
             .child(
                 step_line()
@@ -194,13 +205,17 @@ impl RowView {
                     .test_support()
                     .role(Role::Button)
                     .aria_label(format!("Show details for {}", agent.title))
+                    .aria_expanded(beside)
                     .tab_index(0)
                     .rounded(radius::MD)
                     .cursor_pointer()
-                    .hover(|row| row.bg(color::hover()))
+                    .when(beside, |row| row.bg(color::selected()))
+                    .when(!beside, |row| row.hover(|row| row.bg(color::hover())))
                     .active(|row| row.bg(color::pressed()))
                     .focus_visible(|row| row.bg(color::selected()))
-                    .on_click(move |_, _, cx| open_activity(&view, Some(id.clone()), cx))
+                    .on_click(move |click, _, cx| {
+                        toggle_activity(&view, Some(id.clone()), click, cx);
+                    })
                     .child(mark)
                     .child(
                         div()
@@ -227,7 +242,16 @@ impl RowView {
     }
 }
 
-fn open_activity(view: &WeakEntity<TranscriptView>, id: Option<String>, cx: &mut App) {
-    view.update(cx, |_, cx| cx.emit(TranscriptEvent::OpenActivity(id)))
+fn toggle_activity(
+    view: &WeakEntity<TranscriptView>,
+    page: ActivityPage,
+    click: &ClickEvent,
+    cx: &mut App,
+) {
+    // The second half of a double click would close what the first opened.
+    if click.click_count() > 1 {
+        return;
+    }
+    view.update(cx, |_, cx| cx.emit(TranscriptEvent::ToggleActivity(page)))
         .ok();
 }
