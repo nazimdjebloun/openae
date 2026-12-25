@@ -3,7 +3,9 @@
 
 use std::fmt::Display;
 
-use super::helpers::{push_error, push_notice};
+use gpui_kit::App;
+
+use super::helpers::{first_title, is_meaningful_title, push_error, push_notice};
 use super::*;
 use crate::chat::drafts;
 use crate::chat::ui::from_chat::from_chat;
@@ -123,7 +125,30 @@ impl ChatStore {
         // Another chat's agent wrote it, and hears when it didn't go out.
         if from_chat(text).is_none() {
             drafts::hold(conversation_id, text, &self.db, cx);
+            cx.notify();
         }
+    }
+
+    /// The message that was sent and waits to go out: for a worktree, or for
+    /// its agent. The transcript has it from the moment its turn starts.
+    pub fn going_out(&self, conversation_id: &str, cx: &App) -> Option<String> {
+        drafts::waiting(conversation_id, cx).filter(|_| !self.turn_active(conversation_id))
+    }
+
+    /// What a loaded chat is called. One whose first message is on its way out
+    /// has that one's title already, which it gets once its turn starts.
+    pub fn shown_title(&self, conversation_id: &str, cx: &App) -> Option<String> {
+        let title = &self.live(conversation_id)?.title;
+        if is_meaningful_title(title) {
+            return Some(title.clone());
+        }
+        let said = self.going_out(conversation_id, cx);
+        let first = said.map(|text| first_title(&text));
+        Some(
+            first
+                .filter(|first| !first.is_empty())
+                .unwrap_or_else(|| title.clone()),
+        )
     }
 
     /// Gives a message that could not be sent back to its composer.

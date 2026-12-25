@@ -301,6 +301,9 @@ pub(super) fn header_status(snapshot: &PanelSnapshot, now: i64) -> HeaderStatus 
                 .filter(|activity| activity.status.is_active())
                 .peekable();
             if active.peek().is_none() {
+                if snapshot.going_out {
+                    return HeaderStatus::new("Sending", Glyph::Spin, color::accent()).moving();
+                }
                 // How the user put it away says more than that it is ready.
                 match snapshot.filed {
                     Some(FiledAs::Done) => {

@@ -271,10 +271,20 @@ impl TranscriptView {
         let refolded = self.follow_folding(cx);
         let rows = {
             let store = self.store.read(cx);
-            store
+            let mut rows = store
                 .live(&self.conversation_id)
                 .map(transcript::build_rows)
-                .unwrap_or_default()
+                .unwrap_or_default();
+            // It shows as said from the moment it is sent.
+            rows.extend(
+                store
+                    .going_out(&self.conversation_id, cx)
+                    .map(|text| ChatRow::User {
+                        text,
+                        message: None,
+                    }),
+            );
+            rows
         };
         let store = self.store.read(cx);
         let relinked = store

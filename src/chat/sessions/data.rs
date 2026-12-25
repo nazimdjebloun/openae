@@ -117,7 +117,7 @@ impl RowData {
             .map(drafts::Draft::label);
         let live = store.live(&record.id);
         let title = draft
-            .or_else(|| live.map(|live| live.title.clone()))
+            .or_else(|| store.shown_title(&record.id, cx))
             .filter(|title| !title.trim().is_empty())
             .unwrap_or_else(|| {
                 if record.title.trim().is_empty() {

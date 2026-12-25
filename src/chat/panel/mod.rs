@@ -91,6 +91,8 @@ struct PanelSnapshot {
     pending_model: Option<ModelRef>,
     /// How the user put it away, if they did.
     filed: Option<FiledAs>,
+    /// Its message was sent and has not gone out yet.
+    going_out: bool,
 }
 
 /// Files and folders one message can carry.
@@ -653,7 +655,9 @@ impl ChatPanel {
         let pending = store.pending_switch(&self.conversation_id);
         Some(PanelSnapshot {
             harness: live.harness,
-            title: live.title.clone(),
+            title: store
+                .shown_title(&self.conversation_id, cx)
+                .unwrap_or_default(),
             status: live.status.clone(),
             usage: live.usage,
             held: live.held.first().cloned(),
@@ -668,6 +672,7 @@ impl ChatPanel {
             pending_provider: pending.and_then(|pending| pending.provider),
             pending_model: pending.and_then(|pending| pending.model.clone()),
             filed: store.filed_as(&self.conversation_id),
+            going_out: store.going_out(&self.conversation_id, cx).is_some(),
         })
     }
 }
@@ -729,8 +734,8 @@ impl TabPanel for ChatPanel {
     fn tab_face(&self, cx: &App) -> (SharedString, AnyElement) {
         let store = self.store.read(cx);
         let live = store.live(&self.conversation_id);
-        let title = live
-            .map(|live| live.title.clone())
+        let title = store
+            .shown_title(&self.conversation_id, cx)
             .unwrap_or_else(|| self.title.to_string());
         let harness = live
             .map(|live| live.harness)

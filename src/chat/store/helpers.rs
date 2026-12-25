@@ -199,6 +199,15 @@ pub(super) fn is_meaningful_title(title: &str) -> bool {
     !lower.is_empty() && !sessions::is_handoff_package(title) && !is_placeholder(title)
 }
 
+/// The title a chat gets from its first message, until there is a better one.
+/// Empty when that says nothing.
+pub(super) fn first_title(text: &str) -> String {
+    crate::chat::ui::sent::headline(text)
+        .chars()
+        .take(48)
+        .collect()
+}
+
 /// What a session is called until it has a title. OpenCode's own has the time
 /// in it: "New session - 2026-12-24T21:08:00.000Z".
 pub(super) fn is_placeholder(title: &str) -> bool {

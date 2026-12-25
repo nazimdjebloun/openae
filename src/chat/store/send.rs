@@ -10,8 +10,8 @@ use super::calls::SendTarget;
 use sessions::SessionError;
 
 use super::helpers::{
-    Steered, hold_request, is_meaningful_title, model_spec_from_ref, move_lines, native_key,
-    place_steered, push_notice, push_said, turn_resumes,
+    Steered, first_title, hold_request, is_meaningful_title, model_spec_from_ref, move_lines,
+    native_key, place_steered, push_notice, push_said, turn_resumes,
 };
 use super::modes::new_chat_mode;
 use super::*;
@@ -474,11 +474,10 @@ impl ChatStore {
             .row(conversation_id)
             .is_some_and(|row| row.record.title_locked);
         let live = self.chats.live_mut(conversation_id)?;
-        let first_line = crate::chat::ui::sent::headline(text);
-        if is_meaningful_title(&live.title) || locked || first_line.is_empty() {
+        let title = first_title(text);
+        if is_meaningful_title(&live.title) || locked || title.is_empty() {
             return None;
         }
-        let title: String = first_line.chars().take(48).collect();
         live.title.clone_from(&title);
         let (id, stored) = (conversation_id.to_owned(), title.clone());
         self.db.write("store the conversation's title", move |db| {
