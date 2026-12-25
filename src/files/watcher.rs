@@ -10,7 +10,7 @@
 //! [`WatcherEvent::Rescan`] once the folder is quiet, and the app reads
 //! everything it shows again.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use files_core::debounce::{self, Debouncer, GitChange};
@@ -64,6 +64,28 @@ pub struct Watcher {
 
 impl EventEmitter<WatcherEvent> for Watcher {}
 
+/// The folder `root` really is, when it was opened through a link or, on a
+/// Mac, in another case. Macs report changes under that one.
+fn real_folder(root: &Path) -> Option<PathBuf> {
+    // Windows reports them as the folder was given.
+    if cfg!(windows) {
+        return None;
+    }
+    root.canonicalize().ok().filter(|real| real != root)
+}
+
+/// `paths` in `real` as paths in `root`, the same folder as it was opened.
+fn as_opened(paths: Vec<PathBuf>, real: &Path, root: &Path) -> Vec<PathBuf> {
+    paths
+        .into_iter()
+        .map(|path| match path.strip_prefix(real) {
+            Ok(inside) if inside.as_os_str().is_empty() => root.to_path_buf(),
+            Ok(inside) => root.join(inside),
+            Err(_) => path,
+        })
+        .collect()
+}
+
 impl Watcher {
     /// Watches `root` and everything under it.
     pub fn new(root: PathBuf, cx: &mut Context<Self>) -> Self {
@@ -74,11 +96,16 @@ impl Watcher {
             Ok(None)
         } else {
             let watched = root.clone();
+            let real = real_folder(&root);
+            let shown = root.clone();
             notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
                 // An error or a rescan flag means events were lost; neither
                 // carries the paths, so everything is read again.
                 let raw = match res {
-                    Ok(event) if !event.need_rescan() => Raw::Paths(event.paths),
+                    Ok(event) if !event.need_rescan() => Raw::Paths(match &real {
+                        Some(real) => as_opened(event.paths, real, &shown),
+                        None => event.paths,
+                    }),
                     Ok(_) | Err(_) => Raw::Lost,
                 };
                 // Fails only once the app has dropped the watcher.
