@@ -302,7 +302,7 @@ impl ChatStore {
                 | AgentEvent::StreamResumed
         );
         let mut transcript = transcript_only;
-        let changed = !transcript_only;
+        let mut changed = !transcript_only;
         let mut refresh_sessions = None;
         let mut sync_transcript = false;
         let Some(mut live) = self.chats.take_live(conversation_id) else {
@@ -311,6 +311,13 @@ impl ChatStore {
         let db = self.db.clone();
         let now = when::unix_now();
         let kind = kind_hint.unwrap_or(live.harness);
+
+        // What was tried again got through: the list, the tab and the header
+        // say so too.
+        if event.is_answer() && matches!(live.status, SessionLiveStatus::Retrying { .. }) {
+            live.status = SessionLiveStatus::Running;
+            changed = true;
+        }
 
         match event {
             AgentEvent::TurnStarted => {

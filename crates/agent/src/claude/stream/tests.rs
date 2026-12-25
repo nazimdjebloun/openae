@@ -33,6 +33,16 @@ fn api_retry_carries_the_limit_window_status_and_reset() {
     assert_eq!(reason.as_deref(), Some("rate_limit:seven_day"));
     assert_eq!(resets_at, Some(4_000_000_000.0));
     assert_eq!(category, ErrorCategory::RateLimit);
+
+    // No server answered at all.
+    let event = retry_event(&json!({ "attempt": 5, "error_status": null, "error": "unknown" }));
+    assert!(matches!(
+        event,
+        AgentEvent::StatusChanged(SessionLiveStatus::Retrying {
+            category: ErrorCategory::Connection,
+            ..
+        })
+    ));
 }
 
 #[test]

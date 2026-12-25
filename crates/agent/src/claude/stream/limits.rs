@@ -122,11 +122,21 @@ pub(super) fn retry_event(message: &Value) -> AgentEvent {
     let attempt = num_of(message.get("attempt")).max(1);
     let max_retries = num_of(message.get("max_retries"));
     let error = text_of(message.get("error")).unwrap_or("unknown");
-    let mut text = error_category_text(error);
+    let status = message
+        .get("error_status")
+        .and_then(Value::as_u64)
+        .and_then(|status| u16::try_from(status).ok());
+    // Claude Code has no name for it, and no server answered.
+    let unreached = error == "unknown" && status.is_none();
+    let mut text = if unreached {
+        "Claude's servers can't be reached".to_owned()
+    } else {
+        error_category_text(error)
+    };
     if max_retries > 0 {
         text.push_str(&format!(" (attempt {attempt} of {max_retries})"));
     }
-    if let Some(status) = message.get("error_status").and_then(Value::as_u64) {
+    if let Some(status) = status {
         text.push_str(&format!(" · HTTP {status}"));
     }
     if message.get("no_response").is_some() {
@@ -143,11 +153,11 @@ pub(super) fn retry_event(message: &Value) -> AgentEvent {
     if let Some(reset) = resets_at {
         text.push_str(&format!(" · resets in {}", until_text(reset)));
     }
-    let status = message
-        .get("error_status")
-        .and_then(Value::as_u64)
-        .and_then(|status| u16::try_from(status).ok());
-    let category = claude_error_category(error, status, &text);
+    let category = if unreached {
+        ErrorCategory::Connection
+    } else {
+        claude_error_category(error, status, &text)
+    };
     AgentEvent::StatusChanged(SessionLiveStatus::Retrying {
         attempt,
         message: text,

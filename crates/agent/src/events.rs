@@ -402,6 +402,23 @@ pub fn classify_error(text: &str, status: Option<u16>) -> ErrorCategory {
     ErrorCategory::Unknown
 }
 
+impl AgentEvent {
+    /// Whether the agent's answer comes in with it, so that a request that
+    /// was being tried again got through. No provider says so by itself.
+    pub fn is_answer(&self) -> bool {
+        match self {
+            Self::TextStarted
+            | Self::TextDelta { .. }
+            | Self::ThinkingStarted
+            | Self::ThinkingDelta { .. }
+            | Self::ToolStarted { .. } => true,
+            // Another tool may end while the request is still being tried.
+            Self::ToolCompleted { id, .. } => id == host::steps::COMPACTION,
+            _ => false,
+        }
+    }
+}
+
 /// The session's live state: what the session list shows under each
 /// session's name.
 ///

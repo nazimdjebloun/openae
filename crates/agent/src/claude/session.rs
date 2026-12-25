@@ -463,6 +463,11 @@ fn update_session_state(session: &SessionShared, event: &AgentEvent) -> bool {
     let mut state = session.state.lock();
     match event {
         AgentEvent::TurnStarted => state.status = SessionLiveStatus::Running,
+        event
+            if event.is_answer() && matches!(state.status, SessionLiveStatus::Retrying { .. }) =>
+        {
+            state.status = SessionLiveStatus::Running;
+        }
         AgentEvent::StatusChanged(status) => state.status = status.clone(),
         AgentEvent::TurnCompleted(_) => {
             state.status = SessionLiveStatus::Idle;
