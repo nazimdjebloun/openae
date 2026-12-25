@@ -8,6 +8,9 @@ use super::helpers::{
 use super::*;
 use host::steps::COMPACTION;
 
+/// How long what a provider says is gathered before it shows.
+const APPLY_EVERY: Duration = Duration::from_millis(33);
+
 impl ChatStore {
     /// Starts the background pump that turns a harness's event stream into
     /// conversation state.
@@ -46,12 +49,11 @@ impl ChatStore {
                         break;
                     }
                 }
-                // Token deltas come faster than frames: a frame's worth lands
-                // in one apply pass, as nobody sees the ones between.
+                // Token deltas come faster than anyone reads, and each pass
+                // draws the chat again: what comes within a moment lands
+                // together.
                 if batch.len() < 512 {
-                    cx.background_executor()
-                        .timer(Duration::from_millis(16))
-                        .await;
+                    cx.background_executor().timer(APPLY_EVERY).await;
                     while let Ok(next) = async_rx.try_recv() {
                         batch.push(next);
                         if batch.len() >= 1024 {
