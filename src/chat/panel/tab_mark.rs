@@ -20,6 +20,8 @@ pub(crate) enum TabMark {
     /// Something is typed in it that wasn't sent.
     Draft,
     Working,
+    /// Working, but the provider had to be asked again.
+    Retrying,
     Permission,
     Question,
     /// The turn is over, but something it started is not.
@@ -44,10 +46,11 @@ pub(super) fn limited(status: &SessionLiveStatus) -> bool {
 }
 
 impl TabMark {
-    pub(crate) const ALL: [Self; 11] = [
+    pub(crate) const ALL: [Self; 12] = [
         Self::Idle,
         Self::Draft,
         Self::Working,
+        Self::Retrying,
         Self::Permission,
         Self::Question,
         Self::Waiting,
@@ -77,7 +80,7 @@ impl TabMark {
         if let Some(execution) = &live.execution {
             return match execution.state {
                 ExecutionState::Running if limited(&live.status) => Self::Limit,
-                ExecutionState::Running => Self::Working,
+                ExecutionState::Running => Self::at_work(&live.status),
                 ExecutionState::Queued => Self::Queued,
                 ExecutionState::WaitingForInput => Self::Question,
                 ExecutionState::Failed => Self::Failed,
@@ -92,10 +95,19 @@ impl TabMark {
             };
         }
         match &live.status {
-            SessionLiveStatus::Running | SessionLiveStatus::Retrying { .. } => Self::Working,
+            status @ (SessionLiveStatus::Running | SessionLiveStatus::Retrying { .. }) => {
+                Self::at_work(status)
+            }
             SessionLiveStatus::WaitingPermission(_) => Self::Permission,
             SessionLiveStatus::WaitingAnswer(_) => Self::Question,
             SessionLiveStatus::Idle => over,
+        }
+    }
+
+    fn at_work(status: &SessionLiveStatus) -> Self {
+        match status {
+            SessionLiveStatus::Retrying { .. } => Self::Retrying,
+            _ => Self::Working,
         }
     }
 
@@ -112,6 +124,7 @@ impl TabMark {
         match self {
             Self::Idle => dots(Board::Idle),
             Self::Working => dots(Board::Working),
+            Self::Retrying => dots(Board::Retrying),
             Self::Limit => dots(Board::Limit),
             Self::Done => dots(Board::Done),
             Self::Permission => moving(Glyph::Permission, color::permission()),

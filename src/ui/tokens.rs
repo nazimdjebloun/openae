@@ -257,6 +257,12 @@ pub mod color {
         runtime::palette().success
     }
 
+    /// Finished, and not looked at yet: a lighter green than what is still
+    /// going on has.
+    pub fn done() -> Rgba {
+        runtime::palette().done
+    }
+
     pub fn warning() -> Rgba {
         runtime::palette().warning
     }

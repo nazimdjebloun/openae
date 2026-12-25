@@ -119,6 +119,9 @@ pub struct Palette {
     pub on_accent: Rgba,
     // Status.
     pub success: Rgba,
+    /// What is finished and waits to be looked at: lighter than `success`,
+    /// which is what still goes on.
+    pub done: Rgba,
     pub warning: Rgba,
     pub danger: Rgba,
     pub info: Rgba,
@@ -360,8 +363,21 @@ pub fn apply_custom_colors(palette: &mut Palette, custom: &CustomThemeColors) {
     {
         palette.info = c;
     }
+    palette.done = done(palette);
     apply_ink(palette);
     apply_code_colors(palette, custom);
+}
+
+/// The theme's green, made lighter for as long as its words can be read.
+fn done(palette: &Palette) -> Rgba {
+    let dark = palette.appearance == Appearance::Dark;
+    let lighter = mix(
+        palette.success,
+        hex(0xffffffff),
+        if dark { 0.5 } else { 0.3 },
+    );
+    let card = with_alpha(palette.sunken, 1.);
+    readable(lighter, &[(card, 4.)], palette.appearance)
 }
 
 /// What is drawn as a trace of the text's color, so it suits any theme:
@@ -644,6 +660,7 @@ impl Palette {
             accent_pressed,
             on_accent,
             success: cover(1.),
+            done: unset,
             warning: cover(1.),
             danger: cover(1.),
             info: cover(1.),

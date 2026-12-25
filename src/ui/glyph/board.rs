@@ -27,6 +27,8 @@ pub enum Board {
     Idle,
     /// Rings spreading from the middle, as while thinking.
     Working,
+    /// The same rings in amber: it goes on, but something went wrong.
+    Retrying,
     /// A cross that knocks twice, then waits.
     Asking,
     /// A bar turning over a quarter at a time: other work goes first.
@@ -54,7 +56,7 @@ impl Board {
     /// The length of its loop in seconds; `None` for one that rests.
     fn period(self) -> Option<f32> {
         match self {
-            Self::Working => Some(1.4),
+            Self::Working | Self::Retrying => Some(1.4),
             Self::Asking => Some(2.),
             Self::Waiting => Some(2.8),
             Self::Limit => Some(2.8),
@@ -68,9 +70,9 @@ impl Board {
             Self::Working => color::success(),
             Self::Asking => color::info(),
             Self::Waiting => color::success(),
-            Self::Limit => color::warning(),
+            Self::Limit | Self::Retrying => color::warning(),
             Self::Failed => color::danger(),
-            Self::Done => color::success(),
+            Self::Done => color::done(),
             Self::Idle | Self::Queued | Self::Stopped => color::text_tertiary(),
         }
     }
@@ -88,7 +90,9 @@ impl Board {
                     0.16
                 }
             }
-            Self::Working => 0.35 + 0.65 * bump(around(t, 0.15 + x.hypot(y) * 0.3), 0.3),
+            Self::Working | Self::Retrying => {
+                0.35 + 0.65 * bump(around(t, 0.15 + x.hypot(y) * 0.3), 0.3)
+            }
             Self::Asking => {
                 let knock = bump(t - 0.1, 0.09) + bump(t - 0.27, 0.09);
                 let cross = column == 1 || row == 1;
@@ -155,7 +159,7 @@ impl Board {
     /// The light that stands for the state when motion is off.
     fn resting_light(self, ix: usize) -> f32 {
         let t = match self {
-            Self::Working => 0.28,
+            Self::Working | Self::Retrying => 0.28,
             Self::Limit => 0.45,
             _ => 0.,
         };

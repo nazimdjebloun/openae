@@ -94,7 +94,7 @@ fn agents_dot(agents: AtWork) -> Option<AnyElement> {
     let tint = if agents.waiting > 0 {
         color::info()
     } else if agents.working {
-        color::text_secondary()
+        color::success()
     } else {
         return None;
     };

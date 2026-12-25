@@ -10,7 +10,7 @@ use crate::ui::glyph::{bump, entrance, once, still, swap};
 /// The second line's words: what the thread is doing, or what it needs.
 pub(super) fn state_words(row: &RowData, face: &Face, key: &str) -> AnyElement {
     let words = if face.state.is_moving() {
-        let (base, bright) = (color::success(), color::text());
+        let (base, bright) = (face.tint, color::text());
         // Neighbours should not all light up together.
         let phase = row.id.bytes().map(u32::from).sum::<u32>() % 100;
         shimmer(
@@ -72,8 +72,8 @@ pub(super) fn state_words(row: &RowData, face: &Face, key: &str) -> AnyElement {
 
 /// The color behind a row: it breathes while work goes on or while the thread
 /// waits for an answer, a flash that settles when it fails, one that settles
-/// into a still green while it waits to be looked at, and a still one while
-/// it is a draft.
+/// into a still, lighter green while it waits to be looked at, and a still
+/// one while it is a draft.
 pub(super) fn wash(face: &Face, key: &str) -> Option<AnyElement> {
     let layer = div().absolute().inset_0().rounded(radius::LG);
     let id = SharedString::from(format!("thread-wash-{key}"));
@@ -81,14 +81,14 @@ pub(super) fn wash(face: &Face, key: &str) -> Option<AnyElement> {
         State::Working | State::Waiting | State::Retrying | State::NeedsInput => {
             let tint = face.tint;
             if still() {
-                return Some(layer.bg(tint.opacity(0.08)).into_any_element());
+                return Some(layer.bg(tint.opacity(0.12)).into_any_element());
             }
             Some(
                 layer
                     .with_animation(
                         id,
                         Animation::new(Duration::from_millis(2400)).repeat_synced(),
-                        move |layer, t| layer.bg(tint.opacity(0.05 + 0.07 * bump(t - 0.3, 0.3))),
+                        move |layer, t| layer.bg(tint.opacity(0.08 + 0.08 * bump(t - 0.3, 0.3))),
                     )
                     .into_any_element(),
             )
@@ -107,10 +107,12 @@ pub(super) fn wash(face: &Face, key: &str) -> Option<AnyElement> {
             )
         }
         State::Done => {
-            let tint = color::success();
+            // Fainter than one at work ever gets, and it stays: a thread at
+            // rest has none.
+            let tint = face.tint;
             Some(
                 entrance(id, layer, once(900), move |layer, t| {
-                    layer.bg(tint.opacity(0.18 - 0.08 * t))
+                    layer.bg(tint.opacity(0.16 - 0.1 * t))
                 })
                 .into_any_element(),
             )

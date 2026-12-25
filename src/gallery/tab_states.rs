@@ -16,6 +16,7 @@ fn name(state: TabMark) -> &'static str {
         TabMark::Idle => "Idle",
         TabMark::Draft => "Draft",
         TabMark::Working => "Working",
+        TabMark::Retrying => "Trying again",
         TabMark::Permission => "Needs permission",
         TabMark::Question => "Has a question",
         TabMark::Waiting => "Waiting on agents",

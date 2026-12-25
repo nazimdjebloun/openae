@@ -103,6 +103,7 @@ fn text_is_readable_in_every_theme() {
         ] {
             check(what, color, card, 4.3);
         }
+        check("done", palette.done, card, 3.5);
     }
 }
 

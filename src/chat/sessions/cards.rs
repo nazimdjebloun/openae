@@ -270,7 +270,8 @@ fn worktree_mark(name: SharedString) -> impl IntoElement {
 /// The board that stands for `state`.
 fn as_board(state: State) -> Board {
     match state {
-        State::Working | State::Retrying => Board::Working,
+        State::Working => Board::Working,
+        State::Retrying => Board::Retrying,
         State::Waiting => Board::Waiting,
         State::NeedsInput => Board::Asking,
         State::Limit => Board::Limit,

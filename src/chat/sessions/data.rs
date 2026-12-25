@@ -525,7 +525,7 @@ pub(super) fn face(row: &RowData, now: i64) -> Face {
             plain(
                 State::Done,
                 Glyph::Done,
-                color::success(),
+                color::done(),
                 &format!("Done in {}", when::elapsed(took)),
                 &format!("Finished {}", when::ago((now - finished).max(0))),
             )
