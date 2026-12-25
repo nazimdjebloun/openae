@@ -16,8 +16,17 @@ pub(crate) struct Answer {
 
 /// Sends a GET with `headers` and reads the whole body (at most 1 MiB).
 pub(crate) fn get(url: &str, headers: &[(&str, &str)]) -> Result<Answer, UsageError> {
+    ask(url, &[], headers)
+}
+
+/// As [`get`], with `query` added to `url`.
+pub(crate) fn ask(
+    url: &str,
+    query: &[(&str, &str)],
+    headers: &[(&str, &str)],
+) -> Result<Answer, UsageError> {
     let agent = agent();
-    let mut request = agent.get(url);
+    let mut request = agent.get(url).query_pairs(query.iter().copied());
     for (name, value) in headers {
         request = request.header(*name, *value);
     }

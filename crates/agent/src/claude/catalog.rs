@@ -113,9 +113,7 @@ pub(super) fn fetch_catalog(
         .arg("--permission-mode")
         .arg("default")
         .arg("--no-session-persistence");
-    if let Some(directory) = directory {
-        command.current_dir(directory);
-    }
+    command.current_dir(directory.map_or_else(host::no_project::folder, Path::to_path_buf));
     command
         .env_remove("CLAUDECODE")
         .stdin(Stdio::piped())

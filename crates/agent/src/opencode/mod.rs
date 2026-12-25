@@ -357,12 +357,8 @@ impl Harness for OpenCodeHarness {
         // Without the folder the server leaves out the project's own
         // `opencode.json`, and an agent that has to ask looks like one that
         // may do anything.
-        let location = directory.map_or_else(String::new, |directory| {
-            format!(
-                "?location[directory]={}",
-                encode_query(&directory.to_string_lossy())
-            )
-        });
+        let directory = directory.map_or_else(host::no_project::folder, Path::to_path_buf);
+        let location = located(&directory.to_string_lossy());
         let agents = self.get_json(&format!("/api/agent{location}"))?;
         let models = self.get_json(&format!("/api/model{location}"))?;
         Ok(Catalog {
@@ -502,14 +498,20 @@ impl Harness for OpenCodeHarness {
 
     fn held_requests(&self, session: &SessionRef) -> Result<Vec<HeldRequest>, HarnessError> {
         let id = session.provider_session_id.as_str();
-        let path = match self.directories.lock().get(id) {
-            Some(directory) => format!(
-                "/api/permission/request?location[directory]={}",
-                encode_query(directory)
-            ),
-            None => "/api/permission/request".to_string(),
+        let known = self.directories.lock().get(id).cloned();
+        let directory = match known {
+            Some(directory) => directory,
+            None => {
+                let info = self.get_json(&format!("/api/session/{id}"))?;
+                let its = text_of(info.pointer("/data/location/directory"));
+                its.map_or_else(
+                    || host::no_project::folder().to_string_lossy().into_owned(),
+                    str::to_owned,
+                )
+            }
         };
-        let permissions = self.get_json(&path)?;
+        let permissions =
+            self.get_json(&format!("/api/permission/request{}", located(&directory)))?;
         let mut held = Vec::new();
         {
             let mut lineage = self.lineage.lock();
@@ -787,6 +789,12 @@ fn agent() -> ureq::Agent {
         .timeout_global(Some(Duration::from_secs(60)))
         .build()
         .new_agent()
+}
+
+/// The query that names the folder a request is about. A route that takes one
+/// must get it: without, the server takes the user's home and reads all of it.
+fn located(directory: &str) -> String {
+    format!("?location[directory]={}", encode_query(directory))
 }
 
 /// The Authorization header the OpenCode server expects: HTTP Basic

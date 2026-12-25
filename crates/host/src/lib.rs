@@ -6,6 +6,8 @@
 //!   opened from the desktop;
 //! - [`holders`]: which programs use a folder that is to be deleted;
 //! - [`log`]: the log file every crate writes its failures to;
+//! - [`no_project`]: an empty folder for programs that want one when no
+//!   project is meant;
 //! - [`owner`]: telling whether another running openAE uses the same data;
 //! - [`running`]: one openAE per data folder, and what a second one says to it;
 //! - [`steps`]: how what an agent did is kept as text;
@@ -14,6 +16,7 @@
 
 pub mod holders;
 pub mod log;
+pub mod no_project;
 pub mod owner;
 pub mod pictures;
 pub mod process;

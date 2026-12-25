@@ -38,6 +38,9 @@ const TIDY_AFTER: Duration = Duration::from_secs(20);
 /// The folder of the pictures agents looked at, beside the database.
 const PICTURES: &str = "images";
 
+/// The empty folder agents are asked in when no project is meant.
+const NO_PROJECT: &str = "no-project";
+
 /// How long agents get to stop before openAE quits anyway.
 const LONGEST_END: Duration = Duration::from_secs(5);
 
@@ -54,6 +57,7 @@ pub fn run() {
     if let Some(data) = &folders.data {
         host::log::init(data);
         host::pictures::keep_in(data.join(PICTURES));
+        host::no_project::keep_in(data.join(NO_PROJECT));
     }
     log_panics();
     host::process::raise_file_limit();

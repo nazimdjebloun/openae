@@ -27,7 +27,11 @@ pub(crate) fn read() -> Result<Vec<LimitWindow>, UsageError> {
             headers.push(("Authorization", auth));
         }
         let url = format!("{base}{LOCAL_LIMITS_PATH}");
-        if let Ok(answer) = http::get(&url, &headers)
+        // Without a folder the service reads all of the user's home.
+        let folder = host::no_project::folder();
+        let folder = folder.to_string_lossy();
+        let query = [("location[directory]", folder.as_ref())];
+        if let Ok(answer) = http::ask(&url, &query, &headers)
             && answer.status == 200
             && let Ok(body) = http::json(&answer)
         {
