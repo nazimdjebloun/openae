@@ -499,13 +499,16 @@ pub fn normalize_path(path: &Path) -> PathBuf {
     }
 }
 
-/// A comparison key for paths: on Windows case-insensitive with `\`
-/// separators; elsewhere the path as written.
+/// A comparison key for paths: on Windows and Macs without case, as their
+/// disks take names, and on Windows with `\` separators; elsewhere the path as
+/// written.
 pub fn path_key(path: &Path) -> String {
     let normalized = normalize_path(path);
     let text = normalized.to_string_lossy().into_owned();
     if cfg!(windows) {
         text.replace('/', "\\").to_lowercase()
+    } else if cfg!(target_os = "macos") {
+        text.to_lowercase()
     } else {
         text
     }
