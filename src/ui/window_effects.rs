@@ -93,6 +93,13 @@ pub fn mirror_activation_to_owner(window: &Window, active: bool) {
     let _ = (window, active);
 }
 
+/// Lets the openAE that runs already come to the front. Windows allows that
+/// only to the program the user is in, which is this one for now.
+pub fn let_others_to_front() {
+    #[cfg(target_os = "windows")]
+    imp::let_others_to_front();
+}
+
 #[cfg(target_os = "windows")]
 mod imp {
     use gpui_kit::{App, Bounds, Pixels, Window, WindowBackgroundAppearance};
@@ -106,11 +113,12 @@ mod imp {
     };
     use windows::Win32::Graphics::Gdi::{RDW_ALLCHILDREN, RDW_FRAME, RDW_INVALIDATE, RedrawWindow};
     use windows::Win32::UI::WindowsAndMessaging::{
-        GW_OWNER, GWL_EXSTYLE, GWL_STYLE, GetClientRect, GetWindow, GetWindowLongPtrW,
-        GetWindowPlacement, GetWindowRect, PostMessageW, SW_SHOWMAXIMIZED, SW_SHOWMINIMIZED,
-        SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetWindowLongPtrW,
-        SetWindowPlacement, SetWindowPos, ShowWindow, WINDOWPLACEMENT, WM_NCACTIVATE,
-        WPF_RESTORETOMAXIMIZED, WS_CAPTION, WS_EX_DLGMODALFRAME, WS_EX_WINDOWEDGE, WS_SYSMENU,
+        ASFW_ANY, AllowSetForegroundWindow, GW_OWNER, GWL_EXSTYLE, GWL_STYLE, GetClientRect,
+        GetWindow, GetWindowLongPtrW, GetWindowPlacement, GetWindowRect, PostMessageW,
+        SW_SHOWMAXIMIZED, SW_SHOWMINIMIZED, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
+        SWP_NOSIZE, SWP_NOZORDER, SetWindowLongPtrW, SetWindowPlacement, SetWindowPos, ShowWindow,
+        WINDOWPLACEMENT, WM_NCACTIVATE, WPF_RESTORETOMAXIMIZED, WS_CAPTION, WS_EX_DLGMODALFRAME,
+        WS_EX_WINDOWEDGE, WS_SYSMENU,
     };
     use windows::core::BOOL;
 
@@ -260,6 +268,12 @@ mod imp {
             &disabled,
             "animation",
         );
+    }
+
+    pub(super) fn let_others_to_front() {
+        // SAFETY: takes a number and touches no memory of ours. It fails when
+        // the user is in another program, which then stays in front.
+        let _ = unsafe { AllowSetForegroundWindow(ASFW_ANY) };
     }
 
     fn placement(hwnd: HWND) -> Option<WINDOWPLACEMENT> {

@@ -1,6 +1,6 @@
 # Privacy policy
 
-*Last updated: 24 December 2026. Applies to the openAE pre-release.*
+*Last updated: 25 December 2026. Applies to the openAE pre-release.*
 
 openAE is a program that runs on your computer. The openAE project does not
 collect, receive or sell any data about you. There is no openAE account, no
@@ -25,6 +25,7 @@ the same change, and its history is public.
 | Your settings and themes, and the usage limits you hid the warning of, until they reset | `settings.json` |
 | Copies of `openae.db`, made before an update changes how it is laid out; the three newest are kept. They still hold what you deleted since. If you ever restore one, the file it takes the place of is kept too, as `replaced-…db` | `backups/`, and beside `openae.db` |
 | Errors and warnings. They can contain file paths, messages printed by the agents or by Git, and which GitHub address (repository and number, never your token) could not be read or was slow | `openae.log`, and one older copy |
+| When openAE is started while it is already open: the folder it was started with, which build it is, and what closing the open one would stop (such as how many agents are working). Deleted within seconds | `running/` |
 | Pictures your agents looked at, and pictures you pasted into a message, for as long as a conversation or an unsent message has them | `images/` |
 | The browser, Chromium, once you download it: about 300 MB, and nothing about the pages you visit | The cache folder |
 | Your GitHub token and the account name it belongs to | The system keychain, never a file |

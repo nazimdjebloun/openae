@@ -6,8 +6,8 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Window};
 
-use crate::chat::pool;
 use crate::chat::store::HarnessKind;
+use crate::chat::{at_work, pool};
 use crate::{terminals, windows};
 
 use super::Workspace;
@@ -69,6 +69,34 @@ fn still_working(agents: &[HarnessKind], place: &str) -> Option<String> {
         let others = others.join(", ");
         format!("{others} and {last} are still working{place}. Closing stops them.")
     })
+}
+
+/// What ends with openAE as a whole, for the user to read in another build
+/// that wants to take its place. Empty when nothing is lost.
+pub(crate) fn ends_with_openae(cx: &App) -> String {
+    let mut stakes = Stakes::default();
+    let mut on_show = Vec::new();
+    for workspace in windows::workspaces(cx) {
+        let Some(workspace) = workspace.upgrade() else {
+            continue;
+        };
+        let workspace = workspace.read(cx);
+        stakes.unsaved += workspace.unsaved_tabs(cx) + workspace.kept_tabs();
+        stakes.updating |= workspace.updates.read(cx).installing();
+        on_show.push(workspace.root.clone());
+    }
+    stakes.terminal_elsewhere =
+        terminals::list::busy_in(|folder| !on_show.iter().any(|root| root == folder), cx) > 0;
+    let agents = match at_work::working_chats(cx) {
+        0 => None,
+        1 => Some("1 agent is working and will stop.".to_owned()),
+        many => Some(format!("{many} agents are working and will stop.")),
+    };
+    agents
+        .into_iter()
+        .chain(stakes.warning())
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 impl Workspace {

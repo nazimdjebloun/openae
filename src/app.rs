@@ -17,7 +17,8 @@ use sessions::{OpenStep, SavedProjects, SessionError, SessionStore};
 use settings::SETTINGS_FILE;
 
 use crate::chat::Database;
-use crate::opening_window::{self, Choice, Failure, Showing};
+use crate::one_window::{self, Blocked, Stage, Start};
+use crate::opening_window::{Choice, Failure, Showing, SmallWindow};
 use crate::project_store::ProjectStore;
 use crate::settings_store::SettingsStore;
 use crate::ui::{size, window_effects};
@@ -55,8 +56,15 @@ pub fn run() {
         .map(|path| std::path::absolute(&path).unwrap_or(path))
         .filter(|path| path.is_dir());
 
-    // Loaded once here; from now on memory holds them, written by their
-    // stores.
+    // Before anything is read or written that another one may be using.
+    let start = match &folders.data {
+        Some(data) => one_window::start(data, cli_folder.as_deref()),
+        None => Start::Alone(None),
+    };
+    if matches!(start, Start::HandedOver) {
+        return;
+    }
+
     folders
         .start_like_release(SETTINGS_FILE)
         .log_err("app", "start with the settings of the installed openAE");
@@ -64,21 +72,25 @@ pub fn run() {
         .settings
         .as_ref()
         .map(|folder| folder.join(SETTINGS_FILE));
-    let settings = crate::perf::span(
-        || "load settings".into(),
-        || SettingsStore::load(settings_file),
-    );
+    let beginning = Beginning {
+        data: folders.data,
+        settings_file,
+        cli_folder,
+    };
+    let settings = beginning.settings();
     // The database is opened once and shared by all windows and project
     // switches. That goes on beside the rest of the launch, with the chats of
     // the project about to open: a long history on a disk that has not read it
     // yet takes longer than everything else together.
-    let first = match &cli_folder {
-        Some(folder) => FirstProject::At(folder.clone()),
-        None if settings.settings().reopen_last => FirstProject::Last,
-        None => FirstProject::None,
+    let start = match start {
+        Start::Alone(seat) => {
+            let opening = beginning.opening(&settings);
+            let progress = opening.start();
+            Ok((seat, opening, progress))
+        }
+        Start::HandedOver => return,
+        Start::Blocked(blocked) => Err(blocked),
     };
-    let opening = Opening::new(folders.data, first);
-    let progress = opening.start();
 
     gpui_kit::application()
         .with_assets(crate::assets::Assets)
@@ -92,26 +104,24 @@ pub fn run() {
             crate::ui::theme::name_code_font(cx);
             crate::perf::span(|| "gpui-kit init".into(), || gpui_kit::init(cx));
             let snapshot = settings.settings().clone();
-            let settings = cx.new(|_| settings);
             crate::ui::runtime::apply(&snapshot, false);
-            crate::terminals::list::apply(&snapshot, cx);
-            crate::browser::list::apply(&snapshot, cx);
             crate::perf::span(|| "theme".into(), || crate::ui::theme::install(cx));
             crate::editor::highlight::warm_up(cx);
             crate::commands::init(cx);
-            crate::provider_updates::ProviderUpdates::shared(&settings, cx)
-                .update(cx, |updates, cx| updates.start(cx));
 
             // Quitting on the last window closing is ours to call (below),
             // not GPUI's automatic quit: that one fires on any moment with
             // no window, even one a pending open is about to fill.
             cx.set_quit_mode(QuitMode::Explicit);
 
-            let launch = Launch {
-                settings,
-                cli_folder,
-                reopen_last: snapshot.reopen_last,
+            let (seat, opening, progress) = match start {
+                Ok(start) => start,
+                Err(blocked) => return open_after(blocked, beginning, snapshot, cx),
             };
+            if let Some(seat) = seat {
+                one_window::listen(seat, cx);
+            }
+            let launch = Launch::new(settings, beginning.cli_folder, cx);
             match wait_unseen(&progress) {
                 Progress::Done(Ok(opened)) => {
                     let window = launch.open(opened, cx);
@@ -126,9 +136,92 @@ pub fn run() {
                     })
                     .detach();
                 }
-                slow => open_in_sight(launch, opening, progress, slow, snapshot, cx),
+                slow => {
+                    let showing = match &slow {
+                        Progress::Step(step) => Showing::Working(Some(*step)),
+                        Progress::Done(Ok(_)) => Showing::Working(None),
+                        Progress::Done(Err(error)) => opening.failure(error),
+                    };
+                    cx.spawn(async move |cx| {
+                        match SmallWindow::open(showing, snapshot, cx).await {
+                            Some(small) => {
+                                open_in_sight(&small, launch, opening, progress, Some(slow), cx)
+                                    .await;
+                            }
+                            None => cx.update(|cx| cx.quit()),
+                        }
+                    })
+                    .detach();
+                }
             }
         });
+}
+
+/// Opens openAE once the other one that is open is gone, or quits when the
+/// user goes on with that one.
+fn open_after(blocked: Blocked, beginning: Beginning, settings: settings::Settings, cx: &mut App) {
+    let showing = match &blocked {
+        Blocked::OtherBuild(ends) => Showing::OtherBuild(ends.clone().into()),
+        Blocked::Ending => Showing::Closing,
+        Blocked::Silent => Showing::NotAnswering,
+        Blocked::Older(_) => Showing::OlderOpen,
+    };
+    cx.spawn(async move |cx| {
+        let quit = |cx: &mut gpui_kit::AsyncApp| cx.update(|cx| cx.quit());
+        let Some(small) = SmallWindow::open(showing, settings, cx).await else {
+            return quit(cx);
+        };
+        // Only a folder to keep things in can be taken.
+        let Some(data) = beginning.data.clone() else {
+            return quit(cx);
+        };
+        let folder = beginning.cli_folder.clone();
+        let turn = one_window::wait_for_turn(&small, blocked, &data, folder.as_deref(), cx).await;
+        if turn.is_none() {
+            return quit(cx);
+        }
+        small.show(Showing::Working(None), cx);
+        // The other one may have changed them since.
+        let settings = beginning.settings();
+        let opening = beginning.opening(&settings);
+        let progress = opening.start();
+        let launch = cx.update(|cx| {
+            crate::ui::runtime::apply(settings.settings(), false);
+            crate::ui::theme::install(cx);
+            Launch::new(settings, beginning.cli_folder, cx)
+        });
+        open_in_sight(&small, launch, opening, progress, None, cx).await;
+    })
+    .detach();
+}
+
+/// What openAE starts from.
+struct Beginning {
+    data: Option<PathBuf>,
+    settings_file: Option<PathBuf>,
+    /// The folder it was started with.
+    cli_folder: Option<PathBuf>,
+}
+
+impl Beginning {
+    /// Reads the settings. From then on memory holds them, written by their
+    /// store.
+    fn settings(&self) -> SettingsStore {
+        crate::perf::span(
+            || "load settings".into(),
+            || SettingsStore::load(self.settings_file.clone()),
+        )
+    }
+
+    /// The database to open, and the project whose chats are read first.
+    fn opening(&self, settings: &SettingsStore) -> Opening {
+        let first = match &self.cli_folder {
+            Some(folder) => FirstProject::At(folder.clone()),
+            None if settings.settings().reopen_last => FirstProject::Last,
+            None => FirstProject::None,
+        };
+        Opening::new(self.data.clone(), first)
+    }
 }
 
 /// The project openAE opens with.
@@ -271,96 +364,65 @@ fn stopped() -> Progress {
     .into()))
 }
 
-/// Goes on opening the database behind a small window, up to the first
-/// project window.
-fn open_in_sight(
+/// Goes on opening the database behind the small window, up to the first
+/// project window. `first` is what is known of it already.
+async fn open_in_sight(
+    small: &SmallWindow,
     launch: Launch,
     opening: Opening,
     mut progress: smol::channel::Receiver<Progress>,
-    first: Progress,
-    settings: settings::Settings,
-    cx: &mut App,
+    first: Option<Progress>,
+    cx: &mut gpui_kit::AsyncApp,
 ) {
-    let showing = match &first {
-        Progress::Step(step) => Showing::Working(Some(*step)),
-        Progress::Done(Ok(_)) => Showing::Working(None),
-        Progress::Done(Err(error)) => opening.failure(error),
-    };
-    let window = opening_window::open(showing, settings, cx);
-    cx.spawn(async move |cx| {
-        let Some((window, view)) = window.await.log_err("app", "open the first window") else {
-            return cx.update(|cx| cx.quit());
+    let mut next = first.filter(|first| matches!(first, Progress::Done(_)));
+    loop {
+        let done = match next.take() {
+            Some(done) => done,
+            None => progress.recv().await.unwrap_or_else(|_| stopped()),
         };
-        let (choose, choices) = smol::channel::unbounded();
-        cx.update(|cx| {
-            cx.subscribe(&view, move |_, choice: &Choice, _| {
-                let _ = choose.try_send(choice.clone());
-            })
-            .detach();
-            cx.activate(true);
-        });
-        let show = |showing: Showing, cx: &mut gpui_kit::AsyncApp| {
-            window
-                .update(cx, |_, window, cx| {
-                    view.update(cx, |view, cx| view.show(showing, window, cx));
-                })
-                .log_err("app", "show how opening the database goes");
+        let error = match done {
+            Progress::Step(step) => {
+                small.show(Showing::Working(Some(step)), cx);
+                continue;
+            }
+            Progress::Done(Ok(opened)) => {
+                let first = cx.update(|cx| launch.open(opened, cx)).await;
+                if first.log_err("app", "open the first window").is_none() {
+                    return cx.update(|cx| cx.quit());
+                }
+                small.close(cx);
+                return;
+            }
+            Progress::Done(Err(error)) => error,
         };
-        let mut next = match first {
-            Progress::Step(_) => None,
-            done => Some(done),
-        };
+        log_failure(&error);
+        small.show(opening.failure(&error), cx);
+        // One that fails too is said in its place.
         loop {
-            let done = match next.take() {
-                Some(done) => done,
-                None => progress.recv().await.unwrap_or_else(|_| stopped()),
+            let Some(choice) = small.choice().await else {
+                return;
             };
-            let error = match done {
-                Progress::Step(step) => {
-                    show(Showing::Working(Some(step)), cx);
-                    continue;
-                }
-                Progress::Done(Ok(opened)) => {
-                    let first = cx.update(|cx| launch.open(opened, cx)).await;
-                    if first.log_err("app", "open the first window").is_none() {
-                        return cx.update(|cx| cx.quit());
-                    }
-                    let _ = window.update(cx, |_, window, _| window.remove_window());
-                    return;
-                }
-                Progress::Done(Err(error)) => error,
+            small.show(Showing::Working(None), cx);
+            let (Choice::Restore(backup), Some(file)) = (choice, opening.file.clone()) else {
+                break;
             };
-            log_failure(&error);
-            show(opening.failure(&error), cx);
-            // One that fails too is said in its place.
-            loop {
-                let Ok(choice) = choices.recv().await else {
-                    return;
-                };
-                show(Showing::Working(None), cx);
-                let (Choice::Restore(backup), Some(file)) = (choice, opening.file.clone()) else {
+            let restored = smol::unblock(move || sessions::restore_backup(&file, &backup)).await;
+            match restored {
+                Ok(aside) => {
+                    host::log::info(
+                        "sessions",
+                        format_args!("restored a backup; the old one is {}", aside.display()),
+                    );
                     break;
-                };
-                let restored =
-                    smol::unblock(move || sessions::restore_backup(&file, &backup)).await;
-                match restored {
-                    Ok(aside) => {
-                        host::log::info(
-                            "sessions",
-                            format_args!("restored a backup; the old one is {}", aside.display()),
-                        );
-                        break;
-                    }
-                    Err(error) => {
-                        log_failure(&error);
-                        show(opening.failure(&error), cx);
-                    }
+                }
+                Err(error) => {
+                    log_failure(&error);
+                    small.show(opening.failure(&error), cx);
                 }
             }
-            progress = opening.start();
         }
-    })
-    .detach();
+        progress = opening.start();
+    }
 }
 
 /// Quits once the agents have stopped, or when that takes too long.
@@ -399,6 +461,21 @@ struct Launch {
 }
 
 impl Launch {
+    /// Starts what goes on for as long as openAE runs, whatever it opens.
+    fn new(settings: SettingsStore, cli_folder: Option<PathBuf>, cx: &mut App) -> Self {
+        let snapshot = settings.settings().clone();
+        let settings = cx.new(|_| settings);
+        crate::terminals::list::apply(&snapshot, cx);
+        crate::browser::list::apply(&snapshot, cx);
+        crate::provider_updates::ProviderUpdates::shared(&settings, cx)
+            .update(cx, |updates, cx| updates.start(cx));
+        Self {
+            settings,
+            cli_folder,
+            reopen_last: snapshot.reopen_last,
+        }
+    }
+
     /// Opens the first project window.
     fn open(self, opened: Box<Opened>, cx: &mut App) -> WindowTask {
         let Opened {
@@ -411,6 +488,7 @@ impl Launch {
         // show initials until they arrive.
         projects.update(cx, |store, cx| store.look_at_folders(cx));
         self.end_with_last_window(&database, &projects, cx);
+        cx.set_global(Stage::Open);
         crate::worktrees::removal::finish_when_free(&projects, cx);
         let project_id = projects.update(cx, |store, cx| {
             let added = self.cli_folder.as_ref().and_then(|folder| {
@@ -467,6 +545,7 @@ impl Launch {
                 }
             }
             if cx.windows().is_empty() {
+                cx.set_global(Stage::Ending);
                 projects.update(cx, |store, _| store.stop_setups());
                 crate::chat::at_work::end_all(cx);
                 crate::chat::pool::clear(cx);

@@ -101,6 +101,19 @@ pub(crate) fn store_of(root: &Path, cx: &App) -> Option<Entity<ChatStore>> {
         .find_map(|tracked| tracked.store.upgrade())
 }
 
+/// How many chats have an agent at work, in every project.
+pub(crate) fn working_chats(cx: &App) -> usize {
+    cx.try_global::<Shared>().map_or(0, |shared| {
+        let agents = shared.0.read(cx);
+        agents
+            .0
+            .values()
+            .filter_map(|tracked| tracked.store.upgrade())
+            .map(|store| store.read(cx).working_chats())
+            .sum()
+    })
+}
+
 /// Ends the agents of every project: openAE is closing. They have when
 /// [`wait_for_ends`](super::store::wait_for_ends) returns.
 pub(crate) fn end_all(cx: &mut App) {

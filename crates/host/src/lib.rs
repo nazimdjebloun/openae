@@ -5,6 +5,7 @@
 //! - [`holders`]: which programs keep a folder from being deleted;
 //! - [`log`]: the log file every crate writes its failures to;
 //! - [`owner`]: telling whether another running openAE uses the same data;
+//! - [`running`]: one openAE per data folder, and what a second one says to it;
 //! - [`steps`]: how what an agent did is kept as text;
 //! - [`pictures`]: the folder of pictures agents looked at, and how the text
 //!   of a message names them.
@@ -14,4 +15,5 @@ pub mod log;
 pub mod owner;
 pub mod pictures;
 pub mod process;
+pub mod running;
 pub mod steps;

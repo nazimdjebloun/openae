@@ -811,6 +811,16 @@ impl ChatStore {
             || self.chats.lives().any(LiveSession::working)
     }
 
+    /// How many chats have an agent at work, or a message on its way to one.
+    pub(crate) fn working_chats(&self) -> usize {
+        self.chats
+            .iter()
+            .filter(|(id, chat)| {
+                chat.sending() || self.chats.live(id).is_some_and(LiveSession::working)
+            })
+            .count()
+    }
+
     /// Whether everything here was ended for good.
     pub(crate) fn ended(&self) -> bool {
         self.ended

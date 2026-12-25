@@ -30,6 +30,10 @@ A copy you build keeps everything in folders named `openAE-dev`, apart from an
 installed openAE; it starts with a copy of that one's settings. Only packaging
 sets `OPENAE_RELEASE` when it compiles, which makes a build a release.
 
+Only one openAE at a time uses a folder. Start the same build again and the open
+one comes to the front; start a newer build and it asks whether to close the
+open one, which stops the agents working in it.
+
 **Protect your own chats while you test**, if you use the copy you build for
 your work too, by giving the test run its own folder:
 

@@ -59,6 +59,7 @@ mod terminal_tabs;
 mod tests;
 mod worktree_tabs;
 
+pub(crate) use closing::ends_with_openae;
 pub(crate) use file_tabs::changed_since;
 use project_switching::Ahead;
 

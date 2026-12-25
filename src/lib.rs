@@ -3,6 +3,7 @@
 // Bootstrap and the shell.
 mod app;
 mod commands;
+mod one_window;
 mod opening_window;
 mod settings_window;
 mod tab;

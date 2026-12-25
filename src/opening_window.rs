@@ -1,7 +1,8 @@
 //! The small window openAE starts with when its chats take a while to open,
 //! which only an update of their database makes them do, or when they can't be
 //! opened at all. It then offers what helps: another try, the copy made
-//! before the last update, or a look at the files.
+//! before the last update, or a look at the files. It is also where a second
+//! openAE waits for the first one to go (`one_window.rs`).
 
 use std::path::PathBuf;
 
@@ -9,10 +10,11 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::{TitleBar, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Animation, AnimationExt as _, AnyElement, AnyWindowHandle, App, Bounds, Context, Div, Entity,
-    EventEmitter, FontWeight, Render, SharedString, Task, Window, WindowBounds, WindowControlArea,
-    WindowOptions, div, relative,
+    Animation, AnimationExt as _, AnyElement, AnyWindowHandle, App, AsyncApp, Bounds, Context, Div,
+    Entity, EventEmitter, FontWeight, Render, SharedString, Task, Window, WindowBounds,
+    WindowControlArea, WindowOptions, div, relative,
 };
+use host::log::LogErr as _;
 use sessions::{Backup, OpenStep};
 use settings::Settings;
 
@@ -29,6 +31,14 @@ pub(crate) enum Showing {
     Working(Option<OpenStep>),
     /// It couldn't be opened.
     Failed(Failure),
+    /// Another build is open. Closing it ends what is said here.
+    OtherBuild(SharedString),
+    /// The other openAE is closing.
+    Closing,
+    /// The other openAE doesn't answer.
+    NotAnswering,
+    /// The other openAE is too old to be asked to close.
+    OlderOpen,
 }
 
 /// Why the database didn't open, and what can be done.
@@ -42,11 +52,69 @@ pub(crate) struct Failure {
     pub(crate) folder: Option<PathBuf>,
 }
 
-/// What was chosen after a failure.
+/// What was chosen.
 #[derive(Clone)]
 pub(crate) enum Choice {
+    /// After a failure.
     TryAgain,
+    /// After a failure.
     Restore(Backup),
+    /// Close the other build and go on with this one.
+    CloseOther,
+    /// Go on with the other build.
+    GoToOther,
+}
+
+/// The window, for code that waits for what happens in it.
+pub(crate) struct SmallWindow {
+    window: AnyWindowHandle,
+    view: Entity<OpeningWindow>,
+    choices: smol::channel::Receiver<Choice>,
+}
+
+impl SmallWindow {
+    /// Opens it in front of everything. Closing it quits.
+    pub(crate) async fn open(
+        showing: Showing,
+        settings: Settings,
+        cx: &mut AsyncApp,
+    ) -> Option<Self> {
+        let opened = cx.update(|cx| open(showing, settings, cx)).await;
+        let (window, view) = opened.log_err("app", "open the first window")?;
+        let (choose, choices) = smol::channel::unbounded();
+        cx.update(|cx| {
+            cx.subscribe(&view, move |_, choice: &Choice, _| {
+                let _ = choose.try_send(choice.clone());
+            })
+            .detach();
+            cx.activate(true);
+        });
+        Some(Self {
+            window,
+            view,
+            choices,
+        })
+    }
+
+    pub(crate) fn show(&self, showing: Showing, cx: &mut AsyncApp) {
+        self.window
+            .update(cx, |_, window, cx| {
+                self.view
+                    .update(cx, |view, cx| view.show(showing, window, cx));
+            })
+            .log_err("app", "show how openAE's start goes");
+    }
+
+    /// The next thing chosen in it. `None` once it is closed.
+    pub(crate) async fn choice(&self) -> Option<Choice> {
+        self.choices.recv().await.ok()
+    }
+
+    pub(crate) fn close(&self, cx: &mut AsyncApp) {
+        let _ = self
+            .window
+            .update(cx, |_, window, _| window.remove_window());
+    }
 }
 
 pub(crate) struct OpeningWindow {
@@ -56,7 +124,7 @@ pub(crate) struct OpeningWindow {
 impl EventEmitter<Choice> for OpeningWindow {}
 
 /// Opens the window in the middle of the main screen. Closing it quits.
-pub(crate) fn open(
+fn open(
     showing: Showing,
     settings: Settings,
     cx: &mut App,
@@ -86,6 +154,9 @@ fn extent(showing: &Showing) -> gpui_kit::Size<gpui_kit::Pixels> {
     match showing {
         Showing::Working(_) => tokens::WORKING,
         Showing::Failed(_) => tokens::FAILED,
+        Showing::OtherBuild(ends) if ends.is_empty() => tokens::QUESTION,
+        Showing::OtherBuild(_) => tokens::QUESTION_AND_LOSS,
+        Showing::Closing | Showing::NotAnswering | Showing::OlderOpen => tokens::WAITING,
     }
 }
 
@@ -110,11 +181,42 @@ impl OpeningWindow {
             Some(OpenStep::Updating) => ("Updating your chats\u{2026}", "Updating"),
             Some(OpenStep::Checking) => ("Updating your chats\u{2026}", "Checking"),
         };
+        waiting(title, doing)
+    }
+
+    /// Which of two builds goes on. `ends` is what closing the other costs.
+    fn other_build(ends: &SharedString, cx: &mut Context<Self>) -> Div {
+        let ends = (!ends.is_empty()).then(|| line(ends.clone()));
         v_flex()
-            .gap(space::s3())
-            .child(heading(title))
-            .child(moving_bar())
-            .child(line(doing))
+            .flex_1()
+            .min_h_0()
+            .justify_between()
+            .child(
+                v_flex()
+                    .min_h_0()
+                    .overflow_hidden()
+                    .gap(space::s2())
+                    .child(heading("Another build of openAE is already open"))
+                    .child(line("Only one at a time can work with your chats."))
+                    .children(ends),
+            )
+            .child(
+                h_flex()
+                    .flex_shrink_0()
+                    .pt(space::s3())
+                    .gap(space::s2())
+                    .justify_end()
+                    .child(dialog_secondary_button(
+                        "opening-go-to-other",
+                        "Go to the open one",
+                        cx.listener(|_, _, _, cx| cx.emit(Choice::GoToOther)),
+                    ))
+                    .child(dialog_primary_button(
+                        "opening-close-other",
+                        "Close it and open this one",
+                        cx.listener(|_, _, _, cx| cx.emit(Choice::CloseOther)),
+                    )),
+            )
     }
 
     fn failed(failure: &Failure, cx: &mut Context<Self>) -> Div {
@@ -168,6 +270,24 @@ impl OpeningWindow {
     }
 }
 
+/// Something that goes on without the user, and what to know about it.
+fn waiting(title: &'static str, words: &'static str) -> Div {
+    v_flex()
+        .gap(space::s3())
+        .child(heading(title))
+        .child(moving_bar())
+        .child(line(words))
+}
+
+/// How the user ends a program that hangs.
+const END_IT: &str = if cfg!(target_os = "windows") {
+    "Wait for it, or end it in Task Manager. This one opens as soon as the other is gone."
+} else if cfg!(target_os = "macos") {
+    "Wait for it, or force it to quit. This one opens as soon as the other is gone."
+} else {
+    "Wait for it, or end it yourself. This one opens as soon as the other is gone."
+};
+
 fn heading(words: &'static str) -> Div {
     div()
         .text_size(text::lg())
@@ -220,6 +340,17 @@ impl Render for OpeningWindow {
         let body = match &self.showing {
             Showing::Working(step) => Self::working(*step),
             Showing::Failed(failure) => Self::failed(&failure.clone(), cx),
+            Showing::OtherBuild(ends) => Self::other_build(&ends.clone(), cx),
+            Showing::Closing => waiting(
+                "Closing the other openAE\u{2026}",
+                "Its agents stop, and your chats are saved.",
+            ),
+            Showing::NotAnswering => waiting("The open openAE doesn't answer", END_IT),
+            Showing::OlderOpen => waiting(
+                "Close the other openAE first",
+                "It is an older build, which can't be closed from here. This one opens as \
+                 soon as the other is gone.",
+            ),
         };
         v_flex()
             .size_full()

@@ -181,6 +181,14 @@ pub(crate) fn others_on(
         .collect()
 }
 
+/// The workspaces of all windows.
+pub(crate) fn workspaces(cx: &App) -> Vec<WeakEntity<Workspace>> {
+    known(cx)
+        .into_iter()
+        .map(|(_, shown)| shown.workspace.clone())
+        .collect()
+}
+
 /// The workspace in `window`.
 pub(crate) fn workspace_in(window: AnyWindowHandle, cx: &App) -> Option<WeakEntity<Workspace>> {
     let windows = cx.try_global::<WindowProjects>()?;
