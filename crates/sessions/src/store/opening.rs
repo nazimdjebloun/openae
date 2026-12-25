@@ -8,8 +8,8 @@ use std::time::Duration;
 
 use host::log::LogErr as _;
 use host::owner::Claim;
-use rusqlite::Connection;
 use rusqlite::backup::Backup as Copying;
+use rusqlite::{Connection, TransactionBehavior};
 
 use super::schema::{self, MIGRATIONS, Migration, Standing};
 use super::{SessionError, now_seconds};
@@ -90,7 +90,7 @@ pub(super) fn open_with(
     // With the log, a crash of openAE still loses nothing, and not every
     // message waits for the disk.
     connection.pragma_update(None, "synchronous", "NORMAL")?;
-    prepare(&connection)?;
+    prepare(&mut connection)?;
     Ok(Opened { connection, claim })
 }
 
@@ -99,12 +99,16 @@ pub(super) fn open_in_memory() -> Result<Connection, SessionError> {
     let mut connection = Connection::open_in_memory()?;
     make_shrinkable(&connection)?;
     schema::apply(&mut connection, MIGRATIONS, 0, || ())?;
-    prepare(&connection)?;
+    prepare(&mut connection)?;
     Ok(connection)
 }
 
 /// What every connection is set to.
-fn prepare(connection: &Connection) -> Result<(), SessionError> {
+fn prepare(connection: &mut Connection) -> Result<(), SessionError> {
+    // Whoever is going to write says so at once, and waits for another openAE
+    // on the same database. One that has only read until then is turned away
+    // instead: SQLite doesn't let it wait.
+    connection.set_transaction_behavior(TransactionBehavior::Immediate);
     connection.pragma_update(None, "foreign_keys", "ON")?;
     // What was deleted is overwritten too.
     connection.pragma_update(None, "secure_delete", "ON")?;
