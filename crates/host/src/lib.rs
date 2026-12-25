@@ -2,12 +2,14 @@
 //!
 //! - [`process`]: launching command-line programs the way the user's shell
 //!   would find them, without a console window flashing up;
+//! - [`holders`]: which programs keep a folder from being deleted;
 //! - [`log`]: the log file every crate writes its failures to;
 //! - [`owner`]: telling whether another running openAE uses the same data;
 //! - [`steps`]: how what an agent did is kept as text;
 //! - [`pictures`]: the folder of pictures agents looked at, and how the text
 //!   of a message names them.
 
+pub mod holders;
 pub mod log;
 pub mod owner;
 pub mod pictures;
