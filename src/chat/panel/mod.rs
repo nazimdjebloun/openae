@@ -30,7 +30,9 @@ use sessions::{ExecutionRecord, ExecutionState, HandoffRecord, HandoffState};
 
 use crate::agent_tools::TabLink;
 use crate::chat::drafts::{self, Draft, Edited};
-use crate::chat::store::{ChatEvent, ChatStore, HarnessKind, LiveSession, Standing, Watched};
+use crate::chat::store::{
+    ChatEvent, ChatStore, FiledAs, HarnessKind, LiveSession, Standing, Watched,
+};
 use crate::chat::ui::brand::{Harness, display_model_name};
 use crate::chat::ui::{
     self as chat_ui, COLUMN_WIDTH, HarnessPicker, ModePicker, TranscriptEvent, TranscriptView,
@@ -89,6 +91,8 @@ struct PanelSnapshot {
     summary_writer: Option<HarnessKind>,
     pending_provider: Option<HarnessKind>,
     pending_model: Option<ModelRef>,
+    /// How the user put it away, if they did.
+    filed: Option<FiledAs>,
 }
 
 /// Files and folders one message can carry.
@@ -671,6 +675,7 @@ impl ChatPanel {
             summary_writer: store.summary_writer(&self.conversation_id),
             pending_provider: pending.and_then(|pending| pending.provider),
             pending_model: pending.and_then(|pending| pending.model.clone()),
+            filed: store.filed_as(&self.conversation_id),
         })
     }
 }

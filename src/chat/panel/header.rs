@@ -199,29 +199,7 @@ impl ChatPanel {
                             },
                         ))
                     })
-                    .when(
-                        matches!(
-                            snapshot.execution.as_ref().map(|execution| execution.state),
-                            Some(ExecutionState::Completed)
-                        ),
-                        |bar| {
-                            let store = new_store.clone();
-                            let conversation = self.conversation_id.clone();
-                            bar.child(
-                                ui::icon_button(
-                                    "chat-done",
-                                    Lucide::CircleCheck,
-                                    "Mark done and start a new chat",
-                                )
-                                .on_click(move |_, _, cx| {
-                                    store.update(cx, |store, cx| {
-                                        store.set_done_conversation(&conversation, true, cx);
-                                        store.new_chat(cx);
-                                    });
-                                }),
-                            )
-                        },
-                    )
+                    .children(self.done_button(snapshot, cx))
                     .child(
                         ui::icon_button("chat-new", Lucide::Plus, "New chat").on_click(
                             move |_, _, cx| {
@@ -230,6 +208,35 @@ impl ChatPanel {
                         ),
                     ),
             )
+    }
+}
+
+impl ChatPanel {
+    /// Marks the chat done, or takes that back. It is there once there is
+    /// something to be done with and nothing is going on.
+    fn done_button(
+        &self,
+        snapshot: &PanelSnapshot,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement + use<>> {
+        let done = snapshot.filed == Some(FiledAs::Done);
+        let over = snapshot
+            .execution
+            .as_ref()
+            .is_some_and(|execution| !execution.state.is_active());
+        if !done && !over {
+            return None;
+        }
+        let tip = if done { "Mark not done" } else { "Mark done" };
+        Some(
+            ui::icon_button("chat-done", Lucide::CircleCheck, tip)
+                .selected(done)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.store.update(cx, |store, cx| {
+                        store.set_done_conversation(&this.conversation_id, !done, cx);
+                    });
+                })),
+        )
     }
 }
 
@@ -308,6 +315,19 @@ pub(super) fn header_status(snapshot: &PanelSnapshot, now: i64) -> HeaderStatus 
                 .filter(|activity| activity.status.is_active())
                 .peekable();
             if active.peek().is_none() {
+                // How the user put it away says more than that it is ready.
+                match snapshot.filed {
+                    Some(FiledAs::Done) => {
+                        return status("Done", Glyph::Done, color::success());
+                    }
+                    Some(FiledAs::Archived) => {
+                        return status("Archived", Glyph::Paused, color::text_tertiary());
+                    }
+                    Some(FiledAs::Paused) => {
+                        return status("Paused", Glyph::Paused, color::text_tertiary());
+                    }
+                    None => {}
+                }
                 return status("Ready", Glyph::Done, color::text_tertiary());
             }
             let oldest = active.filter_map(|activity| activity.started_at_ms).min();

@@ -82,7 +82,15 @@ pub(super) fn quick_actions(
                 store.snooze_conversation(id, None, cx);
             })),
         )],
-        State::Done => vec![button(
+        _ if row.done_at.is_some() && row.deleted_at.is_none() => vec![button(
+            "Mark not done",
+            Lucide::RotateCcw,
+            Box::new(context.on_store(id, |store, id, cx| {
+                store.set_done_conversation(id, false, cx);
+            })),
+        )],
+        // Also one whose answer was read already, or that was stopped.
+        _ if row.finished() => vec![button(
             "Mark done",
             Lucide::Check,
             Box::new(context.on_store(id, |store, id, cx| {

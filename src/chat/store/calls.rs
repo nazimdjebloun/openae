@@ -134,6 +134,7 @@ impl ChatStore {
         cx: &mut Context<Self>,
     ) {
         drafts::let_go(conversation_id, &self.db, cx);
+        self.file_again(conversation_id, cx);
         // The user didn't write it. What went wrong is in the chat, and the
         // agent that wrote it is told.
         if from_chat(&text).is_some() {

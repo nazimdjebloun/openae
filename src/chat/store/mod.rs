@@ -680,6 +680,7 @@ pub use connect::ModelsRead;
 pub use database::Database;
 pub use folders::{FolderChats, Folders, Making, PlaceChoice};
 use lists::{Lists, Stale};
+pub use manage::FiledAs;
 pub use modes::{EffortChoice, ModeChoice};
 pub(crate) use started::{Progress, Started};
 use state::{Chat, Chats, Providers};

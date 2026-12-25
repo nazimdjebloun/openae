@@ -213,6 +213,19 @@ impl RowData {
         }
     }
 
+    /// Whether its last turn is over, nothing goes on in it and the user hasn't
+    /// put it away.
+    pub(super) fn finished(&self) -> bool {
+        !self.working()
+            && self.deleted_at.is_none()
+            && self.done_at.is_none()
+            && self.archived_at.is_none()
+            && self
+                .execution
+                .as_ref()
+                .is_some_and(|execution| !execution.state.is_active())
+    }
+
     fn working(&self) -> bool {
         self.deleted_at.is_none()
             && self.done_at.is_none()
@@ -526,8 +539,8 @@ pub(super) fn face(row: &RowData, now: i64) -> Face {
                 State::Done,
                 Glyph::Done,
                 color::done(),
-                &format!("Done in {}", when::elapsed(took)),
-                &format!("Finished {}", when::ago((now - finished).max(0))),
+                &format!("Finished in {}", when::elapsed(took)),
+                &format!("The agent finished {}", when::ago((now - finished).max(0))),
             )
         }
     }

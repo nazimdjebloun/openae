@@ -5,7 +5,97 @@ use sessions::SessionError;
 
 use super::*;
 
+/// How a chat was put away, and since when or until when.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Filed {
+    Done(i64),
+    Archived(i64),
+    Snoozed(i64),
+}
+
+/// The same, for those who only show it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FiledAs {
+    Done,
+    Archived,
+    Paused,
+}
+
+impl Filed {
+    fn of(record: &ConversationRecord) -> Option<Self> {
+        if record.deleted_at.is_some() {
+            return None;
+        }
+        (record.done_at.map(Self::Done))
+            .or_else(|| record.archived_at.map(Self::Archived))
+            .or_else(|| record.snoozed_until.map(Self::Snoozed))
+    }
+}
+
 impl ChatStore {
+    /// How a chat is put away, if it is.
+    pub fn filed_as(&self, conversation_id: &str) -> Option<FiledAs> {
+        Some(match Filed::of(&self.row(conversation_id)?.record)? {
+            Filed::Done(_) => FiledAs::Done,
+            Filed::Archived(_) => FiledAs::Archived,
+            Filed::Snoozed(_) => FiledAs::Paused,
+        })
+    }
+
+    /// A message goes out in a chat: it is no longer done, archived or
+    /// paused. [`Self::file_again`] puts it back if the message can't.
+    pub(super) fn take_out(&mut self, conversation_id: &str, cx: &mut Context<Self>) {
+        let Some(row) = self.row_mut(conversation_id) else {
+            return;
+        };
+        let Some(filed) = Filed::of(&row.record) else {
+            return;
+        };
+        row.record.done_at = None;
+        row.record.archived_at = None;
+        row.record.snoozed_until = None;
+        self.chats.entry(conversation_id).filed = Some(filed);
+        let id = conversation_id.to_owned();
+        self.db.write("take the chat out", move |db| {
+            let now = when::unix_now();
+            match filed {
+                Filed::Done(_) => db.set_done(&id, false, now),
+                Filed::Archived(_) => db.set_archived(&id, false, now),
+                Filed::Snoozed(_) => db.set_snoozed(&id, None, now),
+            }
+            .map(drop)
+        });
+        self.changed(cx);
+    }
+
+    /// The message that took a chat out didn't go: it is where it was.
+    pub(super) fn file_again(&mut self, conversation_id: &str, cx: &mut Context<Self>) {
+        let Some(filed) = self
+            .chats
+            .get_mut(conversation_id)
+            .and_then(|chat| chat.filed.take())
+        else {
+            return;
+        };
+        if let Some(row) = self.row_mut(conversation_id) {
+            match filed {
+                Filed::Done(at) => row.record.done_at = Some(at),
+                Filed::Archived(at) => row.record.archived_at = Some(at),
+                Filed::Snoozed(until) => row.record.snoozed_until = Some(until),
+            }
+        }
+        let id = conversation_id.to_owned();
+        self.db.write("put the chat back", move |db| {
+            match filed {
+                Filed::Done(at) => db.set_done(&id, true, at),
+                Filed::Archived(at) => db.set_archived(&id, true, at),
+                Filed::Snoozed(until) => db.set_snoozed(&id, Some(until), when::unix_now()),
+            }
+            .map(drop)
+        });
+        self.changed(cx);
+    }
+
     /// Renames a conversation and locks the title against automatic updates.
     pub fn rename_conversation(
         &mut self,

@@ -51,6 +51,8 @@ pub(super) struct Chat {
     /// A message waiting for its provider: to connect, or to be ready for
     /// the conversation after a switch.
     pub(super) queued: Option<String>,
+    /// How it was put away before the message that is on its way took it out.
+    pub(super) filed: Option<super::manage::Filed>,
     /// When it was last at work or typed in.
     pub(super) used: Option<Instant>,
     /// The tabs that show it hold the other end.

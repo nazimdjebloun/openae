@@ -27,7 +27,18 @@ impl ChatStore {
     /// summary, recent uncovered context and relevant tool outcomes together
     /// with the new message; the handoff is marked delivered only after the
     /// provider accepts the send.
+    ///
+    /// A chat that was done, archived or paused is among the others again from
+    /// here on, and goes back where it was if the message can't go out.
     pub fn send(&mut self, conversation_id: &str, text: String, cx: &mut Context<Self>) -> bool {
+        let accepted = self.send_now(conversation_id, text, cx);
+        if accepted {
+            self.take_out(conversation_id, cx);
+        }
+        accepted
+    }
+
+    fn send_now(&mut self, conversation_id: &str, text: String, cx: &mut Context<Self>) -> bool {
         let text = text.trim().to_owned();
         if text.is_empty() {
             return false;
@@ -172,6 +183,12 @@ impl ChatStore {
                 let waiting = live.steered.iter().position(|one| one.number == number);
                 match taken {
                     Ok(()) => {
+                        if let Some(chat) = this.chats.get_mut(&id) {
+                            chat.filed = None;
+                        }
+                        let Some(live) = this.chats.live_mut(&id) else {
+                            return;
+                        };
                         if let Some(waiting) = waiting {
                             live.steered[waiting].taken = true;
                             place_steered(&db, live, when::unix_now());
@@ -365,6 +382,9 @@ impl ChatStore {
                     Ok(stored) => {
                         // It is part of the conversation now.
                         drafts::let_go(&id, &this.db, cx);
+                        if let Some(chat) = this.chats.get_mut(&id) {
+                            chat.filed = None;
+                        }
                         stored
                     }
                     Err(error) => {
