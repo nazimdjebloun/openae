@@ -871,6 +871,20 @@ impl Harness for CodexHarness {
         Ok(())
     }
 
+    /// All threads share one server, so only what this one runs is ended.
+    fn end_all(&self, session: &SessionRef, background: &[String]) {
+        let turn = self.interrupt(session);
+        let commands = background
+            .iter()
+            .map(|process| self.stop_activity(session, "", Some(process)));
+        for error in std::iter::once(turn)
+            .chain(commands)
+            .filter_map(Result::err)
+        {
+            host::log::warn("codex", format_args!("couldn't end work: {error}"));
+        }
+    }
+
     /// Ends a command that runs on in the background.
     fn stop_activity(
         &self,

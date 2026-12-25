@@ -571,6 +571,14 @@ impl Harness for ClaudeHarness {
         }
     }
 
+    /// What it runs in the background, a dev server say, are programs of its
+    /// own process, which would go on without it.
+    fn end_all(&self, session: &SessionRef, _background: &[String]) {
+        if let Some(shared) = self.live_session(session) {
+            end_session(&shared);
+        }
+    }
+
     fn held_requests(&self, session: &SessionRef) -> Result<Vec<HeldRequest>, HarnessError> {
         let Some(shared) = self.live_session(session) else {
             return Ok(Vec::new());

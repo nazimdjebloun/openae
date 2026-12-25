@@ -132,6 +132,15 @@ pub trait Harness: Send + Sync {
     /// openAE; the others end when the harness is dropped.
     fn end_work(&self, _session: &SessionRef, _background: &[String]) {}
 
+    /// The folder the session works in is about to be deleted: ends its turn,
+    /// its `background` work and every program it started, idle or not, so
+    /// that nothing holds on to the folder. [`Harness::attach`] brings the
+    /// session back. Blocking.
+    fn end_all(&self, session: &SessionRef, background: &[String]) {
+        self.end_work(session, background);
+        self.release(session);
+    }
+
     /// A message to the session is likely soon: get ready what
     /// [`Harness::send`] would have to wait for.
     fn warm(&self, _session: &SessionRef) -> Result<(), HarnessError> {
