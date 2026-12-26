@@ -61,7 +61,7 @@ pub fn open(parent: &Window, settings: Entity<SettingsStore>, cx: &mut App) {
     )
     .min(extent.height);
     let origin = parent_bounds.center() - gpui_kit::point(extent.width / 2., extent.height / 2.);
-    let options = WindowOptions {
+    let options = crate::ui::window_identity::identify(WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::new(origin, extent))),
         display_id,
         kind: WindowKind::Normal,
@@ -70,7 +70,7 @@ pub fn open(parent: &Window, settings: Entity<SettingsStore>, cx: &mut App) {
         window_min_size: Some(tokens::usage::WINDOW_LEAST),
         window_background: crate::ui::theme::backdrop(),
         ..ui::window_buttons::in_header()
-    };
+    });
     gpui_kit::open_window(options, cx, move |window, cx| {
         window.set_window_title("Usage");
         crate::ui::theme::shade_glass(window);

@@ -24,6 +24,7 @@ pub mod theme;
 pub mod tokens;
 pub mod window_buttons;
 pub mod window_effects;
+pub mod window_identity;
 
 pub use components::*;
 pub use tokens::{color, motion, radius, size, skeleton, space, text, tight};

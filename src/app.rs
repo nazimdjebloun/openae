@@ -115,6 +115,7 @@ pub fn run() {
             // reads every font on the machine again: half of a warm start.
             crate::ui::theme::name_code_font(cx);
             crate::perf::span(|| "gpui-kit init".into(), || gpui_kit::init(cx));
+            crate::ui::window_identity::install(cx);
             let snapshot = settings.settings().clone();
             crate::ui::runtime::apply(&snapshot, false);
             crate::perf::span(|| "theme".into(), || crate::ui::theme::install(cx));
@@ -698,7 +699,7 @@ fn open_window_on(
         .or_else(|| saved.as_ref().and_then(|saved| saved.view.window_bounds))
         .and_then(|bounds| Place::of(bounds, cx));
     let over = place.as_ref().and_then(|place| place.over);
-    let options = WindowOptions {
+    let options = crate::ui::window_identity::identify(WindowOptions {
         window_bounds: Some(place.as_ref().map_or_else(
             || WindowBounds::Windowed(Bounds::centered(None, size::app_window(), cx)),
             |place| place.bounds,
@@ -707,7 +708,7 @@ fn open_window_on(
         window_min_size: Some(size::app_window_least()),
         window_background: crate::ui::theme::backdrop(),
         ..TitleBar::window_options()
-    };
+    });
     gpui_kit::open_window(options, cx, move |window, cx| {
         window.set_window_title("openAE");
         if let Some(over) = over {

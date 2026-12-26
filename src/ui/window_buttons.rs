@@ -19,7 +19,7 @@ const WIDTH: Pixels = px(72.);
 /// The options of a window whose header is [`size::settings_header`] high,
 /// with the buttons in the middle of it.
 pub fn in_header() -> WindowOptions {
-    let mut options = TitleBar::window_options();
+    let mut options = super::window_identity::identify(TitleBar::window_options());
     if let Some(title_bar) = &mut options.titlebar {
         let top = (size::settings_header() - HEIGHT) / 2.;
         title_bar.traffic_light_position = Some(point(space::s4(), top));

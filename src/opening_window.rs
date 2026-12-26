@@ -129,7 +129,7 @@ fn open(
     settings: Settings,
     cx: &mut App,
 ) -> Task<gpui_kit::Result<(AnyWindowHandle, Entity<OpeningWindow>)>> {
-    let options = WindowOptions {
+    let options = ui::window_identity::identify(WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
             None,
             extent(&showing),
@@ -138,7 +138,7 @@ fn open(
         is_resizable: false,
         window_background: crate::ui::theme::backdrop(),
         ..ui::window_buttons::in_header()
-    };
+    });
     gpui_kit::open_window(options, cx, move |window, cx| {
         window.set_window_title("openAE");
         crate::ui::theme::apply_live(&settings, window, cx);
