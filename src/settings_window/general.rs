@@ -22,8 +22,9 @@ use crate::ui::InteractionExt as _;
 use crate::ui::tokens::radius;
 use crate::ui::{color, fonts, runtime, size, space, text};
 
-/// Acrylic and Mica are what Windows has. Elsewhere Glass only when the
-/// desktop can blur behind a window (KDE Plasma on Wayland); otherwise Solid.
+/// Acrylic and Mica are what Windows has. Elsewhere Glass covers both a
+/// compositor that blurs behind the window and, on Linux desktops without
+/// one, a blurred copy of the wallpaper painted behind the cards.
 const WINDOWS_BACKDROPS: Choices<BackdropPref> = &[
     ("Acrylic", BackdropPref::Acrylic),
     ("Mica", BackdropPref::Mica),
@@ -33,14 +34,10 @@ const GLASS_BACKDROPS: Choices<BackdropPref> = &[
     ("Glass", BackdropPref::Acrylic),
     ("Solid", BackdropPref::Solid),
 ];
-const SOLID_BACKDROPS: Choices<BackdropPref> = &[("Solid", BackdropPref::Solid)];
 
-/// The material the Background material row shows as chosen: Glass counts as
-/// Solid where the desktop doesn't blur behind windows.
+/// The material the Background material row shows as chosen: Mica is a
+/// Windows material, so elsewhere it shows as Glass.
 fn shown_backdrop(settings: &Settings) -> BackdropPref {
-    if cfg!(not(windows)) && !crate::ui::window_effects::blur_available() {
-        return BackdropPref::Solid;
-    }
     match settings.backdrop {
         BackdropPref::Mica if cfg!(not(windows)) => BackdropPref::Acrylic,
         backdrop => backdrop,
@@ -148,38 +145,28 @@ impl SettingsWindow {
                 id: "opacity",
                 title: "Window opacity",
                 about: if cfg!(not(windows)) && !blur {
-                    "How much of the desktop shows through the glass. Only used with Glass; \
-                     this desktop keeps the window solid."
+                    "How much of the wallpaper shows through the glass."
                 } else {
                     "How much of the desktop shows through the glass."
                 },
                 get: |settings| settings.opacity,
                 set: |settings, opacity| settings.opacity = opacity,
             },
-            if cfg!(not(windows)) && !blur {
-                div()
-                    .text_size(text::sm())
-                    .text_color(color::text_tertiary())
-                    .child(format!("{}% · Solid", current.opacity))
-            } else {
-                self.labeled_slider(&self.opacity, format!("{}%", current.opacity), cx)
-            },
+            self.labeled_slider(&self.opacity, format!("{}%", current.opacity), cx),
             cx,
         );
         let choices = if cfg!(windows) {
             WINDOWS_BACKDROPS
-        } else if blur {
-            GLASS_BACKDROPS
         } else {
-            SOLID_BACKDROPS
+            GLASS_BACKDROPS
         };
         let about = if cfg!(windows) {
             "What the window is made of behind the cards."
         } else if blur {
             "Glass blurs what is behind the window. Solid keeps it opaque."
         } else {
-            "Glass needs a desktop that blurs windows behind it (KDE Plasma on Wayland). \
-             Solid is used on this desktop."
+            "Glass shows a blurred copy of your wallpaper behind the cards. \
+             Solid keeps it opaque."
         };
         let backdrop = self.choice_row(
             Setting {

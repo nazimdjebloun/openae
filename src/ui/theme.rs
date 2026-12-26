@@ -17,6 +17,12 @@ use super::window_effects;
 /// Follows the backdrop setting. Override with
 /// `OPENAE_BACKDROP=blur|mica|mica-alt|transparent|opaque`.
 pub fn backdrop() -> WindowBackgroundAppearance {
+    // On a desktop that can't blur behind a window, Glass is a blurred
+    // wallpaper painted inside the window itself (`ui::wallpaper`), so the
+    // window stays opaque.
+    if super::wallpaper::active() {
+        return WindowBackgroundAppearance::Opaque;
+    }
     match std::env::var("OPENAE_BACKDROP").as_deref() {
         Ok("mica") => WindowBackgroundAppearance::MicaBackdrop,
         Ok("mica-alt") => WindowBackgroundAppearance::MicaAltBackdrop,
@@ -54,6 +60,7 @@ pub fn apply_live(settings: &settings::Settings, window: &mut Window, cx: &mut A
     // from showing; this puts it right again.
     window_effects::set_backdrop(window, appearance);
     window_effects::set_dark(window, look == Appearance::Dark);
+    super::wallpaper::ensure_loaded(cx);
 }
 
 /// Gives a window that is about to open the glass of the theme on show.

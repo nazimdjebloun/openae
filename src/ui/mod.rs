@@ -22,6 +22,7 @@ pub mod pictures;
 pub mod runtime;
 pub mod theme;
 pub mod tokens;
+pub mod wallpaper;
 pub mod window_buttons;
 pub mod window_effects;
 pub mod window_identity;

@@ -823,10 +823,14 @@ impl Runtime {
     }
 }
 
-/// What the window can really be made of: glass needs a desktop that blurs
-/// behind it, otherwise it stays solid.
+/// What the window can really be made of: on Linux without a compositor blur,
+/// Glass is a blurred wallpaper painted in the window (`ui::wallpaper`), so it
+/// still counts as glass. Other systems that can't blur fall back to solid.
 fn effective_backdrop(backdrop: BackdropPref) -> BackdropPref {
-    if backdrop == BackdropPref::Solid || super::window_effects::blur_available() {
+    if backdrop == BackdropPref::Solid
+        || cfg!(target_os = "linux")
+        || super::window_effects::blur_available()
+    {
         backdrop
     } else {
         BackdropPref::Solid

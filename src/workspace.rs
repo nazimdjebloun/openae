@@ -914,7 +914,11 @@ impl Render for Workspace {
         // The window root already paints the glass tint behind this. While
         // the settings overlay is open it owns the keyboard, so the workspace's
         // shortcuts stay behind it.
-        let root = v_flex().size_full().relative().track_focus(&self.focus);
+        let root = v_flex()
+            .size_full()
+            .relative()
+            .children(ui::wallpaper::layer())
+            .track_focus(&self.focus);
         let root = if self.settings_panel.is_some() {
             root
         } else {
