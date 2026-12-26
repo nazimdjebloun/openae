@@ -103,12 +103,12 @@ pub fn let_others_to_front() {
 /// Whether the desktop can blur what is behind a window.
 ///
 /// Windows (acrylic/mica) and macOS blur natively. On Wayland the compositor
-/// must offer `ext-background-effect-v1` or `kde-blur` -- KDE Plasma does,
-/// GNOME/Mutter does not -- and X11 has no blur request without extra
-/// compositor setup. Without blur the window stays opaque; on Linux Glass
-/// paints a blurred wallpaper behind the cards instead (`ui::wallpaper`).
-/// `OPENAE_BLUR` forces the translucent window for a desktop that blurs some
-/// other way.
+/// must offer `ext-background-effect-v1` with its blur capability, or the older
+/// KDE blur protocol; KDE Plasma 6.7+ and GNOME 51+ implement the former, and
+/// X11 has no blur request without extra compositor setup. Without blur the
+/// window stays opaque; on Linux Glass paints a blurred wallpaper behind the
+/// cards instead (`ui::wallpaper`). `OPENAE_BLUR` forces the translucent window
+/// for a desktop that blurs some other way.
 pub fn blur_available() -> bool {
     #[cfg(any(target_os = "windows", target_os = "macos"))]
     {
@@ -135,12 +135,89 @@ fn linux_blur_available() -> bool {
     {
         return true;
     }
-    let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some()
-        || std::env::var("XDG_SESSION_TYPE").is_ok_and(|kind| kind.eq_ignore_ascii_case("wayland"));
-    let desktop = std::env::var("XDG_CURRENT_DESKTOP")
-        .unwrap_or_default()
-        .to_ascii_lowercase();
-    wayland && (desktop.contains("kde") || desktop.contains("plasma"))
+    wayland_blur::available()
+}
+
+/// Asks the Wayland compositor, through a connection of our own, whether it can
+/// blur behind a window. GPUI binds the same protocols for its windows; this
+/// reads the `capabilities` event GPUI doesn't expose. The answer is kept for
+/// the life of the process.
+#[cfg(target_os = "linux")]
+mod wayland_blur {
+    use std::sync::OnceLock;
+
+    use wayland_client::{
+        Connection, Dispatch, QueueHandle,
+        globals::{GlobalListContents, registry_queue_init},
+        protocol::wl_registry,
+    };
+    use wayland_protocols::ext::background_effect::v1::client::ext_background_effect_manager_v1::{
+        self, Capability, ExtBackgroundEffectManagerV1,
+    };
+
+    static AVAILABLE: OnceLock<bool> = OnceLock::new();
+
+    pub(super) fn available() -> bool {
+        *AVAILABLE.get_or_init(probe)
+    }
+
+    #[derive(Default)]
+    struct Probe {
+        blur: bool,
+    }
+
+    impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for Probe {
+        fn event(
+            _: &mut Self,
+            _: &wl_registry::WlRegistry,
+            _: wl_registry::Event,
+            _: &GlobalListContents,
+            _: &Connection,
+            _: &QueueHandle<Self>,
+        ) {
+        }
+    }
+
+    impl Dispatch<ExtBackgroundEffectManagerV1, ()> for Probe {
+        fn event(
+            state: &mut Self,
+            _: &ExtBackgroundEffectManagerV1,
+            event: ext_background_effect_manager_v1::Event,
+            _: &(),
+            _: &Connection,
+            _: &QueueHandle<Self>,
+        ) {
+            if let ext_background_effect_manager_v1::Event::Capabilities { flags } = event {
+                state.blur = flags
+                    .into_result()
+                    .is_ok_and(|flags| flags.contains(Capability::Blur));
+            }
+        }
+    }
+
+    fn probe() -> bool {
+        let Ok(connection) = Connection::connect_to_env() else {
+            return false;
+        };
+        let Ok((globals, mut queue)) = registry_queue_init::<Probe>(&connection) else {
+            return false;
+        };
+        let qh = queue.handle();
+        let has_kde_blur = globals.contents().with_list(|globals| {
+            globals
+                .iter()
+                .any(|global| global.interface == "org_kde_kwin_blur_manager")
+        });
+        if let Ok(manager) = globals.bind::<ExtBackgroundEffectManagerV1, _, _>(&qh, 1..=1, ()) {
+            let mut probe = Probe::default();
+            let blurred = queue.roundtrip(&mut probe).is_ok() && probe.blur;
+            manager.destroy();
+            if blurred {
+                return true;
+            }
+        }
+        has_kde_blur
+    }
 }
 
 #[cfg(target_os = "windows")]
