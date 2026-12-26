@@ -129,7 +129,8 @@ fn linux_blur_available() -> bool {
         Ok("opaque") => return false,
         _ => {}
     }
-    if std::env::var_os("OPENAE_BLUR").is_some_and(|value| value != "0") {
+    if std::env::var_os("OPENAE_BLUR").is_some_and(|value| value.to_string_lossy().as_ref() != "0")
+    {
         return true;
     }
     let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some()

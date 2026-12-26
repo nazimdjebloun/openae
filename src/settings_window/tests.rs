@@ -319,11 +319,11 @@ fn switching_pages_starts_at_the_top(cx: &mut TestAppContext) {
         view.update(cx, |view, cx| {
             view.page_scroll
                 .set_offset(gpui_kit::point(gpui_kit::px(0.), gpui_kit::px(240.)));
-            view.choose_category(Category::Providers, window, cx);
+            view.choose_category(Category::Files, window, cx);
         });
     });
     view.read_with(cx, |view, _| {
-        assert_eq!(view.category, Category::Providers);
+        assert_eq!(view.category, Category::Files);
         assert_eq!(view.page_scroll.offset().y, gpui_kit::px(0.));
     });
 }
