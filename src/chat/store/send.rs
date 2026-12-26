@@ -457,6 +457,12 @@ impl ChatStore {
         {
             live.entries.remove(index);
             live.persisted.remove(index);
+            live.seams.retain(|seam| *seam != index);
+            for seam in &mut live.seams {
+                if *seam > index {
+                    *seam -= 1;
+                }
+            }
             move_lines(live, |at| at - usize::from(at > index));
             live.said_at.remove(&message_id);
         }

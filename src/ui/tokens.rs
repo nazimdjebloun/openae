@@ -840,6 +840,12 @@ pub mod size {
     pub fn chat_tool_row() -> Pixels {
         text::sm() * 1.6 + px(8.) * density()
     }
+    /// How tall one transcript row is taken to be before it has been laid
+    /// out, so the scrollbar covers history not rendered yet and its thumb
+    /// keeps its size while the reader scrolls.
+    pub fn chat_row_estimate() -> Pixels {
+        px(72.) * density()
+    }
     /// A square action in the chat composer and inline chat affordances.
     pub fn chat_action() -> Pixels {
         px(28.)

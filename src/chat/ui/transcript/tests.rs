@@ -8,6 +8,7 @@ fn session(entries: Vec<TranscriptEntry>, status: SessionLiveStatus) -> LiveSess
         linked: Default::default(),
         conversation_id: "transcript-test".to_owned(),
         began: None,
+        seams: Vec::new(),
         harness: HarnessKind::OpenCode,
         native_session_id: None,
         folder: Default::default(),
@@ -272,6 +273,78 @@ fn stable_row_keys_survive_older_history_being_prepended() {
     assert_eq!(before.len(), 2);
     assert_eq!(after.len(), 4);
     assert_eq!(&after[2..], &before[..]);
+}
+
+#[test]
+fn a_reply_keeps_its_key_while_streaming_and_after_it_is_whole() {
+    let mut live = session(
+        vec![TranscriptEntry::User {
+            text: "question".to_owned(),
+        }],
+        SessionLiveStatus::Idle,
+    );
+    live.streaming_text = "half an answer".to_owned();
+    let keys = |live: &LiveSession| {
+        let marks: Vec<_> = build_rows(live).iter().map(RowMark::new).collect();
+        stable_row_keys(&marks)
+    };
+    let streaming = keys(&live);
+    assert_eq!(streaming.len(), 2);
+    assert!(streaming[1].starts_with("assistant@"));
+
+    live.streaming_text.clear();
+    live.entries.push(TranscriptEntry::AssistantText {
+        text: "half an answer".to_owned(),
+    });
+    live.persisted.push(None);
+    let complete = keys(&live);
+    assert_eq!(complete, streaming);
+
+    let mut older = vec![
+        TranscriptEntry::User {
+            text: "older question".to_owned(),
+        },
+        TranscriptEntry::AssistantText {
+            text: "older answer".to_owned(),
+        },
+    ];
+    older.append(&mut live.entries);
+    live.entries = older;
+    live.persisted = vec![None; live.entries.len()];
+    let after = keys(&live);
+    assert_eq!(after.len(), 4);
+    assert_eq!(&after[2..], &complete[..]);
+}
+
+#[test]
+fn a_page_seam_keeps_a_tool_group_and_its_key_apart_from_older_steps() {
+    let tool = |id: &str, step: &str| TranscriptEntry::Tool {
+        id: id.to_owned(),
+        name: "bash".to_owned(),
+        ok: Some(true),
+        summary: step.to_owned(),
+    };
+    let mut live = session(
+        vec![tool("call-9", "newer 1"), tool("call-10", "newer 2")],
+        SessionLiveStatus::Idle,
+    );
+    let keys = |live: &LiveSession| {
+        let marks: Vec<_> = build_rows(live).iter().map(RowMark::new).collect();
+        stable_row_keys(&marks)
+    };
+    let before = keys(&live);
+    assert_eq!(before.len(), 1);
+
+    let mut entries = vec![tool("call-0", "older 1"), tool("call-1", "older 2")];
+    entries.append(&mut live.entries);
+    live.entries = entries;
+    live.persisted = vec![None; live.entries.len()];
+    live.seams.push(2);
+    let rows = build_rows(&live);
+    assert_eq!(rows.len(), 2, "the seam starts a group of its own");
+    let after = keys(&live);
+    assert_eq!(after.len(), 2);
+    assert_eq!(after[1], before[0]);
 }
 
 #[test]

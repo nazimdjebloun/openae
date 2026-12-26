@@ -21,7 +21,9 @@ use agent::events::{ErrorCategory, SessionLiveStatus};
 use gpui_kit::component::message_scroller::{MessageScroller, MessageScrollerState};
 use gpui_kit::component::v_flex;
 use gpui_kit::prelude::*;
-use gpui_kit::{Context, Entity, EventEmitter, Render, StyleRefinement, Subscription, Window, div};
+use gpui_kit::{
+    Context, Entity, EventEmitter, ListOffset, Render, StyleRefinement, Subscription, Window, div,
+};
 
 use self::links::FileLinks;
 use self::message_rail::Rail;
@@ -31,7 +33,7 @@ use crate::chat::ui::activity::ActivityTool;
 use crate::chat::ui::sent;
 use crate::chat::ui::transcript::{self, ChatRow, RowMark};
 use crate::ui::pictures::is_picture;
-use crate::ui::space;
+use crate::ui::{size, space};
 
 /// What the transcript asks of the tab around it.
 pub enum TranscriptEvent {
@@ -193,7 +195,9 @@ impl EventEmitter<TranscriptEvent> for TranscriptView {}
 
 impl TranscriptView {
     pub fn new(store: Entity<ChatStore>, conversation_id: String, cx: &mut Context<Self>) -> Self {
-        let scroller = cx.new(|cx| MessageScrollerState::new(0, cx));
+        let scroller = cx.new(|cx| {
+            MessageScrollerState::new(0, cx).with_uniform_item_height(size::chat_row_estimate())
+        });
         let unfold_steps = store.read(cx).unfold_steps();
         let observe = cx.observe(&store, |this, _, cx| {
             this.sync_soon(cx);
@@ -351,12 +355,6 @@ impl TranscriptView {
 
         let old_len = self.keys.len();
         let new_len = keys.len();
-        // The start of a long turn stays on top of what is loaded of it, so
-        // older steps come in under it: what the reader was at must not be
-        // pushed away by them.
-        let cut = matches!(self.rows.get(1), Some(ChatRow::Earlier));
-        let reading_on =
-            cut && !follow_tail && self.scroller.read(cx).logical_scroll_top().item_ix <= 1;
         let shortest = old_len.min(new_len);
         let prefix = (0..shortest)
             .take_while(|&index| self.keys[index] == keys[index])
@@ -366,7 +364,35 @@ impl TranscriptView {
             .count();
         let removed = prefix..old_len - suffix;
         let added = prefix..new_len - suffix;
-        let loaded = added.clone();
+        let cut = matches!(self.rows.get(1), Some(ChatRow::Earlier));
+        let restructured = keys != self.keys;
+        // Keep the reader on the same row, at the same offset, when history
+        // is added above or a row is replaced: GPUI resets the anchor to the
+        // start of a spliced range when that range contains it.
+        let restore = if follow_tail || !restructured {
+            None
+        } else {
+            let top = self.scroller.read(cx).logical_scroll_top();
+            self.keys.get(top.item_ix).and_then(|key| {
+                if let Some(index) = keys.iter().position(|candidate| candidate == key) {
+                    return Some(ListOffset {
+                        item_ix: index,
+                        offset_in_item: top.offset_in_item,
+                    });
+                }
+                (top.item_ix + 1..old_len)
+                    .chain((0..top.item_ix).rev())
+                    .find_map(|old| {
+                        let candidate = &self.keys[old];
+                        keys.iter()
+                            .position(|new| new == candidate)
+                            .map(|index| ListOffset {
+                                item_ix: index,
+                                offset_in_item: gpui_kit::px(0.),
+                            })
+                    })
+            })
+        };
         // Rows that stayed but read differently: their height may have moved
         // too, whether or not other rows came or went.
         let redrawn: Vec<usize> = (0..prefix)
@@ -387,8 +413,8 @@ impl TranscriptView {
             }
             if follow_tail {
                 scroller.scroll_to_end(cx);
-            } else if reading_on && !loaded.is_empty() && suffix > 0 {
-                scroller.scroll_to_item(new_len - suffix, cx);
+            } else if let Some(offset) = restore {
+                let _ = scroller.scroll_to_offset(offset, cx);
             }
         });
 
@@ -534,6 +560,10 @@ impl TranscriptView {
         let store = self.store.clone();
         let conversation_id = self.conversation_id.clone();
         cx.spawn(async move |this, cx| {
+            // Load one page when the reader reaches the top, then wait until
+            // they have moved down again before loading another: otherwise a
+            // long turn keeps loading page after page under the same spot.
+            let mut armed = true;
             loop {
                 cx.background_executor()
                     .timer(Duration::from_millis(80))
@@ -551,10 +581,19 @@ impl TranscriptView {
                         return false;
                     }
                     let top = scroller.logical_scroll_top().item_ix;
-                    if top <= 2 {
-                        store.update(cx, |store, cx| {
-                            store.load_older_messages(&conversation_id, cx);
-                        });
+                    if top > 2 {
+                        armed = true;
+                        return true;
+                    }
+                    if !armed {
+                        return true;
+                    }
+                    armed = false;
+                    let requested = store.update(cx, |store, cx| {
+                        store.load_older_messages(&conversation_id, cx)
+                    });
+                    if !requested {
+                        armed = true;
                     }
                     true
                 }) else {

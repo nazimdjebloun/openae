@@ -219,6 +219,7 @@ pub fn build_rows(live: &LiveSession) -> Vec<ChatRow> {
                 let mut next = index + 1;
                 while let Some(TranscriptEntry::AssistantText { text: more }) = entries.get(next)
                     && !lines.is_at(next)
+                    && !live.starts_page(next)
                 {
                     merged.push_str("\n\n");
                     merged.push_str(more);
@@ -249,7 +250,7 @@ pub fn build_rows(live: &LiveSession) -> Vec<ChatRow> {
                 let mut group = ActivityGroup::new(format!("reasoning-{first_entry}"));
                 let mut has_tools = false;
                 while let Some(entry) = entries.get(index)
-                    && (index == first_entry || !lines.is_at(index))
+                    && (index == first_entry || (!lines.is_at(index) && !live.starts_page(index)))
                 {
                     match entry {
                         TranscriptEntry::Tool { name, .. } if name == COMPACTION => break,
@@ -546,22 +547,28 @@ fn hash_text(text: &str) -> u64 {
     hasher.finish()
 }
 
+/// Marker identity of an assistant reply: its key is resolved against the row
+/// before it so it survives streaming and prepended history alike.
+const ASSISTANT_ROW: &str = "assistant";
+
 /// A content-derived identity for a row that does not depend on its index,
 /// so older history prepended above keeps every existing row's key.
 fn row_base_identity(row: &ChatRow) -> String {
     match row {
         ChatRow::Handoff(switch) => format!("handoff:{}", switch.id),
-        ChatRow::User { text, .. } => format!("user:{:x}", hash_text(text)),
+        ChatRow::User { text, message } => match message {
+            Some(id) => format!("user:{id}"),
+            None => format!("user:{:x}", hash_text(text)),
+        },
         ChatRow::FromChat { from, text } => {
             format!(
                 "from-chat:{:x}",
                 hash_text(&format!("{}{text}", from.title))
             )
         }
-        ChatRow::Assistant {
-            streaming: true, ..
-        } => "assistant:stream".to_owned(),
-        ChatRow::Assistant { text, .. } => format!("assistant:{:x}", hash_text(text)),
+        // A reply keeps one identity while it streams and after it is whole,
+        // resolved against the row before it in `stable_row_keys`.
+        ChatRow::Assistant { .. } => ASSISTANT_ROW.to_owned(),
         ChatRow::Activity(group) => {
             // Tool groups keyed by a tool id are already stable. Groups
             // made only of reasoning blocks have an index-based key, so
@@ -606,17 +613,26 @@ impl RowMark {
 }
 
 /// Stable per-row keys that survive prepending older messages. Duplicate
-/// content gets an occurrence suffix.
+/// content gets an occurrence suffix. A reply is identified by the row before
+/// it, so its key stays the same while it streams, when it finishes and when
+/// older history is loaded above it.
 pub fn stable_row_keys(marks: &[RowMark]) -> Vec<String> {
+    const FIRST: &str = "first";
     let mut occurrences: std::collections::HashMap<String, usize> =
         std::collections::HashMap::new();
+    let mut previous = FIRST.to_owned();
     marks
         .iter()
         .map(|mark| {
-            let base = &mark.identity;
+            let base = if mark.identity == ASSISTANT_ROW {
+                format!("assistant@{previous}")
+            } else {
+                mark.identity.clone()
+            };
             let seen = occurrences.entry(base.clone()).or_insert(0);
             let key = format!("{base}#{seen}");
             *seen += 1;
+            previous = key.clone();
             key
         })
         .collect()

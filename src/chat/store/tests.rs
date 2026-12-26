@@ -2167,6 +2167,7 @@ fn a_long_turn_keeps_the_user_message_that_started_it(cx: &mut TestAppContext) {
             })
         );
         assert_eq!(live.entries.len(), tool_steps + 3);
+        assert_eq!(live.seams, [2]);
         assert!(!live.has_older);
     });
 }

@@ -246,6 +246,197 @@ fn realistic_long_conversation_renders_with_expanded_details(cx: &mut TestAppCon
 }
 
 #[gpui_kit::test]
+fn loading_older_history_keeps_the_reader_on_the_same_row(cx: &mut TestAppContext) {
+    use crate::chat::store::HarnessKind;
+    use gpui_kit::{ListOffset, px};
+    use sessions::NewMessage;
+
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::ui::theme::install(cx);
+    });
+    let (store, session) = cx.update(|cx| {
+        let store = cx.new(|_| ChatStore::new(std::path::PathBuf::from(".")));
+        let session = store.update(cx, |store, _| {
+            let mut messages = vec![
+                NewMessage::user("earlier question", Some("opencode".into()), 1),
+                NewMessage::assistant("earlier answer", Some("opencode".into()), 2),
+                NewMessage::user("do the long task", Some("opencode".into()), 3),
+            ];
+            for step in 0..150 {
+                messages.push(NewMessage::tool(
+                    "bash",
+                    Some(true),
+                    format!("step {step}"),
+                    Some(format!("call-{step}")),
+                    Some("opencode".into()),
+                    4 + step * 2,
+                ));
+                messages.push(NewMessage::assistant(
+                    format!("Answer {step}: a paragraph long enough to take a line or more.\n\n"),
+                    Some("opencode".into()),
+                    5 + step * 2,
+                ));
+            }
+            store.seed_conversation_for_test(HarnessKind::OpenCode, "Long turn", messages)
+        });
+        (store, session)
+    });
+    let built = Rc::new(RefCell::new(None));
+    let built_in_window = built.clone();
+    let store_for_window = store.clone();
+    let session_for_window = session.clone();
+    let (_, cx) = cx.add_window_view(move |window, cx| {
+        let view = cx.new(|cx| {
+            TranscriptView::new(store_for_window.clone(), session_for_window.clone(), cx)
+        });
+        *built_in_window.borrow_mut() = Some(view.clone());
+        gpui_kit::component::Root::new(view, window, cx)
+    });
+    let view = built.borrow_mut().take().expect("window built");
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        let _ = window.draw(cx);
+    });
+    let (anchor_key, activity_index) = cx.update(|_, cx| {
+        let view = view.read(cx);
+        let (index, _) = view
+            .rows
+            .iter()
+            .enumerate()
+            .find(|(_, row)| matches!(row, ChatRow::Activity(_)))
+            .expect("activity row");
+        (view.keys[index].clone(), index)
+    });
+    cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.scroller.update(cx, |scroller, cx| {
+                assert!(scroller.scroll_to_offset(
+                    ListOffset {
+                        item_ix: activity_index,
+                        offset_in_item: px(6.),
+                    },
+                    cx,
+                ));
+            });
+        });
+    });
+    cx.update(|window, cx| {
+        let _ = window.draw(cx);
+    });
+    cx.update(|_, cx| {
+        let view = view.read(cx);
+        let top = view.scroller.read(cx).logical_scroll_top();
+        assert_eq!(view.keys.get(top.item_ix), Some(&anchor_key));
+        assert_eq!(top.offset_in_item, px(6.));
+    });
+    cx.update(|_, cx| {
+        store.update(cx, |store, cx| {
+            assert!(store.load_older_messages(&session, cx));
+        });
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        let _ = window.draw(cx);
+    });
+    cx.update(|_, cx| {
+        let view = view.read(cx);
+        let top = view.scroller.read(cx).logical_scroll_top();
+        assert_eq!(view.keys.get(top.item_ix), Some(&anchor_key));
+        assert_eq!(top.offset_in_item, px(6.));
+    });
+}
+
+#[gpui_kit::test]
+fn a_finished_reply_keeps_the_reader_at_the_same_place_in_it(cx: &mut TestAppContext) {
+    use gpui_kit::{ListOffset, px};
+
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::ui::theme::install(cx);
+    });
+    let (store, session, view) = cx.update(|cx| {
+        let store = cx.new(|_| ChatStore::new(std::path::PathBuf::from(".")));
+        let session = session();
+        let view = cx.new(|cx| TranscriptView::new(store.clone(), session.clone(), cx));
+        (store, session, view)
+    });
+    let built = Rc::new(RefCell::new(None));
+    let built_in_window = built.clone();
+    let view_for_window = view.clone();
+    let (_, cx) = cx.add_window_view(move |window, cx| {
+        *built_in_window.borrow_mut() = Some(view_for_window.clone());
+        gpui_kit::component::Root::new(view_for_window, window, cx)
+    });
+    let _view = built.borrow_mut().take().expect("window built");
+    emit(cx, &store, &session, AgentEvent::TurnStarted);
+    emit(
+        cx,
+        &store,
+        &session,
+        AgentEvent::TextDelta {
+            delta: "A line of the long answer that is still being written.\n\n".repeat(150),
+        },
+    );
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        let _ = window.draw(cx);
+    });
+    let (key, index) = cx.update(|_, cx| {
+        let view = view.read(cx);
+        let index = view
+            .rows
+            .iter()
+            .position(|row| {
+                matches!(
+                    row,
+                    ChatRow::Assistant {
+                        streaming: true,
+                        ..
+                    }
+                )
+            })
+            .expect("streaming reply row");
+        (view.keys[index].clone(), index)
+    });
+    cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.scroller.update(cx, |scroller, cx| {
+                assert!(scroller.scroll_to_offset(
+                    ListOffset {
+                        item_ix: index,
+                        offset_in_item: px(24.),
+                    },
+                    cx,
+                ));
+            });
+        });
+    });
+    cx.update(|window, cx| {
+        let _ = window.draw(cx);
+    });
+    cx.update(|_, cx| {
+        let top = view.read(cx).scroller.read(cx).logical_scroll_top();
+        assert_eq!(
+            (top.item_ix, top.offset_in_item),
+            (index, px(24.)),
+            "the scroll took effect before the reply finished"
+        );
+    });
+    cx.update(|_, cx| {
+        store.update(cx, |store, cx| {
+            store.apply_event_for_test(&session, AgentEvent::TextEnded, cx);
+        });
+        view.update(cx, |view, cx| {
+            view.sync(cx);
+            let top = view.scroller.read(cx).logical_scroll_top();
+            assert_eq!(view.keys.get(top.item_ix), Some(&key));
+            assert_eq!(top.offset_in_item, px(24.));
+        });
+    });
+}
+
+#[gpui_kit::test]
 fn toggling_activity_and_tool_details_remembers_state(cx: &mut TestAppContext) {
     let (store, session) = cx.update(|cx| {
         gpui_kit::init(cx);

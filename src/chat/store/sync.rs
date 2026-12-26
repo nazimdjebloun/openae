@@ -176,6 +176,7 @@ pub(super) fn show_history(live: &mut LiveSession, page: Page, newest_id: i64) {
     live.oldest_seq = page.messages.first().map(|message| message.seq);
     live.has_older = page.has_older;
     live.began = page.began;
+    live.seams.clear();
     for message in &page.messages {
         push_stored(live, message);
     }

@@ -349,6 +349,10 @@ pub struct LiveSession {
     /// The user's message that began the turn the loaded entries start in the
     /// middle of, when it isn't loaded itself.
     pub began: Option<CanonicalMessage>,
+    /// Indices in `entries` where a page of older history was joined to what
+    /// was loaded before. A tool group never spans a seam, so loading an older
+    /// page leaves the rows it already showed as they were.
+    pub seams: Vec<usize>,
 }
 
 impl LiveSession {
@@ -384,7 +388,13 @@ impl LiveSession {
             has_older: false,
             oldest_seq: None,
             began: None,
+            seams: Vec::new(),
         }
+    }
+
+    /// Whether a page of older history begins at `index`.
+    pub fn starts_page(&self, index: usize) -> bool {
+        self.seams.binary_search(&index).is_ok()
     }
 
     /// Messages sent during the turn that the agent hasn't got to yet.

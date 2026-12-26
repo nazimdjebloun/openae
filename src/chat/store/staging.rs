@@ -393,6 +393,12 @@ fn add_older(live: &mut LiveSession, page: Page) {
         }
     }
     let added = entries.len();
+    if added > 0 {
+        for seam in &mut live.seams {
+            *seam += added;
+        }
+        live.seams.push(added);
+    }
     move_lines(live, |at| at + added);
     entries.append(&mut live.entries);
     persisted.append(&mut live.persisted);
