@@ -105,8 +105,10 @@ pub fn let_others_to_front() {
 /// Windows (acrylic/mica) and macOS blur natively. On Wayland the compositor
 /// must offer `ext-background-effect-v1` or `kde-blur` -- KDE Plasma does,
 /// GNOME/Mutter does not -- and X11 has no blur request without extra
-/// compositor setup. Without blur, a translucent window only shows the raw
-/// desktop through it, so openAE falls back to a solid surface.
+/// compositor setup. Without blur the window stays opaque; on Linux Glass
+/// paints a blurred wallpaper behind the cards instead (`ui::wallpaper`).
+/// `OPENAE_BLUR` forces the translucent window for a desktop that blurs some
+/// other way.
 pub fn blur_available() -> bool {
     #[cfg(any(target_os = "windows", target_os = "macos"))]
     {

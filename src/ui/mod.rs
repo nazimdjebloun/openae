@@ -9,6 +9,8 @@
 //! - `pictures`: previews of pictures on the disk, and the viewer they open in.
 //! - `window_effects`: what the OS draws around a window, such as its open
 //!   animation.
+//! - `wallpaper`: a blurred copy of the desktop wallpaper painted behind Glass
+//!   on Linux desktops whose compositor can't blur behind a window.
 //!
 //! Views take their styling from here, never from raw hex values or pixel
 //! counts.
