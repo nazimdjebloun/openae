@@ -1,0 +1,9 @@
+# Allows openAE's downloaded Chromium to use its unprivileged user-namespace
+# sandbox on Ubuntu 23.10+ without turning the sandbox off.
+abi <abi/4.0>,
+include <tunables/global>
+
+profile openae-chromium @{HOME}/.cache/openAE/browser/*/chrome-headless-shell-linux64/chrome-headless-shell flags=(unconfined) {
+  userns,
+  include if exists <local/openae-chromium>
+}

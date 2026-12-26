@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::process::Child;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Weak};
+use std::time::{Duration, Instant};
 
 use parking_lot::Mutex;
 use serde_json::{Value, json};
@@ -18,6 +19,8 @@ pub struct Engine {
     /// Every open page, by the browser's id for it.
     pages: Mutex<Vec<Weak<Page>>>,
     child: Mutex<Option<Child>>,
+    /// Chromium's last error output, for explaining why it didn't start.
+    errors: Arc<Mutex<String>>,
     ended: Arc<AtomicBool>,
     folder: PathBuf,
     /// The most pixels a page can have for each of its points.
@@ -63,6 +66,7 @@ impl Engine {
         args.push(format!("--user-data-dir={}", folder.display()));
         let started = pipe::start(program, &args)
             .map_err(|error| format!("Couldn't start the browser: {error}"))?;
+        let errors = started.errors.clone();
         let ended = Arc::new(AtomicBool::new(false));
         let engine = Arc::new_cyclic(|engine: &Weak<Self>| {
             let (engine, over) = (engine.clone(), ended.clone());
@@ -76,6 +80,7 @@ impl Engine {
                 connection,
                 pages: Mutex::default(),
                 child: Mutex::new(Some(started.child)),
+                errors,
                 ended,
                 folder: folder.to_path_buf(),
                 scale,
@@ -98,7 +103,10 @@ impl Engine {
         });
         match ready {
             Ok(_) => Ok(engine),
-            Err(error) => Err(format!("Couldn't start the browser: {error}")),
+            Err(error) => {
+                let details = last_errors(&engine.errors, &engine.child);
+                Err(start_failure(&error, &details))
+            }
         }
     }
 
@@ -223,5 +231,84 @@ impl Drop for Engine {
         let _ = std::thread::Builder::new()
             .name("openae-browser-end".to_owned())
             .spawn(clean_up);
+    }
+}
+
+/// Waits briefly for Chromium's error stream to arrive and gives what it had
+/// to say.
+fn last_errors(errors: &Mutex<String>, child: &Mutex<Option<Child>>) -> String {
+    let until = Instant::now() + Duration::from_millis(400);
+    loop {
+        let text = errors.lock().trim().to_owned();
+        if !text.is_empty() {
+            return text;
+        }
+        let exited = child
+            .lock()
+            .as_mut()
+            .and_then(|child| child.try_wait().ok().flatten())
+            .is_some();
+        if exited || Instant::now() >= until {
+            // Let the reader thread finish its last chunk after the exit.
+            std::thread::sleep(Duration::from_millis(30));
+            return errors.lock().trim().to_owned();
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// The reason a start failed, with Chromium's own words when it gave any and
+/// advice for the AppArmor restriction on Ubuntu.
+fn start_failure(error: &Trouble, details: &str) -> String {
+    let lower = details.to_ascii_lowercase();
+    if lower.contains("no usable sandbox") || lower.contains("apparmor") {
+        return "Couldn't start the browser: Chromium's sandbox was blocked by this computer. \
+                On Ubuntu 23.10 and newer, AppArmor blocks downloaded browsers until the \
+                openAE Chromium profile is installed; run `./build-linux.sh --install` and \
+                try again."
+            .to_owned();
+    }
+    let message = format!("Couldn't start the browser: {error}");
+    let detail = details
+        .lines()
+        .rev()
+        .map(str::trim)
+        .find(|line| !line.is_empty());
+    match detail {
+        Some(line) => {
+            let line: String = line.chars().take(300).collect();
+            format!("{message} ({line})")
+        }
+        None => message,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_blocked_sandbox_names_the_apparmor_fix() {
+        let error = Trouble::Gone;
+        let said = start_failure(
+            &error,
+            "FATAL:zygote_host_impl_linux.cc:145] No usable sandbox! If you are running on Ubuntu ...",
+        );
+        assert!(said.contains("AppArmor"), "{said}");
+        assert!(said.contains("--install"), "{said}");
+        assert!(!said.contains("No usable sandbox"), "{said}");
+    }
+
+    #[test]
+    fn other_start_failures_keep_the_last_error_line() {
+        let said = start_failure(&Trouble::Gone, "first line\nfatal: something specific\n");
+        assert_eq!(
+            said,
+            "Couldn't start the browser: the browser stopped (fatal: something specific)"
+        );
+        assert_eq!(
+            start_failure(&Trouble::Gone, ""),
+            "Couldn't start the browser: the browser stopped"
+        );
     }
 }
