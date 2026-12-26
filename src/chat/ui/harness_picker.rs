@@ -174,9 +174,26 @@ impl HarnessPicker {
         match store.models_read(kind) {
             ModelsRead::Reading => (format!("Reading {}'s models…", kind.label()).into(), false),
             ModelsRead::Failed => {
-                let why = store
-                    .provider_error(kind)
-                    .map(|error| agent::events::classify_error(&error, None))
+                let raw = store.provider_error(kind);
+                let missing = raw.as_deref().is_some_and(|error| {
+                    let error = error.to_ascii_lowercase();
+                    error.contains("not found")
+                        || error.contains("not installed")
+                        || error.contains("could not run")
+                });
+                if missing {
+                    return (
+                        format!(
+                            "{} isn't installed on this computer, so its models can't be read.",
+                            kind.label()
+                        )
+                        .into(),
+                        true,
+                    );
+                }
+                let why = raw
+                    .as_ref()
+                    .map(|error| agent::events::classify_error(error, None))
                     .map(|category| crate::chat::ui::transcript::error_copy(category).0);
                 let words = format!("{}'s models couldn't be read.", kind.label());
                 let words = match why {

@@ -93,6 +93,8 @@ struct PanelSnapshot {
     filed: Option<FiledAs>,
     /// Its message was sent and has not gone out yet.
     going_out: bool,
+    /// No model has been picked yet, so the chat can't send.
+    needs_model: bool,
 }
 
 /// Files and folders one message can carry.
@@ -673,6 +675,7 @@ impl ChatPanel {
             pending_model: pending.and_then(|pending| pending.model.clone()),
             filed: store.filed_as(&self.conversation_id),
             going_out: store.going_out(&self.conversation_id, cx).is_some(),
+            needs_model: store.needs_model(&self.conversation_id),
         })
     }
 }

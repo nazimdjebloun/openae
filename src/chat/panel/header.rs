@@ -254,6 +254,11 @@ pub(super) fn header_status(snapshot: &PanelSnapshot, now: i64) -> HeaderStatus 
         }
         _ => status("Needs input", Glyph::Ask, color::info()),
     };
+    // A chat with no model picked cannot send yet: say that instead of
+    // calling a draft "Ready".
+    if snapshot.needs_model && snapshot.execution.is_none() && snapshot.held.is_none() {
+        return status("No model", Glyph::Draft, color::draft());
+    }
     let retrying = || match &snapshot.status {
         limit if limited(limit) => status("Limit hit", Glyph::Limit(1.), color::warning()),
         SessionLiveStatus::Retrying { attempt, .. } => status(
