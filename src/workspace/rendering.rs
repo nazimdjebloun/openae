@@ -203,7 +203,15 @@ impl Workspace {
         if self.project_id.is_none() {
             return self.no_project_prompt(cx);
         }
-        if self.dock.read(cx).is_empty(DockPlacement::Center, cx) {
+        // The dock stays mounted from the start, with the empty state over it:
+        // opening the first file then adds a tab instead of rebuilding half
+        // the window.
+        let empty = self.dock.read(cx).is_empty(DockPlacement::Center, cx);
+        let mut well = div()
+            .size_full()
+            .relative()
+            .child(self.dock.clone().into_any_element());
+        if empty {
             // The hint names what the sidebar can actually do right now.
             let hint = match self.panel {
                 Panel::Files => "Pick a file in the explorer.",
@@ -211,11 +219,14 @@ impl Workspace {
                 Panel::GitHub => "Open a pull request, issue or CI run from the GitHub panel.",
                 Panel::Chats => "Start a new conversation with +, or open a file.",
             };
-            return ui::empty_state(IconName::FolderOpen, "Nothing open", hint)
-                .child(new_tab::buttons())
-                .into_any_element();
+            well = well.child(
+                div().absolute().inset_0().occlude().child(
+                    ui::empty_state(IconName::FolderOpen, "Nothing open", hint)
+                        .child(new_tab::buttons()),
+                ),
+            );
         }
-        self.dock.clone().into_any_element()
+        well.into_any_element()
     }
 
     /// Shown when there are no projects to open: add an existing folder or
@@ -355,5 +366,45 @@ impl Workspace {
                     .ok();
             },
         ))
+    }
+
+    /// The settings view as a modal card over the whole window, with a scrim
+    /// that keeps the workspace behind it from answering.
+    pub(super) fn settings_overlay(&self) -> Option<Div> {
+        let (panel, _) = self.settings_panel.as_ref()?;
+        let extent = size::settings_window();
+        Some(
+            div()
+                .absolute()
+                .inset_0()
+                .size_full()
+                .occlude()
+                .flex()
+                .items_center()
+                .justify_center()
+                .p(space::s4())
+                .bg(color::dialog_backdrop())
+                .on_mouse_down(gpui_kit::MouseButton::Left, |_, _, cx| {
+                    cx.stop_propagation();
+                })
+                .child(
+                    div()
+                        .w(extent.width)
+                        .h(extent.height)
+                        .max_w_full()
+                        .max_h_full()
+                        .flex()
+                        .rounded(crate::ui::radius::XL)
+                        .border_1()
+                        .border_color(color::border())
+                        .bg(color::window_opaque())
+                        .shadow_lg()
+                        .overflow_hidden()
+                        .on_mouse_down(gpui_kit::MouseButton::Left, |_, _, cx| {
+                            cx.stop_propagation();
+                        })
+                        .child(panel.clone()),
+                ),
+        )
     }
 }

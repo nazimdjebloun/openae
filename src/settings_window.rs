@@ -19,9 +19,9 @@ use gpui_kit::component::{Icon, IndexPath, TitleBar, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Animation, AnimationExt as _, AnyWindowHandle, App, Bounds, Div, Entity, FocusHandle,
-    Focusable, FontWeight, KeyDownEvent, Role, Stateful, Subscription, Window, WindowBounds,
-    WindowControlArea, WindowKind, WindowOptions, div, ease_out_quint, point,
+    Animation, AnimationExt as _, AnyWindowHandle, App, Bounds, Div, Entity, EventEmitter,
+    FocusHandle, Focusable, FontWeight, KeyDownEvent, Role, ScrollHandle, Stateful, Subscription,
+    Window, WindowBounds, WindowControlArea, WindowKind, WindowOptions, div, ease_out_quint, point,
 };
 
 use crate::chat::store::HarnessKind;
@@ -52,14 +52,27 @@ mod themes;
 mod updates;
 mod worktrees;
 
-/// Opens the settings window over `parent`, centered on it. The window is
-/// modal: the workspace takes no input until it closes.
-pub fn open(parent: &Window, settings: Entity<SettingsStore>, cx: &mut App) {
-    open_at(parent, settings, Category::General, cx);
+/// A settings view to draw inside the workspace window, as a modal overlay.
+pub fn embedded(
+    settings: Entity<SettingsStore>,
+    category: Category,
+    window: &mut Window,
+    cx: &mut App,
+) -> Entity<SettingsWindow> {
+    let over = window.window_handle();
+    let account = GitHubAccount::global(cx);
+    let provider_store = ProviderStore::global(cx);
+    cx.new(|cx| {
+        let mut this = SettingsWindow::new(window, settings, account, provider_store, category, cx);
+        this.embedded = true;
+        this.over = Some(over);
+        this
+    })
 }
 
 /// Opens the settings window on `category` (e.g. Providers, from the usage
-/// meter's empty state).
+/// meter's empty state), centered over `parent`. Used by windows that cannot
+/// host the overlay themselves (the Usage window).
 pub fn open_at(parent: &Window, settings: Entity<SettingsStore>, category: Category, cx: &mut App) {
     // Bounds are read on the parent's display; off every display, the OS
     // picks a place instead.
@@ -79,7 +92,7 @@ pub fn open_at(parent: &Window, settings: Entity<SettingsStore>, category: Categ
         }
     }
     let origin = parent.center() - point(extent.width / 2., extent.height / 2.);
-    let options = WindowOptions {
+    let options = crate::ui::window_identity::identify(WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::new(origin, extent))),
         window_min_size: Some(gpui_kit::size(gpui_kit::px(720.), gpui_kit::px(520.))),
         display_id,
@@ -88,7 +101,7 @@ pub fn open_at(parent: &Window, settings: Entity<SettingsStore>, category: Categ
         is_minimizable: false,
         window_background: crate::ui::theme::backdrop(),
         ..TitleBar::window_options()
-    };
+    });
     let account = GitHubAccount::global(cx);
     let provider_store = ProviderStore::global(cx);
     gpui_kit::open_window(options, cx, move |window, cx| {
@@ -109,7 +122,15 @@ pub fn open_at(parent: &Window, settings: Entity<SettingsStore>, category: Categ
     .detach_and_log_err(cx);
 }
 
+/// Sent when the settings view closes, so the window hosting it as an
+/// overlay can take it down and give focus back.
+pub struct SettingsClosed;
+
+impl EventEmitter<SettingsClosed> for SettingsWindow {}
+
 pub struct SettingsWindow {
+    /// Drawn inside the workspace window rather than in a window of its own.
+    embedded: bool,
     focus: FocusHandle,
     category: Category,
     search: Entity<InputState>,
@@ -129,6 +150,9 @@ pub struct SettingsWindow {
     /// Which provider cards show their raw catalog error, in the same order.
     provider_errors_open: [bool; 3],
     opacity: Entity<SliderState>,
+    /// The right-hand page's scroll position, back at the top on each new
+    /// category or search.
+    page_scroll: ScrollHandle,
     sidebar_width: Entity<SliderState>,
     ui_font: Entity<SelectState<Vec<&'static str>>>,
     code_font: Entity<SelectState<Vec<&'static str>>>,
@@ -314,12 +338,30 @@ impl SettingsWindow {
         updates.update(cx, |updates, cx| updates.reread(cx));
         let updates_changed = cx.observe(&updates, |_, _, cx| cx.notify());
         let provider_store_changed = cx.observe(&provider_store, |_, _, cx| cx.notify());
-        // "Search settings" filters the nav and the General page's rows.
-        let search_changed = cx.subscribe(&search, |_, _, event: &InputEvent, cx| {
-            if matches!(event, InputEvent::Change) {
-                cx.notify();
-            }
-        });
+        // "Search settings" filters the nav and the pages' rows. When the
+        // current page has nothing that matches, move to the first that does.
+        let search_changed = cx.subscribe_in(
+            &search,
+            window,
+            |this, _, event: &InputEvent, window, cx| {
+                if !matches!(event, InputEvent::Change) {
+                    return;
+                }
+                let query = this.search_query(cx);
+                this.page_scroll.set_offset(gpui_kit::Point::default());
+                if !query.is_empty()
+                    && this.category != Category::Keybindings
+                    && !this.category.matches(&query)
+                    && let Some(first) = Category::ALL
+                        .into_iter()
+                        .find(|category| category.matches(&query))
+                {
+                    this.choose_category(first, window, cx);
+                } else {
+                    cx.notify();
+                }
+            },
+        );
         // The app window stays on glass while this window has focus.
         let activation = cx.observe_window_activation(window, |this, window, _| {
             if !this.closing {
@@ -338,6 +380,7 @@ impl SettingsWindow {
             })
         };
         let mut this = Self {
+            embedded: false,
             focus,
             category,
             search,
@@ -349,6 +392,7 @@ impl SettingsWindow {
             provider_models_open: [false; 3],
             provider_errors_open: [false; 3],
             opacity,
+            page_scroll: ScrollHandle::new(),
             sidebar_width,
             ui_font,
             code_font,
@@ -384,9 +428,14 @@ impl SettingsWindow {
     }
 
     /// Closes the window, with the OS fade-out back on so it doesn't just
-    /// vanish.
-    fn close(&mut self, window: &mut Window) {
+    /// vanish. An embedded settings view tells its host instead.
+    fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.closing = true;
+        if self.embedded {
+            cx.emit(SettingsClosed);
+            cx.notify();
+            return;
+        }
         window_effects::set_system_transitions(window, true);
         window.remove_window();
     }
@@ -417,7 +466,9 @@ impl SettingsWindow {
                     .flex_shrink_0()
                     .px(space::s4())
                     .items_center()
-                    .window_control_area(WindowControlArea::Drag)
+                    .when(!self.embedded, |header| {
+                        header.window_control_area(WindowControlArea::Drag)
+                    })
                     .text_size(text::lg())
                     .font_weight(FontWeight::MEDIUM)
                     .child("Settings"),
@@ -439,9 +490,9 @@ impl SettingsWindow {
                         .into_iter()
                         .filter(|category| {
                             query.is_empty()
-                                || *category == self.category
-                                || category.label().to_lowercase().contains(&query)
-                                || category.summary().to_lowercase().contains(&query)
+                                || (*category == Category::Keybindings
+                                    && *category == self.category)
+                                || category.matches(&query)
                         })
                         .map(|category| self.nav_item(category, cx)),
                 ),
@@ -481,18 +532,9 @@ impl SettingsWindow {
                         .hover(|item| item.bg(color::hover()).text_color(color::text()))
                 }
             })
-            .on_click(cx.listener(move |this, _, window, cx| {
-                this.category = category;
-                match category {
-                    Category::General => this.load_models(cx),
-                    Category::Providers => this
-                        .provider_store
-                        .update(cx, |store, cx| store.ensure_loaded(cx)),
-                    Category::Worktrees => this.load_worktrees(window, cx),
-                    _ => {}
-                }
-                cx.notify();
-            }))
+            .on_click(
+                cx.listener(move |this, _, window, cx| this.choose_category(category, window, cx)),
+            )
             .child(
                 Icon::new(category.icon())
                     .size(size::icon())
@@ -503,6 +545,24 @@ impl SettingsWindow {
                     }),
             )
             .child(category.label())
+    }
+
+    /// Shows `category`: starts its page at the top and does what the page
+    /// needs before it can draw.
+    fn choose_category(&mut self, category: Category, window: &mut Window, cx: &mut Context<Self>) {
+        if self.category != category {
+            self.category = category;
+            self.page_scroll.set_offset(gpui_kit::Point::default());
+            match category {
+                Category::General => self.load_models(cx),
+                Category::Providers => self
+                    .provider_store
+                    .update(cx, |store, cx| store.ensure_loaded(cx)),
+                Category::Worktrees => self.load_worktrees(window, cx),
+                _ => {}
+            }
+        }
+        cx.notify();
     }
 
     fn page(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -528,7 +588,9 @@ impl SettingsWindow {
                             .flex_1()
                             .h_full()
                             .items_center()
-                            .window_control_area(WindowControlArea::Drag)
+                            .when(!self.embedded, |header| {
+                                header.window_control_area(WindowControlArea::Drag)
+                            })
                             .text_size(text::lg())
                             .font_weight(FontWeight::MEDIUM)
                             .child(category.label()),
@@ -539,7 +601,7 @@ impl SettingsWindow {
                             .ghost()
                             .small()
                             .tooltip("Close (Esc)")
-                            .on_click(cx.listener(|this, _, window, _| this.close(window))),
+                            .on_click(cx.listener(|this, _, window, cx| this.close(window, cx))),
                     ),
             )
             .child(
@@ -547,6 +609,7 @@ impl SettingsWindow {
                     .id("settings-page")
                     .flex_1()
                     .min_h_0()
+                    .track_scroll(&self.page_scroll)
                     .overflow_y_scrollbar()
                     .child(
                         v_flex()
@@ -617,14 +680,18 @@ impl Render for SettingsWindow {
         h_flex()
             .size_full()
             .track_focus(&self.focus)
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, _| {
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 if event.keystroke.key == "escape" {
-                    this.close(window);
+                    this.close(window, cx);
                 }
             }))
             .text_color(color::text())
             .text_size(text::base())
-            .bg(color::settings_veil())
+            .bg(if self.embedded {
+                color::window_opaque()
+            } else {
+                color::settings_veil()
+            })
             .child(self.nav(cx))
             .child(self.page(window, cx))
             // Runs once, as the window opens over its frosted backdrop.

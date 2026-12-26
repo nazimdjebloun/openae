@@ -94,6 +94,14 @@ actions!(
     ]
 );
 
+actions!(
+    command_palette,
+    [
+        /// Close the command palette, whatever its query holds.
+        DismissCommandPalette,
+    ]
+);
+
 /// One command: what it runs, how it is listed, and its default keys.
 pub struct CommandSpec {
     /// Builds the action the command dispatches.
@@ -536,6 +544,13 @@ pub fn init(cx: &mut App) {
     cx.bind_keys(bindings);
     cx.bind_keys(terminal_bindings());
     cx.bind_keys(browser_bindings());
+    // Escape closes the palette in one press, also while a query is typed;
+    // gpui-component's own Escape binding only clears the query first.
+    cx.bind_keys([KeyBinding::new(
+        "escape",
+        DismissCommandPalette,
+        Some("Command"),
+    )]);
     if cfg!(target_os = "macos") {
         cx.bind_keys(mac_bindings());
     }

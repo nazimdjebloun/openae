@@ -293,6 +293,15 @@ impl FileView {
                     })
                 },
             );
+        } else {
+            // Build the editor after this update, never inside a draw: the
+            // first file of a session used to pause the whole frame here.
+            cx.defer_in(window, |this, window, cx| {
+                if this.editor.is_none() && this.text.is_some() {
+                    this.build_editor(window, cx);
+                    cx.notify();
+                }
+            });
         }
         cx.notify();
     }
@@ -406,10 +415,7 @@ impl LineDecorationProvider for Band {
 }
 
 impl Render for FileView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self.editor.is_none() && self.text.is_some() {
-            self.build_editor(window, cx);
-        }
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let state = self
             .documents
             .read(cx)

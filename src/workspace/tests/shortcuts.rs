@@ -165,6 +165,17 @@ fn escape_closes_the_palette(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn escape_closes_the_palette_with_a_query(cx: &mut TestAppContext) {
+    let (workspace, cx, _dir) = open_workspace(cx);
+    press(&workspace, cx, workspace_root, "ctrl-shift-p");
+    cx.update(|window, cx| window.input("close", cx));
+    cx.run_until_parked();
+    cx.update(|window, cx| window.press("escape", cx));
+    cx.run_until_parked();
+    assert!(read(&workspace, cx, |ws, _| ws.palette.is_none()));
+}
+
+#[gpui_kit::test]
 fn rail_button_and_shortcut_share_a_handler(cx: &mut TestAppContext) {
     let (workspace, cx, _dir) = open_workspace(cx);
     // The open panel's own button hides the sidebar.
@@ -176,13 +187,21 @@ fn rail_button_and_shortcut_share_a_handler(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn the_settings_rail_button_opens_the_settings_window(cx: &mut TestAppContext) {
-    let (_workspace, cx, _dir) = open_workspace(cx);
+fn the_settings_rail_button_opens_the_settings_overlay(cx: &mut TestAppContext) {
+    let (workspace, cx, _dir) = open_workspace(cx);
     let windows = |cx: &mut VisualTestContext| cx.update(|_, cx| cx.windows().len());
     assert_eq!(windows(cx), 1);
     cx.update(|window, cx| window.click("rail-settings", cx));
     cx.run_until_parked();
-    assert_eq!(windows(cx), 2);
+    assert_eq!(
+        windows(cx),
+        1,
+        "settings is an overlay in the workspace window"
+    );
+    assert!(read(&workspace, cx, |ws, _| ws.settings_panel.is_some()));
+    cx.update(|window, cx| window.press("escape", cx));
+    cx.run_until_parked();
+    assert!(read(&workspace, cx, |ws, _| ws.settings_panel.is_none()));
 }
 
 /// Keys are declared only in `commands.rs`.

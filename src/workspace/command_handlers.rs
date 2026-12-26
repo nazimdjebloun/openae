@@ -6,12 +6,13 @@ use gpui_kit::prelude::*;
 use gpui_kit::{Div, Focusable, Window};
 
 use crate::commands::{
-    CloseAllTabs, CloseTab, CollapseFolders, CommandPalette, FocusPane1, FocusPane2, FocusPane3,
-    MoveTabToNextPane, NewBrowserTab, NewChat, NewTerminal, NextTab, OpenDesignSystem, OpenDiff,
-    OpenFolder, OpenLatestRun, OpenRepositoryOverview, OpenSettings, OpenUsage, PreviousTab,
-    RefreshSourceControl, ShowChats, ShowExplorer, ShowFileHistory, ShowGitHub, ShowGitHubCi,
-    ShowHistory, ShowLineCommit, ShowSourceControl, ShowWorktrees, SplitDown, SplitRight, StageAll,
-    ToggleDiffMode, ToggleDiffWrap, ToggleInlineBlame, TogglePreview, ToggleSidebar, UnstageAll,
+    CloseAllTabs, CloseTab, CollapseFolders, CommandPalette, DismissCommandPalette, FocusPane1,
+    FocusPane2, FocusPane3, MoveTabToNextPane, NewBrowserTab, NewChat, NewTerminal, NextTab,
+    OpenDesignSystem, OpenDiff, OpenFolder, OpenLatestRun, OpenRepositoryOverview, OpenSettings,
+    OpenUsage, PreviousTab, RefreshSourceControl, ShowChats, ShowExplorer, ShowFileHistory,
+    ShowGitHub, ShowGitHubCi, ShowHistory, ShowLineCommit, ShowSourceControl, ShowWorktrees,
+    SplitDown, SplitRight, StageAll, ToggleDiffMode, ToggleDiffWrap, ToggleInlineBlame,
+    TogglePreview, ToggleSidebar, UnstageAll,
 };
 use crate::git::repo_store::GitWrite;
 use crate::github::panel::GitHubTab;
@@ -48,6 +49,53 @@ impl Workspace {
         cx.notify();
     }
 
+    // Settings overlay -------------------------------------------------------
+
+    pub(super) fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // The overlay opens over the pointer, so this window never sees the
+        // rail button leave: drop the button's tooltip.
+        self.rail_tooltip_key = self.rail_tooltip_key.wrapping_add(1);
+        if let Some((panel, previous)) = self.settings_panel.as_ref() {
+            let focus = panel.focus_handle(cx);
+            let _ = previous;
+            window.focus(&focus, cx);
+            cx.notify();
+            return;
+        }
+        let previous = window.focused(cx);
+        let panel = crate::settings_window::embedded(
+            self.settings.clone(),
+            crate::settings_window::Category::General,
+            window,
+            cx,
+        );
+        cx.subscribe_in(
+            &panel,
+            window,
+            |this, _, _: &crate::settings_window::SettingsClosed, window, cx| {
+                this.close_settings(window, cx);
+            },
+        )
+        .detach();
+        let focus = panel.focus_handle(cx);
+        window.focus(&focus, cx);
+        self.settings_panel = Some((panel, previous));
+        cx.notify();
+    }
+
+    pub(super) fn close_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((panel, previous)) = self.settings_panel.take() else {
+            return;
+        };
+        if panel.focus_handle(cx).contains_focused(window, cx) {
+            match previous {
+                Some(previous) => window.focus(&previous, cx),
+                None => window.focus(&self.focus, cx),
+            }
+        }
+        cx.notify();
+    }
+
     // Commands ---------------------------------------------------------------
 
     /// Registers a handler for every command in [`COMMANDS`](crate::commands::COMMANDS).
@@ -55,13 +103,12 @@ impl Workspace {
         root.on_action(cx.listener(|this, _: &CommandPalette, window, cx| {
             this.toggle_palette(window, cx);
         }))
+        .on_action(cx.listener(|this, _: &DismissCommandPalette, window, cx| {
+            this.close_palette(window, cx);
+        }))
         .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| this.toggle_sidebar(cx)))
         .on_action(cx.listener(|this, _: &OpenSettings, window, cx| {
-            // The settings window opens over the pointer, so this window
-            // never sees it leave the button: drop the button's tooltip.
-            this.rail_tooltip_key = this.rail_tooltip_key.wrapping_add(1);
-            cx.notify();
-            crate::settings_window::open(window, this.settings.clone(), cx);
+            this.open_settings(window, cx);
         }))
         .on_action(cx.listener(|this, _: &OpenUsage, window, cx| {
             this.rail_tooltip_key = this.rail_tooltip_key.wrapping_add(1);

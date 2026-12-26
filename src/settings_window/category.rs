@@ -92,4 +92,71 @@ impl Category {
     pub(super) fn element_id(self) -> ElementId {
         ("settings-category", self as usize).into()
     }
+
+    /// Whether this page has anything matching `query` (lower-cased): its
+    /// name, its summary, or any setting on it.
+    pub(super) fn matches(self, query: &str) -> bool {
+        if query.is_empty() {
+            return true;
+        }
+        self.label().to_lowercase().contains(query)
+            || self.summary().to_lowercase().contains(query)
+            || self.search_terms().contains(query)
+    }
+
+    /// The settings on the page, lower-cased, for the search box. Keybindings
+    /// are matched by command and keys in their own page instead.
+    fn search_terms(self) -> &'static str {
+        match self {
+            Self::General => {
+                "appearance theme dark light system accent color colors custom theme colors \
+                 window opacity glass solid backdrop material usage invert usage values layout \
+                 sidebar position density sidebar gap card gap tab close button status bar \
+                 reduce motion typography interface font interface font size code font code font \
+                 size line height font ligatures startup reopen the last project restore tabs \
+                 layout chats default chat model send messages while the agent works sum up long \
+                 chats switching agents show the agent's steps unfolded warn when a usage limit \
+                 is near mark openae chats in other apps"
+            }
+            Self::Providers => {
+                "agent harnesses versions accounts default models usage access check for agent \
+                 updates check now reset all refresh claude codex opencode provider enabled sign \
+                 in not installed default model default permissions allow fetching usage \
+                 usage limits background service stop service models effort"
+            }
+            Self::Themes => {
+                "appearance saved themes presets every color midnight catppuccin tokyo night nord \
+                 gruvbox rose pine everforest theme"
+            }
+            Self::Files => {
+                "sidebar explorer resizable sidebar sidebar width show ignored files ignored \
+                 gitignore show build folders build folders target node_modules sort folders by \
+                 name recently modified extension open files on single click double click"
+            }
+            Self::SourceControl => {
+                "local git fetching auto-fetch auto fetch every 3 min every 10 min every 30 min \
+                 diff default diff view inline side by side wrap long lines inline blame blame \
+                 ask before discarding discard confirm discard"
+            }
+            Self::Worktrees => {
+                "worktrees new worktrees folder for worktrees worktree folder current place disk \
+                 space"
+            }
+            Self::GitHub => {
+                "github account accounts sign in personal access token token repositories issues \
+                 pull requests"
+            }
+            Self::Terminal => {
+                "terminal shell fonts text font icon font symbols nerd font scrollback history \
+                 agents can use my terminals terminal"
+            }
+            Self::Browser => {
+                "browser agents can use my browser tabs chromium download browser disk"
+            }
+            Self::Keybindings => "shortcuts keybindings keys",
+            Self::About => {
+                "version credits developer options licenses design system in the sidebar about"
+            }
+        }
+    }
 }

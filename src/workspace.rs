@@ -208,6 +208,11 @@ pub struct Workspace {
     focus: FocusHandle,
     /// The open command palette, and what had focus before it opened.
     palette: Option<(Entity<CommandState>, Option<FocusHandle>)>,
+    /// The open settings overlay, and what had focus before it opened.
+    settings_panel: Option<(
+        Entity<crate::settings_window::SettingsWindow>,
+        Option<FocusHandle>,
+    )>,
     /// Bounds and the debounced save that writes them back out.
     persist: persist::Persistence,
     /// The user agreed to close the window and lose what is unsaved.
@@ -678,6 +683,7 @@ impl Workspace {
             agent_tabs: agent_tabs::AgentTabs::default(),
             focus,
             palette: None,
+            settings_panel: None,
             persist: persist::Persistence {
                 bounds: Some(persist::bounds_state(window)),
                 moved: false,
@@ -897,6 +903,7 @@ pub(super) fn window_title(project: Option<&Project>, checkout: Option<&Checkout
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = self.palette(cx);
+        let settings = self.settings_overlay();
         let (sidebar_on_right, status_bar) = ui::runtime::with(|runtime| {
             (
                 runtime.sidebar_side == SidebarSide::Right,
@@ -904,11 +911,15 @@ impl Render for Workspace {
             )
         });
         let has_project = self.project_id.is_some() && self.missing.is_none();
-        // The window root already paints the glass tint behind this.
-        let root = v_flex()
-            .size_full()
-            .key_context(crate::commands::CONTEXT)
-            .track_focus(&self.focus);
+        // The window root already paints the glass tint behind this. While
+        // the settings overlay is open it owns the keyboard, so the workspace's
+        // shortcuts stay behind it.
+        let root = v_flex().size_full().relative().track_focus(&self.focus);
+        let root = if self.settings_panel.is_some() {
+            root
+        } else {
+            root.key_context(crate::commands::CONTEXT)
+        };
         let main = ui::main_card()
             .flex_1()
             .min_w_0()
@@ -986,6 +997,7 @@ impl Render for Workspace {
             .text_size(text::base())
             .child(self.title_bar(cx))
             .child(body)
+            .children(settings)
             .children(
                 self.tab_menu
                     .as_ref()

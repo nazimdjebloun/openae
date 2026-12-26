@@ -274,6 +274,60 @@ fn provider_page_lists_every_provider_and_edits_its_settings(cx: &mut TestAppCon
     assert!(restored.usage_allowed("claude"));
 }
 
+#[test]
+fn search_finds_settings_on_other_pages() {
+    assert!(Category::General.matches("opacity"));
+    assert!(Category::General.matches("window opacity"));
+    assert!(Category::SourceControl.matches("inline blame"));
+    assert!(Category::Files.matches("ignored files"));
+    assert!(Category::Providers.matches("usage limits"));
+    assert!(!Category::About.matches("opacity"));
+}
+
+#[gpui_kit::test]
+fn searching_from_another_page_opens_the_matching_one(cx: &mut TestAppContext) {
+    let (view, cx) = open_settings(cx);
+    cx.run_until_parked();
+    view.update(cx, |view, cx| {
+        view.category = Category::About;
+        view.page_scroll
+            .set_offset(gpui_kit::point(gpui_kit::px(0.), gpui_kit::px(120.)));
+        cx.notify();
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        let search = view.read(cx).search.clone();
+        let focus = search.read(cx).focus_handle(cx);
+        window.focus(&focus, cx);
+        window.input("opacity", cx);
+    });
+    cx.run_until_parked();
+    view.read_with(cx, |view, _| {
+        assert_eq!(view.category, Category::General);
+        assert_eq!(view.page_scroll.offset().y, gpui_kit::px(0.));
+    });
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+    });
+}
+
+#[gpui_kit::test]
+fn switching_pages_starts_at_the_top(cx: &mut TestAppContext) {
+    let (view, cx) = open_settings(cx);
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.page_scroll
+                .set_offset(gpui_kit::point(gpui_kit::px(0.), gpui_kit::px(240.)));
+            view.choose_category(Category::Providers, window, cx);
+        });
+    });
+    view.read_with(cx, |view, _| {
+        assert_eq!(view.category, Category::Providers);
+        assert_eq!(view.page_scroll.offset().y, gpui_kit::px(0.));
+    });
+}
+
 #[gpui_kit::test]
 fn keybindings_search_matches_by_keys_and_themes_apply_a_preset(cx: &mut TestAppContext) {
     let (view, cx) = open_settings(cx);

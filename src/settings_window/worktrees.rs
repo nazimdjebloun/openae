@@ -397,7 +397,7 @@ impl SettingsWindow {
         cx.subscribe_in(&page, window, |this, _, open: &OpenWorktree, window, cx| {
             let (path, new_window) = (open.path.clone(), open.new_window);
             if let Some((target, workspace)) = this.workspace(cx) {
-                this.close(window);
+                this.close(window, cx);
                 cx.defer(move |cx| {
                     target
                         .update(cx, |_, window, cx| {
