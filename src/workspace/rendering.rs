@@ -215,7 +215,10 @@ impl Workspace {
             // The hint names what the sidebar can actually do right now.
             let hint = match self.panel {
                 Panel::Files => "Pick a file in the explorer.",
-                Panel::SourceControl => "Pick a changed file in Source Control to see its diff.",
+                Panel::SourceControl if self.source_control.read(cx).has_repo(cx) => {
+                    "Pick a changed file in Source Control to see its diff."
+                }
+                Panel::SourceControl => "Pick a file in the explorer.",
                 Panel::GitHub => "Open a pull request, issue or CI run from the GitHub panel.",
                 Panel::Chats => "Start a new conversation with +, or open a file.",
             };
