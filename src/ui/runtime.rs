@@ -791,18 +791,19 @@ impl Runtime {
     pub fn apply(&mut self, settings: &Settings, system_light: bool) {
         self.mode = settings.theme.appearance(system_light);
         let colors = settings.colors(self.mode);
+        let backdrop = effective_backdrop(settings.backdrop);
         // What the colors are goes over what the theme calls itself: dark
         // surfaces need light icons, glass and controls whatever its name.
         self.palette = Palette::resolve(
             colors.appearance().unwrap_or(self.mode),
             settings.accent,
             settings.opacity,
-            settings.backdrop,
+            backdrop,
         );
         apply_custom_colors(&mut self.palette, &colors);
         self.palette.preview_dark = preview(&settings.preset_colors(Appearance::Dark));
         self.palette.preview_light = preview(&settings.preset_colors(Appearance::Light));
-        self.backdrop = settings.backdrop;
+        self.backdrop = backdrop;
         self.density = settings.density.scale();
         self.card_gap = f32::from(settings.card_gap.pixels());
         self.ui_scale = f32::from(settings.ui_font_size) / 13.0;
@@ -819,6 +820,16 @@ impl Runtime {
         self.line_height = settings.line_height.factor();
         self.ligatures = settings.ligatures;
         self.reduced_motion = settings.reduce_motion;
+    }
+}
+
+/// What the window can really be made of: glass needs a desktop that blurs
+/// behind it, otherwise it stays solid.
+fn effective_backdrop(backdrop: BackdropPref) -> BackdropPref {
+    if backdrop == BackdropPref::Solid || super::window_effects::blur_available() {
+        backdrop
+    } else {
+        BackdropPref::Solid
     }
 }
 

@@ -170,8 +170,12 @@ pub mod color {
     }
 
     /// Laid over the glass of the settings window, so it shows less through
-    /// than the app behind it and stays easy to read.
+    /// than the app behind it and stays easy to read. Solid where the desktop
+    /// doesn't blur behind windows.
     pub fn settings_veil() -> Rgba {
+        if !crate::ui::window_effects::blur_available() {
+            return window_opaque();
+        }
         Rgba {
             a: 0.45,
             ..window_opaque()

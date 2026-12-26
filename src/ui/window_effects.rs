@@ -100,6 +100,46 @@ pub fn let_others_to_front() {
     imp::let_others_to_front();
 }
 
+/// Whether the desktop can blur what is behind a window.
+///
+/// Windows (acrylic/mica) and macOS blur natively. On Wayland the compositor
+/// must offer `ext-background-effect-v1` or `kde-blur` -- KDE Plasma does,
+/// GNOME/Mutter does not -- and X11 has no blur request without extra
+/// compositor setup. Without blur, a translucent window only shows the raw
+/// desktop through it, so openAE falls back to a solid surface.
+pub fn blur_available() -> bool {
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
+    {
+        true
+    }
+    #[cfg(target_os = "linux")]
+    {
+        linux_blur_available()
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+    {
+        false
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn linux_blur_available() -> bool {
+    match std::env::var("OPENAE_BACKDROP").as_deref() {
+        Ok("blur" | "mica" | "mica-alt" | "transparent") => return true,
+        Ok("opaque") => return false,
+        _ => {}
+    }
+    if std::env::var_os("OPENAE_BLUR").is_some_and(|value| value != "0") {
+        return true;
+    }
+    let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some()
+        || std::env::var("XDG_SESSION_TYPE").is_ok_and(|kind| kind.eq_ignore_ascii_case("wayland"));
+    let desktop = std::env::var("XDG_CURRENT_DESKTOP")
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    wayland && (desktop.contains("kde") || desktop.contains("plasma"))
+}
+
 #[cfg(target_os = "windows")]
 mod imp {
     use gpui_kit::{App, Bounds, Pixels, Window, WindowBackgroundAppearance};

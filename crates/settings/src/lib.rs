@@ -251,7 +251,11 @@ impl Default for Settings {
             theme: ThemePref::Dark,
             accent: 0,
             opacity: 70,
-            backdrop: BackdropPref::Acrylic,
+            backdrop: if cfg!(any(target_os = "linux", target_os = "freebsd")) {
+                BackdropPref::Solid
+            } else {
+                BackdropPref::Acrylic
+            },
             sidebar_side: SidebarSide::Left,
             density: Density::Default,
             card_gap: SidebarGap::Medium,

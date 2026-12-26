@@ -22,19 +22,30 @@ use crate::ui::InteractionExt as _;
 use crate::ui::tokens::radius;
 use crate::ui::{color, fonts, runtime, size, space, text};
 
-/// Acrylic and Mica are what Windows has. Others blur what is behind.
-const BACKDROPS: Choices<BackdropPref> = if cfg!(windows) {
-    &[
-        ("Acrylic", BackdropPref::Acrylic),
-        ("Mica", BackdropPref::Mica),
-        ("Solid", BackdropPref::Solid),
-    ]
-} else {
-    &[
-        ("Glass", BackdropPref::Acrylic),
-        ("Solid", BackdropPref::Solid),
-    ]
-};
+/// Acrylic and Mica are what Windows has. Elsewhere Glass only when the
+/// desktop can blur behind a window (KDE Plasma on Wayland); otherwise Solid.
+const WINDOWS_BACKDROPS: Choices<BackdropPref> = &[
+    ("Acrylic", BackdropPref::Acrylic),
+    ("Mica", BackdropPref::Mica),
+    ("Solid", BackdropPref::Solid),
+];
+const GLASS_BACKDROPS: Choices<BackdropPref> = &[
+    ("Glass", BackdropPref::Acrylic),
+    ("Solid", BackdropPref::Solid),
+];
+const SOLID_BACKDROPS: Choices<BackdropPref> = &[("Solid", BackdropPref::Solid)];
+
+/// The material the Background material row shows as chosen: Glass counts as
+/// Solid where the desktop doesn't blur behind windows.
+fn shown_backdrop(settings: &Settings) -> BackdropPref {
+    if cfg!(not(windows)) && !crate::ui::window_effects::blur_available() {
+        return BackdropPref::Solid;
+    }
+    match settings.backdrop {
+        BackdropPref::Mica if cfg!(not(windows)) => BackdropPref::Acrylic,
+        backdrop => backdrop,
+    }
+}
 
 const SIDES: Choices<SidebarSide> = &[("Left", SidebarSide::Left), ("Right", SidebarSide::Right)];
 
@@ -131,29 +142,54 @@ impl SettingsWindow {
                 cx,
             ),
         );
+        let blur = crate::ui::window_effects::blur_available();
         let opacity = self.setting_row(
             &Setting {
                 id: "opacity",
                 title: "Window opacity",
-                about: "How much of the desktop shows through the glass.",
+                about: if cfg!(not(windows)) && !blur {
+                    "How much of the desktop shows through the glass. Only used with Glass; \
+                     this desktop keeps the window solid."
+                } else {
+                    "How much of the desktop shows through the glass."
+                },
                 get: |settings| settings.opacity,
                 set: |settings, opacity| settings.opacity = opacity,
             },
-            self.labeled_slider(&self.opacity, format!("{}%", current.opacity), cx),
+            if cfg!(not(windows)) && !blur {
+                div()
+                    .text_size(text::sm())
+                    .text_color(color::text_tertiary())
+                    .child(format!("{}% · Solid", current.opacity))
+            } else {
+                self.labeled_slider(&self.opacity, format!("{}%", current.opacity), cx)
+            },
             cx,
         );
+        let choices = if cfg!(windows) {
+            WINDOWS_BACKDROPS
+        } else if blur {
+            GLASS_BACKDROPS
+        } else {
+            SOLID_BACKDROPS
+        };
+        let about = if cfg!(windows) {
+            "What the window is made of behind the cards."
+        } else if blur {
+            "Glass blurs what is behind the window. Solid keeps it opaque."
+        } else {
+            "Glass needs a desktop that blurs windows behind it (KDE Plasma on Wayland). \
+             Solid is used on this desktop."
+        };
         let backdrop = self.choice_row(
             Setting {
                 id: "backdrop",
                 title: "Background material",
-                about: "What the window is made of behind the cards.",
-                get: |settings| match settings.backdrop {
-                    BackdropPref::Mica if cfg!(not(windows)) => BackdropPref::Acrylic,
-                    backdrop => backdrop,
-                },
+                about,
+                get: shown_backdrop,
                 set: |settings, backdrop| settings.backdrop = backdrop,
             },
-            BACKDROPS,
+            choices,
             cx,
         );
         group("Appearance", vec![theme, accent, colors, opacity, backdrop])
