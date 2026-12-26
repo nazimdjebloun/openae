@@ -20,8 +20,8 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     Animation, AnimationExt as _, AnyWindowHandle, App, Bounds, Div, Entity, EventEmitter,
-    FocusHandle, Focusable, FontWeight, KeyDownEvent, Role, ScrollHandle, Stateful, Subscription,
-    Window, WindowBounds, WindowControlArea, WindowKind, WindowOptions, div, ease_out_quint, point,
+    FocusHandle, Focusable, FontWeight, KeyDownEvent, Role, Stateful, Subscription, Window,
+    WindowBounds, WindowControlArea, WindowKind, WindowOptions, div, ease_out_quint, point,
 };
 
 use crate::chat::store::HarnessKind;
@@ -150,9 +150,11 @@ pub struct SettingsWindow {
     /// Which provider cards show their raw catalog error, in the same order.
     provider_errors_open: [bool; 3],
     opacity: Entity<SliderState>,
-    /// The right-hand page's scroll position, back at the top on each new
-    /// category or search.
-    page_scroll: ScrollHandle,
+    /// Bumped on every category or search change. It is part of the scroll
+    /// area's element id, so a new id gets a fresh scroll handle at the top:
+    /// the scroll bar is the wrapper's own keyed state, which can't otherwise
+    /// be reached outside a frame.
+    page_generation: usize,
     sidebar_width: Entity<SliderState>,
     ui_font: Entity<SelectState<Vec<&'static str>>>,
     code_font: Entity<SelectState<Vec<&'static str>>>,
@@ -348,7 +350,7 @@ impl SettingsWindow {
                     return;
                 }
                 let query = this.search_query(cx);
-                this.page_scroll.set_offset(gpui_kit::Point::default());
+                this.restart_page_scroll();
                 if !query.is_empty()
                     && this.category != Category::Keybindings
                     && !this.category.matches(&query)
@@ -392,7 +394,7 @@ impl SettingsWindow {
             provider_models_open: [false; 3],
             provider_errors_open: [false; 3],
             opacity,
-            page_scroll: ScrollHandle::new(),
+            page_generation: 0,
             sidebar_width,
             ui_font,
             code_font,
@@ -425,6 +427,11 @@ impl SettingsWindow {
             this.load_models(cx);
         }
         this
+    }
+
+    /// Gives the settings page a new scroll area, which starts at its top.
+    fn restart_page_scroll(&mut self) {
+        self.page_generation = self.page_generation.wrapping_add(1);
     }
 
     /// Closes the window, with the OS fade-out back on so it doesn't just
@@ -552,7 +559,7 @@ impl SettingsWindow {
     fn choose_category(&mut self, category: Category, window: &mut Window, cx: &mut Context<Self>) {
         if self.category != category {
             self.category = category;
-            self.page_scroll.set_offset(gpui_kit::Point::default());
+            self.restart_page_scroll();
             match category {
                 Category::General => self.load_models(cx),
                 Category::Providers => self
@@ -609,8 +616,8 @@ impl SettingsWindow {
                     .id("settings-page")
                     .flex_1()
                     .min_h_0()
-                    .track_scroll(&self.page_scroll)
                     .overflow_y_scrollbar()
+                    .id(("settings-page-scroll", self.page_generation))
                     .child(
                         v_flex()
                             .w_full()

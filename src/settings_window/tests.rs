@@ -290,13 +290,12 @@ fn searching_from_another_page_opens_the_matching_one(cx: &mut TestAppContext) {
     cx.run_until_parked();
     view.update(cx, |view, cx| {
         view.category = Category::About;
-        view.page_scroll
-            .set_offset(gpui_kit::point(gpui_kit::px(0.), gpui_kit::px(120.)));
         cx.notify();
     });
     cx.run_until_parked();
+    let before = view.read_with(cx, |view, _| view.page_generation);
+    let search = view.read_with(cx, |view, _| view.search.clone());
     cx.update(|window, cx| {
-        let search = view.read(cx).search.clone();
         let focus = search.read(cx).focus_handle(cx);
         window.focus(&focus, cx);
         window.input("opacity", cx);
@@ -304,7 +303,8 @@ fn searching_from_another_page_opens_the_matching_one(cx: &mut TestAppContext) {
     cx.run_until_parked();
     view.read_with(cx, |view, _| {
         assert_eq!(view.category, Category::General);
-        assert_eq!(view.page_scroll.offset().y, gpui_kit::px(0.));
+        // A new generation is a new scroll area, which starts at its top.
+        assert!(view.page_generation > before);
     });
     cx.update(|window, cx| {
         window.render_frame(cx);
@@ -315,16 +315,18 @@ fn searching_from_another_page_opens_the_matching_one(cx: &mut TestAppContext) {
 fn switching_pages_starts_at_the_top(cx: &mut TestAppContext) {
     let (view, cx) = open_settings(cx);
     cx.run_until_parked();
+    let before = view.read_with(cx, |view, _| view.page_generation);
     cx.update(|window, cx| {
         view.update(cx, |view, cx| {
-            view.page_scroll
-                .set_offset(gpui_kit::point(gpui_kit::px(0.), gpui_kit::px(240.)));
             view.choose_category(Category::Files, window, cx);
         });
     });
     view.read_with(cx, |view, _| {
         assert_eq!(view.category, Category::Files);
-        assert_eq!(view.page_scroll.offset().y, gpui_kit::px(0.));
+        assert!(view.page_generation > before);
+    });
+    cx.update(|window, cx| {
+        window.render_frame(cx);
     });
 }
 
