@@ -215,6 +215,11 @@ impl SourceControl {
         self.confirm_discard = confirm;
     }
 
+    /// Whether the folder the panel was made for is in a Git repository.
+    pub fn has_repo(&self, cx: &App) -> bool {
+        self.repo.read(cx).info().is_some()
+    }
+
     /// The commit box at the top of the panel, for tests.
     #[cfg(test)]
     pub fn commit_box(&self) -> &Entity<CommitBox> {

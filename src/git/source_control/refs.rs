@@ -51,6 +51,9 @@ impl SourceControl {
     /// Asks for an optional message, then stashes every change, untracked
     /// files too.
     pub fn stash_changes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.has_repo(cx) {
+            return;
+        }
         let this = cx.weak_entity();
         ui::text_prompt(
             window,
@@ -163,6 +166,9 @@ impl SourceControl {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if !self.has_repo(cx) {
+            return;
+        }
         let this = cx.weak_entity();
         let title = match &target {
             Some(target) => format!("Tag {}", short(target)),

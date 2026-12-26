@@ -151,6 +151,8 @@ pub struct WorktreesPanel {
     chats: Entity<ChatStore>,
     forge: Entity<ForgeStore>,
     found: Option<Vec<Found>>,
+    /// The project folder is in a Git repository.
+    is_repo: bool,
     error: Option<SharedString>,
     reading: bool,
     /// Asked for once more while it was being read.
@@ -238,6 +240,7 @@ impl WorktreesPanel {
             chats,
             forge,
             found: None,
+            is_repo: true,
             error: None,
             reading: false,
             again: false,
@@ -273,8 +276,9 @@ impl WorktreesPanel {
             this.update(cx, |this, cx| {
                 this.reading = false;
                 match read {
-                    Ok(found) => {
+                    Ok((is_repo, found)) => {
                         this.error = None;
+                        this.is_repo = is_repo;
                         this.found = Some(found);
                     }
                     Err(error) => this.error = Some(error.into()),
@@ -486,14 +490,16 @@ impl WorktreesPanel {
                     }),
                 ),
             )
-            .child(
-                Button::new("worktrees-new")
-                    .label("New worktree")
-                    .icon(IconName::Plus)
-                    .primary()
-                    .small()
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(WorktreesEvent::New))),
-            )
+            .when(self.is_repo, |header| {
+                header.child(
+                    Button::new("worktrees-new")
+                        .label("New worktree")
+                        .icon(IconName::Plus)
+                        .primary()
+                        .small()
+                        .on_click(cx.listener(|_, _, _, cx| cx.emit(WorktreesEvent::New))),
+                )
+            })
     }
 
     /// The folder on show, and the project's own if that is another.
@@ -636,11 +642,12 @@ impl WorktreesPanel {
 
 /// Reads every folder of the project: the `known` ones, and those Git knows
 /// besides. Blocking.
-fn read(known: &[Checkout]) -> Result<Vec<Found>, String> {
+fn read(known: &[Checkout]) -> Result<(bool, Vec<Found>), String> {
     let Some(main) = known.iter().find(|checkout| checkout.is_main) else {
-        return Ok(Vec::new());
+        return Ok((false, Vec::new()));
     };
     let info = git::open(&main.path).map_err(|error| error.to_string())?;
+    let is_repo = info.is_some();
     let entries = match &info {
         Some(info) => git::read_worktrees(info).map_err(|error| error.to_string())?,
         None => Vec::new(),
@@ -673,7 +680,7 @@ fn read(known: &[Checkout]) -> Result<Vec<Found>, String> {
             ));
         }
     }
-    Ok(found)
+    Ok((is_repo, found))
 }
 
 fn look(path: &Path, is_main: bool, locked: bool, base: Option<&str>) -> Found {
@@ -719,13 +726,20 @@ impl Render for WorktreesPanel {
                 (self.found.is_none() && self.error.is_none())
                     .then(|| ui::note("Reading the worktrees…")),
             )
-            .when(self.found.is_some(), |page| {
-                page.child(self.on_show(&lines, cx))
+            .when(self.found.is_some() && !self.is_repo, |page| {
+                page.child(ui::note(
+                    "This folder isn't a Git repository, so it has no worktrees.",
+                ))
             })
-            .children(groups)
-            .when(only_main, |page| page.child(self.none_yet()))
-            .child(div().w_full().h(size::hairline()).bg(color::separator()))
-            .child(self.setup(cx));
+            .when(self.is_repo, |page| {
+                page.when(self.found.is_some(), |page| {
+                    page.child(self.on_show(&lines, cx))
+                })
+                .children(groups)
+                .when(only_main, |page| page.child(self.none_yet()))
+                .child(div().w_full().h(size::hairline()).bg(color::separator()))
+                .child(self.setup(cx))
+            });
         div()
             .id("worktrees-scroll")
             .size_full()

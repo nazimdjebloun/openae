@@ -348,6 +348,16 @@ impl Workspace {
         let Some(main) = self.project(cx).map(|project| project.path) else {
             return;
         };
+        if !git::open(&main).ok().flatten().is_some() {
+            window.push_notification(
+                Notification::warning(
+                    "This folder isn't a Git repository, so it can't have worktrees.",
+                )
+                .autohide(true),
+                cx,
+            );
+            return;
+        }
         let this = cx.weak_entity();
         let usual = worktrees::usual_folder(&main, "fix-login", cx);
         ui::text_prompt(

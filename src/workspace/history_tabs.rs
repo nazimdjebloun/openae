@@ -4,6 +4,8 @@ use std::path::{Path, PathBuf};
 
 use git::CommitId;
 
+use gpui_kit::component::WindowExt as _;
+use gpui_kit::component::notification::Notification;
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Entity, Window};
 
@@ -157,6 +159,17 @@ impl Workspace {
         let Some(path) = self.document_path(id, cx) else {
             return;
         };
+        let slot = self.repo_slot(&path);
+        let store = slot.store.read(cx);
+        if store.info().is_none() {
+            let message = if store.last_read().is_none() {
+                "Git is still reading this folder. Try again in a moment."
+            } else {
+                "This folder isn't in a Git repository, so it has no diff."
+            };
+            window.push_notification(Notification::warning(message).autohide(true), cx);
+            return;
+        }
         self.open_diff(DiffTarget::new(path, DiffSource::Head), window, cx);
         self.focus_active(window, cx);
     }

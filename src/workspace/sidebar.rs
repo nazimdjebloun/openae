@@ -292,14 +292,16 @@ impl Workspace {
             ),
             Panel::SourceControl => (
                 ui::section_header("SOURCE CONTROL")
-                    .child(
-                        ui::icon_button(
-                            "scm-history",
-                            gpui_kit::assets::IconName::GitCommitHorizontal,
-                            "History",
+                    .when(self.source_control.read(cx).has_repo(cx), |header| {
+                        header.child(
+                            ui::icon_button(
+                                "scm-history",
+                                gpui_kit::assets::IconName::GitCommitHorizontal,
+                                "History",
+                            )
+                            .on_click(dispatch(ShowHistory)),
                         )
-                        .on_click(dispatch(ShowHistory)),
-                    )
+                    })
                     .child(
                         ui::icon_menu_button(
                             "scm-refresh",
@@ -309,17 +311,19 @@ impl Workspace {
                         )
                         .on_click(dispatch(RefreshSourceControl)),
                     )
-                    .child({
+                    .when(self.source_control.read(cx).has_repo(cx), |header| {
                         use gpui_kit::component::menu::DropdownMenu as _;
                         let panel = self.source_control.downgrade();
-                        ui::icon_menu_button("scm-more", IconName::Ellipsis, "More", cx)
-                            .dropdown_menu(move |menu, _, cx| {
-                                crate::git::source_control::SourceControl::header_menu(
-                                    panel.clone(),
-                                    menu,
-                                    cx,
-                                )
-                            })
+                        header.child(
+                            ui::icon_menu_button("scm-more", IconName::Ellipsis, "More", cx)
+                                .dropdown_menu(move |menu, _, cx| {
+                                    crate::git::source_control::SourceControl::header_menu(
+                                        panel.clone(),
+                                        menu,
+                                        cx,
+                                    )
+                                }),
+                        )
                     }),
                 v_flex()
                     .flex_1()

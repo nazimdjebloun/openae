@@ -6,7 +6,7 @@ use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use super::super::Workspace;
 use super::{
     diff_text, disk_batch, dispatch, document_tabs, git, layout, open_diff, open_file,
-    open_repo_workspace, run, shown_diff,
+    open_repo_workspace, open_workspace, run, shown_diff,
 };
 use crate::commands;
 
@@ -81,6 +81,15 @@ fn a_binary_file_shows_the_file_tab_note(cx: &mut TestAppContext) {
     pic.write_binary(b"\x00\x01").expect("write file");
     open_diff(&workspace, cx, pic.path());
     assert_eq!(diff_text(&workspace, cx), "[Binary file — no preview]");
+}
+
+#[gpui_kit::test]
+fn open_diff_does_nothing_outside_a_git_repository(cx: &mut TestAppContext) {
+    let (workspace, cx, dir) = open_workspace(cx);
+    let a = dir.child("a.txt");
+    open_file(&workspace, cx, a.path());
+    dispatch(cx, Box::new(commands::OpenDiff));
+    assert_eq!(layout(&workspace, cx), [["a.txt"]]);
 }
 
 #[gpui_kit::test]
