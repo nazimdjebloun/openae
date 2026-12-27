@@ -413,7 +413,7 @@ pub(super) fn handle_session_update(params: &Value, session: &Arc<Session>) {
     }
 }
 
-pub(super) fn handle_extension_update(method: &str, params: &Value, session: &Arc<Session>) {
+pub(super) fn handle_extension_update(params: &Value, session: &Arc<Session>) {
     let update = params.get("update").unwrap_or(params);
     let tag = update
         .get("type")
@@ -460,8 +460,6 @@ pub(super) fn handle_extension_update(method: &str, params: &Value, session: &Ar
             text,
             level: crate::events::NoticeLevel::Info,
         });
-    } else if method == "x.ai/session_notification" {
-        let _ = tag;
     }
 }
 

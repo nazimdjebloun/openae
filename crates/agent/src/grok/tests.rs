@@ -268,7 +268,6 @@ fn title_notifications_are_reported_and_empty_unpins_are_ignored() {
         &session,
     );
     handle_extension_update(
-        "x.ai/session_notification",
         &json!({
             "sessionId": "s1",
             "update": {
@@ -555,7 +554,6 @@ fn exit_plan_mode_round_trips_approval_and_denial() {
 fn background_tasks_and_subagents_map_to_activities() {
     let (session, rx, _) = test_session("s1");
     handle_extension_update(
-        "x.ai/session_notification",
         &json!({
             "sessionId": "s1",
             "update": {
@@ -569,7 +567,6 @@ fn background_tasks_and_subagents_map_to_activities() {
         &session,
     );
     handle_extension_update(
-        "x.ai/session_notification",
         &json!({
             "sessionId": "s1",
             "update": {
@@ -582,7 +579,6 @@ fn background_tasks_and_subagents_map_to_activities() {
         &session,
     );
     handle_extension_update(
-        "x.ai/session_notification",
         &json!({
             "sessionId": "s1",
             "update": {
@@ -596,7 +592,6 @@ fn background_tasks_and_subagents_map_to_activities() {
         &session,
     );
     handle_extension_update(
-        "x.ai/session_notification",
         &json!({
             "sessionId": "s1",
             "update": {
@@ -607,7 +602,6 @@ fn background_tasks_and_subagents_map_to_activities() {
         &session,
     );
     handle_extension_update(
-        "x.ai/session_notification",
         &json!({
             "sessionId": "s1",
             "update": {

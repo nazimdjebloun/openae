@@ -591,10 +591,11 @@ pub(super) fn handle_message(message: &Value, session: &Arc<Session>) {
     match method {
         "session/update" => handle_session_update(params, session),
         _ => {
-            if let Some(inner) = method.strip_prefix('_')
-                && inner.starts_with("x.ai/")
+            if method
+                .strip_prefix('_')
+                .is_some_and(|inner| inner.starts_with("x.ai/"))
             {
-                handle_extension_update(inner, params, session);
+                handle_extension_update(params, session);
             }
         }
     }
