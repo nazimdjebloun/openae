@@ -430,7 +430,7 @@ impl SettingsWindow {
                         id: "mark-chats",
                         title: "Mark openAE chats in other apps",
                         about: "Chats started here get a title that begins with “openAE” in \
-                                Claude Code, Codex and OpenCode. Off, openAE leaves the titles \
+                                Claude Code, Codex, OpenCode and Grok Build. Off, openAE leaves the titles \
                                 there alone.",
                         get: |settings| settings.mark_chats,
                         set: |settings, on| settings.mark_chats = on,

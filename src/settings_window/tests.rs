@@ -138,6 +138,16 @@ fn privacy_setting_blurs_provider_emails_until_one_is_clicked(cx: &mut TestAppCo
             },
             vec![model("openai", "gpt-5-codex", "GPT-5 Codex")],
         );
+        store.seed_for_test(
+            crate::chat::store::HarnessKind::Grok,
+            agent::ProviderAccount {
+                email: Some("grok@example.com".into()),
+                plan: Some("Grok Free".into()),
+                plan_ended: false,
+                logged_in: true,
+            },
+            vec![model("xai", "grok-4.7", "Grok 4.7")],
+        );
     });
     cx.run_until_parked();
     view.update(cx, |view, cx| {
@@ -222,6 +232,16 @@ fn provider_page_lists_every_provider_and_edits_its_settings(cx: &mut TestAppCon
                 logged_in: true,
             },
             vec![model("openai", "gpt-5-codex", "GPT-5 Codex")],
+        );
+        store.seed_for_test(
+            crate::chat::store::HarnessKind::Grok,
+            agent::ProviderAccount {
+                email: Some("grok@example.com".into()),
+                plan: Some("Grok Free".into()),
+                plan_ended: false,
+                logged_in: true,
+            },
+            vec![model("xai", "grok-4.7", "Grok 4.7")],
         );
     });
     cx.run_until_parked();

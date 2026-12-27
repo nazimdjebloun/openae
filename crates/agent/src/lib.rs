@@ -1,6 +1,6 @@
 //! The agent harness: one universal chat core over local agent backends.
 //!
-//! openAE drives coding agents (OpenCode, Claude Code and Codex) through each
+//! openAE drives coding agents (OpenCode, Claude Code, Codex and Grok Build) through each
 //! one's official programmatic interface. This crate is the UI-independent
 //! half: a universal [`AgentEvent`] stream and a
 //! [`Harness`] trait (sessions, prompts, permissions, questions, model

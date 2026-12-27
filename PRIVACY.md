@@ -1,6 +1,6 @@
 # Privacy policy
 
-*Last updated: 25 December 2026. Applies to the openAE pre-release.*
+*Last updated: 27 December 2026. Applies to the openAE pre-release.*
 
 openAE is a program that runs on your computer. The openAE project does not
 collect, receive or sell any data about you. There is no openAE account, no
@@ -49,13 +49,16 @@ account can read them. The token is protected by the system keychain; see
 
 ## What openAE reads from your agents
 
-openAE uses the Claude Code, Codex and OpenCode programs you installed, with
-the sign-ins they already have.
+openAE uses the Claude Code, Codex, OpenCode and Grok Build programs you
+installed, with the sign-ins they already have. Grok Build is run with
+`--no-auto-update`, so its own background update checks stay off while openAE
+runs it.
 
 - **Settings → Providers** shows which account each agent is signed in with.
   For that, openAE reads the email address, plan and whether a subscription is
-  active from the agent's own files or asks the agent. They are shown on
-  screen, not saved or sent. Email addresses are hidden (blurred) by default
+  active from the agent's own files or asks the agent (for Grok Build, by
+  running `grok about --json`). They are shown on screen, not saved or sent.
+  Email addresses are hidden (blurred) by default
   until you turn that off or click one to reveal it.
 - **Usage limits** need the agent's own sign-in token. This is off until you
   allow it for each provider. The token is then used only to ask that provider
@@ -72,19 +75,23 @@ the sign-ins they already have.
 | -- | ---- | ---- |
 | Your Git remotes | What Git sends for a fetch, pull or push | When you do one. Git repositories with a remote are also fetched in the background, every 3 minutes unless you change it or turn it off in Settings |
 | GitHub | Your token, and requests for the repositories you look at, including the pictures a README, pull request, issue, comment or review links to on GitHub's own image hosts; what you write or change there | Only after you sign in. While signed in, openAE also checks for news about once a minute |
-| Anthropic, OpenAI or OpenCode, for usage limits | The agent's own sign-in token | Only for providers you allow |
-| npm (registry.npmjs.org), for agent updates | A plain request naming the agent's package and openAE. Like any site, npm sees your IP address | **On by default:** when openAE starts and once a day, for each agent that is installed and switched on. Also when you press Check now |
+| Anthropic, OpenAI, OpenCode or SpaceXAI, for usage limits | The agent's own sign-in token, or a request through the agent's CLI using its sign-in | Only for providers you allow |
+| npm (registry.npmjs.org), for agent updates | A plain request naming the agent's package and openAE. Like any site, npm sees your IP address | **On by default:** when openAE starts and once a day, for each of Claude Code, Codex and OpenCode that is installed and switched on. Also when you press Check now |
+| SpaceXAI, for Grok Build updates | Grok's own update check, run as `grok --no-auto-update update --check --json` with the sign-in already on this computer | **On by default** with the other agent update checks, when Grok Build is installed and switched on; also when you press Check now |
 | The agent's own download servers, for an update | Whatever that agent's updater sends | Only when you press Update |
 | Google's download server (storage.googleapis.com) | A plain request for the browser, about 130 MB | Once, when you press Download in a browser tab or in Settings → Browser, and again when a later version of openAE uses a newer one |
 | The pages open in browser tabs | What any browser sends | When you open one, or an agent does. In a chat that is allowed everything, which new chats are unless you change it in Settings → Providers, an agent visits sites without asking. In any other, you are asked before it visits one that isn't on your computer |
 
 **Agent updates.** The first check happens the first time openAE starts,
 without asking you. Turn the check off in Settings → Providers. An update runs the agent's own update command, such as
-`claude update`; openAE downloads nothing itself. Some of those updaters report
+`claude update`; openAE downloads nothing itself. For Grok Build it runs
+`grok --no-auto-update update --check --json` to ask SpaceXAI for the newest
+version and `grok update` when you press Update. Some of those updaters report
 more than openAE does: OpenCode's, for example, sends the version you have. The
 agents can also check for updates on their own, which their own settings
-control. openAE keeps, in `settings.json`, your choice and any version you
-skipped.
+control; openAE starts Grok with `--no-auto-update` so that does not happen
+behind openAE's back. openAE keeps, in `settings.json`, your choice and any
+version you skipped.
 
 **Worktrees.** A worktree is a second folder of your repository, on a branch of
 its own. openAE makes one only when you ask, or when you allow an agent to
@@ -175,8 +182,9 @@ off in Settings → General.
 What these services do with your data is covered by their own policies:
 [GitHub](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement),
 [Anthropic](https://www.anthropic.com/legal/privacy),
-[OpenAI](https://openai.com/policies/privacy-policy/) and
-[OpenCode](https://opencode.ai/legal/privacy-policy). For OpenCode, the model provider you chose
+[OpenAI](https://openai.com/policies/privacy-policy/),
+[OpenCode](https://opencode.ai/legal/privacy-policy) and
+[SpaceXAI](https://x.ai/legal/privacy-policy). For OpenCode, the model provider you chose
 has its own policy as well.
 
 **The relay.** The code contains an optional service for instant GitHub

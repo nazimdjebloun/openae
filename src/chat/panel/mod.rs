@@ -933,10 +933,14 @@ impl Render for ChatPanel {
                     .update(cx, |this, cx| this.remove_attachment(ix, cx))
                     .ok();
             };
-        let note = permission_picker
-            .read(cx)
-            .note(cx)
-            .or_else(|| mode_picker.read(cx).note(cx));
+        let note = if mode_picker.read(cx).is_open() {
+            mode_picker.read(cx).note(cx)
+        } else {
+            permission_picker
+                .read(cx)
+                .note(cx)
+                .or_else(|| mode_picker.read(cx).note(cx))
+        };
         let composer = div()
             .id("chat-composer-drop")
             .capture_action(cx.listener(Self::paste))

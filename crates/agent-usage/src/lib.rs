@@ -11,6 +11,8 @@
 //! - OpenCode: the running local OpenCode service's
 //!   `GET /api/experimental/usage/limits`, or an OpenCode Go API key against
 //!   `GET https://opencode.ai/zen/go/v1/usage`.
+//! - Grok Build: the plan window `grok --no-auto-update usage --json` reports
+//!   with its existing sign-in.
 //!
 //! Every call is blocking; the app runs them off the UI thread. Nothing here
 //! touches settings: the caller decides which providers may be read.

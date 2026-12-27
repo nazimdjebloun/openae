@@ -2,8 +2,9 @@
 //! newest one there is, and the agent's own updater.
 //!
 //! openAE never downloads or replaces an agent itself. [`latest`] asks the
-//! public npm registry, where all three publish their versions, and
-//! [`update`] runs the program's own update command.
+//! public npm registry for Claude, Codex and OpenCode, and asks Grok Build's
+//! own CLI for its newest release; [`update`] runs the program's own update
+//! command.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;

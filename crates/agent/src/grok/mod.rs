@@ -33,7 +33,10 @@ use crate::events::{
     classify_error,
 };
 use crate::harness::{Capabilities, Harness, HarnessError, SessionSetup};
-use crate::tools::Toolbox;
+
+mod own_tools;
+use own_tools::OwnTools;
+pub use own_tools::run_mcp_bridge;
 
 /// How long a normal request waits for Grok's answer.
 const RPC_TIMEOUT: Duration = Duration::from_secs(120);
@@ -174,6 +177,19 @@ impl Session {
         }))
     }
 
+    fn notify_extension(&self, method: &str, params: Value) -> Result<(), HarnessError> {
+        self.notify(&format!("_{method}"), params)
+    }
+
+    fn request_extension(
+        &self,
+        method: &str,
+        params: Value,
+        timeout: Duration,
+    ) -> Result<Value, RpcError> {
+        self.request(&format!("_{method}"), params, timeout)
+    }
+
     fn respond(&self, rpc_id: &Value, result: Value) -> Result<(), HarnessError> {
         self.send_message(&json!({
             "jsonrpc": "2.0",
@@ -253,7 +269,7 @@ pub struct GrokHarness {
     sessions: Mutex<HashMap<String, Arc<Session>>>,
     directories: Mutex<HashMap<String, PathBuf>>,
     catalog: Mutex<Option<Catalog>>,
-    tools: Option<Arc<dyn Toolbox>>,
+    tools: Option<Arc<OwnTools>>,
 }
 
 impl Drop for GrokHarness {
@@ -289,9 +305,25 @@ impl GrokHarness {
 
     /// Offers openAE's own tools to sessions started from now on.
     #[must_use]
-    pub fn with_tools(mut self, tools: Arc<dyn Toolbox>) -> Self {
-        self.tools = Some(tools);
+    pub fn with_tools(mut self, tools: Arc<dyn crate::tools::Toolbox>) -> Self {
+        self.tools = OwnTools::new(tools);
+        if self.tools.is_none() {
+            host::log::warn(
+                "grok",
+                "couldn't start openAE's local tool bridge; Grok chats run without openAE tools",
+            );
+        }
         self
+    }
+
+    fn tool_servers(&self, session: &Arc<Session>) -> Value {
+        self.tools
+            .as_ref()
+            .map(|tools| {
+                let (_, server) = tools.offer(session);
+                json!([server])
+            })
+            .unwrap_or_else(|| json!([]))
     }
 
     /// Opens one Grok ACP process in `directory` and authenticates it.
@@ -433,8 +465,11 @@ impl GrokHarness {
         Ok(catalog)
     }
 
-    fn mode_meta(setup: &SessionSetup) -> Value {
+    fn mode_meta(setup: &SessionSetup, session_id: Option<&str>) -> Value {
         let mut meta = Map::new();
+        if let Some(session_id) = session_id {
+            meta.insert("sessionId".to_string(), json!(session_id));
+        }
         match setup.permission.as_deref() {
             Some("always-approve") => {
                 meta.insert("yoloMode".to_string(), json!(true));
@@ -563,11 +598,16 @@ impl Harness for GrokHarness {
         setup: &SessionSetup,
     ) -> Result<SessionRef, HarnessError> {
         let session = self.connect_process(directory, self.tx.clone())?;
+        // A client-chosen UUID lets the MCP bridge know which session it
+        // belongs to while `session/new` is still being set up.
+        let id = new_uuid();
+        *session.id.lock() = id.clone();
+        session.state.lock().directory = directory.to_path_buf();
         let mut params = json!({
             "cwd": directory.to_string_lossy(),
-            "mcpServers": [],
+            "mcpServers": self.tool_servers(&session),
         });
-        let meta = Self::mode_meta(setup);
+        let meta = Self::mode_meta(setup, Some(&id));
         if meta.as_object().is_some_and(|meta| !meta.is_empty()) {
             params["_meta"] = meta;
         }
@@ -578,16 +618,11 @@ impl Harness for GrokHarness {
                 return Err(error.into_harness());
             }
         };
-        let Some(id) = response
+        let id = response
             .get("sessionId")
             .and_then(Value::as_str)
             .map(str::to_owned)
-        else {
-            session.stop();
-            return Err(HarnessError::BadResponse(
-                "Grok opened no session".to_string(),
-            ));
-        };
+            .unwrap_or(id);
         session.state.lock().mode = response
             .pointer("/modes/currentModeId")
             .and_then(Value::as_str)
@@ -620,12 +655,14 @@ impl Harness for GrokHarness {
             return Ok(());
         }
         let session = self.connect_process(directory, self.tx.clone())?;
+        *session.id.lock() = id.to_string();
+        session.state.lock().directory = directory.to_path_buf();
         let mut params = json!({
             "sessionId": id,
             "cwd": directory.to_string_lossy(),
-            "mcpServers": [],
+            "mcpServers": self.tool_servers(&session),
         });
-        let meta = Self::mode_meta(setup);
+        let meta = Self::mode_meta(setup, None);
         if meta.as_object().is_some_and(|meta| !meta.is_empty()) {
             params["_meta"] = meta;
         }
@@ -673,6 +710,10 @@ impl Harness for GrokHarness {
         } else {
             Ok(SessionLiveStatus::Idle)
         }
+    }
+
+    fn rest(&self, session: &SessionRef) {
+        self.release(session);
     }
 
     fn release(&self, session: &SessionRef) {
@@ -748,7 +789,7 @@ impl Harness for GrokHarness {
         if !active {
             return self.send(session, text);
         }
-        live.request(
+        live.request_extension(
             "x.ai/interject",
             json!({ "sessionId": id, "text": text }),
             RPC_TIMEOUT,
@@ -759,61 +800,32 @@ impl Harness for GrokHarness {
 
     fn ask_aside(
         &self,
-        _session: &SessionRef,
-        directory: &Path,
-        setup: &SessionSetup,
+        session: &SessionRef,
+        _directory: &Path,
+        _setup: &SessionSetup,
         prompt: &str,
         give_up: &GiveUp,
     ) -> Result<String, HarnessError> {
-        // A read-only fresh Grok session answers without touching files or
-        // running commands, and is closed immediately afterwards.
-        let mut aside_setup = setup.clone();
-        aside_setup.mode = Some("ask".to_string());
-        aside_setup.permission = Some("ask".to_string());
-        let aside = self.create_session(directory, &aside_setup)?;
-        let session_arc = self.session_shared(&aside)?;
-        {
-            let mut state = session_arc.state.lock();
-            state.loading_replay = true;
-            state.replay.clear();
-        }
-        let result = session_arc.request(
-            "session/prompt",
-            json!({
-                "sessionId": aside.provider_session_id,
-                "prompt": [{ "type": "text", "text": prompt }],
-            }),
-            PROMPT_TIMEOUT.min(give_up.left().max(Duration::from_secs(1))),
-        );
-        let answer = match result {
-            Ok(_) => {
-                let mut state = session_arc.state.lock();
-                state.loading_replay = false;
-                let replay = state.replay.clone();
-                let text = transcript_from_updates(&replay)
-                    .into_iter()
-                    .filter_map(|entry| match entry {
-                        TranscriptEntry::User { .. } => None,
-                        TranscriptEntry::AssistantText { text } => Some(text),
-                        TranscriptEntry::Tool { .. } | TranscriptEntry::Reasoning { .. } => None,
-                    })
-                    .collect::<Vec<_>>()
-                    .join("\n");
-                if text.trim().is_empty() {
-                    Err(HarnessError::Failed(
-                        "Grok gave no answer on the side".to_string(),
-                    ))
-                } else {
-                    Ok(text)
-                }
-            }
-            Err(error) => {
-                session_arc.state.lock().loading_replay = false;
-                Err(error.into_harness())
-            }
-        };
-        self.end_all(&aside, &[]);
-        answer
+        // Grok's `/btw` answers from what the session already knows without
+        // touching its history or letting it use tools.
+        let live = self.session_shared(session)?;
+        let timeout = give_up.left().max(Duration::from_secs(1));
+        let answer = live
+            .request_extension(
+                "x.ai/btw",
+                json!({ "sessionId": live.id(), "question": prompt }),
+                timeout,
+            )
+            .map_err(RpcError::into_harness)?;
+        let text = answer
+            .get("result")
+            .and_then(|inner| inner.get("answer"))
+            .or_else(|| answer.get("answer"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+            .ok_or_else(|| HarnessError::Failed("Grok gave no answer on the side".to_string()))?;
+        Ok(text.to_string())
     }
 
     fn interrupt(&self, session: &SessionRef) -> Result<(), HarnessError> {
@@ -994,7 +1006,7 @@ impl Harness for GrokHarness {
     fn set_title(&self, session: &SessionRef, title: &str) -> Result<(), HarnessError> {
         let session = self.session_shared(session)?;
         session
-            .request(
+            .request_extension(
                 "x.ai/session/rename",
                 json!({ "sessionId": session.id(), "title": title }),
                 RPC_TIMEOUT,
@@ -1027,7 +1039,7 @@ impl Harness for GrokHarness {
         params.insert("sessionId".to_string(), json!(session.id()));
         params.insert(key.0.to_string(), json!(key.1));
         session
-            .request(method, Value::Object(params), RPC_TIMEOUT)
+            .request_extension(method, Value::Object(params), RPC_TIMEOUT)
             .map(|_| ())
             .map_err(RpcError::into_harness)
     }
@@ -1102,6 +1114,64 @@ fn authenticate(session: &Session, init: &Value) -> Result<(), HarnessError> {
             ))
         })?;
     Ok(())
+}
+
+/// Generates a version-4-shaped UUID without another dependency: the system
+/// clock, process id and a counter are plenty to name new Grok sessions.
+fn new_uuid() -> String {
+    use std::sync::atomic::AtomicU64;
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    let count = NEXT.fetch_add(1, Ordering::Relaxed);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |duration| duration.as_nanos() as u64);
+    let mut state =
+        nanos ^ (u64::from(std::process::id()) << 32) ^ count.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    let mut next = || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state
+    };
+    let a = next();
+    let b = next();
+    let bytes = [
+        (a >> 56) as u8,
+        (a >> 48) as u8,
+        (a >> 40) as u8,
+        (a >> 32) as u8,
+        (a >> 24) as u8,
+        (a >> 16) as u8,
+        (a >> 8) as u8,
+        a as u8,
+        (b >> 56) as u8,
+        (b >> 48) as u8,
+        (b >> 40) as u8,
+        (b >> 32) as u8,
+        (b >> 24) as u8,
+        (b >> 16) as u8,
+        (b >> 8) as u8,
+        b as u8,
+    ];
+    format!(
+        "{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-4{:01x}{:02x}-a{:01x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
+        bytes[0],
+        bytes[1],
+        bytes[2],
+        bytes[3],
+        bytes[4],
+        bytes[5],
+        bytes[6] & 0x0f,
+        bytes[7],
+        bytes[8] & 0x0f,
+        bytes[9],
+        bytes[10],
+        bytes[11],
+        bytes[12],
+        bytes[13],
+        bytes[14],
+        bytes[15]
+    )
 }
 
 fn grok_modes() -> Vec<AgentKindRef> {
@@ -1289,7 +1359,7 @@ fn set_permission_live(
             )));
         }
     };
-    session.notify(
+    session.notify_extension(
         "x.ai/yolo_mode_changed",
         json!({
             "sessionId": session_id,
@@ -1444,10 +1514,13 @@ fn handle_message(message: &Value, session: &Arc<Session>) {
     let params = message.get("params").unwrap_or(&Value::Null);
     match method {
         "session/update" => handle_session_update(params, session),
-        "x.ai/session_notification" | "x.ai/session/update" => {
-            handle_extension_update(method, params, session)
+        _ => {
+            if let Some(inner) = method.strip_prefix('_')
+                && inner.starts_with("x.ai/")
+            {
+                handle_extension_update(inner, params, session);
+            }
         }
-        _ => {}
     }
 }
 
@@ -1477,8 +1550,8 @@ fn handle_response(id: &Value, message: &Value, session: &Arc<Session>) {
 }
 
 fn handle_server_request(rpc_id: &Value, method: &str, params: &Value, session: &Arc<Session>) {
+    let method = method.strip_prefix('_').unwrap_or(method);
     let mut state = session.state.lock();
-    let _ = state;
     match method {
         "session/request_permission" => {
             let tool = params.get("toolCall").cloned().unwrap_or(Value::Null);
@@ -1529,13 +1602,15 @@ fn handle_server_request(rpc_id: &Value, method: &str, params: &Value, session: 
                 }
             }
             let id = next_request_id(&mut state);
+            let own_tool = title.strip_prefix("openae__").map(crate::tools::full_name);
             let request = PermissionRequest {
                 id: id.clone(),
-                action: tool
-                    .get("kind")
-                    .and_then(Value::as_str)
-                    .unwrap_or("tool")
-                    .to_string(),
+                action: own_tool.unwrap_or_else(|| {
+                    tool.get("kind")
+                        .and_then(Value::as_str)
+                        .unwrap_or("tool")
+                        .to_string()
+                }),
                 title: format!("Allow {title}?"),
                 resources,
             };
@@ -2071,6 +2146,22 @@ mod tests {
                 ..
             } if id == "t1" && name == "Read"
         ));
+    }
+
+    #[test]
+    fn grok_offers_independent_agent_and_permission_axes() {
+        let modes = grok_modes();
+        let permissions = grok_permissions();
+        assert_eq!(
+            crate::events::mode_for_new_chats(&modes, None).map(|mode| mode.id.as_str()),
+            Some("default")
+        );
+        assert_eq!(
+            crate::events::permission_for_new_chats(&permissions, None)
+                .map(|mode| mode.id.as_str()),
+            Some("always-approve")
+        );
+        assert_eq!(permissions.len(), 3);
     }
 
     #[test]

@@ -96,7 +96,7 @@ pub(crate) struct ProviderUpdates {
     settings: Entity<SettingsStore>,
     /// Every open project's chats, whose providers an update has to stop.
     chats: Vec<WeakEntity<ChatStore>>,
-    programs: [Program; 3],
+    programs: [Program; HarnessKind::ALL.len()],
     last_check: Option<Instant>,
     timer: Option<Task<()>>,
 }

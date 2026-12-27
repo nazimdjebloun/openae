@@ -1,6 +1,7 @@
 use super::staging::read_live;
+use super::started::Draft;
 use super::*;
-use agent::events::{TokenCounts, TranscriptItem};
+use agent::events::{AgentKindRef, TokenCounts, TranscriptItem};
 use gpui_kit::{App, TestAppContext};
 
 const TEST_CONVERSATION: &str = "store-test";
@@ -2839,6 +2840,76 @@ fn the_permission_mode_follows_a_provider_switch_and_never_loosens(cx: &mut Test
             let choice = store.mode_choice(&id).expect("claude modes");
             assert_eq!(choice.provider, HarnessKind::Claude);
             assert_eq!(choice.current.id, "default");
+        });
+    });
+}
+
+#[gpui_kit::test]
+fn a_separate_permission_axis_is_offered_and_staged_independently(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        let store = cx.new(|_| ChatStore::new(PathBuf::from(".")));
+        store.update(cx, |store, cx| {
+            let id = store.seed_conversation_for_test(
+                HarnessKind::Claude,
+                "Two axes",
+                vec![NewMessage::user("Hi", Some("claude".to_owned()), 1)],
+            );
+            store.providers[HarnessKind::Claude].catalog = Some(Catalog {
+                agents: vec![
+                    mode("default", ModeAccess::Ask),
+                    mode("plan", ModeAccess::ReadOnly),
+                ],
+                ..Catalog::default()
+            });
+            store.providers[HarnessKind::Grok].catalog = Some(Catalog {
+                agents: vec![
+                    AgentKindRef {
+                        id: "default".to_owned(),
+                        name: "Agent".to_owned(),
+                        description: String::new(),
+                        access: None,
+                    },
+                    mode("plan", ModeAccess::ReadOnly),
+                ],
+                permissions: vec![
+                    mode("ask", ModeAccess::Ask),
+                    mode("auto", ModeAccess::Auto),
+                    mode("always-approve", ModeAccess::Full),
+                ],
+                ..Catalog::default()
+            });
+            assert!(store.permission_choice(&id).is_none());
+            store.stage_provider(&id, HarnessKind::Grok, cx);
+
+            // The Claude chat asked before acting, so Grok opens on its Ask
+            // permission, without touching Claude's own mode.
+            let choice = store.permission_choice(&id).expect("Grok permissions");
+            assert_eq!(choice.provider, HarnessKind::Grok);
+            assert_eq!(choice.current.id, "ask");
+
+            store.set_permission(&id, mode("auto", ModeAccess::Auto), cx);
+            assert_eq!(store.permission_choice(&id).unwrap().current.id, "auto");
+            assert_eq!(store.mode_choice(&id).unwrap().provider, HarnessKind::Grok);
+            assert_eq!(store.live(&id).unwrap().agent, None);
+            assert_eq!(store.live(&id).unwrap().permission, None);
+
+            // A read-only session mode still limits the reach even with a
+            // full permission mode.
+            store.clear_pending_switch(&id, cx);
+            let draft = store.make_draft(
+                Draft {
+                    kind: HarnessKind::Grok,
+                    title: "Draft".to_owned(),
+                    model: None,
+                    effort: None,
+                    mode: Some("plan".to_owned()),
+                    permission: Some("always-approve".to_owned()),
+                    place: None,
+                },
+                cx,
+            );
+            assert_eq!(store.picked_access(&draft), Some(ModeAccess::ReadOnly));
+            assert!(store.providers[HarnessKind::Grok].catalog.is_some());
         });
     });
 }

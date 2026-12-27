@@ -1,4 +1,4 @@
-//! The three agent harnesses the chat can drive, and the effort levels the
+//! The four agent harnesses the chat can drive, and the effort levels the
 //! setup picker offers.
 //!
 //! This is presentation data only: models come from the live catalog in

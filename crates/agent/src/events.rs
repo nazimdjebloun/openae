@@ -949,3 +949,57 @@ fn self_mode_for_access(
         best.or(Some(mode))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mode(id: &str, access: ModeAccess) -> AgentKindRef {
+        AgentKindRef {
+            id: id.to_owned(),
+            name: id.to_owned(),
+            description: String::new(),
+            access: Some(access),
+        }
+    }
+
+    #[test]
+    fn separate_permissions_pick_the_non_asking_default_and_follow_access() {
+        let permissions = vec![
+            mode("ask", ModeAccess::Ask),
+            mode("auto", ModeAccess::Auto),
+            mode("always-approve", ModeAccess::Full),
+        ];
+        assert_eq!(
+            permission_for_new_chats(&permissions, None).map(|mode| mode.id.as_str()),
+            Some("always-approve")
+        );
+        assert_eq!(
+            permission_for_new_chats(&permissions, Some("auto")).map(|mode| mode.id.as_str()),
+            Some("auto")
+        );
+        let catalog = Catalog {
+            agents: vec![mode("default", ModeAccess::Full)],
+            permissions,
+            ..Catalog::default()
+        };
+        assert_eq!(
+            catalog
+                .permission_for_access(Some(ModeAccess::Ask))
+                .map(|mode| mode.id.as_str()),
+            Some("ask")
+        );
+        assert_eq!(
+            catalog
+                .permission_for_access(Some(ModeAccess::Auto))
+                .map(|mode| mode.id.as_str()),
+            Some("auto")
+        );
+        assert_eq!(
+            catalog
+                .permission_for_access(Some(ModeAccess::Full))
+                .map(|mode| mode.id.as_str()),
+            Some("always-approve")
+        );
+    }
+}

@@ -240,7 +240,7 @@ impl SettingsWindow {
                 settings.update(cx, |store, cx| {
                     store.update_settings(cx, |settings| settings.hide_emails = !on);
                 });
-                this.revealed_emails = [false; 3];
+                this.revealed_emails = [false; crate::chat::store::HarnessKind::ALL.len()];
                 cx.notify();
             }),
         );
@@ -505,7 +505,7 @@ impl SettingsWindow {
         self.settings.update(cx, |store, cx| {
             store.update_settings(cx, |current| *current = settings);
         });
-        self.revealed_emails = [false; 3];
+        self.revealed_emails = [false; crate::chat::store::HarnessKind::ALL.len()];
         self.sync_controls(window, cx);
     }
 

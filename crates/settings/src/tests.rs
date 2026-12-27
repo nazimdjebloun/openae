@@ -96,6 +96,7 @@ fn provider_preferences_default_missing_and_round_trip() {
     settings.update_provider("codex", |preference| {
         preference.enabled = false;
         preference.allow_usage = true;
+        preference.permission = Some("auto".into());
         preference.model = Some(ProviderModelPreference {
             provider_id: "openai".into(),
             model_id: "gpt-5".into(),
@@ -132,6 +133,10 @@ fn provider_preferences_default_missing_and_round_trip() {
     let (loaded, problem) = load(path.path());
     assert_eq!(problem, None);
     assert_eq!(loaded.providers, settings.providers);
+    assert_eq!(
+        loaded.providers.get("codex").permission.as_deref(),
+        Some("auto")
+    );
     assert!(
         loaded
             .providers

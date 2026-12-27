@@ -152,7 +152,7 @@ pub struct SettingsWindow {
     provider_errors_open: [bool; HarnessKind::ALL.len()],
     /// Provider emails clicked open while emails are hidden, in the same
     /// order. Cleared when the privacy switch changes or General resets.
-    revealed_emails: [bool; 3],
+    revealed_emails: [bool; HarnessKind::ALL.len()],
     opacity: Entity<SliderState>,
     /// Bumped on every category or search change. It is part of the scroll
     /// area's element id, so a new id gets a fresh scroll handle at the top:
@@ -397,7 +397,7 @@ impl SettingsWindow {
             provider_searches,
             provider_models_open: [false; HarnessKind::ALL.len()],
             provider_errors_open: [false; HarnessKind::ALL.len()],
-            revealed_emails: [false; 3],
+            revealed_emails: [false; HarnessKind::ALL.len()],
             opacity,
             page_generation: 0,
             sidebar_width,

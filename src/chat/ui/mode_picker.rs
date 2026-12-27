@@ -124,6 +124,11 @@ impl ModePicker {
         }
     }
 
+    /// Whether this picker's popup is open right now.
+    pub(crate) fn is_open(&self) -> bool {
+        self.open
+    }
+
     fn choice(&self, cx: &App) -> Option<ModeChoice> {
         // They are an agent's own, and none is picked yet.
         let store = self.store.read(cx);

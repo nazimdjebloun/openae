@@ -1,4 +1,4 @@
-//! The live details of the three agent providers, shared app-wide: who each
+//! The live details of the four agent providers, shared app-wide: who each
 //! local CLI is signed in as and which models its harness currently offers.
 //!
 //! The settings window reads this store for the Providers page. Nothing is
