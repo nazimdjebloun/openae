@@ -136,6 +136,7 @@ impl ChatStore {
         let mut transcript_ids: Vec<String> = Vec::new();
         let mut sync_ids: Vec<String> = Vec::new();
         let mut refresh: Option<HarnessKind> = None;
+        let mut catalog_changed = false;
         let mut ended: Vec<String> = Vec::new();
         let mut lost: Option<String> = None;
         let mut resumed = false;
@@ -183,6 +184,9 @@ impl ChatStore {
                 if !self.belongs_to_active_session(&conversation_id, kind, &native, &event) {
                     continue;
                 }
+                if matches!(event, AgentEvent::CatalogChanged) {
+                    catalog_changed = true;
+                }
                 let effect = self.apply_event_inner(Some(kind), &conversation_id, event.clone());
                 if effect.changed {
                     changed = true;
@@ -203,6 +207,9 @@ impl ChatStore {
         if let Some(kind) = refresh {
             self.reload_lists(cx);
             self.refresh_sessions(kind, cx);
+        }
+        if catalog_changed && self.providers[kind].connected() {
+            self.load_catalog(kind, cx);
         }
         if let Some(error) = lost {
             self.disconnect(kind, error, cx);
@@ -302,6 +309,7 @@ impl ChatStore {
                 | AgentEvent::LimitNear(_)
                 | AgentEvent::Error(_)
                 | AgentEvent::StreamResumed
+                | AgentEvent::CatalogChanged
         );
         let mut transcript = transcript_only;
         let mut changed = !transcript_only;
@@ -481,6 +489,16 @@ impl ChatStore {
                     db.set_conversation_permission(&id, Some(&permission), now)
                 });
             }
+            AgentEvent::TitleChanged { title } => {
+                // What openAE itself just told the provider about its title
+                // is not a title the provider chose.
+                let raw = title.trim();
+                let ours = raw == live.title || raw == agent::titles::marked(&live.title);
+                if !raw.is_empty() && !ours {
+                    refresh_sessions = Some(kind);
+                }
+            }
+            AgentEvent::CatalogChanged => {}
             AgentEvent::UsageUpdated(usage) => {
                 live.usage = usage;
                 store_usage(&db, &live, kind);

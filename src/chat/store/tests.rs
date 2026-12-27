@@ -1,7 +1,7 @@
 use super::staging::read_live;
 use super::started::Draft;
 use super::*;
-use agent::events::{AgentKindRef, TokenCounts, TranscriptItem};
+use agent::events::{AgentKindRef, ModelEfforts, TokenCounts, TranscriptItem};
 use gpui_kit::{App, TestAppContext};
 
 const TEST_CONVERSATION: &str = "store-test";
@@ -265,6 +265,8 @@ struct TestHandles {
     transcript_items: Arc<parking_lot::Mutex<Vec<TranscriptItem>>>,
     /// What it answers when asked on the side, or why it doesn't.
     aside: Arc<parking_lot::Mutex<Option<Result<String, String>>>>,
+    catalog: Arc<parking_lot::Mutex<Catalog>>,
+    titles: Arc<parking_lot::Mutex<Vec<(String, String)>>>,
 }
 
 impl TestHandles {
@@ -312,7 +314,7 @@ impl Harness for TestHarness {
     }
 
     fn catalog(&self, _directory: Option<&Path>) -> Result<Catalog, HarnessError> {
-        Ok(Catalog::default())
+        Ok(self.handles.catalog.lock().clone())
     }
 
     fn list_sessions(&self, _directory: &Path) -> Result<Vec<SessionSummary>, HarnessError> {
@@ -423,6 +425,14 @@ impl Harness for TestHarness {
     }
 
     fn set_agent(&self, _session: &SessionRef, _agent: &AgentKindRef) -> Result<(), HarnessError> {
+        Ok(())
+    }
+
+    fn set_title(&self, session: &SessionRef, title: &str) -> Result<(), HarnessError> {
+        self.handles
+            .titles
+            .lock()
+            .push((session.provider_session_id.clone(), title.to_owned()));
         Ok(())
     }
 }
@@ -2994,5 +3004,119 @@ fn a_turn_goes_through_the_database_queue_in_order(cx: &mut TestAppContext) {
         assert_eq!(live.entries, stored.entries);
         assert_eq!(live.persisted, stored.persisted);
         assert_eq!(live.execution, stored.execution);
+    });
+}
+
+#[gpui_kit::test]
+fn a_provider_title_event_refreshes_and_marks_the_session(cx: &mut TestAppContext) {
+    cx.dispatcher.allow_parking();
+    let (store, id, handles) = cx.update(|cx| {
+        let store = cx.new(|_| ChatStore::new(PathBuf::from(".")));
+        let (harness, handles) = TestHarness::new();
+        let id = store.update(cx, |store, _| {
+            store.set_marking(true);
+            self_connected_offline_test(store, HarnessKind::Grok, harness, test_caps(true));
+            store.seed_conversation_for_test(
+                HarnessKind::Grok,
+                "hello",
+                vec![NewMessage::user("hello", Some("grok".to_owned()), 10)],
+            )
+        });
+        let native = format!("native-{id}");
+        handles.summaries.lock().push(SessionSummary {
+            session: SessionRef {
+                provider_session_id: native.clone(),
+            },
+            title: "Explain a blue sky".to_owned(),
+            named: true,
+            agent: None,
+            model: None,
+            cost_usd: None,
+            tokens: TokenCounts::default(),
+            updated_unix: Some(20.0),
+        });
+        (store, id, handles)
+    });
+    cx.update(|cx| {
+        store.update(cx, |store, cx| {
+            store.apply_batch(
+                vec![SessionUpdate {
+                    session: SessionRef {
+                        provider_session_id: format!("native-{id}"),
+                    },
+                    event: AgentEvent::TitleChanged {
+                        title: "Explain a blue sky".to_owned(),
+                    },
+                }],
+                HarnessKind::Grok,
+                cx,
+            );
+        });
+    });
+    let expected = agent::titles::marked("Explain a blue sky");
+    wait_until(cx, |cx| {
+        let state = store.read(cx);
+        state
+            .live(&id)
+            .is_some_and(|live| live.title == "Explain a blue sky")
+            && state
+                .db
+                .direct()
+                .chat_titles(&id)
+                .ok()
+                .flatten()
+                .and_then(|titles| titles.given)
+                .as_deref()
+                == Some(expected.as_str())
+    });
+    let _ = handles;
+}
+
+#[gpui_kit::test]
+fn a_catalog_event_reloads_what_the_provider_now_offers(cx: &mut TestAppContext) {
+    cx.dispatcher.allow_parking();
+    let (store, id, handles) = cx.update(|cx| {
+        let store = cx.new(|_| ChatStore::new(PathBuf::from(".")));
+        let (harness, handles) = TestHarness::new();
+        let id = store.update(cx, |store, _| {
+            self_connected_offline_test(store, HarnessKind::Grok, harness, test_caps(true));
+            store.seed_conversation_for_test(
+                HarnessKind::Grok,
+                "Chat",
+                vec![NewMessage::user("hello", Some("grok".to_owned()), 10)],
+            )
+        });
+        (store, id, handles)
+    });
+    *handles.catalog.lock() = Catalog {
+        efforts: vec![ModelEfforts {
+            provider_id: "xai".to_owned(),
+            model_id: "grok-4.7".to_owned(),
+            levels: vec!["low".to_owned(), "high".to_owned()],
+            default: Some("high".to_owned()),
+        }],
+        ..Catalog::default()
+    };
+    cx.update(|cx| {
+        store.update(cx, |store, cx| {
+            store.apply_batch(
+                vec![SessionUpdate {
+                    session: SessionRef {
+                        provider_session_id: format!("native-{id}"),
+                    },
+                    event: AgentEvent::CatalogChanged,
+                }],
+                HarnessKind::Grok,
+                cx,
+            );
+        });
+    });
+    wait_until(cx, |cx| {
+        let state = store.read(cx);
+        state.providers[HarnessKind::Grok]
+            .catalog
+            .as_ref()
+            .and_then(|catalog| catalog.efforts.first())
+            .is_some_and(|efforts| efforts.levels == ["low", "high"])
     });
 }

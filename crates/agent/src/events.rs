@@ -132,6 +132,15 @@ pub enum AgentEvent {
         /// The mode's id, one of [`Catalog::agents`].
         mode: String,
     },
+    /// The provider gave its session a new title, generated or renamed over
+    /// there. Empty titles (an unpinned title) are not reported.
+    TitleChanged {
+        /// The provider's title, as the provider stores it.
+        title: String,
+    },
+    /// The provider's catalog changed as a session reported new options, for
+    /// example effort levels after a session opened.
+    CatalogChanged,
     /// A long-running activity (subagent, background task, dev server or
     /// other process) was started or changed. The snapshot merges over
     /// the stored activity with the same id; absent fields keep their

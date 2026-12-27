@@ -16,7 +16,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, Stdio};
+use std::process::{Child, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::time::Duration;
@@ -28,9 +28,9 @@ use serde_json::{Map, Value, json};
 use crate::aside::GiveUp;
 use crate::events::{
     AgentError, AgentEvent, AgentKindRef, Catalog, ErrorCategory, FormValue, HeldRequest,
-    ModeAccess, ModelRef, PermissionDecision, PermissionRequest, Question, QuestionField,
-    SessionLiveStatus, SessionRef, SessionSummary, SessionUpdate, TranscriptEntry, TurnOutcome,
-    classify_error,
+    ModeAccess, ModelEfforts, ModelRef, PermissionDecision, PermissionRequest, Question,
+    QuestionField, SessionLiveStatus, SessionRef, SessionSummary, SessionUpdate, TranscriptEntry,
+    TurnOutcome, classify_error,
 };
 use crate::harness::{Capabilities, Harness, HarnessError, SessionSetup};
 
@@ -134,16 +134,39 @@ struct SessionState {
     model: Option<String>,
     mode: Option<String>,
     permission: Option<String>,
+    /// Effort levels the session reported for `effort_model`, if any.
+    effort_levels: Vec<String>,
+    effort_model: Option<String>,
+    /// A session created with config options the store has not seen yet.
+    catalog_pending: bool,
+    /// The last title reported, so duplicate provider notifications do not
+    /// trigger another session-list read.
+    reported_title: Option<String>,
+}
+
+impl SessionState {
+    fn offers_effort(&self, effort: &str) -> bool {
+        self.effort_model == self.model && self.effort_levels.iter().any(|level| level == effort)
+    }
+}
+
+/// What the harness and its live sessions know about provider options.
+#[derive(Default)]
+struct CatalogState {
+    catalog: Option<Catalog>,
+    /// Effort levels reported by ACP session config options, by model id.
+    learned_efforts: HashMap<String, ModelEfforts>,
 }
 
 /// One `grok agent stdio` process and the session it runs.
 struct Session {
     id: Mutex<String>,
-    writer: Mutex<Option<ChildStdin>>,
+    writer: Mutex<Option<Box<dyn Write + Send>>>,
     child: Mutex<Option<Child>>,
     pending: Mutex<HashMap<i64, Sender<Result<Value, RpcError>>>>,
     next_id: AtomicI64,
     state: Mutex<SessionState>,
+    catalog: Arc<Mutex<CatalogState>>,
     tx: Sender<SessionUpdate>,
     stop: std::sync::atomic::AtomicBool,
 }
@@ -260,6 +283,119 @@ impl Session {
             host::process::kill_tree(&mut child);
         }
     }
+
+    fn note_title(&self, state: &mut SessionState, title: String) {
+        if title.is_empty() || state.reported_title.as_deref() == Some(title.as_str()) {
+            return;
+        }
+        state.reported_title = Some(title.clone());
+        self.emit(AgentEvent::TitleChanged { title });
+    }
+
+    /// Reads the ACP `configOptions` a `session/new`, `session/load` or
+    /// `config_option_update` carries. Only a provider-advertised
+    /// `reasoning_effort` option enables effort selection; without one the
+    /// session keeps Grok's default. Returns whether the catalog changed.
+    fn apply_config_options(&self, state: &mut SessionState, config: &Value) -> bool {
+        let Some(options) = config
+            .get("configOptions")
+            .or_else(|| config.get("config_options"))
+            .and_then(Value::as_array)
+        else {
+            return false;
+        };
+        let model = config
+            .pointer("/models/currentModelId")
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+            .or_else(|| state.model.clone())
+            .or_else(|| {
+                self.catalog
+                    .lock()
+                    .catalog
+                    .as_ref()
+                    .and_then(|catalog| catalog.default_model.as_ref())
+                    .map(|model| model.model_id.clone())
+            });
+        let Some(model) = model else {
+            return false;
+        };
+        let mut catalog = self.catalog.lock();
+        let previous = catalog.learned_efforts.get(&model).cloned();
+        let mut learned = parse_effort_option(options, &model);
+        if let (Some(previous), Some(new)) = (previous.as_ref(), learned.as_mut())
+            && let Some(default) = previous
+                .default
+                .clone()
+                .filter(|default| new.levels.iter().any(|level| level == default))
+        {
+            new.default = Some(default);
+        }
+        let current = match learned {
+            Some(efforts) => {
+                catalog
+                    .learned_efforts
+                    .insert(model.clone(), efforts.clone());
+                Some(efforts)
+            }
+            None => {
+                catalog.learned_efforts.remove(&model);
+                None
+            }
+        };
+        if let Some(found) = catalog.catalog.as_mut() {
+            found
+                .efforts
+                .retain(|efforts| !(efforts.provider_id == "xai" && efforts.model_id == model));
+            if let Some(efforts) = current.clone() {
+                found.efforts.push(efforts);
+            }
+        }
+        state.effort_levels = current
+            .as_ref()
+            .map(|efforts| efforts.levels.clone())
+            .unwrap_or_default();
+        state.effort_model = Some(model);
+        previous != current
+    }
+}
+
+/// Reads a model's advertised reasoning-effort levels from ACP config
+/// options. A model that does not advertise one has no entry.
+fn parse_effort_option(options: &[Value], model_id: &str) -> Option<ModelEfforts> {
+    let option = options.iter().find(|option| {
+        option.get("id").and_then(Value::as_str) == Some("reasoning_effort")
+            || option
+                .get("category")
+                .and_then(Value::as_str)
+                .is_some_and(|category| matches!(category, "thought_level" | "thoughtLevel"))
+    })?;
+    let levels: Vec<String> = option
+        .get("options")
+        .and_then(Value::as_array)?
+        .iter()
+        .filter_map(|item| {
+            item.get("value")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(str::to_owned)
+        })
+        .collect();
+    if levels.is_empty() {
+        return None;
+    }
+    let current = option
+        .get("currentValue")
+        .and_then(Value::as_str)
+        .filter(|value| levels.iter().any(|level| level == value))
+        .map(str::to_owned);
+    Some(ModelEfforts {
+        provider_id: "xai".to_string(),
+        model_id: model_id.to_string(),
+        levels,
+        default: current,
+    })
 }
 
 /// A connection to the local Grok CLI.
@@ -268,7 +404,7 @@ pub struct GrokHarness {
     rx: Receiver<SessionUpdate>,
     sessions: Mutex<HashMap<String, Arc<Session>>>,
     directories: Mutex<HashMap<String, PathBuf>>,
-    catalog: Mutex<Option<Catalog>>,
+    catalog: Arc<Mutex<CatalogState>>,
     tools: Option<Arc<OwnTools>>,
 }
 
@@ -298,7 +434,7 @@ impl GrokHarness {
             rx,
             sessions: Mutex::new(HashMap::new()),
             directories: Mutex::new(HashMap::new()),
-            catalog: Mutex::new(None),
+            catalog: Arc::new(Mutex::new(CatalogState::default())),
             tools: None,
         })
     }
@@ -351,7 +487,7 @@ impl GrokHarness {
         let stderr = child.stderr.take();
         let session = Arc::new(Session {
             id: Mutex::new(String::new()),
-            writer: Mutex::new(Some(stdin)),
+            writer: Mutex::new(Some(Box::new(stdin))),
             child: Mutex::new(Some(child)),
             pending: Mutex::new(HashMap::new()),
             next_id: AtomicI64::new(1),
@@ -369,7 +505,12 @@ impl GrokHarness {
                 model: None,
                 mode: None,
                 permission: None,
+                effort_levels: Vec::new(),
+                effort_model: None,
+                catalog_pending: false,
+                reported_title: None,
             }),
+            catalog: Arc::clone(&self.catalog),
             tx,
             stop: std::sync::atomic::AtomicBool::new(false),
         });
@@ -453,15 +594,27 @@ impl GrokHarness {
         let default_model = default_id
             .and_then(|id| models.iter().find(|model| model.model_id == id).cloned())
             .or_else(|| models.first().cloned());
+        let mut state = self.catalog.lock();
+        let efforts = state
+            .learned_efforts
+            .values()
+            .filter(|efforts| {
+                efforts.provider_id == "xai"
+                    && models
+                        .iter()
+                        .any(|model| model.model_id == efforts.model_id)
+            })
+            .cloned()
+            .collect();
         let catalog = Catalog {
             agents: grok_modes(),
             permissions: grok_permissions(),
             models,
-            efforts: Vec::new(),
+            efforts,
             windows: Vec::new(),
             default_model,
         };
-        *self.catalog.lock() = Some(catalog.clone());
+        state.catalog = Some(catalog.clone());
         Ok(catalog)
     }
 
@@ -493,12 +646,16 @@ impl GrokHarness {
         Value::Object(meta)
     }
 
+    /// Applies the session's chosen modes and model. Returns whether the ACP
+    /// response changed the catalog's effort options.
     fn apply_setup(
+        &self,
         session: &Session,
         session_id: &str,
         setup: &SessionSetup,
         apply_permission: bool,
-    ) -> Result<(), HarnessError> {
+    ) -> Result<bool, HarnessError> {
+        let mut catalog_changed = false;
         if let Some(mode) = &setup.mode
             && mode != "default"
         {
@@ -517,19 +674,38 @@ impl GrokHarness {
             }
         }
         if let Some(model) = &setup.model {
-            session
-                .request(
-                    "session/set_model",
-                    json!({ "sessionId": session_id, "modelId": model.model_id }),
-                    RPC_TIMEOUT,
-                )
-                .map_err(RpcError::into_harness)?;
-            session.state.lock().model = Some(model.model_id.clone());
+            let needs_switch = session.state.lock().model.as_deref() != Some(&model.model_id);
+            if needs_switch {
+                let response = session
+                    .request(
+                        "session/set_model",
+                        json!({ "sessionId": session_id, "modelId": model.model_id }),
+                        RPC_TIMEOUT,
+                    )
+                    .map_err(RpcError::into_harness)?;
+                let mut state = session.state.lock();
+                state.model = Some(model.model_id.clone());
+                state.effort_levels.clear();
+                state.effort_model = None;
+                catalog_changed |= session.apply_config_options(&mut state, &response);
+            }
         }
         if let Some(effort) = &setup.effort {
-            set_effort_live(session, session_id, Some(effort))?;
+            let offered = session.state.lock().offers_effort(effort);
+            if offered {
+                let response = set_effort_live(session, session_id, effort)?;
+                let mut state = session.state.lock();
+                catalog_changed |= session.apply_config_options(&mut state, &response);
+            } else {
+                host::log::info(
+                    "grok",
+                    format_args!(
+                        "Grok did not offer reasoning effort {effort} for this model; using its default"
+                    ),
+                );
+            }
         }
-        Ok(())
+        Ok(catalog_changed)
     }
 
     fn remember_session(
@@ -568,10 +744,13 @@ impl Harness for GrokHarness {
     }
 
     fn catalog(&self, _directory: Option<&Path>) -> Result<Catalog, HarnessError> {
-        if let Some(catalog) = self.catalog.lock().clone()
-            && !catalog.models.is_empty()
         {
-            return Ok(catalog);
+            let state = self.catalog.lock();
+            if let Some(catalog) = &state.catalog
+                && !catalog.models.is_empty()
+            {
+                return Ok(catalog.clone());
+            }
         }
         self.catalog_from_cli()
     }
@@ -638,16 +817,23 @@ impl Harness for GrokHarness {
             .and_then(Value::as_str)
             .map(str::to_owned)
             .unwrap_or(id);
-        session.state.lock().mode = response
-            .pointer("/modes/currentModeId")
-            .and_then(Value::as_str)
-            .map(str::to_owned);
-        session.state.lock().model = response
-            .pointer("/models/currentModelId")
-            .and_then(Value::as_str)
-            .map(str::to_owned);
-        session.state.lock().permission = setup.permission.clone();
-        if let Err(error) = Self::apply_setup(&session, &id, setup, false) {
+        {
+            let mut state = session.state.lock();
+            state.mode = response
+                .pointer("/modes/currentModeId")
+                .and_then(Value::as_str)
+                .map(str::to_owned);
+            state.model = response
+                .pointer("/models/currentModelId")
+                .and_then(Value::as_str)
+                .map(str::to_owned);
+            state.permission = setup.permission.clone();
+            session.apply_config_options(&mut state, &response);
+            // The store learns the session's options when the first prompt
+            // goes out, once the session is linked to its conversation.
+            state.catalog_pending = true;
+        }
+        if let Err(error) = self.apply_setup(&session, &id, setup, false) {
             session.stop();
             return Err(error);
         }
@@ -693,7 +879,9 @@ impl Harness for GrokHarness {
                 return Err(error.into_harness());
             }
         };
-        {
+        let config_reported =
+            response.get("configOptions").is_some() || response.get("config_options").is_some();
+        let mut catalog_changed = {
             let mut state = session.state.lock();
             state.loading_replay = false;
             state.mode = response
@@ -705,12 +893,19 @@ impl Harness for GrokHarness {
                 .and_then(Value::as_str)
                 .map(str::to_owned);
             state.permission = setup.permission.clone();
-        }
-        if let Err(error) = Self::apply_setup(&session, id, setup, false) {
-            session.stop();
-            return Err(error);
+            session.apply_config_options(&mut state, &response)
+        };
+        match self.apply_setup(&session, id, setup, false) {
+            Ok(changed) => catalog_changed |= changed,
+            Err(error) => {
+                session.stop();
+                return Err(error);
+            }
         }
         self.remember_session(&session, id, directory, setup);
+        if config_reported || catalog_changed {
+            session.emit(AgentEvent::CatalogChanged);
+        }
         Ok(())
     }
 
@@ -770,9 +965,13 @@ impl Harness for GrokHarness {
     fn send(&self, session: &SessionRef, text: &str) -> Result<(), HarnessError> {
         let session = self.session_shared(session)?;
         let id = session.id();
-        {
+        let catalog_pending = {
             let mut state = session.state.lock();
             state.prompt_active = true;
+            std::mem::take(&mut state.catalog_pending)
+        };
+        if catalog_pending {
+            session.emit(AgentEvent::CatalogChanged);
         }
         session.emit(AgentEvent::TurnStarted);
         let session_clone = session.clone();
@@ -960,7 +1159,7 @@ impl Harness for GrokHarness {
             ));
         }
         let session = self.session_shared(session)?;
-        session
+        let response = session
             .request(
                 "session/set_model",
                 json!({
@@ -970,7 +1169,19 @@ impl Harness for GrokHarness {
                 RPC_TIMEOUT,
             )
             .map_err(RpcError::into_harness)?;
-        session.state.lock().model = Some(model.model_id.clone());
+        let changed = {
+            let mut state = session.state.lock();
+            let previous = state.model.clone();
+            state.model = Some(model.model_id.clone());
+            if previous.as_deref() != Some(model.model_id.as_str()) {
+                state.effort_levels.clear();
+                state.effort_model = None;
+            }
+            session.apply_config_options(&mut state, &response)
+        };
+        if changed {
+            session.emit(AgentEvent::CatalogChanged);
+        }
         Ok(())
     }
 
@@ -1003,7 +1214,50 @@ impl Harness for GrokHarness {
 
     fn set_effort(&self, session: &SessionRef, effort: Option<&str>) -> Result<(), HarnessError> {
         let session = self.session_shared(session)?;
-        set_effort_live(&session, &session.id(), effort)
+        let level = match effort {
+            Some(level) => {
+                if !session.state.lock().offers_effort(level) {
+                    return Err(HarnessError::BadResponse(format!(
+                        "Grok's current model does not offer reasoning effort {level}"
+                    )));
+                }
+                level.to_string()
+            }
+            None => {
+                let model = {
+                    let state = session.state.lock();
+                    if state.effort_levels.is_empty() {
+                        return Ok(());
+                    }
+                    state.model.clone()
+                };
+                let Some(model) = model else {
+                    return Ok(());
+                };
+                let default = self
+                    .catalog
+                    .lock()
+                    .learned_efforts
+                    .get(&model)
+                    .and_then(|efforts| efforts.default.clone());
+                let Some(default) = default else {
+                    return Ok(());
+                };
+                if !session.state.lock().offers_effort(&default) {
+                    return Ok(());
+                }
+                default
+            }
+        };
+        let response = set_effort_live(&session, &session.id(), &level)?;
+        let changed = {
+            let mut state = session.state.lock();
+            session.apply_config_options(&mut state, &response)
+        };
+        if changed {
+            session.emit(AgentEvent::CatalogChanged);
+        }
+        Ok(())
     }
 
     fn write_title(
@@ -1302,13 +1556,13 @@ fn parse_session_list(response: &Value) -> Vec<SessionSummary> {
                 .or_else(|| item.get("session_id"))
                 .and_then(Value::as_str)?
                 .to_string();
-            let title = item
+            let named_title = item
                 .get("title")
                 .and_then(Value::as_str)
                 .map(str::trim)
-                .filter(|title| !title.is_empty())
-                .unwrap_or("Grok session")
-                .to_string();
+                .filter(|title| !title.is_empty());
+            let named = named_title.is_some();
+            let title = named_title.unwrap_or("Grok session").to_string();
             let updated_unix = item
                 .get("updatedAt")
                 .or_else(|| item.get("updated_at"))
@@ -1338,7 +1592,7 @@ fn parse_session_list(response: &Value) -> Vec<SessionSummary> {
                     provider_session_id: id,
                 },
                 title,
-                named: false,
+                named,
                 agent: item
                     .get("mode")
                     .or_else(|| item.get("modeId"))
@@ -1407,11 +1661,8 @@ fn set_permission_live(
 fn set_effort_live(
     session: &Session,
     session_id: &str,
-    effort: Option<&str>,
-) -> Result<(), HarnessError> {
-    let Some(effort) = effort else {
-        return Ok(());
-    };
+    effort: &str,
+) -> Result<Value, HarnessError> {
     session
         .request(
             "session/set_config_option",
@@ -1422,7 +1673,6 @@ fn set_effort_live(
             }),
             RPC_TIMEOUT,
         )
-        .map(|_| ())
         .map_err(RpcError::into_harness)
 }
 
@@ -1918,9 +2168,25 @@ fn handle_session_update(params: &Value, session: &Arc<Session>) {
                 });
             }
         }
+        "session_info_update" | "sessionInfoUpdate" => {
+            let info = update
+                .get("sessionInfoUpdate")
+                .or_else(|| update.get("session_info_update"))
+                .unwrap_or(update);
+            if let Some(title) = info
+                .get("title")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|title| !title.is_empty())
+            {
+                session.note_title(&mut state, title.to_string());
+            }
+        }
         "config_option_update" => {
-            if let Some(options) = update.get("configOptions").and_then(Value::as_array) {
-                let _ = options;
+            let changed = session.apply_config_options(&mut state, update);
+            if changed {
+                drop(state);
+                session.emit(AgentEvent::CatalogChanged);
             }
         }
         _ => {}
@@ -1935,6 +2201,19 @@ fn handle_extension_update(method: &str, params: &Value, session: &Arc<Session>)
         .and_then(Value::as_str)
         .unwrap_or("");
     if update_activity(tag, update, session) {
+        return;
+    }
+    if matches!(
+        tag,
+        "session_summary_generated" | "SessionSummaryGenerated" | "sessionSummaryGenerated"
+    ) {
+        if let Some(title) = field_str(update, "sessionSummary", "session_summary")
+            .map(str::trim)
+            .filter(|title| !title.is_empty())
+        {
+            let mut state = session.state.lock();
+            session.note_title(&mut state, title.to_string());
+        }
         return;
     }
     let text = match tag {
@@ -2318,6 +2597,107 @@ fn truncate(text: &str, max: usize) -> String {
 mod tests {
     use super::*;
 
+    struct SharedWriter(Arc<Mutex<Vec<u8>>>);
+
+    impl Write for SharedWriter {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    fn test_session(id: &str) -> (Arc<Session>, Receiver<SessionUpdate>, Arc<Mutex<Vec<u8>>>) {
+        let (tx, rx) = crossbeam_channel::unbounded();
+        let output = Arc::new(Mutex::new(Vec::new()));
+        let session = Arc::new(Session {
+            id: Mutex::new(id.to_string()),
+            writer: Mutex::new(Some(Box::new(SharedWriter(output.clone())))),
+            child: Mutex::new(None),
+            pending: Mutex::new(HashMap::new()),
+            next_id: AtomicI64::new(1),
+            state: Mutex::new(SessionState {
+                alive: true,
+                directory: PathBuf::from("."),
+                setup: SessionSetup::default(),
+                streaming: None,
+                prompt_active: false,
+                pending: Vec::new(),
+                next_request: 0,
+                replay: Vec::new(),
+                loading_replay: false,
+                last_stderr: VecDeque::new(),
+                model: Some("grok-4.7".to_string()),
+                mode: None,
+                permission: None,
+                effort_levels: Vec::new(),
+                effort_model: None,
+                catalog_pending: false,
+                reported_title: None,
+            }),
+            catalog: Arc::new(Mutex::new(CatalogState::default())),
+            tx,
+            stop: std::sync::atomic::AtomicBool::new(false),
+        });
+        (session, rx, output)
+    }
+
+    fn test_harness(session: &Arc<Session>) -> GrokHarness {
+        let (tx, rx) = crossbeam_channel::unbounded();
+        let mut sessions = HashMap::new();
+        sessions.insert(session.id(), session.clone());
+        GrokHarness {
+            tx,
+            rx,
+            sessions: Mutex::new(sessions),
+            directories: Mutex::new(HashMap::new()),
+            catalog: Arc::clone(&session.catalog),
+            tools: None,
+        }
+    }
+
+    fn written_messages(output: &Arc<Mutex<Vec<u8>>>) -> Vec<Value> {
+        String::from_utf8_lossy(&output.lock())
+            .lines()
+            .filter_map(|line| serde_json::from_str(line).ok())
+            .collect()
+    }
+
+    fn session_ref(session: &Session) -> SessionRef {
+        SessionRef {
+            provider_session_id: session.id(),
+        }
+    }
+
+    fn effort_options(levels: &[&str], current: &str) -> Value {
+        let options: Vec<Value> = levels
+            .iter()
+            .map(|level| json!({ "value": level, "name": level }))
+            .collect();
+        json!([{
+            "id": "reasoning_effort",
+            "name": "Reasoning Effort",
+            "category": "thought_level",
+            "type": "select",
+            "currentValue": current,
+            "options": options,
+        }])
+    }
+
+    fn events_of(rx: &Receiver<SessionUpdate>, session: &Session) -> Vec<AgentEvent> {
+        let id = session.id();
+        let mut events = Vec::new();
+        while let Ok(update) = rx.try_recv() {
+            if update.session.provider_session_id == id {
+                events.push(update.event);
+            }
+        }
+        events
+    }
+
     #[test]
     fn parses_grok_models_output() {
         let text = "\nDefault model: grok-4.7\n\nAvailable models:\n  * grok-4.7 (default)\n  * grok-4.6-fast\n";
@@ -2377,7 +2757,14 @@ mod tests {
         assert_eq!(summaries.len(), 1);
         assert_eq!(summaries[0].session.provider_session_id, "s1");
         assert_eq!(summaries[0].title, "Fix the login bug");
+        assert!(summaries[0].named, "Grok names its sessions");
         assert_eq!(summaries[0].model.as_ref().unwrap().model_id, "grok-4.7");
+
+        let unnamed = parse_session_list(&json!({
+            "sessions": [{ "sessionId": "s2", "updatedAt": 1 }]
+        }));
+        assert_eq!(unnamed[0].title, "Grok session");
+        assert!(!unnamed[0].named);
 
         let response = json!({
             "stopReason": "end_turn",
@@ -2455,5 +2842,399 @@ mod tests {
             choose_option(&options, PermissionDecision::Deny).as_deref(),
             Some("r1")
         );
+    }
+
+    #[test]
+    fn title_notifications_are_reported_and_empty_unpins_are_ignored() {
+        let (session, rx, _) = test_session("s1");
+        handle_session_update(
+            &json!({
+                "sessionId": "s1",
+                "update": { "sessionUpdate": "session_info_update", "title": "Greeting" }
+            }),
+            &session,
+        );
+        handle_extension_update(
+            "x.ai/session_notification",
+            &json!({
+                "sessionId": "s1",
+                "update": {
+                    "sessionUpdate": "session_summary_generated",
+                    "sessionSummary": "Better greeting"
+                }
+            }),
+            &session,
+        );
+        handle_session_update(
+            &json!({
+                "sessionId": "s1",
+                "update": { "sessionUpdate": "session_info_update", "title": "" }
+            }),
+            &session,
+        );
+        let events = events_of(&rx, &session);
+        assert_eq!(
+            events,
+            vec![
+                AgentEvent::TitleChanged {
+                    title: "Greeting".to_string()
+                },
+                AgentEvent::TitleChanged {
+                    title: "Better greeting".to_string()
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn effort_comes_only_from_advertised_config_options() {
+        let (session, _, _) = test_session("s1");
+        let mut state = session.state.lock();
+
+        let free = json!({
+            "models": { "currentModelId": "grok-4.7" },
+            "configOptions": [{
+                "id": "model",
+                "category": "model",
+                "type": "select",
+                "currentValue": "grok-4.7",
+                "options": [{ "value": "grok-4.7", "name": "Grok 4.7" }]
+            }]
+        });
+        assert!(!session.apply_config_options(&mut state, &free));
+        assert!(state.effort_levels.is_empty());
+        assert!(!state.offers_effort("high"));
+
+        let advertised = json!({
+            "models": { "currentModelId": "grok-4.7" },
+            "configOptions": effort_options(&["low", "medium", "high"], "high")
+        });
+        assert!(session.apply_config_options(&mut state, &advertised));
+        assert_eq!(state.effort_levels, ["low", "medium", "high"]);
+        assert!(state.offers_effort("high"));
+        let learned = session
+            .catalog
+            .lock()
+            .learned_efforts
+            .get("grok-4.7")
+            .cloned()
+            .expect("learned effort");
+        assert_eq!(learned.levels, ["low", "medium", "high"]);
+        assert_eq!(learned.default.as_deref(), Some("high"));
+
+        // A later current value does not replace the model's remembered default.
+        assert!(!session.apply_config_options(
+            &mut state,
+            &json!({ "configOptions": effort_options(&["low", "medium", "high"], "low") })
+        ));
+        let learned = session
+            .catalog
+            .lock()
+            .learned_efforts
+            .get("grok-4.7")
+            .cloned()
+            .expect("still learned");
+        assert_eq!(learned.default.as_deref(), Some("high"));
+
+        // A model without the option stops offering effort.
+        assert!(session.apply_config_options(
+            &mut state,
+            &json!({ "configOptions": [{
+                "id": "model", "category": "model", "type": "select",
+                "currentValue": "grok-4.7",
+                "options": [{ "value": "grok-4.7", "name": "Grok 4.7" }]
+            }] })
+        ));
+        assert!(state.effort_levels.is_empty());
+        assert!(
+            session
+                .catalog
+                .lock()
+                .learned_efforts
+                .get("grok-4.7")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn config_option_update_refreshes_the_catalog() {
+        let (session, rx, _) = test_session("s1");
+        let update = json!({
+            "sessionId": "s1",
+            "update": {
+                "sessionUpdate": "config_option_update",
+                "configOptions": effort_options(&["low", "high"], "high")
+            }
+        });
+        handle_session_update(&update, &session);
+        assert_eq!(events_of(&rx, &session), vec![AgentEvent::CatalogChanged]);
+        assert_eq!(
+            session
+                .catalog
+                .lock()
+                .learned_efforts
+                .get("grok-4.7")
+                .map(|efforts| efforts.levels.clone()),
+            Some(vec!["low".to_string(), "high".to_string()])
+        );
+    }
+
+    #[test]
+    fn unsupported_effort_is_rejected_and_setup_uses_provider_default() {
+        let (session, _, output) = test_session("s1");
+        let harness = test_harness(&session);
+        let error = harness
+            .set_effort(&session_ref(&session), Some("high"))
+            .expect_err("no effort option was advertised");
+        assert!(
+            error
+                .to_string()
+                .contains("does not offer reasoning effort")
+        );
+        assert!(written_messages(&output).is_empty());
+
+        let unknown = SessionSetup {
+            effort: Some("high".to_string()),
+            ..SessionSetup::default()
+        };
+        assert!(
+            !harness
+                .apply_setup(&session, &session.id(), &unknown, false)
+                .expect("setup")
+        );
+        assert!(written_messages(&output).is_empty());
+    }
+
+    #[test]
+    fn advertised_effort_uses_the_documented_config_option_request() {
+        let (session, _, output) = test_session("s1");
+        session.state.lock().effort_levels = vec!["low".to_string(), "high".to_string()];
+        session.state.lock().effort_model = Some("grok-4.7".to_string());
+        let harness = test_harness(&session);
+        let sref = session_ref(&session);
+        let session_thread = session.clone();
+        let handle = std::thread::spawn(move || Harness::set_effort(&harness, &sref, Some("high")));
+        let request = loop {
+            if let Some(message) = written_messages(&output).into_iter().last() {
+                break message;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        assert_eq!(request["method"], "session/set_config_option");
+        assert_eq!(request["params"]["configId"], "reasoning_effort");
+        assert_eq!(request["params"]["value"], json!({ "value": "high" }));
+        let id = request["id"].as_i64().expect("request id");
+        let sender = session_thread
+            .pending
+            .lock()
+            .remove(&id)
+            .expect("pending request");
+        sender
+            .send(Ok(json!({
+                "configOptions": effort_options(&["low", "high"], "high")
+            })))
+            .expect("respond");
+        handle.join().expect("thread").expect("set effort");
+    }
+
+    #[test]
+    fn ask_user_question_round_trips_answers() {
+        use std::collections::BTreeMap;
+        let (session, rx, output) = test_session("s1");
+        let harness = test_harness(&session);
+        handle_server_request(
+            &json!(7),
+            "_x.ai/ask_user_question",
+            &json!({
+                "sessionId": "s1",
+                "toolCallId": "tool-1",
+                "mode": "default",
+                "questions": [{
+                    "question": "Which colour?",
+                    "options": [{ "label": "Red" }, { "label": "Blue" }]
+                }]
+            }),
+            &session,
+        );
+        let events = events_of(&rx, &session);
+        let question = match &events[0] {
+            AgentEvent::QuestionAsked(question) => question.clone(),
+            other => panic!("expected question, got {other:?}"),
+        };
+        assert_eq!(question.title, "Grok needs your input");
+        assert_eq!(question.fields.len(), 1);
+        assert!(matches!(
+            &question.fields[0],
+            QuestionField::MultiChoice { key, title, options, .. }
+                if key == "q0" && title == "Which colour?" && options == &["Red", "Blue"]
+        ));
+        let mut answers = BTreeMap::new();
+        answers.insert(
+            "q0".to_string(),
+            FormValue::Choices(vec!["Blue".to_string()]),
+        );
+        harness
+            .answer(&session_ref(&session), &question.id, answers)
+            .expect("answer");
+        let written = written_messages(&output);
+        assert_eq!(written[0]["id"], 7);
+        assert_eq!(written[0]["result"]["outcome"], "accepted");
+        assert_eq!(
+            written[0]["result"]["answers"]["Which colour?"],
+            json!(["Blue"])
+        );
+        assert!(events_of(&rx, &session).iter().any(
+            |event| matches!(event, AgentEvent::QuestionSettled { id } if id == &question.id)
+        ));
+    }
+
+    #[test]
+    fn exit_plan_mode_round_trips_approval_and_denial() {
+        for (allow, expected) in [(true, "approved"), (false, "cancelled")] {
+            let (session, rx, output) = test_session("s1");
+            let harness = test_harness(&session);
+            handle_server_request(
+                &json!(9),
+                "_x.ai/exit_plan_mode",
+                &json!({ "sessionId": "s1", "planContent": "# Plan\nDo it" }),
+                &session,
+            );
+            let events = events_of(&rx, &session);
+            let request = match &events[0] {
+                AgentEvent::PermissionAsked(request) => request.clone(),
+                other => panic!("expected permission, got {other:?}"),
+            };
+            assert_eq!(request.action, "exit_plan_mode");
+            assert_eq!(request.resources, vec!["# Plan\nDo it"]);
+            harness
+                .decide(
+                    &session_ref(&session),
+                    &request.id,
+                    if allow {
+                        PermissionDecision::AllowOnce
+                    } else {
+                        PermissionDecision::Deny
+                    },
+                )
+                .expect("decide");
+            let written = written_messages(&output);
+            assert_eq!(written[0]["id"], 9);
+            assert_eq!(written[0]["result"]["outcome"], expected);
+            let later = events_of(&rx, &session);
+            if allow {
+                assert!(later.iter().any(|event| matches!(
+                    event,
+                    AgentEvent::ModeChanged { mode } if mode == "default"
+                )));
+            } else {
+                assert!(
+                    !later
+                        .iter()
+                        .any(|event| matches!(event, AgentEvent::ModeChanged { .. }))
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn background_tasks_and_subagents_map_to_activities() {
+        let (session, rx, _) = test_session("s1");
+        handle_extension_update(
+            "x.ai/session_notification",
+            &json!({
+                "sessionId": "s1",
+                "update": {
+                    "sessionUpdate": "subagent_spawned",
+                    "subagentId": "sub1",
+                    "description": "Read the docs",
+                    "subagentType": "explore",
+                    "model": "grok-4.7"
+                }
+            }),
+            &session,
+        );
+        handle_extension_update(
+            "x.ai/session_notification",
+            &json!({
+                "sessionId": "s1",
+                "update": {
+                    "sessionUpdate": "subagent_finished",
+                    "subagentId": "sub1",
+                    "status": "completed",
+                    "output": "done"
+                }
+            }),
+            &session,
+        );
+        handle_extension_update(
+            "x.ai/session_notification",
+            &json!({
+                "sessionId": "s1",
+                "update": {
+                    "sessionUpdate": "task_backgrounded",
+                    "taskId": "t1",
+                    "command": "sleep 30",
+                    "description": "Wait a bit",
+                    "cwd": "/tmp"
+                }
+            }),
+            &session,
+        );
+        handle_extension_update(
+            "x.ai/session_notification",
+            &json!({
+                "sessionId": "s1",
+                "update": {
+                    "sessionUpdate": "task_completed",
+                    "taskSnapshot": { "taskId": "t1", "exitCode": 0, "command": "sleep 30" }
+                }
+            }),
+            &session,
+        );
+        handle_extension_update(
+            "x.ai/session_notification",
+            &json!({
+                "sessionId": "s1",
+                "update": {
+                    "sessionUpdate": "monitor_event",
+                    "taskId": "t1",
+                    "eventText": "still running"
+                }
+            }),
+            &session,
+        );
+        let events = events_of(&rx, &session);
+        assert!(matches!(
+            &events[0],
+            AgentEvent::ActivityUpdated(activity)
+                if activity.id == "grok:sub:sub1"
+                    && activity.kind == crate::activity::ActivityKind::Subagent
+                    && activity.stop_handle.as_deref() == Some("subagent:sub1")
+        ));
+        assert!(matches!(
+            &events[1],
+            AgentEvent::ActivityUpdated(activity)
+                if activity.id == "grok:sub:sub1"
+                    && activity.status == crate::activity::ActivityStatus::Completed
+        ));
+        assert!(matches!(
+            &events[2],
+            AgentEvent::ActivityUpdated(activity)
+                if activity.id == "grok:task:t1"
+                    && activity.kind == crate::activity::ActivityKind::BackgroundTask
+                    && activity.stop_handle.as_deref() == Some("task:t1")
+                    && activity.command.as_deref() == Some("sleep 30")
+        ));
+        assert!(matches!(
+            &events[3],
+            AgentEvent::ActivityUpdated(activity)
+                if activity.id == "grok:task:t1"
+                    && activity.status == crate::activity::ActivityStatus::Completed
+        ));
+        assert!(matches!(
+            &events[4],
+            AgentEvent::ActivityOutput { id, text }
+                if id == "grok:task:t1" && text == "still running\n"
+        ));
     }
 }
