@@ -1915,13 +1915,26 @@ fn handle_extension_update(method: &str, params: &Value, session: &Arc<Session>)
         .or_else(|| update.get("sessionUpdate"))
         .and_then(Value::as_str)
         .unwrap_or("");
+    if update_activity(tag, update, session) {
+        return;
+    }
     let text = match tag {
-        "AutoCompactStarted" => Some("Compacting the conversation…".to_string()),
-        "AutoCompactCompleted" => Some("Conversation compacted".to_string()),
-        "TaskBackgrounded" => update
-            .get("command")
+        "auto_compact_started" | "AutoCompactStarted" => {
+            Some("Compacting the conversation…".to_string())
+        }
+        "auto_compact_completed" | "AutoCompactCompleted" => {
+            Some("Conversation compacted".to_string())
+        }
+        "auto_compact_failed" | "AutoCompactFailed" => Some(
+            update
+                .get("error")
+                .and_then(Value::as_str)
+                .map_or_else(|| "Compaction failed".to_string(), str::to_owned),
+        ),
+        "retry_state" | "RetryState" => update
+            .get("message")
             .and_then(Value::as_str)
-            .map(|command| format!("Moved to the background: {command}")),
+            .map(str::to_owned),
         _ => None,
     };
     if let Some(text) = text {
@@ -1931,6 +1944,141 @@ fn handle_extension_update(method: &str, params: &Value, session: &Arc<Session>)
         });
     } else if method == "x.ai/session_notification" {
         let _ = tag;
+    }
+}
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |duration| duration.as_millis() as i64)
+}
+
+fn field<'a>(value: &'a Value, camel: &str, snake: &str) -> Option<&'a Value> {
+    value.get(camel).or_else(|| value.get(snake))
+}
+
+fn field_str<'a>(value: &'a Value, camel: &str, snake: &str) -> Option<&'a str> {
+    field(value, camel, snake).and_then(Value::as_str)
+}
+
+/// Background tasks and subagents grok reports through
+/// `x.ai/session_notification`, as universal activities. Returns whether the
+/// update was an activity one.
+fn update_activity(tag: &str, update: &Value, session: &Arc<Session>) -> bool {
+    use crate::activity::{ActivityInfo, ActivityKind, ActivityStatus};
+
+    match tag {
+        "subagent_spawned" | "SubagentSpawned" => {
+            let Some(id) = field_str(update, "subagentId", "subagent_id") else {
+                return true;
+            };
+            let description = field_str(update, "description", "description").unwrap_or("Subagent");
+            let mut activity = ActivityInfo::new(
+                format!("grok:sub:{id}"),
+                "grok",
+                ActivityKind::Subagent,
+                truncate(description, 100),
+            );
+            activity.native_id = Some(id.to_string());
+            activity.parent_id = field_str(update, "parentPromptId", "parent_prompt_id")
+                .or_else(|| field_str(update, "parentSessionId", "parent_session_id"))
+                .map(str::to_owned);
+            activity.description = Some(truncate(description, 400));
+            activity.agent_type =
+                field_str(update, "subagentType", "subagent_type").map(str::to_owned);
+            activity.model = field_str(update, "model", "model").map(str::to_owned);
+            activity.model_reported = activity.model.is_some();
+            activity.started_at_ms = Some(now_ms());
+            activity.can_stop = true;
+            activity.stop_handle = Some(format!("subagent:{id}"));
+            session.emit(AgentEvent::ActivityUpdated(activity));
+            true
+        }
+        "subagent_finished" | "SubagentFinished" => {
+            let Some(id) = field_str(update, "subagentId", "subagent_id") else {
+                return true;
+            };
+            let status = field_str(update, "status", "status").unwrap_or("completed");
+            let mut activity = ActivityInfo::new(
+                format!("grok:sub:{id}"),
+                "grok",
+                ActivityKind::Subagent,
+                "Subagent",
+            );
+            activity.native_id = Some(id.to_string());
+            activity.status = ActivityStatus::from_provider(status, ActivityStatus::Completed);
+            activity.completed_at_ms = Some(now_ms());
+            activity.error = field_str(update, "error", "error").map(str::to_owned);
+            activity.output = field_str(update, "output", "output")
+                .map(|text| truncate(text, 4000))
+                .unwrap_or_default();
+            activity.can_stop = false;
+            session.emit(AgentEvent::ActivityUpdated(activity));
+            true
+        }
+        "task_backgrounded" | "TaskBackgrounded" => {
+            let Some(id) = field_str(update, "taskId", "task_id") else {
+                return true;
+            };
+            let command = field_str(update, "command", "command").unwrap_or("command");
+            let description = field_str(update, "description", "description")
+                .or_else(|| field_str(update, "monitorDescription", "monitor_description"))
+                .unwrap_or(command);
+            let mut activity = ActivityInfo::new(
+                format!("grok:task:{id}"),
+                "grok",
+                ActivityKind::BackgroundTask,
+                truncate(description, 100),
+            );
+            activity.native_id = Some(id.to_string());
+            activity.parent_id = field_str(update, "toolCallId", "tool_call_id").map(str::to_owned);
+            activity.description = Some(truncate(description, 400));
+            activity.command = Some(command.to_string());
+            activity.cwd = field_str(update, "cwd", "cwd").map(str::to_owned);
+            activity.started_at_ms = Some(now_ms());
+            activity.can_stop = true;
+            activity.stop_handle = Some(format!("task:{id}"));
+            session.emit(AgentEvent::ActivityUpdated(activity));
+            true
+        }
+        "task_completed" | "TaskCompleted" => {
+            let snapshot = field(update, "taskSnapshot", "task_snapshot").unwrap_or(update);
+            let Some(id) = field_str(snapshot, "taskId", "task_id") else {
+                return true;
+            };
+            let exit_code = field(snapshot, "exitCode", "exit_code").and_then(Value::as_i64);
+            let signal = field_str(snapshot, "signal", "signal");
+            let mut activity = ActivityInfo::new(
+                format!("grok:task:{id}"),
+                "grok",
+                ActivityKind::BackgroundTask,
+                "Background task",
+            );
+            activity.native_id = Some(id.to_string());
+            activity.status = match exit_code {
+                Some(0) | None if signal.is_none() => ActivityStatus::Completed,
+                _ => ActivityStatus::Failed,
+            };
+            activity.completed_at_ms = Some(now_ms());
+            activity.exit_code = exit_code;
+            activity.command = field_str(snapshot, "command", "command").map(str::to_owned);
+            activity.cwd = field_str(snapshot, "cwd", "cwd").map(str::to_owned);
+            activity.error = signal.map(|signal| format!("Stopped by {signal}"));
+            activity.can_stop = false;
+            session.emit(AgentEvent::ActivityUpdated(activity));
+            true
+        }
+        "monitor_event" | "MonitorEvent" => {
+            if let Some(id) = field_str(update, "taskId", "task_id") {
+                let text = field_str(update, "eventText", "event_text").unwrap_or_default();
+                session.emit(AgentEvent::ActivityOutput {
+                    id: format!("grok:task:{id}"),
+                    text: format!("{text}\n"),
+                });
+            }
+            true
+        }
+        _ => false,
     }
 }
 
