@@ -275,51 +275,60 @@ impl ChatPanel {
                 let id_always = request.id.clone();
                 let id_once = request.id.clone();
                 let mut buttons = vec![
-                    Button::new("delegated-permission-deny")
-                        .label("Deny")
-                        .small()
-                        .ghost()
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.answer_delegated(
-                                child_deny.clone(),
-                                id_deny.clone(),
-                                PermissionDecision::Deny,
-                                cx,
-                            );
-                        }))
-                        .into_any_element(),
+                    Button::new(SharedString::from(format!(
+                        "delegated-permission-deny-{}",
+                        request.id
+                    )))
+                    .label("Deny")
+                    .small()
+                    .ghost()
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.answer_delegated(
+                            child_deny.clone(),
+                            id_deny.clone(),
+                            PermissionDecision::Deny,
+                            cx,
+                        );
+                    }))
+                    .into_any_element(),
                 ];
                 if can_remember {
                     buttons.push(
-                        Button::new("delegated-permission-always")
-                            .label("Allow for this session")
-                            .small()
-                            .secondary()
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.answer_delegated(
-                                    child_always.clone(),
-                                    id_always.clone(),
-                                    PermissionDecision::AllowAlways,
-                                    cx,
-                                );
-                            }))
-                            .into_any_element(),
-                    );
-                }
-                buttons.push(
-                    Button::new("delegated-permission-once")
-                        .label("Allow")
+                        Button::new(SharedString::from(format!(
+                            "delegated-permission-always-{}",
+                            request.id
+                        )))
+                        .label("Allow for this session")
                         .small()
-                        .primary()
+                        .secondary()
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.answer_delegated(
-                                child_once.clone(),
-                                id_once.clone(),
-                                PermissionDecision::AllowOnce,
+                                child_always.clone(),
+                                id_always.clone(),
+                                PermissionDecision::AllowAlways,
                                 cx,
                             );
                         }))
                         .into_any_element(),
+                    );
+                }
+                buttons.push(
+                    Button::new(SharedString::from(format!(
+                        "delegated-permission-once-{}",
+                        request.id
+                    )))
+                    .label("Allow")
+                    .small()
+                    .primary()
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.answer_delegated(
+                            child_once.clone(),
+                            id_once.clone(),
+                            PermissionDecision::AllowOnce,
+                            cx,
+                        );
+                    }))
+                    .into_any_element(),
                 );
                 v_flex()
                     .flex_shrink_0()
@@ -353,7 +362,10 @@ impl ChatPanel {
                     )
                     .children((!request.resources.is_empty()).then(|| {
                         div()
-                            .id("delegated-permission-detail")
+                            .id(SharedString::from(format!(
+                                "delegated-permission-detail-{}",
+                                request.id
+                            )))
                             .w_full()
                             .min_w_0()
                             .max_h(DETAIL_HEIGHT)

@@ -545,7 +545,6 @@ fn wait_answer(
                 let why = record
                     .error
                     .as_deref()
-                    .or_else(|| run.record.error.as_deref())
                     .unwrap_or("it stopped before finishing");
                 let answer = clip(answer);
                 lines.push(format!(

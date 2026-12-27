@@ -132,24 +132,24 @@ impl SessionStore {
     ) -> Result<bool, SessionError> {
         let terminal = state.is_terminal();
         let running = state == DelegationState::Running;
-        Ok(self.change(
+        self.change(
             "UPDATE delegations
              SET state = ?2, error = ?3, updated_at = ?4,
                  started_at = CASE WHEN ?5 THEN COALESCE(started_at, ?4) ELSE started_at END,
                  ended_at = CASE WHEN ?6 THEN ?4 ELSE NULL END
              WHERE id = ?1",
             params![id, state.as_str(), error, now, running, terminal],
-        )?)
+        )
     }
 
     /// Reopens a finished delegation for a follow-up message on the same child.
     pub fn reopen_delegation(&self, id: &str, now: i64) -> Result<bool, SessionError> {
-        Ok(self.change(
+        self.change(
             "UPDATE delegations
              SET state = 'running', error = NULL, ended_at = NULL, updated_at = ?2,
                  started_at = COALESCE(started_at, ?2)
              WHERE id = ?1",
             params![id, now],
-        )?)
+        )
     }
 }

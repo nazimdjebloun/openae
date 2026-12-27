@@ -715,10 +715,22 @@ impl ChatStore {
         if let Some(chat) = self.chats.get_mut(conversation_id) {
             chat.creating = false;
         }
+        let detail = error.to_string();
+        // A delegated child that could not start must not stay "running":
+        // its parent waits on an answer that will never come.
+        if let Some(record) = self.delegation_of_child(conversation_id) {
+            self.set_delegation_record_state(
+                &record.id,
+                sessions::DelegationState::Failed,
+                Some(detail.clone()),
+                when::unix_now(),
+            );
+            self.pump_delegations(&record.parent_chat_id, cx);
+        }
         self.report(
             conversation_id,
             "Couldn't start the agent session",
-            error,
+            detail,
             cx,
         );
         self.return_text(conversation_id, text, cx);

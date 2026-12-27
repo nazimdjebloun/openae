@@ -506,7 +506,7 @@ impl ChatStore {
         }
     }
 
-    fn set_delegation_record_state(
+    pub(super) fn set_delegation_record_state(
         &mut self,
         id: &str,
         state: DelegationState,
@@ -960,13 +960,10 @@ impl ChatStore {
                     })?;
                 Some(level)
             }
-            None => {
-                let level = model
-                    .as_ref()
-                    .and_then(|model| catalog.efforts_for(model))
-                    .and_then(|efforts| efforts.default.clone());
-                level
-            }
+            None => model
+                .as_ref()
+                .and_then(|model| catalog.efforts_for(model))
+                .and_then(|efforts| efforts.default.clone()),
         };
 
         // Access: never more than the parent has now. Tightening only.
