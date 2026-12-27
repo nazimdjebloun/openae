@@ -22,7 +22,10 @@ impl ChatStore {
     pub fn waiting_on_user(&self) -> usize {
         self.chats
             .lives()
-            .filter(|live| !live.held.is_empty())
+            .filter(|live| {
+                !self.is_delegated(&live.conversation_id)
+                    && (!live.held.is_empty() || live.delegation_needs_input.is_some())
+            })
             .count()
     }
 

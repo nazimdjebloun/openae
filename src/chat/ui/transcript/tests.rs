@@ -39,6 +39,10 @@ fn session(entries: Vec<TranscriptEntry>, status: SessionLiveStatus) -> LiveSess
         handovers: Default::default(),
         brought: Default::default(),
         activities: std::sync::Arc::default(),
+        delegated: std::sync::Arc::default(),
+        delegation_waiting: false,
+        delegation_needs_input: None,
+        delegation_queued: false,
         has_older: false,
         oldest_seq: None,
     }

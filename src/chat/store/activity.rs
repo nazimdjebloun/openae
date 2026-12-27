@@ -317,6 +317,12 @@ impl ChatStore {
         activity_id: &str,
         cx: &mut Context<Self>,
     ) {
+        if let Some(delegation_id) = activity_id.strip_prefix(super::delegations::ACTIVITY_PREFIX) {
+            if let Some(record) = self.delegation_record_by_id(delegation_id) {
+                let _ = self.cancel_delegation(conversation_id, &record.handle, cx);
+            }
+            return;
+        }
         let Some(activity) = self
             .chats
             .live(conversation_id)

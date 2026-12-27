@@ -109,18 +109,33 @@ impl SessionStore {
 /// it had.
 fn delete_chat(connection: &mut Connection, id: &str) -> Result<(bool, Vec<String>), SessionError> {
     let tx = connection.transaction()?;
+    // Children are removed before their parent explicitly. SQLite does not
+    // always chain two cascades, and a picture may be shared by both.
+    let children: Vec<String> = all(tx
+        .prepare_cached("SELECT child_chat_id FROM delegations WHERE parent_chat_id = ?1")?
+        .query_map(params![id], |row| row.get(0))?)?;
+    let mut doomed = children.clone();
+    doomed.push(id.to_owned());
+    let marks = vec!["?"; doomed.len()].join(", ");
     let pictures = all(tx
-        .prepare_cached(
+        .prepare_cached(&format!(
             "SELECT DISTINCT f.name
              FROM messages m JOIN message_files f ON f.message_id = m.id
-             WHERE m.chat_id = ?1 AND NOT EXISTS (
+             WHERE m.chat_id IN ({marks})
+               AND NOT EXISTS (
                  SELECT 1 FROM message_files other JOIN messages o ON o.id = other.message_id
-                 WHERE other.name = f.name AND o.chat_id <> ?1)
+                 WHERE other.name = f.name AND o.chat_id NOT IN ({marks}))
              AND NOT EXISTS (
-                 SELECT 1 FROM drafts d WHERE d.chat_id <> ?1
-                 AND (instr(d.files, f.name) > 0 OR instr(d.text, f.name) > 0))",
-        )?
-        .query_map(params![id], |row| row.get(0))?)?;
+                 SELECT 1 FROM drafts d WHERE d.chat_id NOT IN ({marks})
+                 AND (instr(d.files, f.name) > 0 OR instr(d.text, f.name) > 0))"
+        ))?
+        .query_map(
+            rusqlite::params_from_iter(doomed.iter().chain(&doomed).chain(&doomed)),
+            |row| row.get(0),
+        )?)?;
+    for child in &children {
+        tx.execute("DELETE FROM chats WHERE id = ?1", params![child])?;
+    }
     let deleted = tx.execute("DELETE FROM chats WHERE id = ?1", params![id])?;
     tx.commit()?;
     Ok((deleted > 0, pictures))

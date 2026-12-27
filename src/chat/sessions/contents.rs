@@ -38,6 +38,11 @@ impl Contents {
         let filter = store.filter();
         let mut threads: [Vec<RowData>; Section::COUNT] = Default::default();
         for row in store.conversations() {
+            // A delegated sub-agent has no row of its own; it lives under
+            // its parent chat and the activity panel.
+            if store.is_delegated(&row.record.id) {
+                continue;
+            }
             let row = RowData::from_row(store, row, now, cx);
             if matches(&row.title) {
                 threads[section_of(&row).index()].push(row);

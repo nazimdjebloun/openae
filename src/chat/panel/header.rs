@@ -254,6 +254,48 @@ pub(super) fn header_status(snapshot: &PanelSnapshot, now: i64) -> HeaderStatus 
         }
         _ => status("Needs input", Glyph::Ask, color::info()),
     };
+    // A delegated child waiting for the user comes before everything else:
+    // the parent cannot move until the child is answered.
+    if let Some(run) = &snapshot.delegated.needs_user {
+        let count = snapshot
+            .delegated
+            .runs
+            .iter()
+            .filter(|run| run.phase == crate::chat::store::DelegationPhase::WaitingUser)
+            .count();
+        let extra = (count > 1)
+            .then(|| format!(" +{}", count - 1))
+            .unwrap_or_default();
+        return match run.held.as_ref() {
+            Some(agent::events::HeldRequest::Question(_)) => status(
+                &format!("{} has a question{extra}", run.provider_label()),
+                Glyph::Ask,
+                color::info(),
+            ),
+            _ => status(
+                &format!("{} needs permission{extra}", run.provider_label()),
+                Glyph::Permission,
+                color::permission(),
+            ),
+        };
+    }
+    if let Some(wait) = &snapshot.delegated.wait {
+        let who = if wait.labels.len() == 1 {
+            wait.labels[0].clone()
+        } else {
+            format!(
+                "{} +{} more",
+                wait.labels.first().cloned().unwrap_or_default(),
+                wait.labels.len() - 1
+            )
+        };
+        return HeaderStatus::new(
+            format!("Waiting on {who}"),
+            Glyph::Waiting,
+            color::text_secondary(),
+        )
+        .moving();
+    }
     // A chat with no model picked cannot send yet: say that instead of
     // calling a draft "Ready".
     if snapshot.needs_model && snapshot.execution.is_none() && snapshot.held.is_none() {
@@ -321,9 +363,25 @@ pub(super) fn header_status(snapshot: &PanelSnapshot, now: i64) -> HeaderStatus 
                 return status("Ready", Glyph::Done, color::text_tertiary());
             }
             let oldest = active.filter_map(|activity| activity.started_at_ms).min();
-            let label = match oldest {
-                Some(started) => format!("Waiting {}", when::elapsed(now - started / 1000)),
-                None => "Waiting".to_owned(),
+            let delegated = snapshot
+                .delegated
+                .runs
+                .iter()
+                .find(|run| run.phase.is_active());
+            let queued = snapshot.delegated.active > 0
+                && snapshot.delegated.queued == snapshot.delegated.active;
+            let label = match (delegated, oldest) {
+                (Some(run), _) if queued => {
+                    format!("Waiting on {} · queued", run.provider_label())
+                }
+                (Some(run), Some(started)) => format!(
+                    "Waiting on {} · {}",
+                    run.provider_label(),
+                    when::elapsed(now - started / 1000)
+                ),
+                (Some(run), None) => format!("Waiting on {}", run.provider_label()),
+                (None, Some(started)) => format!("Waiting {}", when::elapsed(now - started / 1000)),
+                (None, None) => "Waiting".to_owned(),
             };
             HeaderStatus::new(label, Glyph::Waiting, color::text_secondary()).moving()
         }

@@ -505,6 +505,18 @@ fn wait(
             Ok(record) => record,
             Err(why) => return ToolAnswer::failed(why),
         };
+        let parent = own.clone();
+        let wait_label = format!(
+            "{} \"{}\"",
+            agent_name(&record),
+            sessions::short_title(&record.title)
+        );
+        cx.update(|cx| {
+            this.update(cx, |store, _| {
+                store.begin_delegation_wait(&parent, vec![wait_label]);
+            })
+            .ok();
+        });
         let began = Instant::now();
         let failed = loop {
             let progress = cx.update(|cx| {
@@ -516,6 +528,12 @@ fn wait(
                 None | Some(Progress::Done) => break None,
                 Some(Progress::Failed(why)) => break Some(why),
                 Some(Progress::Waiting) => {
+                    cx.update(|cx| {
+                        this.update(cx, |store, _| {
+                            store.end_delegation_wait(&parent);
+                        })
+                        .ok();
+                    });
                     return ToolAnswer::text(about(
                         &record,
                         "It waits for the user, to answer a question or allow something there.",
@@ -523,6 +541,12 @@ fn wait(
                     ));
                 }
                 Some(Progress::Working) if over => {
+                    cx.update(|cx| {
+                        this.update(cx, |store, _| {
+                            store.end_delegation_wait(&parent);
+                        })
+                        .ok();
+                    });
                     let still = format!("Still at work after {seconds} seconds.");
                     return ToolAnswer::text(about(&record, &still, "Wait again, or go on."));
                 }
@@ -530,6 +554,12 @@ fn wait(
             }
             cx.background_executor().timer(LOOK_EVERY).await;
         };
+        cx.update(|cx| {
+            this.update(cx, |store, _| {
+                store.end_delegation_wait(&parent);
+            })
+            .ok();
+        });
         let id = record.id.clone();
         let messages = match db.ask(move |db| db.messages(&id, None)).recv().await {
             Ok(Ok(messages)) => messages,

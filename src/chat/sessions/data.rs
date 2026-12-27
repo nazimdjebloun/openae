@@ -9,7 +9,7 @@ use agent::events::{ErrorCategory, TranscriptEntry};
 use gpui_kit::{App, SharedString};
 
 use crate::chat::drafts;
-use crate::chat::store::LiveSession;
+use crate::chat::store::{DelegationPhase, DelegationSummary, LiveSession};
 use crate::chat::ui::activity::{self, one_line};
 
 /// Owned row data gathered from the store before the row builders borrow
@@ -50,6 +50,8 @@ pub(super) struct RowData {
     pub(super) doing: Option<(Glyph, String)>,
     /// The sub-agents still working, oldest first.
     pub(super) agents: Vec<AgentLine>,
+    /// Delegated sub-agents of this chat, for status and tray-like rows.
+    pub(super) delegation: DelegationSummary,
     /// The permission it waits on, to answer from the row.
     pub(super) asks: Option<String>,
     /// Whether there is a message to send again after a failure.
@@ -61,9 +63,13 @@ pub(super) struct RowData {
 pub(super) struct AgentLine {
     pub(super) id: String,
     pub(super) glyph: Glyph,
+    /// Provider mark for a delegated sub-agent; native activities use `glyph`.
+    pub(super) provider: Option<HarnessKind>,
     pub(super) title: String,
     /// When it started, Unix seconds.
     pub(super) since: Option<i64>,
+    /// A short state word for a delegated child, such as "Queued".
+    pub(super) state: Option<String>,
 }
 
 /// What a running turn's newest entry says it is doing.
@@ -90,8 +96,27 @@ fn agent_line(info: &ActivityInfo) -> AgentLine {
     AgentLine {
         id: info.id.clone(),
         glyph,
+        provider: None,
         title: one_line(&info.title),
         since: info.started_at_ms.map(|started| started / 1000),
+        state: None,
+    }
+}
+
+/// A delegated child line for the sidebar row.
+fn delegation_line(run: &crate::chat::store::DelegationRun) -> AgentLine {
+    let glyph = match run.phase {
+        DelegationPhase::Queued => Glyph::Queued,
+        DelegationPhase::WaitingUser => Glyph::Paused,
+        _ => Glyph::Think,
+    };
+    AgentLine {
+        id: format!("delegation:{}", run.record.id),
+        glyph,
+        provider: run.provider(),
+        title: format!("{} · {}", run.provider_label(), run.record.title),
+        since: run.record.started_at.or(Some(run.record.created_at)),
+        state: Some(run.phase.word().to_owned()),
     }
 }
 
@@ -137,21 +162,34 @@ impl RowData {
         let snoozed_until = record
             .snoozed_until
             .filter(|&until| until == 0 || until > now);
+        let delegation = store.delegation_summary(&record.id);
         let active: Vec<&ActivityInfo> = live
             .map(|live| live.activities.iter())
             .into_iter()
             .flatten()
             .filter(|activity| activity.status.is_active())
             .collect();
-        let waiting_on = (!active.is_empty()).then(|| {
+        let active_delegations: Vec<&crate::chat::store::DelegationRun> = delegation
+            .runs
+            .iter()
+            .filter(|run| run.phase.is_active())
+            .collect();
+        let active_count = active.len() + active_delegations.len();
+        let waiting_on = (active_count > 0).then(|| {
             let oldest = active
                 .iter()
                 .filter_map(|activity| activity.started_at_ms)
+                .chain(active_delegations.iter().filter_map(|run| {
+                    run.record
+                        .started_at
+                        .or(Some(run.record.created_at))
+                        .map(|at| at * 1000)
+                }))
                 .min();
-            (active.len(), oldest)
+            (active_count, oldest)
         });
-        let waiting_title = match active.as_slice() {
-            [only] => Some(
+        let waiting_title = match (active.as_slice(), active_delegations.as_slice()) {
+            ([only], []) => Some(
                 match only
                     .command
                     .as_deref()
@@ -161,13 +199,15 @@ impl RowData {
                     None => one_line(&only.title),
                 },
             ),
+            ([], [only]) => Some(only.label()),
             _ => None,
         };
-        let agents = active
+        let mut agents: Vec<AgentLine> = active
             .iter()
             .filter(|activity| activity.kind == ActivityKind::Subagent)
             .map(|activity| agent_line(activity))
             .collect();
+        agents.extend(active_delegations.iter().map(|run| delegation_line(run)));
         let model = live
             .and_then(|live| live.model.as_ref())
             .map(|model| display_model_name(&model.name))
@@ -205,6 +245,7 @@ impl RowData {
             model,
             doing: live.map(doing_now),
             agents,
+            delegation,
             asks: live
                 .and_then(LiveSession::pending_permission)
                 .map(|request| request.id.clone()),
@@ -356,6 +397,7 @@ fn waiting_face(row: &RowData) -> Option<Face> {
     let agents = row.agents.len();
     let words = match (agents, &row.waiting_title) {
         (0, Some(title)) if count == 1 => format!("Running {title}"),
+        (1, Some(title)) => format!("Waiting on {title}"),
         (1, _) => "Waiting on 1 agent".to_owned(),
         (0, _) => format!("Waiting on {count} tasks"),
         (agents, _) => format!("Waiting on {agents} agents"),
@@ -429,6 +471,61 @@ pub(super) fn face(row: &RowData, now: i64) -> Face {
             &words,
             &words,
         );
+    }
+    // A delegated child waiting for the user outranks everything else in
+    // this chat: without an answer it cannot go on. A wait tool in flight
+    // outranks the parent's own working state, because nothing is being
+    // generated while it waits.
+    if let Some(run) = &row.delegation.needs_user {
+        let (state, glyph, tint, words) = match run.held.as_ref() {
+            Some(agent::events::HeldRequest::Question(_)) => (
+                State::NeedsInput,
+                Glyph::Ask,
+                color::info(),
+                format!(
+                    "{} has a question · {}",
+                    run.provider_label(),
+                    run.record.title
+                ),
+            ),
+            _ => (
+                State::NeedsInput,
+                Glyph::Permission,
+                color::permission(),
+                format!(
+                    "{} needs approval · {}",
+                    run.provider_label(),
+                    run.record.title
+                ),
+            ),
+        };
+        return Face {
+            state,
+            glyph,
+            tint,
+            words,
+            since: None,
+            tooltip: "A delegated sub-agent is waiting for your answer".to_owned(),
+        };
+    }
+    if let Some(wait) = &row.delegation.wait {
+        let who = if wait.labels.len() == 1 {
+            wait.labels[0].clone()
+        } else {
+            format!(
+                "{} +{} more",
+                wait.labels.first().cloned().unwrap_or_default(),
+                wait.labels.len() - 1
+            )
+        };
+        return Face {
+            state: State::Waiting,
+            glyph: Glyph::Waiting,
+            tint: color::success(),
+            words: format!("Waiting on {who}"),
+            since: Some(wait.since_ms / 1000),
+            tooltip: format!("Waiting on {}", wait.labels.join(", ")),
+        };
     }
     // A question outranks the turn it holds up, a limit the turn it stops.
     match &row.live_status {

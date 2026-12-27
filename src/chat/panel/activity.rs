@@ -10,6 +10,7 @@
 //! it is closed, what runs is also in the [`tray`] above the composer.
 
 mod console;
+mod delegated;
 mod detail;
 mod header;
 mod overview;
@@ -347,6 +348,9 @@ impl ChatPanel {
         let page = self.activity_page(cx);
         let header = self.activity_header(id.is_some(), selected, snapshot, cx);
         let body = match (selected, id) {
+            (Some(info), _) if info.id.starts_with("delegation:") => {
+                self.delegated_detail(info, window, cx)
+            }
             (Some(info), _) => page.detail(info, window, cx),
             // What was selected is gone: say so, with a way back, instead
             // of silently showing something else.

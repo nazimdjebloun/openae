@@ -165,12 +165,16 @@ pub(super) fn agent_line(
                 .h(size::hairline())
                 .bg(color::border()),
         )
-        .child(glyph(
-            SharedString::from(format!("agent-glyph-{line_key}-{}", agent.glyph.key())),
-            agent.glyph,
-            12.,
-            color::text_secondary(),
-        ))
+        .child(match agent.provider {
+            Some(kind) => Harness::from(kind).logo(px(12.)).into_any_element(),
+            None => glyph(
+                SharedString::from(format!("agent-glyph-{line_key}-{}", agent.glyph.key())),
+                agent.glyph,
+                12.,
+                color::text_secondary(),
+            )
+            .into_any_element(),
+        })
         .child(
             div()
                 .flex_1()
@@ -178,6 +182,12 @@ pub(super) fn agent_line(
                 .truncate()
                 .child(agent.title.clone()),
         )
+        .children(agent.state.as_ref().map(|state| {
+            div()
+                .flex_shrink_0()
+                .text_color(color::text_tertiary())
+                .child(state.clone())
+        }))
         .children(agent.since.map(|since| {
             div()
                 .flex_shrink_0()

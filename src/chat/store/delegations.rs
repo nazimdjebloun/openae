@@ -503,8 +503,16 @@ impl ChatStore {
     /// rows and each child's live state.
     pub(crate) fn refresh_delegated_for(&mut self, parent: &str) {
         let activities = self.delegation_activities(parent);
+        let summary = self.delegation_summary(parent);
         if let Some(live) = self.chats.live_mut(parent) {
             live.delegated = Arc::new(activities);
+            live.delegation_waiting = summary.wait.is_some();
+            live.delegation_needs_input = summary
+                .needs_user
+                .as_ref()
+                .map(|run| matches!(run.held.as_ref(), Some(HeldRequest::Permission(_)) | None));
+            let active = summary.active;
+            live.delegation_queued = active > 0 && summary.queued == active;
         }
     }
 

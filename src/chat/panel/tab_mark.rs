@@ -63,6 +63,22 @@ impl TabMark {
 
     /// The state of `live`, as the session list tells it.
     pub(super) fn of(live: &LiveSession) -> Self {
+        // A hidden delegated child has no tab of its own: what it needs is
+        // shown on the parent's tab.
+        if let Some(permission) = live.delegation_needs_input {
+            return if permission {
+                Self::Permission
+            } else {
+                Self::Question
+            };
+        }
+        if live.delegation_waiting {
+            return if live.delegation_queued {
+                Self::Queued
+            } else {
+                Self::Waiting
+            };
+        }
         match live.held.first() {
             Some(HeldRequest::Permission(_)) => return Self::Permission,
             Some(HeldRequest::Question(_)) => return Self::Question,

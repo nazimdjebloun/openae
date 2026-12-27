@@ -78,6 +78,11 @@ pub(super) fn held(
     room: Pixels,
     cx: &mut Context<ChatPanel>,
 ) -> Option<AnyElement> {
+    if snapshot.held.is_none()
+        && let Some((child, title, request)) = snapshot.delegated_held.clone()
+    {
+        return Some(panel.delegated_held_card(&child, &title, &request, cx));
+    }
     let Some(request) = snapshot.held.as_ref() else {
         let answered = panel.answered.as_ref()?;
         return Some(answered_line(answered, panel.answer_turn));

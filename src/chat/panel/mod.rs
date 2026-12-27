@@ -5,7 +5,7 @@
 //! that rises out of the composer. Closing the tab keeps the turn running and
 //! what was typed; reopening it replays the history from the store.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use crate::ui::Button;
@@ -31,7 +31,7 @@ use sessions::{ExecutionRecord, ExecutionState, HandoffRecord, HandoffState};
 use crate::agent_tools::TabLink;
 use crate::chat::drafts::{self, Draft, Edited};
 use crate::chat::store::{
-    ChatEvent, ChatStore, FiledAs, HarnessKind, LiveSession, Standing, Watched,
+    ChatEvent, ChatStore, DelegationSummary, FiledAs, HarnessKind, LiveSession, Standing, Watched,
 };
 use crate::chat::ui::brand::{Harness, display_model_name};
 use crate::chat::ui::{
@@ -81,7 +81,11 @@ struct PanelSnapshot {
     /// The request in front of the user, and how many wait in total.
     held: Option<HeldRequest>,
     held_count: usize,
+    /// A delegated child waiting for the user, with its child and title.
+    delegated_held: Option<(String, String, HeldRequest)>,
     activities: Arc<Vec<agent::activity::ActivityInfo>>,
+    /// Delegated sub-agents, for the header and tray status.
+    delegated: DelegationSummary,
     has_conversation: bool,
     execution: Option<ExecutionRecord>,
     handoff: Option<HandoffRecord>,
@@ -134,6 +138,9 @@ pub struct ChatPanel {
     handoff_error_expanded: bool,
     /// The side panel of what this conversation has running.
     activity: ActivityPanel,
+    /// Transcript views of delegated children, made when first shown in the
+    /// side panel and kept while the parent tab lives.
+    delegated_views: HashMap<String, Entity<TranscriptView>>,
     /// The answer just given to a held request, and how many were.
     answered: Option<Answered>,
     answer_turn: usize,
@@ -297,6 +304,7 @@ impl ChatPanel {
             held_message: None,
             handoff_error_expanded: false,
             activity: ActivityPanel::new(cx),
+            delegated_views: HashMap::new(),
             answered: None,
             answer_turn: 0,
             shown: false,
@@ -663,6 +671,23 @@ impl ChatPanel {
         let store = self.store.read(cx);
         let live = store.live(&self.conversation_id)?;
         let pending = store.pending_switch(&self.conversation_id);
+        let mut activities = (*live.activities).clone();
+        activities.extend(live.delegated.iter().cloned());
+        let delegated = store.delegation_summary(&self.conversation_id);
+        let delegated_held = delegated.needs_user.as_ref().and_then(|run| {
+            run.held.clone().map(|held| {
+                (
+                    run.record.child_chat_id.clone(),
+                    run.record.title.clone(),
+                    held,
+                )
+            })
+        });
+        let waiting_delegated = delegated
+            .runs
+            .iter()
+            .filter(|run| run.phase == crate::chat::store::DelegationPhase::WaitingUser)
+            .count();
         Some(PanelSnapshot {
             harness: live.harness,
             title: store
@@ -671,8 +696,10 @@ impl ChatPanel {
             status: live.status.clone(),
             usage: live.usage,
             held: live.held.first().cloned(),
-            held_count: live.held.len(),
-            activities: live.activities.clone(),
+            held_count: live.held.len() + waiting_delegated,
+            delegated_held,
+            activities: Arc::new(activities),
+            delegated,
             has_conversation: !live.entries.is_empty()
                 || !live.streaming_text.is_empty()
                 || !live.streaming_thinking.is_empty(),

@@ -361,6 +361,13 @@ pub struct LiveSession {
     /// Built from the real child conversations for display and status; never
     /// persisted as provider activities.
     pub delegated: Arc<Vec<agent::activity::ActivityInfo>>,
+    /// Whether a wait tool is currently blocked on delegated children.
+    pub delegation_waiting: bool,
+    /// A delegated child needing the user: `Some(true)` for permission,
+    /// `Some(false)` for a question.
+    pub delegation_needs_input: Option<bool>,
+    /// Whether all active delegated children are still waiting for a slot.
+    pub delegation_queued: bool,
     /// The chats the user lets its agent see besides this one.
     pub linked: HashSet<String>,
     /// Whether canonical history older than the loaded entries exists.
@@ -407,6 +414,9 @@ impl LiveSession {
             brought: HashMap::new(),
             activities: Arc::default(),
             delegated: Arc::default(),
+            delegation_waiting: false,
+            delegation_needs_input: None,
+            delegation_queued: false,
             linked: HashSet::new(),
             has_older: false,
             oldest_seq: None,
@@ -736,7 +746,7 @@ pub use unsent::{PutAway, Standing};
 
 pub(crate) use connect::wait_for_ends;
 pub use delegations::{DelegationPhase, DelegationRun, DelegationSummary};
-pub(crate) use delegations::{DelegationRequest, SpawnedDelegation, access_word, parse_access};
+pub(crate) use delegations::{DelegationRequest, access_word, parse_access};
 
 impl Drop for ChatStore {
     fn drop(&mut self) {
@@ -858,7 +868,8 @@ impl ChatStore {
         self.chats
             .iter()
             .filter(|(id, chat)| {
-                chat.sending() || self.chats.live(id).is_some_and(LiveSession::working)
+                !self.is_delegated(id)
+                    && (chat.sending() || self.chats.live(id).is_some_and(LiveSession::working))
             })
             .count()
     }

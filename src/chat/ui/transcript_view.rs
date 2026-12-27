@@ -26,7 +26,8 @@ use gpui_kit::component::v_flex;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, ClipboardItem, Context, DismissEvent, Entity, EventEmitter, Focusable, MouseButton,
-    MouseDownEvent, Pixels, Point, Render, ScrollHandle, Subscription, Window, div, point, px,
+    MouseDownEvent, Pixels, Point, Render, ScrollHandle, SharedString, Subscription, Window, div,
+    point, px,
 };
 
 use self::links::FileLinks;
@@ -876,7 +877,10 @@ impl Render for TranscriptView {
         let scroll = self.scroll.clone();
         let pan_handle = self.scroll.clone();
         let scroller = div()
-            .id("chat-transcript")
+            .id(SharedString::from(format!(
+                "chat-transcript-{}",
+                self.conversation_id
+            )))
             .absolute()
             .inset_0()
             .overflow_hidden()

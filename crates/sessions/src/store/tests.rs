@@ -1042,3 +1042,64 @@ fn separate_permission_mode_round_trips_through_the_database() {
     assert_eq!(record.agent, None);
     assert_eq!(record.permission, None);
 }
+
+#[test]
+fn delegated_child_is_marked_hidden_and_cascades_with_its_parent() {
+    let store = store();
+    store
+        .create_conversation(new_conversation("parent", "opencode", None, 10))
+        .expect("parent");
+    store
+        .create_conversation(new_conversation("child", "claude", None, 11))
+        .expect("child");
+    let wanted = NewDelegation {
+        id: "dg-1".to_owned(),
+        parent_chat_id: "parent".to_owned(),
+        child_chat_id: "child".to_owned(),
+        handle: "d1".to_owned(),
+        position: 1,
+        parent_turn_id: None,
+        title: "Review auth".to_owned(),
+        state: DelegationState::Running,
+        provider: "claude".to_owned(),
+        model: Some(model("anthropic", "sonnet")),
+        effort: Some("high".to_owned()),
+        access: Some("edits".to_owned()),
+        worktree: false,
+        task: "Review the auth flow".to_owned(),
+        created_at: 12,
+    };
+    let made = store.create_delegation(&wanted).expect("delegation");
+    assert_eq!(made.handle, "d1");
+    assert_eq!(made.state, DelegationState::Running);
+    assert_eq!(made.started_at, Some(12));
+
+    assert!(!store.conversation("parent").unwrap().unwrap().delegated);
+    assert!(store.conversation("child").unwrap().unwrap().delegated);
+    let all = store
+        .delegations_for_project("repo")
+        .expect("project delegations");
+    assert_eq!(all.len(), 1);
+    assert_eq!(all[0].child_chat_id, "child");
+
+    assert!(
+        store
+            .set_delegation_state("dg-1", DelegationState::Completed, None, 20)
+            .expect("finish")
+    );
+    let made = store.delegation("dg-1").unwrap().unwrap();
+    assert_eq!(made.state, DelegationState::Completed);
+    assert_eq!(made.ended_at, Some(20));
+
+    assert!(store.reopen_delegation("dg-1", 21).expect("reopen"));
+    let made = store.delegation("dg-1").unwrap().unwrap();
+    assert_eq!(made.state, DelegationState::Running);
+    assert_eq!(made.ended_at, None);
+    assert_eq!(made.started_at, Some(12));
+
+    // Deleting the parent removes both the delegation and the hidden child.
+    assert!(store.purge_conversation("parent").expect("delete parent"));
+    assert!(store.conversation("parent").unwrap().is_none());
+    assert!(store.conversation("child").unwrap().is_none());
+    assert!(store.delegation("dg-1").unwrap().is_none());
+}
