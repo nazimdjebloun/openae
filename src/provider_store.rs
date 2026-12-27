@@ -6,7 +6,9 @@
 //! a background thread so opening the page never blocks on a CLI.
 
 use agent::ProviderAccount;
-use agent::events::{AgentKindRef, Catalog, ModelEfforts, ModelRef, mode_for_new_chats};
+use agent::events::{
+    AgentKindRef, Catalog, ModelEfforts, ModelRef, mode_for_new_chats, permission_for_new_chats,
+};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, Global, SharedString};
 use settings::{ProviderModelPreference, ProviderPreference};
@@ -68,9 +70,10 @@ pub struct ProviderInfo {
     pub models: Vec<ModelRef>,
     /// The effort levels of the models that have them.
     pub efforts: Vec<ModelEfforts>,
-    /// The permission modes the provider currently offers, its own default
-    /// first.
+    /// The agent modes the provider currently offers, its own default first.
     pub modes: Vec<AgentKindRef>,
+    /// The separate permission modes it offers, when it has a second axis.
+    pub permissions: Vec<AgentKindRef>,
     /// A load is running right now.
     pub loading: bool,
     /// At least one load finished, so the page need not load it again.
@@ -137,10 +140,14 @@ impl ProviderInfo {
             .filter(|levels| !levels.is_empty())
     }
 
-    /// The permission mode new chats start in, once the provider said which
-    /// it has.
+    /// The agent mode new chats start in, once the provider said which it has.
     pub fn default_mode(&self, preference: &ProviderPreference) -> Option<&AgentKindRef> {
         mode_for_new_chats(&self.modes, preference.mode.as_deref())
+    }
+
+    /// The separate permission mode new chats start in.
+    pub fn default_permission(&self, preference: &ProviderPreference) -> Option<&AgentKindRef> {
+        permission_for_new_chats(&self.permissions, preference.permission.as_deref())
     }
 
     /// The label for the default-model row: the chosen model's display name,
@@ -197,7 +204,7 @@ fn status_of(installed: bool, account: &ProviderAccount) -> ProviderStatus {
 
 /// The app-wide provider store, created and loaded on first use.
 pub struct ProviderStore {
-    providers: [ProviderInfo; 3],
+    providers: [ProviderInfo; HarnessKind::ALL.len()],
 }
 
 struct GlobalProviders(Entity<ProviderStore>);
@@ -277,6 +284,7 @@ impl ProviderStore {
                         info.models = catalog.models;
                         info.efforts = catalog.efforts;
                         info.modes = catalog.agents;
+                        info.permissions = catalog.permissions;
                         info.error = None;
                     }
                     Err(error) => {
@@ -305,6 +313,7 @@ impl ProviderStore {
             models,
             efforts: Vec::new(),
             modes: Vec::new(),
+            permissions: Vec::new(),
             loading: false,
             loaded: true,
             error: None,
@@ -326,6 +335,7 @@ fn load_provider(kind: HarnessKind) -> ProviderLoad {
         HarnessKind::Claude => agent::account::claude_account(),
         HarnessKind::OpenCode => agent::account::opencode_account(),
         HarnessKind::Codex => agent::account::codex_account(),
+        HarnessKind::Grok => agent::account::grok_account(),
     };
     let status = status_of(installed, &account);
     let catalog = kind

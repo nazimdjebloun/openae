@@ -161,14 +161,15 @@ impl SessionStore {
         let model = model_columns(finalize.model.as_ref());
         tx.execute(
             "UPDATE chat_sessions SET
-                mode = COALESCE(?1, mode), effort = ?2,
-                model_provider = COALESCE(?3, model_provider),
-                model_id = COALESCE(?4, model_id),
-                model_name = COALESCE(?5, model_name),
-                used_at = ?6
-             WHERE id = ?7",
+                mode = COALESCE(?1, mode), permission = COALESCE(?2, permission), effort = ?3,
+                model_provider = COALESCE(?4, model_provider),
+                model_id = COALESCE(?5, model_id),
+                model_name = COALESCE(?6, model_name),
+                used_at = ?7
+             WHERE id = ?8",
             params![
                 finalize.agent,
+                finalize.permission,
                 finalize.effort,
                 model.0,
                 model.1,

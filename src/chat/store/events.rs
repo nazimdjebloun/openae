@@ -474,6 +474,13 @@ impl ChatStore {
                     db.set_conversation_agent(&id, Some(&mode), now)
                 });
             }
+            AgentEvent::PermissionChanged { permission } => {
+                live.permission = Some(permission.clone());
+                let id = conversation_id.to_owned();
+                db.write("store the permission mode", move |db| {
+                    db.set_conversation_permission(&id, Some(&permission), now)
+                });
+            }
             AgentEvent::UsageUpdated(usage) => {
                 live.usage = usage;
                 store_usage(&db, &live, kind);

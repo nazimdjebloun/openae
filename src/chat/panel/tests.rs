@@ -127,6 +127,7 @@ fn copied_conversation_omits_private_reasoning() {
         limits: Vec::new(),
         errors: Vec::new(),
         agent: None,
+        permission: None,
         model: None,
         effort: None,
         execution: None,

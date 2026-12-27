@@ -118,6 +118,14 @@ impl ChatStore {
             .chats
             .unstage(conversation_id)
             .filter(|pending| pending.provider == Some(to));
+        let permission = {
+            if let Some(staged) = &staged {
+                self.chats.entry(conversation_id).staged = Some(staged.clone());
+            }
+            let permission = self.permission_after_switch(conversation_id, to);
+            self.chats.unstage(conversation_id);
+            permission
+        };
         let mode = {
             // Read back through the staged choice it may contain.
             if let Some(staged) = &staged {
@@ -156,6 +164,7 @@ impl ChatStore {
                 .map(|participation| participation.native_session_id),
             setup: as_it_was.unwrap_or(SessionSetup {
                 mode,
+                permission,
                 model,
                 effort,
             }),
@@ -421,6 +430,7 @@ impl ChatStore {
             native_session_id: native.clone(),
             model: setup.model.as_ref().map(model_spec_from_ref),
             agent: setup.mode.clone(),
+            permission: setup.permission.clone(),
             effort: setup.effort.clone(),
             checkout_id: plan.destination.as_ref().map(|to| to.checkout),
             now: when::unix_now(),
@@ -488,6 +498,7 @@ impl ChatStore {
             live.held.clear();
             live.model = setup.model;
             live.agent = setup.mode;
+            live.permission = setup.permission;
             live.effort = setup.effort;
             live.keep_handover(&handoff);
             live.handoff = Some(handoff);
@@ -732,13 +743,23 @@ impl SwitchPlan {
     /// with.
     fn open(self, harness: &dyn Harness) -> Result<(String, SessionSetup), HarnessError> {
         let mut setup = self.setup;
+        let catalog = harness.catalog(Some(&self.folder)).ok();
         if setup.mode.is_none()
             && self.access.is_some()
-            && let Ok(catalog) = harness.catalog(Some(&self.folder))
+            && let Some(catalog) = &catalog
         {
             setup.mode = catalog
                 .mode_for_access(self.access)
                 .map(|mode| mode.id.clone());
+        }
+        if setup.permission.is_none()
+            && self.access.is_some()
+            && let Some(catalog) = &catalog
+            && !catalog.permissions.is_empty()
+        {
+            setup.permission = catalog
+                .permission_for_access(self.access)
+                .map(|permission| permission.id.clone());
         }
         let Some(native) = self.earlier_session else {
             let session = harness.create_session(&self.folder, &setup)?;
@@ -755,6 +776,17 @@ impl SwitchPlan {
                 &AgentKindRef {
                     id: mode.clone(),
                     name: mode.clone(),
+                    description: String::new(),
+                    access: None,
+                },
+            )?;
+        }
+        if let Some(permission) = &setup.permission {
+            harness.set_permission(
+                &session,
+                &AgentKindRef {
+                    id: permission.clone(),
+                    name: permission.clone(),
                     description: String::new(),
                     access: None,
                 },

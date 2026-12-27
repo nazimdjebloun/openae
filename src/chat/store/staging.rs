@@ -129,9 +129,14 @@ impl ChatStore {
         let spec = model.as_ref().map(model_spec_from_ref);
         let moving = self.harness_of_conversation(conversation_id) != kind;
         // Worked out while the old provider's mode is still known.
-        let mode = moving
-            .then(|| self.mode_after_switch(conversation_id, kind))
-            .flatten();
+        let (mode, permission) = if moving {
+            (
+                self.mode_after_switch(conversation_id, kind),
+                self.permission_after_switch(conversation_id, kind),
+            )
+        } else {
+            (None, None)
+        };
         let id = conversation_id.to_owned();
         self.db.write("store the draft's provider", move |db| {
             db.retarget_conversation(&id, kind.id(), spec.as_ref(), None, now)
@@ -140,6 +145,7 @@ impl ChatStore {
             if moving {
                 live.native_session_id = None;
                 live.agent = None;
+                live.permission = None;
                 live.effort = None;
             }
             live.harness = kind;
@@ -147,6 +153,9 @@ impl ChatStore {
         }
         if mode.is_some() {
             self.store_mode(conversation_id, mode.as_deref());
+        }
+        if permission.is_some() {
+            self.store_permission(conversation_id, permission.as_deref());
         }
         self.chats.unstage(conversation_id);
         self.reload_row(conversation_id, cx);
@@ -338,6 +347,7 @@ pub(super) fn read_live(db: &SessionStore, record: &ConversationRecord) -> LiveS
     live.native_session_id = record.active_native_session_id.clone();
     live.title = record.title.clone();
     live.agent = record.agent.clone();
+    live.permission = record.permission.clone();
     live.model = record.model.as_ref().map(model_ref_from_spec);
     live.effort = record.effort.clone();
     live.seen_execution_id = record.seen_execution_id;

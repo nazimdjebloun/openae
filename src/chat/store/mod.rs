@@ -27,7 +27,7 @@ use agent::events::{
     TranscriptEntry, TurnOutcome, Usage, classify_error, mode_for_new_chats,
 };
 use agent::{
-    Capabilities, ClaudeHarness, CodexHarness, Harness, HarnessError, OpenCodeHarness,
+    Capabilities, ClaudeHarness, CodexHarness, GrokHarness, Harness, HarnessError, OpenCodeHarness,
     SessionSetup, Toolbox,
 };
 use gpui_kit::prelude::*;
@@ -58,11 +58,13 @@ pub enum HarnessKind {
     Claude,
     /// OpenAI's Codex app-server.
     Codex,
+    /// SpaceXAI's Grok Build CLI over ACP.
+    Grok,
 }
 
 impl HarnessKind {
     /// Every provider openAE knows, in picker order.
-    pub const ALL: [Self; 3] = [Self::Claude, Self::OpenCode, Self::Codex];
+    pub const ALL: [Self; 4] = [Self::Claude, Self::OpenCode, Self::Codex, Self::Grok];
 
     /// The stable provider id persisted in the session database.
     pub fn id(self) -> &'static str {
@@ -70,6 +72,7 @@ impl HarnessKind {
             Self::OpenCode => "opencode",
             Self::Claude => "claude",
             Self::Codex => "codex",
+            Self::Grok => "grok",
         }
     }
 
@@ -79,6 +82,7 @@ impl HarnessKind {
             Self::OpenCode => agent_updates::Agent::OpenCode,
             Self::Claude => agent_updates::Agent::Claude,
             Self::Codex => agent_updates::Agent::Codex,
+            Self::Grok => agent_updates::Agent::Grok,
         }
     }
 
@@ -88,6 +92,7 @@ impl HarnessKind {
             "opencode" => Some(Self::OpenCode),
             "claude" => Some(Self::Claude),
             "codex" => Some(Self::Codex),
+            "grok" => Some(Self::Grok),
             _ => None,
         }
     }
@@ -98,6 +103,7 @@ impl HarnessKind {
             Self::OpenCode => "OpenCode",
             Self::Claude => "Claude",
             Self::Codex => "Codex",
+            Self::Grok => "Grok",
         }
     }
 
@@ -129,6 +135,13 @@ impl HarnessKind {
                     None => harness,
                 })
             }
+            Self::Grok => {
+                let harness = GrokHarness::start()?;
+                Arc::new(match tools {
+                    Some(tools) => harness.with_tools(tools),
+                    None => harness,
+                })
+            }
         })
     }
 }
@@ -148,6 +161,8 @@ pub struct PendingSwitch {
     /// The permission mode picked for the staged provider. `None` lets it be
     /// worked out from what the conversation has (see `modes`).
     pub mode: Option<String>,
+    /// The independent permission mode picked for the staged provider.
+    pub permission: Option<String>,
     /// The reasoning effort staged with the model; `None` for its default.
     pub effort: Option<String>,
 }
@@ -318,6 +333,8 @@ pub struct LiveSession {
     pub errors: Vec<ErrorLine>,
     /// The agent mode the active provider runs, when known.
     pub agent: Option<String>,
+    /// The independent permission mode it runs, when the provider has one.
+    pub permission: Option<String>,
     /// The model the active provider runs, when known.
     pub model: Option<ModelRef>,
     /// The reasoning effort picked for it; `None` for its default.
@@ -376,6 +393,7 @@ impl LiveSession {
             limits: Vec::new(),
             errors: Vec::new(),
             agent: None,
+            permission: None,
             model: None,
             effort: None,
             execution: None,
@@ -500,6 +518,7 @@ impl LiveSession {
     fn setup(&self) -> SessionSetup {
         SessionSetup {
             mode: self.agent.clone(),
+            permission: self.permission.clone(),
             model: self.model.clone(),
             effort: self.effort.clone(),
         }

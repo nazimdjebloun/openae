@@ -166,6 +166,7 @@ impl HarnessPicker {
             HarnessKind::Claude => Harness::Claude,
             HarnessKind::OpenCode => Harness::OpenCode,
             HarnessKind::Codex => Harness::Codex,
+            HarnessKind::Grok => Harness::Grok,
         }
     }
 
@@ -1188,6 +1189,7 @@ pub(crate) fn harness_kind(harness: Harness) -> HarnessKind {
         Harness::Claude => HarnessKind::Claude,
         Harness::OpenCode => HarnessKind::OpenCode,
         Harness::Codex => HarnessKind::Codex,
+        Harness::Grok => HarnessKind::Grok,
     }
 }
 

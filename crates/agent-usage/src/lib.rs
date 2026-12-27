@@ -17,6 +17,7 @@
 
 mod claude;
 mod codex;
+mod grok;
 mod http;
 mod opencode;
 mod reset;
@@ -33,11 +34,13 @@ pub enum Provider {
     Codex,
     /// OpenCode.
     OpenCode,
+    /// SpaceXAI's Grok Build.
+    Grok,
 }
 
 impl Provider {
     /// Every provider, in the order the usage window lists them.
-    pub const ALL: [Self; 3] = [Self::Claude, Self::Codex, Self::OpenCode];
+    pub const ALL: [Self; 4] = [Self::Claude, Self::Codex, Self::OpenCode, Self::Grok];
 
     /// The stable provider id shared with settings and the chat harnesses.
     pub fn id(self) -> &'static str {
@@ -45,6 +48,7 @@ impl Provider {
             Self::Claude => "claude",
             Self::Codex => "codex",
             Self::OpenCode => "opencode",
+            Self::Grok => "grok",
         }
     }
 
@@ -54,6 +58,7 @@ impl Provider {
             Self::Claude => "Claude",
             Self::Codex => "Codex",
             Self::OpenCode => "OpenCode",
+            Self::Grok => "Grok",
         }
     }
 }
@@ -120,6 +125,7 @@ pub fn read(provider: Provider) -> Result<ProviderUsage, UsageError> {
         Provider::Claude => claude::read()?,
         Provider::Codex => codex::read()?,
         Provider::OpenCode => opencode::read()?,
+        Provider::Grok => grok::read()?,
     };
     Ok(ProviderUsage { provider, windows })
 }
@@ -133,6 +139,7 @@ mod tests {
         assert_eq!(Provider::Claude.id(), "claude");
         assert_eq!(Provider::Codex.id(), "codex");
         assert_eq!(Provider::OpenCode.id(), "opencode");
-        assert_eq!(Provider::ALL.len(), 3);
+        assert_eq!(Provider::Grok.id(), "grok");
+        assert_eq!(Provider::ALL.len(), 4);
     }
 }

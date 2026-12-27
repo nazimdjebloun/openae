@@ -586,6 +586,7 @@ impl Harness for CodexHarness {
         let requirements = self.rpc("configRequirements/read", None).ok();
         Ok(Catalog {
             agents: presets::modes(profiles.as_ref(), requirements.as_ref()),
+            permissions: Vec::new(),
             default_model,
             models: cache.models,
             efforts: cache.efforts,

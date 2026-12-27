@@ -19,6 +19,7 @@ pub mod claude;
 pub mod codex;
 mod edits;
 pub mod events;
+pub mod grok;
 pub mod harness;
 pub mod images;
 pub mod opencode;
@@ -39,6 +40,7 @@ pub use events::{
     Question, QuestionField, SessionRef, TokenCounts, TranscriptItem, TurnOutcome, Usage,
     classify_error,
 };
+pub use grok::GrokHarness;
 pub use harness::{Capabilities, Harness, HarnessError, SessionSetup};
 pub use opencode::OpenCodeHarness;
 pub use tools::{Consent, ToolAnswer, ToolContent, ToolSpec, Toolbox};

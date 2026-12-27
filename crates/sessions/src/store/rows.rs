@@ -46,7 +46,7 @@ fn model_at(row: &Row<'_>, at: usize) -> rusqlite::Result<Option<ModelSpec>> {
 
 /// Chats with their folders and the session they go on in. Conditions follow.
 pub(super) const CONVERSATIONS: &str = "SELECT c.id, c.project_id, main.path, c.checkout_id,
-        at.path, c.title, c.title_locked, s.provider, s.native_id, s.mode, s.effort,
+        at.path, c.title, c.title_locked, s.provider, s.native_id, s.mode, s.permission, s.effort,
         s.model_provider, s.model_id, s.model_name, c.seen_turn_id, c.status, c.status_at,
         c.snoozed_until, c.adopted, c.created_at, c.updated_at, c.active_at
      FROM chats c
@@ -55,10 +55,10 @@ pub(super) const CONVERSATIONS: &str = "SELECT c.id, c.project_id, main.path, c.
      JOIN checkouts main ON main.project_id = c.project_id AND main.is_main = 1";
 
 pub(super) fn conversation_from_row(row: &Row<'_>) -> rusqlite::Result<ConversationRecord> {
-    let status: String = row.get(15)?;
-    let status_at = row.get::<_, Option<i64>>(16)?.map(seconds);
+    let status: String = row.get(16)?;
+    let status_at = row.get::<_, Option<i64>>(17)?.map(seconds);
     let since = |wanted: &str| status_at.filter(|_| status == wanted);
-    let snoozed_until = row.get::<_, Option<i64>>(17)?.map_or(0, seconds);
+    let snoozed_until = row.get::<_, Option<i64>>(18)?.map_or(0, seconds);
     Ok(ConversationRecord {
         id: row.get(0)?,
         project_id: row.get(1)?,
@@ -70,17 +70,18 @@ pub(super) fn conversation_from_row(row: &Row<'_>) -> rusqlite::Result<Conversat
         active_provider: row.get(7)?,
         active_native_session_id: row.get(8)?,
         agent: row.get(9)?,
-        effort: row.get(10)?,
-        model: model_at(row, 11)?,
-        seen_execution_id: row.get(14)?,
+        permission: row.get(10)?,
+        effort: row.get(11)?,
+        model: model_at(row, 12)?,
+        seen_execution_id: row.get(15)?,
         snoozed_until: (status == "snoozed").then_some(snoozed_until),
         archived_at: since("archived"),
         done_at: since("done"),
         deleted_at: since("trashed"),
-        adopted: row.get(18)?,
-        created_at: seconds(row.get(19)?),
-        updated_at: seconds(row.get(20)?),
-        last_activity_at: seconds(row.get(21)?),
+        adopted: row.get(19)?,
+        created_at: seconds(row.get(20)?),
+        updated_at: seconds(row.get(21)?),
+        last_activity_at: seconds(row.get(22)?),
     })
 }
 
@@ -97,7 +98,7 @@ pub(super) fn conversation_row(
 /// The newest session chats have on each of their providers. Conditions
 /// follow, about `s`.
 pub(super) const PARTICIPATIONS: &str = "SELECT s.chat_id, s.provider, s.native_id, s.mode,
-        s.effort, s.model_provider, s.model_id, s.model_name, s.created_at, s.used_at,
+        s.permission, s.effort, s.model_provider, s.model_id, s.model_name, s.created_at, s.used_at,
         s.left_behind
      FROM chat_sessions s
      WHERE s.native_id IS NOT NULL
@@ -113,11 +114,12 @@ pub(super) fn participation_from_row(row: &Row<'_>) -> rusqlite::Result<Provider
         provider_id: row.get(1)?,
         native_session_id: row.get(2)?,
         agent: row.get(3)?,
-        effort: row.get(4)?,
-        model: model_at(row, 5)?,
-        first_used_at: seconds(row.get(8)?),
-        last_used_at: seconds(row.get(9)?),
-        left_behind: row.get(10)?,
+        permission: row.get(4)?,
+        effort: row.get(5)?,
+        model: model_at(row, 6)?,
+        first_used_at: seconds(row.get(9)?),
+        last_used_at: seconds(row.get(10)?),
+        left_behind: row.get(11)?,
     })
 }
 

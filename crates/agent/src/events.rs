@@ -120,6 +120,12 @@ pub enum AgentEvent {
     /// The provider's event stream dropped and is back. Events may have been
     /// missed in between, so open sessions should be read again.
     StreamResumed,
+    /// The session's permission mode changed on the provider's side (for
+    /// providers that separate it from the agent mode).
+    PermissionChanged {
+        /// The permission mode's id, one of [`Catalog::permissions`].
+        permission: String,
+    },
     /// The session's permission or agent mode changed on the provider's side
     /// (for example, approving a plan leaves plan mode).
     ModeChanged {
@@ -831,6 +837,9 @@ pub struct ModelWindow {
 pub struct Catalog {
     /// The selectable modes, the provider's default first.
     pub agents: Vec<AgentKindRef>,
+    /// Permission modes that are independent of the agent mode. Empty for
+    /// providers whose modes already combine both.
+    pub permissions: Vec<AgentKindRef>,
     /// The selectable models.
     pub models: Vec<ModelRef>,
     /// The effort levels of the models that have them.
@@ -846,6 +855,22 @@ pub struct Catalog {
 /// provider's default when it has no such mode, or no longer has the picked
 /// one: that must not become one that allows more.
 pub fn mode_for_new_chats<'a>(
+    modes: &'a [AgentKindRef],
+    picked: Option<&str>,
+) -> Option<&'a AgentKindRef> {
+    default_for_new_chats(modes, picked)
+}
+
+/// The permission mode new chats start in, when the provider has a separate
+/// permission axis.
+pub fn permission_for_new_chats<'a>(
+    permissions: &'a [AgentKindRef],
+    picked: Option<&str>,
+) -> Option<&'a AgentKindRef> {
+    default_for_new_chats(permissions, picked)
+}
+
+fn default_for_new_chats<'a>(
     modes: &'a [AgentKindRef],
     picked: Option<&str>,
 ) -> Option<&'a AgentKindRef> {
@@ -879,31 +904,48 @@ impl Catalog {
             .filter(|efforts| !efforts.levels.is_empty())
     }
 
+    /// `to`, when the provider has a separate permission axis.
+    pub fn permission_for_access(&self, access: Option<ModeAccess>) -> Option<&AgentKindRef> {
+        self_mode_for_access(&self.permissions, access)
+    }
+
     /// The mode to use when a conversation arrives here from a provider
     /// where it ran with `access`: the closest one that allows no more. The
     /// provider's default when nothing is known.
     pub fn mode_for_access(&self, access: Option<ModeAccess>) -> Option<&AgentKindRef> {
+        self_mode_for_access(&self.agents, access)
+    }
+}
+
+fn self_mode_for_access(
+    modes: &[AgentKindRef],
+    access: Option<ModeAccess>,
+) -> Option<&AgentKindRef> {
+    let Some(mode) = modes.first() else {
+        return None;
+    };
+    {
         let Some(access) = access else {
-            return self.agents.first();
+            return Some(mode);
         };
         // Agents whose permissions the user configured themselves are left to
         // that configuration; only a read-only choice is carried over.
         // The same goes for a provider that allows everything to begin with:
         // it has no way to ask first, and read-only would be a different
         // choice.
-        let default = self.agents.first()?;
-        if matches!(default.access, None | Some(ModeAccess::Full)) && access > ModeAccess::ReadOnly
-        {
-            return Some(default);
+        if matches!(mode.access, None | Some(ModeAccess::Full)) && access > ModeAccess::ReadOnly {
+            return Some(mode);
         }
         let mut best: Option<&AgentKindRef> = None;
-        for mode in &self.agents {
-            let Some(allows) = mode.access else { continue };
+        for candidate in modes {
+            let Some(allows) = candidate.access else {
+                continue;
+            };
             // The first of equals wins: it is the provider's own order.
             if allows <= access && best.is_none_or(|best| best.access < Some(allows)) {
-                best = Some(mode);
+                best = Some(candidate);
             }
         }
-        best.or(Some(default))
+        best.or(Some(mode))
     }
 }

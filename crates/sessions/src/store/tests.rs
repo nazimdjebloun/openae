@@ -12,6 +12,7 @@ fn new_conversation(id: &str, provider: &str, native: Option<&str>, now: i64) ->
         active_provider: provider.to_owned(),
         active_native_session_id: native.map(str::to_owned),
         agent: None,
+        permission: None,
         model: None,
         adopted: false,
         created_at: now,
@@ -385,6 +386,7 @@ fn handoffs_are_kept_and_switch_provider_atomically() {
         native_session_id: "codex-1".to_owned(),
         model: Some(model("openai", "gpt-5")),
         agent: None,
+        permission: None,
         effort: None,
         checkout_id: None,
         now: 23,
@@ -500,6 +502,7 @@ fn cancelling_prevents_finalize_and_keeps_previous_provider() {
                 native_session_id: "oc-1".to_owned(),
                 model: None,
                 agent: None,
+                permission: None,
                 effort: None,
                 checkout_id: None,
                 now: 22,
@@ -962,4 +965,80 @@ fn a_chat_works_in_a_checkout_of_its_own_project() {
     connection
         .execute("DELETE FROM projects WHERE id = 'repo'", [])
         .expect("the project with its chats");
+}
+
+#[test]
+fn unreleased_migrations_have_a_readme_and_are_registered() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("migrations")
+        .join("unreleased");
+    let migrations = super::schema::MIGRATIONS;
+    assert!(
+        dir.join("README.md").is_file(),
+        "migrations/unreleased/README.md explains the pre-release rules"
+    );
+    for entry in std::fs::read_dir(&dir).expect("read unreleased migrations") {
+        let path = entry.expect("migration entry").path();
+        if path.extension().and_then(std::ffi::OsStr::to_str) != Some("sql") {
+            continue;
+        }
+        let name = path
+            .file_name()
+            .and_then(std::ffi::OsStr::to_str)
+            .unwrap_or("");
+        let version: i64 = name
+            .split('_')
+            .next()
+            .and_then(|number| number.parse().ok())
+            .unwrap_or_else(|| panic!("migration {name} must begin with its version number"));
+        assert!(
+            migrations
+                .iter()
+                .any(|migration| migration.version == version),
+            "unreleased migration {name} is not listed in MIGRATIONS"
+        );
+    }
+    assert!(
+        migrations
+            .windows(2)
+            .all(|pair| pair[0].version < pair[1].version),
+        "MIGRATIONS must be ordered by increasing version"
+    );
+}
+
+#[test]
+fn separate_permission_mode_round_trips_through_the_database() {
+    let store = SessionStore::open_in_memory().expect("open");
+    store.save_projects(&[(0, project())]).expect("project");
+    let mut chat = new_conversation("c1", "grok", Some("grok-1"), 10);
+    chat.agent = Some("plan".to_owned());
+    chat.permission = Some("always-approve".to_owned());
+    let record = store.create_conversation(chat).expect("create");
+    assert_eq!(record.agent.as_deref(), Some("plan"));
+    assert_eq!(record.permission.as_deref(), Some("always-approve"));
+
+    assert!(
+        store
+            .set_conversation_permission("c1", Some("auto"), 20)
+            .expect("store")
+    );
+    let record = store.conversation("c1").expect("read").expect("present");
+    assert_eq!(record.permission.as_deref(), Some("auto"));
+    let participation = store
+        .participations("c1")
+        .expect("participations")
+        .into_iter()
+        .next()
+        .expect("one");
+    assert_eq!(participation.permission.as_deref(), Some("auto"));
+
+    // Retargeting an unsent chat clears the old provider's modes.
+    assert!(
+        store
+            .retarget_conversation("c1", "claude", None, None, 30)
+            .expect("retarget")
+    );
+    let record = store.conversation("c1").expect("read").expect("present");
+    assert_eq!(record.agent, None);
+    assert_eq!(record.permission, None);
 }

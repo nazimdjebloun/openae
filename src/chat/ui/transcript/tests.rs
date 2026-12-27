@@ -30,6 +30,7 @@ fn session(entries: Vec<TranscriptEntry>, status: SessionLiveStatus) -> LiveSess
         limits: Vec::new(),
         errors: Vec::new(),
         agent: None,
+        permission: None,
         model: None,
         effort: None,
         execution: None,

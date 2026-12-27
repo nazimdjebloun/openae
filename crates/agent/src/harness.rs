@@ -53,8 +53,10 @@ pub struct Capabilities {
 /// them again. An empty field means the provider's own default.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SessionSetup {
-    /// The permission or agent mode's id.
+    /// The agent mode's id.
     pub mode: Option<String>,
+    /// The independent permission mode's id, when the provider has one.
+    pub permission: Option<String>,
     /// The model.
     pub model: Option<ModelRef>,
     /// The reasoning-effort level's id.
@@ -241,6 +243,18 @@ pub trait Harness: Send + Sync {
 
     /// Switch the session's agent mode from its next model call on.
     fn set_agent(&self, session: &SessionRef, agent: &AgentKindRef) -> Result<(), HarnessError>;
+
+    /// Switch the session's independent permission mode from its next model
+    /// call on. Only providers that offer [`Catalog::permissions`] support it.
+    fn set_permission(
+        &self,
+        _session: &SessionRef,
+        _permission: &AgentKindRef,
+    ) -> Result<(), HarnessError> {
+        Err(HarnessError::BadResponse(
+            "this provider has no separate permission mode to set".to_string(),
+        ))
+    }
 
     /// Switch the session's reasoning effort from its next model call on;
     /// `None` goes back to the model's default.

@@ -29,6 +29,8 @@ pub enum Agent {
     Codex,
     /// OpenCode.
     OpenCode,
+    /// SpaceXAI's Grok Build.
+    Grok,
 }
 
 /// The copy of an agent openAE runs.
@@ -47,6 +49,7 @@ impl Agent {
             Self::Claude => "claude",
             Self::Codex => "codex",
             Self::OpenCode => "opencode",
+            Self::Grok => "grok",
         }
     }
 
@@ -55,6 +58,7 @@ impl Agent {
             Self::Claude => "Claude Code",
             Self::Codex => "Codex",
             Self::OpenCode => "OpenCode",
+            Self::Grok => "Grok Build",
         }
     }
 
@@ -65,6 +69,7 @@ impl Agent {
             Self::Codex => "@openai/codex",
             Self::OpenCode if installed.version.major < 2 => "opencode-ai",
             Self::OpenCode => "@opencode/cli",
+            Self::Grok => "grok",
         }
     }
 
@@ -114,6 +119,24 @@ pub fn installed(agent: Agent) -> Result<Option<Installed>, String> {
 /// The newest version of `agent` on the channel the user follows. Asks the
 /// npm registry; the request names the package and openAE, nothing more.
 pub fn latest(agent: Agent, installed: &Installed) -> Result<Version, String> {
+    if agent == Agent::Grok {
+        let said = run(
+            &installed.path,
+            &["--no-auto-update", "update", "--check", "--json"],
+            VERSION_TIMEOUT,
+        )?;
+        if !said.success {
+            return Err(format!("Grok's update check failed: {}", said.last_words()));
+        }
+        let answer: Value = serde_json::from_str(&said.stdout)
+            .map_err(|error| format!("Grok's update check wasn't clear: {error}"))?;
+        let version = answer
+            .get("latestVersion")
+            .and_then(Value::as_str)
+            .and_then(|version| Version::parse(version).ok())
+            .ok_or_else(|| "Grok named no current version of itself.".to_string())?;
+        return Ok(version);
+    }
     let package = agent.package(installed);
     let url = format!("https://registry.npmjs.org/-/package/{package}/dist-tags");
     let mut response = client()
@@ -134,7 +157,7 @@ pub fn latest(agent: Agent, installed: &Installed) -> Result<Version, String> {
 /// start now. An updater that changed another copy, or nothing, is an error.
 pub fn update(agent: Agent, before: &Installed) -> Result<Installed, String> {
     let mut args = match agent {
-        Agent::Claude | Agent::Codex => vec!["update"],
+        Agent::Claude | Agent::Codex | Agent::Grok => vec!["update"],
         Agent::OpenCode => vec!["upgrade"],
     };
     // With several copies installed, OpenCode has to be told which package

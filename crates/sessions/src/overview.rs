@@ -131,6 +131,7 @@ mod tests {
                 active_provider: "claude".to_owned(),
                 active_native_session_id: None,
                 agent: None,
+                permission: None,
                 model: None,
                 adopted: false,
                 created_at: 1,

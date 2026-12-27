@@ -47,3 +47,10 @@ pub const OPENCODE_BAR: Rgba = Rgba {
     b: 1.,
     a: 1.,
 };
+/// Grok's warm neutral, close to the ink of its cube mark.
+pub const GROK_BAR: Rgba = Rgba {
+    r: 0.72,
+    g: 0.70,
+    b: 0.64,
+    a: 1.,
+};

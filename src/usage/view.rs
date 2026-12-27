@@ -525,6 +525,7 @@ fn harness(provider: Provider) -> Harness {
         Provider::Claude => Harness::Claude,
         Provider::Codex => Harness::Codex,
         Provider::OpenCode => Harness::OpenCode,
+        Provider::Grok => Harness::Grok,
     }
 }
 
@@ -534,6 +535,7 @@ fn provider_tint(provider: Provider) -> Rgba {
         Provider::Claude => tokens::usage::CLAUDE_BAR,
         Provider::Codex => tokens::usage::CODEX_BAR,
         Provider::OpenCode => tokens::usage::OPENCODE_BAR,
+        Provider::Grok => tokens::usage::GROK_BAR,
     }
 }
 
@@ -784,6 +786,13 @@ fn window_seconds(provider: Provider, label: &str) -> Option<f64> {
             "5-hour" => Some(5. * HOUR),
             "Weekly" => Some(7. * DAY),
             "Monthly" => Some(30. * DAY),
+            _ => None,
+        },
+        Provider::Grok => match label {
+            "Daily" => Some(DAY),
+            "Weekly" => Some(7. * DAY),
+            "Monthly" => Some(30. * DAY),
+            "Plan" | "5-hour" => Some(30. * DAY),
             _ => None,
         },
         Provider::Codex => match label {

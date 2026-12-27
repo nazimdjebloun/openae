@@ -195,6 +195,8 @@ pub struct ConversationRecord {
     pub active_native_session_id: Option<String>,
     /// The active provider's agent mode, when known.
     pub agent: Option<String>,
+    /// The active provider's separate permission mode, when known.
+    pub permission: Option<String>,
     /// The active provider's model, when known.
     pub model: Option<ModelSpec>,
     /// The reasoning effort picked for that model; `None` for its default.
@@ -249,6 +251,8 @@ pub struct NewConversation {
     pub active_native_session_id: Option<String>,
     /// Active agent mode.
     pub agent: Option<String>,
+    /// Active permission mode, when the provider separates it from the agent.
+    pub permission: Option<String>,
     /// Active model.
     pub model: Option<ModelSpec>,
     /// Whether it was started outside openAE.
@@ -269,6 +273,8 @@ pub struct ProviderParticipation {
     pub native_session_id: String,
     /// Last agent mode used on this provider.
     pub agent: Option<String>,
+    /// Last permission mode used on this provider, when separate.
+    pub permission: Option<String>,
     /// Last model used on this provider.
     pub model: Option<ModelSpec>,
     /// Last reasoning effort used on this provider.
@@ -613,6 +619,8 @@ pub struct HandoffFinalize {
     pub model: Option<ModelSpec>,
     /// Destination agent mode, when known.
     pub agent: Option<String>,
+    /// Destination permission mode, when the provider separates it.
+    pub permission: Option<String>,
     /// Destination reasoning effort; `None` for the model's default.
     pub effort: Option<String>,
     /// The checkout the chat goes on in, when that changes too.

@@ -8,6 +8,7 @@
 //! message runs with.
 
 use agent::ModelEfforts;
+use agent::events::permission_for_new_chats;
 
 use super::helpers::model_ref_from_spec;
 use super::*;
@@ -92,6 +93,80 @@ impl ChatStore {
             move |this, error, cx| {
                 if this.current_mode(&id) == Some(picked) {
                     this.store_mode(&id, before.as_deref());
+                }
+                this.report(&id, "Couldn't change the permission mode", error, cx);
+            },
+            cx,
+        );
+    }
+
+    /// The separate permission modes a conversation can choose from right
+    /// now. Empty when the provider's modes already include permissions.
+    pub fn permission_choice(&self, conversation_id: &str) -> Option<ModeChoice> {
+        let provider = self.next_provider(conversation_id);
+        let modes = self.providers[provider]
+            .catalog
+            .as_ref()?
+            .permissions
+            .clone();
+        if modes.is_empty() {
+            return None;
+        }
+        let picked = if self.staged_provider(conversation_id).is_some() {
+            self.permission_after_switch(conversation_id, provider)
+        } else {
+            self.current_permission(conversation_id)
+                .or_else(|| self.permission_to_start_in(conversation_id)?)
+        };
+        let current = modes
+            .iter()
+            .find(|mode| Some(&mode.id) == picked.as_ref())
+            .cloned()
+            .or_else(|| {
+                picked.map(|id| AgentKindRef {
+                    name: id.clone(),
+                    id,
+                    description: String::new(),
+                    access: None,
+                })
+            })
+            .or_else(|| modes.first().cloned())?;
+        Some(ModeChoice {
+            provider,
+            modes,
+            current,
+        })
+    }
+
+    /// Sets the independent permission mode for the conversation's next
+    /// message.
+    pub fn set_permission(
+        &mut self,
+        conversation_id: &str,
+        permission: AgentKindRef,
+        cx: &mut Context<Self>,
+    ) {
+        if self.staged_provider(conversation_id).is_some() {
+            if let Some(pending) = self.chats.staged_mut(conversation_id) {
+                pending.permission = Some(permission.id);
+            }
+            self.changed(cx);
+            return;
+        }
+        let before = self.current_permission(conversation_id);
+        if before.as_ref() == Some(&permission.id) {
+            return;
+        }
+        self.store_permission(conversation_id, Some(&permission.id));
+        self.changed(cx);
+        let id = conversation_id.to_owned();
+        let picked = permission.id.clone();
+        self.change_session(
+            conversation_id,
+            move |harness, session| harness.set_permission(session, &permission),
+            move |this, error, cx| {
+                if this.current_permission(&id) == Some(picked) {
+                    this.store_permission(&id, before.as_deref());
                 }
                 this.report(&id, "Couldn't change the permission mode", error, cx);
             },
@@ -268,6 +343,25 @@ impl ChatStore {
         Some(new_chat_mode(catalog, picked.as_deref()))
     }
 
+    /// The independent permission mode id the conversation runs with.
+    fn current_permission(&self, conversation_id: &str) -> Option<String> {
+        self.chats
+            .live(conversation_id)
+            .and_then(|live| live.permission.clone())
+    }
+
+    /// The separate permission mode the first message starts its session in.
+    pub(super) fn permission_to_start_in(&self, conversation_id: &str) -> Option<Option<String>> {
+        let live = self.chats.live(conversation_id)?;
+        let started = live.native_session_id.is_some() || !live.entries.is_empty();
+        if started || live.permission.is_some() {
+            return None;
+        }
+        let picked = self.provider_prefs.get(live.harness.id()).permission;
+        let catalog = self.providers[live.harness].catalog.as_ref()?;
+        Some(new_chat_permission(catalog, picked.as_deref()))
+    }
+
     /// Whether the user let the conversation's agent do anything without
     /// asking.
     pub(super) fn allows_all(&self, conversation_id: &str) -> bool {
@@ -275,24 +369,60 @@ impl ChatStore {
         let Some(catalog) = self.providers[kind].catalog.as_ref() else {
             return false;
         };
-        let mode = match self.current_mode(conversation_id) {
-            Some(id) => catalog.agents.iter().find(|mode| mode.id == id),
-            None => catalog.agents.first(),
-        };
-        mode.is_some_and(|mode| mode.access == Some(ModeAccess::Full))
+        let access = self.picked_access(conversation_id).or_else(|| {
+            combined_access(
+                catalog,
+                self.current_mode(conversation_id).as_deref(),
+                self.current_permission(conversation_id).as_deref(),
+            )
+        });
+        access == Some(ModeAccess::Full)
     }
 
-    /// How much the conversation's picked mode allows. `None` when nothing
+    /// How much the conversation's picked modes allow. `None` when nothing
     /// was picked, or its provider can't say.
     pub(super) fn picked_access(&self, conversation_id: &str) -> Option<ModeAccess> {
-        let mode = self.current_mode(conversation_id)?;
-        self.providers[self.harness_of_conversation(conversation_id)]
-            .catalog
-            .as_ref()?
-            .agents
-            .iter()
-            .find(|agent| agent.id == mode)?
-            .access
+        let kind = self.harness_of_conversation(conversation_id);
+        let catalog = self.providers[kind].catalog.as_ref()?;
+        if self.current_mode(conversation_id).is_none()
+            && self.current_permission(conversation_id).is_none()
+        {
+            return None;
+        }
+        combined_access(
+            catalog,
+            self.current_mode(conversation_id).as_deref(),
+            self.current_permission(conversation_id).as_deref(),
+        )
+    }
+
+    /// The permission mode a conversation gets on `to`, when that provider
+    /// has a separate permission axis.
+    pub(super) fn permission_after_switch(
+        &self,
+        conversation_id: &str,
+        to: HarnessKind,
+    ) -> Option<String> {
+        let catalog = self.providers[to].catalog.as_ref()?;
+        if catalog.permissions.is_empty() {
+            return None;
+        }
+        if let Some(pending) = self.pending_switch(conversation_id)
+            && pending.provider == Some(to)
+            && pending.permission.is_some()
+        {
+            return pending.permission.clone();
+        }
+        if let Some(earlier) = self
+            .participation_of(conversation_id, to)
+            .and_then(|participation| participation.permission.clone())
+        {
+            return Some(earlier);
+        }
+        let access = self.picked_access(conversation_id)?;
+        catalog
+            .permission_for_access(Some(access))
+            .map(|permission| permission.id.clone())
     }
 
     /// The mode a conversation gets on `to`: the one staged for it, the one
@@ -359,6 +489,19 @@ impl ChatStore {
         });
     }
 
+    /// Records the active provider's separate permission mode, on screen and
+    /// on disk.
+    pub(super) fn store_permission(&mut self, conversation_id: &str, permission: Option<&str>) {
+        if let Some(live) = self.chats.live_mut(conversation_id) {
+            live.permission = permission.map(str::to_owned);
+        }
+        let (id, permission) = (conversation_id.to_owned(), permission.map(str::to_owned));
+        let now = when::unix_now();
+        self.db.write("store the permission mode", move |db| {
+            db.set_conversation_permission(&id, permission.as_deref(), now)
+        });
+    }
+
     /// Records the active provider's effort, on screen and on disk.
     pub(super) fn store_effort(&mut self, conversation_id: &str, effort: Option<&str>) {
         if let Some(live) = self.chats.live_mut(conversation_id) {
@@ -378,4 +521,33 @@ pub(super) fn new_chat_mode(catalog: &Catalog, picked: Option<&str>) -> Option<S
     let mode = mode_for_new_chats(&catalog.agents, picked)?;
     let own_default = catalog.agents.first().map(|first| &first.id) == Some(&mode.id);
     (picked.is_some() || !own_default).then(|| mode.id.clone())
+}
+
+/// The permission mode to start a new chat in.
+pub(super) fn new_chat_permission(catalog: &Catalog, picked: Option<&str>) -> Option<String> {
+    let permission = permission_for_new_chats(&catalog.permissions, picked)?;
+    let own_default = catalog.permissions.first().map(|first| &first.id) == Some(&permission.id);
+    (picked.is_some() || !own_default).then(|| permission.id.clone())
+}
+
+/// How much an agent mode and a separate permission mode together allow.
+fn combined_access(
+    catalog: &Catalog,
+    agent: Option<&str>,
+    permission: Option<&str>,
+) -> Option<ModeAccess> {
+    let agent = agent
+        .and_then(|id| catalog.agents.iter().find(|mode| mode.id == id))
+        .or_else(|| catalog.agents.first())?;
+    if catalog.permissions.is_empty() {
+        return agent.access;
+    }
+    let permission = permission
+        .and_then(|id| catalog.permissions.iter().find(|mode| mode.id == id))
+        .or_else(|| catalog.permissions.first())?;
+    match (agent.access, permission.access) {
+        (Some(agent), Some(permission)) => Some(agent.min(permission)),
+        (Some(access), None) | (None, Some(access)) => Some(access),
+        (None, None) => None,
+    }
 }

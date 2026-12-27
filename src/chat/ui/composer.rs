@@ -159,6 +159,7 @@ pub fn composer(
     input: &Entity<TextareaState>,
     picker: &Entity<HarnessPicker>,
     mode_picker: Option<AnyElement>,
+    permission_picker: Option<AnyElement>,
     place: Option<AnyElement>,
     running: bool,
     can_send: bool,
@@ -221,6 +222,7 @@ pub fn composer(
         .items_center()
         .child(attach_button)
         .children(mode_picker)
+        .children(permission_picker)
         .children(place)
         // The picker is the flexible middle item (its trigger slot, see
         // `HarnessPicker`), with the pill justified to the end of it.

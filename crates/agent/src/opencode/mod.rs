@@ -382,6 +382,7 @@ impl Harness for OpenCodeHarness {
         let models = self.get_json(&format!("/api/model{location}"))?;
         Ok(Catalog {
             agents: agent_catalog(&agents),
+            permissions: Vec::new(),
             models: model_catalog(&models),
             efforts: effort_catalog(&models),
             windows: data::window_catalog(&models),

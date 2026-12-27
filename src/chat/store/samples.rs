@@ -181,6 +181,7 @@ impl ChatStore {
                 name: model.name,
             }),
             agent: Some("default".to_owned()),
+            permission: None,
             effort: None,
             checkout_id: None,
             now,
@@ -215,6 +216,7 @@ impl ChatStore {
                 active_provider: sample.kind.id().to_owned(),
                 active_native_session_id: Some(native(sample.id)),
                 agent: Some("default".to_owned()),
+                permission: None,
                 model: model.map(|model| ModelSpec {
                     provider_id: model.provider_id,
                     model_id: model.model_id,
@@ -291,6 +293,7 @@ impl ChatStore {
                     before.id(),
                     &format!("{}-before", native(id)),
                     None,
+                    None,
                     model.as_ref(),
                     hours_ago,
                 )
@@ -311,6 +314,7 @@ impl ChatStore {
                 active_provider: HarnessKind::Claude.id().to_owned(),
                 active_native_session_id: None,
                 agent: None,
+                permission: None,
                 model: None,
                 adopted: false,
                 created_at: when::unix_now() - 5 * MINUTE,
@@ -716,6 +720,7 @@ fn models(kind: HarnessKind) -> Vec<ModelRef> {
             "opencode",
             &[("sample-large", "Large"), ("sample-small", "Small")],
         ),
+        HarnessKind::Grok => ("xai", &[("sample-grok", "Grok")]),
     };
     models
         .iter()
@@ -930,6 +935,7 @@ impl Harness for Rehearsal {
                 ),
                 mode("full", "Full access", "Never asks", ModeAccess::Full),
             ],
+            permissions: Vec::new(),
             default_model: models.first().cloned(),
             models,
             efforts,

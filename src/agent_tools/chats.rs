@@ -54,7 +54,7 @@ pub(super) fn specs() -> Vec<ToolSpec> {
                     "message": { "type": "string", "description": "What to ask it." },
                     "agent": {
                         "type": "string",
-                        "enum": ["claude", "codex", "opencode"],
+                        "enum": ["claude", "codex", "opencode", "grok"],
                         "description": "Which agent. The same as you unless given."
                     },
                     "title": {

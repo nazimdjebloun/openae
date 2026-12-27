@@ -43,6 +43,7 @@ pub(super) struct Draft {
     pub(super) model: Option<ModelRef>,
     pub(super) effort: Option<String>,
     pub(super) mode: Option<String>,
+    pub(super) permission: Option<String>,
     /// The checkout it works in, and its folder. `None` for the project's
     /// main one.
     pub(super) place: Option<(i64, PathBuf)>,
@@ -58,6 +59,7 @@ impl ChatStore {
             model,
             effort,
             mode,
+            permission,
             place,
         } = draft;
         let (checkout_id, folder) = match place {
@@ -73,6 +75,7 @@ impl ChatStore {
             active_provider: kind.id().to_owned(),
             active_native_session_id: None,
             agent: mode.clone(),
+            permission: permission.clone(),
             // Saved with the draft, so the default still holds after a
             // restart.
             model: model.as_ref().map(model_spec_from_ref),
@@ -93,6 +96,7 @@ impl ChatStore {
         let mut live = LiveSession::blank(id.clone(), kind, folder);
         live.title = title;
         live.agent = mode;
+        live.permission = permission;
         live.model = model;
         self.chats.load(live);
         if effort.is_some() {
@@ -171,7 +175,7 @@ impl ChatStore {
     ) -> Result<Started, String> {
         self.may_start(by, kind)?;
         let same = self.harness_of_conversation(by) == kind;
-        let mode = self.mode_no_looser(by, kind)?;
+        let (mode, permission) = self.modes_no_looser(by, kind)?;
         let model = same.then(|| self.active_model_of(by)).flatten();
         let model = model.or_else(|| self.preferred_model(kind));
         // It works where the one that starts it does.
@@ -185,6 +189,7 @@ impl ChatStore {
                 model,
                 effort: None,
                 mode: Some(mode),
+                permission,
                 place,
             },
             cx,
@@ -239,14 +244,30 @@ impl ChatStore {
         }
     }
 
-    /// The mode for a chat with `kind` that allows no more than `by`'s own.
-    fn mode_no_looser(&self, by: &str, kind: HarnessKind) -> Result<String, String> {
+    /// The modes for a chat with `kind` that allow no more than `by`'s own.
+    fn modes_no_looser(
+        &self,
+        by: &str,
+        kind: HarnessKind,
+    ) -> Result<(String, Option<String>), String> {
         let unknown = || format!("{} didn't say what it offers.", kind.label());
         let catalog = self.providers[kind].catalog.as_ref().ok_or_else(unknown)?;
         if self.harness_of_conversation(by) == kind {
-            let own = self.chats.live(by).and_then(|live| live.agent.clone());
-            let default = || catalog.agents.first().map(|mode| mode.id.clone());
-            return own.or_else(default).ok_or_else(unknown);
+            let live = self.chats.live(by);
+            let mode = live
+                .and_then(|live| live.agent.clone())
+                .or_else(|| catalog.agents.first().map(|mode| mode.id.clone()))
+                .ok_or_else(unknown)?;
+            let permission = if catalog.permissions.is_empty() {
+                None
+            } else {
+                Some(
+                    live.and_then(|live| live.permission.clone())
+                        .or_else(|| catalog.permissions.first().map(|mode| mode.id.clone()))
+                        .ok_or_else(unknown)?,
+                )
+            };
+            return Ok((mode, permission));
         }
         let access = if self.allows_all(by) {
             ModeAccess::Full
@@ -254,7 +275,7 @@ impl ChatStore {
             // One that can't say what it allows is taken to ask.
             self.picked_access(by).unwrap_or(ModeAccess::Ask)
         };
-        catalog
+        let mode = catalog
             .mode_for_access(Some(access))
             .filter(|mode| match mode.access {
                 Some(allows) => allows <= access,
@@ -267,7 +288,28 @@ impl ChatStore {
                      here. Leave out \"agent\" to start one like yourself.",
                     kind.label()
                 )
-            })
+            })?;
+        let permission = if catalog.permissions.is_empty() {
+            None
+        } else {
+            Some(
+                catalog
+                    .permission_for_access(Some(access))
+                    .filter(|permission| match permission.access {
+                        Some(allows) => allows <= access,
+                        None => access == ModeAccess::Full,
+                    })
+                    .map(|permission| permission.id.clone())
+                    .ok_or_else(|| {
+                        format!(
+                            "{} would be allowed more than this chat is, so it can't be started \
+                             from here. Leave out \"agent\" to start one like yourself.",
+                            kind.label()
+                        )
+                    })?,
+            )
+        };
+        Ok((mode, permission))
     }
 
     // Tabs that wait ---------------------------------------------------------

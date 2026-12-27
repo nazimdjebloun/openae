@@ -113,9 +113,9 @@ pub(super) fn insert_conversation(
     connection
         .prepare_cached(
             "INSERT INTO chat_sessions (
-                id, chat_id, provider, native_id, mode, effort, model_provider, model_id,
-                model_name, created_at, used_at
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10)",
+                id, chat_id, provider, native_id, mode, permission, effort, model_provider,
+                model_id, model_name, created_at, used_at
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?11)",
         )?
         .execute(params![
             session,
@@ -123,6 +123,7 @@ pub(super) fn insert_conversation(
             record.active_provider,
             record.active_native_session_id,
             record.agent,
+            record.permission,
             record.effort,
             model.0,
             model.1,
@@ -175,6 +176,7 @@ impl SessionStore {
             active_provider: conversation.active_provider,
             active_native_session_id: conversation.active_native_session_id,
             agent: conversation.agent,
+            permission: conversation.permission,
             model: conversation.model,
             effort: None,
             seen_execution_id: None,
@@ -333,6 +335,16 @@ impl SessionStore {
         now: i64,
     ) -> Result<bool, SessionError> {
         self.change_active_session("mode = ?3", id, &[&agent], now)
+    }
+
+    /// Stores the active provider's separate permission mode.
+    pub fn set_conversation_permission(
+        &self,
+        id: &str,
+        permission: Option<&str>,
+        now: i64,
+    ) -> Result<bool, SessionError> {
+        self.change_active_session("permission = ?3", id, &[&permission], now)
     }
 
     /// Stores the active provider's reasoning effort; `None` for the

@@ -28,6 +28,7 @@ pub enum Harness {
     Claude,
     OpenCode,
     Codex,
+    Grok,
 }
 
 impl From<HarnessKind> for Harness {
@@ -36,13 +37,14 @@ impl From<HarnessKind> for Harness {
             HarnessKind::Claude => Self::Claude,
             HarnessKind::OpenCode => Self::OpenCode,
             HarnessKind::Codex => Self::Codex,
+            HarnessKind::Grok => Self::Grok,
         }
     }
 }
 
 impl Harness {
     /// Every harness, in the order the picker shows them.
-    pub const ALL: [Self; 3] = [Self::Claude, Self::OpenCode, Self::Codex];
+    pub const ALL: [Self; 4] = [Self::Claude, Self::OpenCode, Self::Codex, Self::Grok];
 
     /// The harness's name.
     pub fn name(self) -> &'static str {
@@ -50,6 +52,7 @@ impl Harness {
             Self::Claude => "Claude",
             Self::OpenCode => "OpenCode",
             Self::Codex => "Codex",
+            Self::Grok => "Grok",
         }
     }
 
@@ -59,6 +62,7 @@ impl Harness {
             Self::Claude => "Anthropic",
             Self::OpenCode => "OpenCode",
             Self::Codex => "OpenAI",
+            Self::Grok => "SpaceXAI",
         }
     }
 
@@ -73,6 +77,8 @@ impl Harness {
             (Self::OpenCode, Appearance::Light) => "brands/opencode-light.svg",
             (Self::Codex, Appearance::Dark) => "brands/codex-dark.svg",
             (Self::Codex, Appearance::Light) => "brands/codex-light.svg",
+            (Self::Grok, Appearance::Dark) => "brands/grok-dark.svg",
+            (Self::Grok, Appearance::Light) => "brands/grok-light.svg",
         }
     }
 
@@ -95,6 +101,7 @@ impl Harness {
             Self::Claude => size * 1.05,
             Self::OpenCode => size.max(px(OPENCODE_MIN)),
             Self::Codex => size * 1.95,
+            Self::Grok => size * 1.02,
         };
         svg_image(self.logo_path(runtime::palette().appearance), size)
     }

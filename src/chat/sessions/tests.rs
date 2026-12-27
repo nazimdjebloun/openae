@@ -15,6 +15,7 @@ fn participation(provider_id: &str, first_used_at: i64) -> ProviderParticipation
         provider_id: provider_id.to_owned(),
         native_session_id: format!("native-{provider_id}"),
         agent: None,
+        permission: None,
         model: None,
         effort: None,
         first_used_at,
@@ -114,12 +115,14 @@ fn sidebar_renders_all_groups_long_titles_three_providers_and_external_sessions(
                 "native-codex",
                 None,
                 None,
+                None,
                 now,
             );
             let _ = db.ensure_participation(
                 &working,
                 "opencode",
                 "native-opencode",
+                None,
                 None,
                 None,
                 now,

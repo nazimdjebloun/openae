@@ -38,9 +38,11 @@ pub struct ProviderPreference {
     pub allow_usage: bool,
     /// The model new chats start on, or `None` for the provider's own default.
     pub model: Option<ProviderModelPreference>,
-    /// The permission mode new chats start in, or `None` for the one that
-    /// never asks.
+    /// The agent mode new chats start in, or `None` for the provider's default.
     pub mode: Option<String>,
+    /// The permission mode new chats start in when the provider keeps it
+    /// separate, or `None` for the one that never asks.
+    pub permission: Option<String>,
     /// Models pinned to the top of the provider's model list.
     pub pinned_models: BTreeSet<ProviderModelPreference>,
     /// Models hidden from new chats and shown dimmed in the provider's list.
@@ -56,6 +58,7 @@ impl Default for ProviderPreference {
             allow_usage: false,
             model: None,
             mode: None,
+            permission: None,
             pinned_models: BTreeSet::new(),
             disabled_models: BTreeSet::new(),
             skipped_update: None,

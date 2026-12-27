@@ -119,10 +119,17 @@ impl SettingsWindow {
         );
         let default_row = self.default_model_row(index, kind, &preference, &info, cx);
         let mode_row = card_row(
-            "Default permissions",
-            "What agents in new chats may do without asking you.",
+            "Default mode",
+            "How the agent works in new chats; the mode picker changes it for one chat.",
             self.default_mode_control(kind, &preference, &info),
         );
+        let permission_row = (!info.permissions.is_empty()).then(|| {
+            card_row(
+                "Default permissions",
+                "What agents in new chats may do without asking you.",
+                self.default_permission_control(kind, &preference, &info),
+            )
+        });
         let usage_row = self.usage_row(kind, preference.allow_usage);
 
         let expandable = self.provider_models_open[index];
@@ -146,6 +153,7 @@ impl SettingsWindow {
         }
         card.child(divider())
             .child(mode_row)
+            .when_some(permission_row, |card, row| card.child(divider()).child(row))
             .child(divider())
             .child(usage_row)
             .when(kind == HarnessKind::OpenCode, |card| {
@@ -435,6 +443,49 @@ impl SettingsWindow {
                                     store.update_settings(cx, |settings| {
                                         settings.update_provider(kind.id(), |preference| {
                                             preference.mode.clone_from(&picked);
+                                        });
+                                    });
+                                });
+                            }),
+                    )
+                })
+            })
+            .into_any_element()
+    }
+
+    /// The separate permission mode new chats start in, for providers that
+    /// have two axes.
+    fn default_permission_control(
+        &self,
+        kind: HarnessKind,
+        preference: &ProviderPreference,
+        info: &ProviderInfo,
+    ) -> AnyElement {
+        let Some(chosen) = info.default_permission(preference).cloned() else {
+            return div().into_any_element();
+        };
+        let modes = info.permissions.clone();
+        let unasked = info
+            .default_permission(&ProviderPreference::default())
+            .map(|mode| mode.id.clone());
+        let settings = self.settings.clone();
+        Button::new(format!("provider-permission-{}", kind.id()))
+            .label(mode_name(&chosen))
+            .small()
+            .secondary()
+            .dropdown_caret(true)
+            .dropdown_menu(move |menu, _, _| {
+                modes.iter().fold(menu, |menu, mode| {
+                    let settings = settings.clone();
+                    let picked = Some(mode.id.clone()).filter(|id| Some(id) != unasked.as_ref());
+                    menu.item(
+                        PopupMenuItem::new(mode_name(mode))
+                            .checked(mode.id == chosen.id)
+                            .on_click(move |_, _, cx| {
+                                settings.update(cx, |store, cx| {
+                                    store.update_settings(cx, |settings| {
+                                        settings.update_provider(kind.id(), |preference| {
+                                            preference.permission.clone_from(&picked);
                                         });
                                     });
                                 });
@@ -1073,7 +1124,7 @@ impl SettingsWindow {
         self.settings.update(cx, |store, cx| {
             store.update_settings(cx, |settings| settings.providers = providers);
         });
-        self.provider_models_open = [false; 3];
+        self.provider_models_open = [false; HarnessKind::ALL.len()];
         for search in &self.provider_searches {
             search.update(cx, |search, cx| search.set_value("", window, cx));
         }
@@ -1229,5 +1280,6 @@ fn provider_subtitle(kind: HarnessKind) -> &'static str {
         HarnessKind::Claude => "Anthropic · Claude Code",
         HarnessKind::OpenCode => "OpenCode · Coding agent",
         HarnessKind::Codex => "OpenAI · Codex",
+        HarnessKind::Grok => "SpaceXAI · Grok Build",
     }
 }

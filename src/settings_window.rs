@@ -147,9 +147,9 @@ pub struct SettingsWindow {
     /// `HarnessKind::ALL` order.
     provider_searches: Vec<Entity<InputState>>,
     /// Which provider cards have their model list expanded, in the same order.
-    provider_models_open: [bool; 3],
+    provider_models_open: [bool; HarnessKind::ALL.len()],
     /// Which provider cards show their raw catalog error, in the same order.
-    provider_errors_open: [bool; 3],
+    provider_errors_open: [bool; HarnessKind::ALL.len()],
     /// Provider emails clicked open while emails are hidden, in the same
     /// order. Cleared when the privacy switch changes or General resets.
     revealed_emails: [bool; 3],
@@ -395,8 +395,8 @@ impl SettingsWindow {
             provider_store,
             updates,
             provider_searches,
-            provider_models_open: [false; 3],
-            provider_errors_open: [false; 3],
+            provider_models_open: [false; HarnessKind::ALL.len()],
+            provider_errors_open: [false; HarnessKind::ALL.len()],
             revealed_emails: [false; 3],
             opacity,
             page_generation: 0,

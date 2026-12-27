@@ -109,8 +109,10 @@ pub struct ChatPanel {
     input: Entity<TextareaState>,
     /// The harness/model/effort pill's popup, bound to this session.
     picker: Entity<HarnessPicker>,
-    /// The permission pill's popup.
+    /// The mode pill's popup.
     mode_picker: Entity<ModePicker>,
+    /// The separate permission pill's popup, for providers with two axes.
+    permission_picker: Entity<ModePicker>,
     /// Files/folders queued to ride along with the next message.
     attachments: Vec<Attached>,
     /// The message goes out once its pasted pictures are written.
@@ -197,6 +199,9 @@ impl ChatPanel {
         });
         let mode_picker =
             cx.new(|cx| ModePicker::new(store.clone(), conversation_id.clone(), input.clone(), cx));
+        let permission_picker = cx.new(|cx| {
+            ModePicker::permission(store.clone(), conversation_id.clone(), input.clone(), cx)
+        });
         let transcript =
             cx.new(|cx| TranscriptView::new(store.clone(), conversation_id.clone(), cx));
         cx.subscribe(&transcript, |this, _, event, cx| match event {
@@ -205,6 +210,8 @@ impl ChatPanel {
         .detach();
         // The composer says what the mode being looked at means.
         cx.observe(&mode_picker, |_, _, cx| cx.notify()).detach();
+        cx.observe(&permission_picker, |_, _, cx| cx.notify())
+            .detach();
         let send_conversation = conversation_id.clone();
         let input_sub = cx.subscribe_in(
             &input,
@@ -279,6 +286,7 @@ impl ChatPanel {
             input,
             picker,
             mode_picker,
+            permission_picker,
             attachments: draft.attachments,
             send_when_saved: false,
             transcript,
@@ -903,6 +911,7 @@ impl Render for ChatPanel {
         let input = self.input.clone();
         let picker = self.picker.clone();
         let mode_picker = self.mode_picker.clone();
+        let permission_picker = self.permission_picker.clone();
         let focused = self.focus.is_focused(window);
         let written = !input.read(cx).value().trim().is_empty() || !self.attachments.is_empty();
         let can_send = written && !preparing && (!execution_active || steers);
@@ -924,7 +933,10 @@ impl Render for ChatPanel {
                     .update(cx, |this, cx| this.remove_attachment(ix, cx))
                     .ok();
             };
-        let note = mode_picker.read(cx).note(cx);
+        let note = permission_picker
+            .read(cx)
+            .note(cx)
+            .or_else(|| mode_picker.read(cx).note(cx));
         let composer = div()
             .id("chat-composer-drop")
             .capture_action(cx.listener(Self::paste))
@@ -942,6 +954,7 @@ impl Render for ChatPanel {
                 &input,
                 &picker,
                 Some(mode_picker.into_any_element()),
+                Some(permission_picker.into_any_element()),
                 place,
                 // The button stops the agent until there is something to
                 // send it.

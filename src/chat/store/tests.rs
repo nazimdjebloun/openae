@@ -1175,6 +1175,7 @@ fn provider_sessions_filter_discovery_and_unsupported_providers(cx: &mut TestApp
                 active_provider: "claude".to_owned(),
                 active_native_session_id: Some("claude-linked".to_owned()),
                 agent: None,
+                permission: None,
                 model: None,
                 adopted: false,
                 created_at: now,

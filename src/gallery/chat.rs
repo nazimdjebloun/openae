@@ -152,6 +152,7 @@ impl Gallery {
             &self.chat_input,
             &self.chat_picker,
             None,
+            None,
             Some(place::choice(
                 &PlaceChoice {
                     here: "Project folder".into(),

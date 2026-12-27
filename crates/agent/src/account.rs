@@ -106,6 +106,50 @@ pub fn opencode_account() -> ProviderAccount {
         .unwrap_or_default()
 }
 
+/// Reads the account Grok Build reports through `grok about --json`.
+pub fn grok_account() -> ProviderAccount {
+    let output = host::process::command("grok")
+        .args(["--no-auto-update", "about", "--json"])
+        .output();
+    let Ok(output) = output else {
+        return ProviderAccount::default();
+    };
+    if !output.status.success() {
+        return ProviderAccount::default();
+    }
+    serde_json::from_slice::<Value>(&output.stdout)
+        .ok()
+        .map(|about| grok_account_from_about(&about))
+        .unwrap_or_default()
+}
+
+fn grok_account_from_about(about: &Value) -> ProviderAccount {
+    let email = about
+        .get("userEmail")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|email| !email.is_empty())
+        .map(str::to_owned);
+    let plan = about
+        .get("subscriptionTier")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|tier| !tier.is_empty() && !tier.eq_ignore_ascii_case("unknown"))
+        .map(|tier| {
+            if tier.to_ascii_lowercase().starts_with("grok") {
+                tier.to_owned()
+            } else {
+                format!("Grok {}", title_word(tier))
+            }
+        });
+    ProviderAccount {
+        email,
+        plan,
+        plan_ended: false,
+        logged_in: true,
+    }
+}
+
 fn claude_account_from_config(config: &Value) -> ProviderAccount {
     let account = config.get("oauthAccount");
     let email = account

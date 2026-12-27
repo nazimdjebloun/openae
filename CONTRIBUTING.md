@@ -73,17 +73,25 @@ The relay is its own workspace: `cargo test --manifest-path relay/Cargo.toml`.
 `backups/`, then the files it lacks are applied in one go; if anything is wrong
 afterwards, nothing changed.
 
-- **Never edit a file that others already have.** Add the next one,
-  `0002_what_it_does.sql`, and list it in `crates/sessions/src/store/schema.rs`.
-- **Keep it small and quick.** Write SQL that gives every row a sensible value;
-  people wait for it at the start.
-- **At a release** the files added since the last one become a single file. It
-  keeps the highest of their numbers and gets the release's name, such as
-  `0004_v0.1.0.sql`. For the first release that includes the first file. A
-  database at that number just opens. One you built halfway there is refused;
-  delete it, or update it with an older build first.
-- **After a release its file never changes**, so every release can be updated
+openAE is unreleased, so pre-release schema changes live in
+[`crates/sessions/migrations/unreleased/`](crates/sessions/migrations/unreleased/README.md).
+That readme is the authority for naming, registration and how the files are
+folded into the first release migration. In short:
+
+- **Permanent migrations** stay in `crates/sessions/migrations/`. Never edit a
+  file that others already have.
+- **Unreleased migrations** go in `crates/sessions/migrations/unreleased/` as
+  the next numbered file, and are listed in
+  `crates/sessions/src/store/schema.rs`.
+- **At a release** the baseline and unreleased files become one file that keeps
+  the highest number, such as `0002_v0.1.0.sql`. A database at that number just
+  opens. One built at a folded intermediate version is refused; delete it, or
+  update it with an older build first.
+- **After a release** its file never changes, so every release can be updated
   to every later one.
+
+Keep every migration small and quick: write SQL that gives every row a sensible
+value, because people wait for it at the start.
 
 A query that runs at the start, on a project switch or while an agent works
 must find its rows through an index. Add it to the test

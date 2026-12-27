@@ -52,8 +52,19 @@ pub(crate) fn mode_name(mode: &AgentKindRef) -> SharedString {
         .into()
 }
 
+/// Which of a provider's two independent controls this picker changes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ModeAxis {
+    /// The agent/session mode (Agent, Plan, Ask, ...).
+    Agent,
+    /// The separate permission mode (Ask, Auto, Always-approve), when the
+    /// provider has one.
+    Permission,
+}
+
 /// The composer's permission pill and its popup, bound to one conversation.
 pub struct ModePicker {
+    axis: ModeAxis,
     open: bool,
     store: Entity<ChatStore>,
     conversation_id: String,
@@ -66,9 +77,35 @@ pub struct ModePicker {
 }
 
 impl ModePicker {
-    /// A chooser for `conversation_id`, opened from the composer around
-    /// `composer_input`.
+    /// A chooser for the agent/session mode of `conversation_id`, opened from
+    /// the composer around `composer_input`.
     pub fn new(
+        store: Entity<ChatStore>,
+        conversation_id: String,
+        composer_input: Entity<TextareaState>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self::for_axis(ModeAxis::Agent, store, conversation_id, composer_input, cx)
+    }
+
+    /// A chooser for the separate permission mode of `conversation_id`.
+    pub fn permission(
+        store: Entity<ChatStore>,
+        conversation_id: String,
+        composer_input: Entity<TextareaState>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self::for_axis(
+            ModeAxis::Permission,
+            store,
+            conversation_id,
+            composer_input,
+            cx,
+        )
+    }
+
+    fn for_axis(
+        axis: ModeAxis,
         store: Entity<ChatStore>,
         conversation_id: String,
         composer_input: Entity<TextareaState>,
@@ -76,6 +113,7 @@ impl ModePicker {
     ) -> Self {
         cx.observe(&store, |_, _, cx| cx.notify()).detach();
         Self {
+            axis,
             open: false,
             store,
             conversation_id,
@@ -92,9 +130,11 @@ impl ModePicker {
         if store.needs_model(&self.conversation_id) {
             return None;
         }
-        store
-            .mode_choice(&self.conversation_id)
-            .filter(|choice| !choice.modes.is_empty())
+        let choice = match self.axis {
+            ModeAxis::Agent => store.mode_choice(&self.conversation_id),
+            ModeAxis::Permission => store.permission_choice(&self.conversation_id),
+        };
+        choice.filter(|choice| !choice.modes.is_empty())
     }
 
     /// What the mode in use lets the agent do, for the line under the
@@ -143,8 +183,10 @@ impl ModePicker {
 
     fn pick(&mut self, mode: AgentKindRef, window: &mut Window, cx: &mut Context<Self>) {
         let conversation_id = self.conversation_id.clone();
-        self.store.update(cx, |store, cx| {
-            store.set_mode(&conversation_id, mode, cx);
+        let axis = self.axis;
+        self.store.update(cx, |store, cx| match axis {
+            ModeAxis::Agent => store.set_mode(&conversation_id, mode, cx),
+            ModeAxis::Permission => store.set_permission(&conversation_id, mode, cx),
         });
         self.set_open(false, window, cx);
     }
@@ -203,26 +245,31 @@ impl Render for ModePicker {
         let cursor = self.cursor;
         let timing = self.timing(&choice, cx);
         let offset = composer::popup_offset(Some(&self.composer_input), cx);
-        Popover::new("mode-picker")
-            .anchor(Anchor::BottomLeft)
-            .offset(offset)
-            .p_0()
-            .rounded(radius::LG)
-            .open(self.open)
-            .track_focus(&self.focus)
-            .on_open_change({
-                let this = this.clone();
-                move |open, window, cx| {
-                    this.update(cx, |picker, cx| picker.set_open(*open, window, cx))
-                        .ok();
-                }
-            })
-            .trigger(ModePill {
-                open: self.open,
-                mode: choice.current.clone(),
-            })
-            .content(move |_, _, _| popup(&this, &list_focus, &choice, cursor, timing.clone()))
-            .into_any_element()
+        let axis = self.axis;
+        Popover::new(match axis {
+            ModeAxis::Agent => "mode-picker",
+            ModeAxis::Permission => "permission-picker",
+        })
+        .anchor(Anchor::BottomLeft)
+        .offset(offset)
+        .p_0()
+        .rounded(radius::LG)
+        .open(self.open)
+        .track_focus(&self.focus)
+        .on_open_change({
+            let this = this.clone();
+            move |open, window, cx| {
+                this.update(cx, |picker, cx| picker.set_open(*open, window, cx))
+                    .ok();
+            }
+        })
+        .trigger(ModePill {
+            axis,
+            open: self.open,
+            mode: choice.current.clone(),
+        })
+        .content(move |_, _, _| popup(&this, &list_focus, &choice, cursor, timing.clone(), axis))
+        .into_any_element()
     }
 }
 
@@ -234,6 +281,7 @@ fn popup(
     choice: &ModeChoice,
     cursor: usize,
     timing: Option<SharedString>,
+    axis: ModeAxis,
 ) -> AnyElement {
     let keys = this.clone();
     v_flex()
@@ -271,7 +319,13 @@ fn popup(
                                 ),
                         )
                         .children(choice.modes.iter().enumerate().map(|(index, mode)| {
-                            mode_row(this.clone(), index, mode, mode.id == choice.current.id)
+                            mode_row(
+                                this.clone(),
+                                index,
+                                mode,
+                                mode.id == choice.current.id,
+                                axis,
+                            )
                         })),
                 ),
         )
@@ -298,13 +352,20 @@ fn mode_row(
     index: usize,
     mode: &AgentKindRef,
     selected: bool,
+    axis: ModeAxis,
 ) -> Stateful<Div> {
     let (icon, tint) = face(mode.access);
     let name = mode_name(mode);
     let picked = mode.clone();
     let hovered = this.clone();
     h_flex()
-        .id(("mode-row", index))
+        .id((
+            match axis {
+                ModeAxis::Agent => "mode-row",
+                ModeAxis::Permission => "permission-row",
+            },
+            index,
+        ))
         .role(Role::ListBoxOption)
         .aria_label(name.clone())
         .aria_selected(selected)
@@ -368,6 +429,7 @@ fn mode_row(
 /// asking for some things.
 #[derive(IntoElement)]
 struct ModePill {
+    axis: ModeAxis,
     open: bool,
     mode: AgentKindRef,
 }
@@ -399,10 +461,14 @@ impl RenderOnce for ModePill {
             .access
             .is_some_and(|access| access >= ModeAccess::Auto);
         let name = mode_name(&self.mode);
+        let (id, aria) = match self.axis {
+            ModeAxis::Agent => ("mode-pill", format!("Mode: {name}")),
+            ModeAxis::Permission => ("permission-pill", format!("Permission mode: {name}")),
+        };
         h_flex()
-            .id("mode-pill")
+            .id(id)
             .role(Role::Button)
-            .aria_label(format!("Permissions: {name}"))
+            .aria_label(aria)
             .flex_shrink_0()
             .max_w(tokens::chat::MODE_PILL)
             .h(size::chat_action())

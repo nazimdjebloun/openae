@@ -1,15 +1,23 @@
 //! The database's versions, and how an older one catches up.
 //!
+//! - `migrations/` holds the baseline and every released migration.
+//! - `migrations/unreleased/` holds changes made before openAE's first release.
+//!   They are ordinary numbered migrations while in development, so builds can
+//!   upgrade each other's databases, and are folded into the first release
+//!   migration together with the baseline. See
+//!   `migrations/unreleased/README.md` for the rules.
+//!
 //! Each version is a file in `migrations/`, numbered from the baseline on.
 //! The number of the last one applied is the file's `user_version`.
 //!
 //! Until openAE's first release, a change to the database is a new small file
-//! after the baseline, for those who build openAE themselves. At the release
-//! they are folded into one, which keeps the highest number of those it
-//! replaces: `0004_v0.1.0.sql` for what were 1 to 4. A database at that number
+//! in `migrations/unreleased/`, listed after the baseline, for those who build
+//! openAE themselves. At the release they are folded into the baseline's
+//! release file, which keeps the highest number of those it replaces:
+//! `0002_v0.1.0.sql` for what were versions 1 and 2. A database at that number
 //! needs nothing then, and one at a number that is gone is refused
 //! ([`SessionError::InBetween`]).
-//! From then on a file that was released never changes, and is named after the
+//! From then on, a file that was released never changes, and is named after the
 //! release it came with.
 
 use rusqlite::Connection;
@@ -23,10 +31,16 @@ pub(super) struct Migration {
 }
 
 /// Every version, oldest first. The first one makes a new database.
-pub(super) const MIGRATIONS: &[Migration] = &[Migration {
-    version: 1,
-    sql: include_str!("../../migrations/0001_baseline.sql"),
-}];
+pub(super) const MIGRATIONS: &[Migration] = &[
+    Migration {
+        version: 1,
+        sql: include_str!("../../migrations/0001_baseline.sql"),
+    },
+    Migration {
+        version: 2,
+        sql: include_str!("../../migrations/unreleased/0002_permissions.sql"),
+    },
+];
 
 /// Marks a file as openAE's: "oAE1".
 const APPLICATION_ID: i64 = 0x6f41_4531;

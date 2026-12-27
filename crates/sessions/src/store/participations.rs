@@ -136,6 +136,7 @@ impl SessionStore {
         tx.execute(
             "UPDATE chat_sessions SET
                 mode = CASE WHEN ?1 THEN NULL ELSE mode END,
+                permission = CASE WHEN ?1 THEN NULL ELSE permission END,
                 effort = CASE WHEN ?1 THEN NULL ELSE effort END,
                 model_provider = ?2, model_id = ?3, model_name = ?4, used_at = ?5
              WHERE id = ?6",
@@ -165,6 +166,7 @@ impl SessionStore {
         provider_id: &str,
         native_session_id: &str,
         agent: Option<&str>,
+        permission: Option<&str>,
         model: Option<&ModelSpec>,
         now: i64,
     ) -> Result<(), SessionError> {
@@ -196,12 +198,21 @@ impl SessionStore {
         tx.execute(
             "UPDATE chat_sessions SET
                 mode = COALESCE(?1, mode),
-                model_provider = COALESCE(?2, model_provider),
-                model_id = COALESCE(?3, model_id),
-                model_name = COALESCE(?4, model_name),
-                used_at = ?5
-             WHERE id = ?6",
-            params![agent, model.0, model.1, model.2, ms(now), session],
+                permission = COALESCE(?2, permission),
+                model_provider = COALESCE(?3, model_provider),
+                model_id = COALESCE(?4, model_id),
+                model_name = COALESCE(?5, model_name),
+                used_at = ?6
+             WHERE id = ?7",
+            params![
+                agent,
+                permission,
+                model.0,
+                model.1,
+                model.2,
+                ms(now),
+                session
+            ],
         )?;
         tx.commit()?;
         Ok(())

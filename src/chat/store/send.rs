@@ -13,7 +13,7 @@ use super::helpers::{
     Steered, first_title, hold_request, is_meaningful_title, model_spec_from_ref, move_lines,
     native_key, place_steered, push_notice, push_said, turn_resumes,
 };
-use super::modes::new_chat_mode;
+use super::modes::{new_chat_mode, new_chat_permission};
 use super::*;
 use crate::chat::drafts;
 
@@ -555,6 +555,7 @@ impl ChatStore {
             return self.queue_until_connected(conversation_id, kind, text, cx);
         };
         let to_start_in = self.mode_to_start_in(conversation_id);
+        let permission_to_start = self.permission_to_start_in(conversation_id);
         // Sent before the provider's modes were read: they are asked for on
         // the way.
         let ask_modes = to_start_in.is_none() && setup.mode.is_none() && existing.is_none();
@@ -562,6 +563,10 @@ impl ChatStore {
         if let Some(mode) = to_start_in {
             setup.mode = mode;
         }
+        if let Some(permission) = permission_to_start {
+            setup.permission = permission;
+        }
+        let default_permission = self.provider_prefs.get(kind.id()).permission;
         self.chats.entry(conversation_id).creating = true;
         self.hold_message(conversation_id, &text, cx);
         let id = conversation_id.to_owned();
@@ -575,6 +580,10 @@ impl ChatStore {
                         .log_err("chat", "read the provider's permission modes")
                 {
                     setup.mode = new_chat_mode(&catalog, default_mode.as_deref());
+                    if !catalog.permissions.is_empty() && setup.permission.is_none() {
+                        setup.permission =
+                            new_chat_permission(&catalog, default_permission.as_deref());
+                    }
                 }
                 let session = match existing {
                     Some(native) => {
@@ -589,17 +598,20 @@ impl ChatStore {
                     }
                     None => harness.create_session(&folder, &setup)?,
                 };
-                Ok((session, setup.mode))
+                Ok((session, setup.mode, setup.permission))
             },
             move |this, created, cx| {
                 match created {
-                    Ok((session, mode)) => {
+                    Ok((session, mode, permission)) => {
                         // Kept with the conversation: a later change of the
                         // default is for the chats after it.
-                        if let Some(live) = this.chats.live_mut(&id)
-                            && live.agent.is_none()
-                        {
-                            live.agent = mode;
+                        if let Some(live) = this.chats.live_mut(&id) {
+                            if live.agent.is_none() {
+                                live.agent = mode;
+                            }
+                            if live.permission.is_none() {
+                                live.permission = permission;
+                            }
                         }
                         this.start_in(&id, kind, model, session, text, cx);
                     }
@@ -671,13 +683,20 @@ impl ChatStore {
             live.harness = kind;
             live.native_session_id = Some(native);
             live.model = model;
-            (live.agent.clone(), live.effort.clone())
+            (
+                live.agent.clone(),
+                live.permission.clone(),
+                live.effort.clone(),
+            )
         });
         // The participation exists only now, so the choices made on the
         // draft are stored with it too.
-        if let Some((mode, effort)) = picked {
+        if let Some((mode, permission, effort)) = picked {
             if mode.is_some() {
                 self.store_mode(conversation_id, mode.as_deref());
+            }
+            if permission.is_some() {
+                self.store_permission(conversation_id, permission.as_deref());
             }
             if effort.is_some() {
                 self.store_effort(conversation_id, effort.as_deref());
@@ -937,6 +956,7 @@ fn forgotten_answer(
             // It keeps what it wrote when the user stops it, but not when
             // openAE closed on it.
             HarnessKind::Claude => turn.error.is_some(),
+            HarnessKind::Grok => turn.error.is_some(),
             HarnessKind::OpenCode => false,
         })
         .map(|_| answer))
