@@ -732,6 +732,8 @@ pub struct Runtime {
     pub tab_close: TabClose,
     /// Which side of the window the sidebar sits on.
     pub sidebar_side: SidebarSide,
+    /// Which side of the window the icon rail sits on, resolved.
+    pub rail_side: SidebarSide,
     /// The sidebar's width in pixels.
     pub sidebar_width: f32,
     /// Whether the sidebar shows its drag handle.
@@ -768,6 +770,7 @@ impl Default for Runtime {
             ui_scale: 1.0,
             tab_close: TabClose::OnHover,
             sidebar_side: settings.sidebar_side,
+            rail_side: settings.rail_side.resolve(settings.sidebar_side),
             sidebar_width: f32::from(settings.sidebar_width),
             sidebar_resizable: settings.sidebar_resizable,
             auto_fetch: settings.auto_fetch,
@@ -809,6 +812,7 @@ impl Runtime {
         self.ui_scale = f32::from(settings.ui_font_size) / 13.0;
         self.tab_close = settings.tab_close;
         self.sidebar_side = settings.sidebar_side;
+        self.rail_side = settings.rail_side.resolve(settings.sidebar_side);
         self.sidebar_width = f32::from(settings.sidebar_width);
         self.sidebar_resizable = settings.sidebar_resizable;
         self.auto_fetch = settings.auto_fetch;

@@ -61,6 +61,30 @@ pub enum SidebarSide {
     Right,
 }
 
+/// Which edge the icon rail sits on. `Match` follows the sidebar's side.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RailSide {
+    /// On the left edge.
+    Left,
+    /// On the right edge.
+    Right,
+    /// Follow the sidebar's side.
+    #[default]
+    Match,
+}
+
+impl RailSide {
+    /// The side the rail actually takes for `sidebar`.
+    pub fn resolve(self, sidebar: SidebarSide) -> SidebarSide {
+        match self {
+            Self::Left => SidebarSide::Left,
+            Self::Right => SidebarSide::Right,
+            Self::Match => sidebar,
+        }
+    }
+}
+
 /// How tightly rows, tabs and spacing are packed.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

@@ -904,9 +904,10 @@ impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = self.palette(cx);
         let settings = self.settings_overlay();
-        let (sidebar_on_right, status_bar) = ui::runtime::with(|runtime| {
+        let (sidebar_on_right, rail_on_right, status_bar) = ui::runtime::with(|runtime| {
             (
                 runtime.sidebar_side == SidebarSide::Right,
+                runtime.rail_side == SidebarSide::Right,
                 runtime.status_bar,
             )
         });
@@ -963,8 +964,8 @@ impl Render for Workspace {
         } else {
             main.into_any_element()
         };
-        // The rail is on the sidebar's side, and holds the gap to the cards
-        // itself.
+        // The rail sits on its own edge, and holds the gap to the cards
+        // itself. The sidebar can be on either side independently.
         let rail = self.rail(cx).into_any_element();
         let body = h_flex()
             .flex_1()
@@ -972,7 +973,7 @@ impl Render for Workspace {
             .w_full()
             .pb(size::gutter())
             .map(|body| {
-                if sidebar_on_right {
+                if rail_on_right {
                     body.pl(size::gutter()).child(body_cards).child(rail)
                 } else {
                     body.pr(size::gutter()).child(rail).child(body_cards)

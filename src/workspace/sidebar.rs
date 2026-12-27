@@ -14,7 +14,7 @@ use settings::SidebarSide;
 
 use crate::commands::{
     CloseAllTabs, CollapseFolders, OpenDesignSystem, OpenSettings, OpenUsage, RefreshSourceControl,
-    ShowChats, ShowExplorer, ShowGitHub, ShowHistory, ShowSourceControl, ToggleSidebar,
+    ShowChats, ShowExplorer, ShowGitHub, ShowHistory, ShowSourceControl,
 };
 use crate::github::panel::GitHubPanel;
 
@@ -74,14 +74,11 @@ impl Workspace {
             .update(cx, |tree, cx| tree.reveal(path.to_path_buf(), cx));
     }
 
-    /// A click on a panel's rail button: shows the panel, or hides the
-    /// sidebar when that panel is already on show.
+    /// A click on a panel's rail button: shows the panel, opening the
+    /// sidebar if it was hidden. The rail never collapses the sidebar; the
+    /// title bar's button and `ToggleSidebar` do that.
     fn click_panel(&mut self, panel: Panel, window: &mut Window, cx: &mut Context<Self>) {
-        if self.sidebar_open && self.panel == panel {
-            self.toggle_sidebar(cx);
-        } else {
-            self.show_panel(panel, window, cx);
-        }
+        self.show_panel(panel, window, cx);
     }
 
     /// A panel's button on the rail. `label` says what the panel has to tell
@@ -101,15 +98,12 @@ impl Workspace {
             let tip = ui::RailTip::new(format!("{} · no project open", panel.name()), key);
             return ui::rail_button(id, icon, tip, RailState::Off);
         }
-        let open = self.sidebar_open && self.panel == panel;
-        let (tip, state) = if open {
-            let words = format!("Hide {}", panel.name());
-            let tip = ui::RailTip::new(words, key).action(ToggleSidebar);
-            (tip, RailState::Open)
+        let state = if self.sidebar_open && self.panel == panel {
+            RailState::Open
         } else {
-            let tip = ui::RailTip::new(label, key).action(action);
-            (tip, RailState::Rest)
+            RailState::Rest
         };
+        let tip = ui::RailTip::new(label, key).action(action);
         ui::rail_button(id, icon, tip, state)
             .on_click(cx.listener(move |this, _, window, cx| this.click_panel(panel, window, cx)))
     }

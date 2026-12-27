@@ -11,8 +11,8 @@ use gpui_kit::component::{IndexPath, Sizable as _, h_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Div, Entity, Window, div};
 use settings::{
-    BackdropPref, ColorRole, Density, LineHeight, Settings, SidebarGap, SidebarSide, TabClose,
-    ThemePref,
+    BackdropPref, ColorRole, Density, LineHeight, RailSide, Settings, SidebarGap, SidebarSide,
+    TabClose, ThemePref,
 };
 
 use super::Category;
@@ -45,6 +45,12 @@ fn shown_backdrop(settings: &Settings) -> BackdropPref {
 }
 
 const SIDES: Choices<SidebarSide> = &[("Left", SidebarSide::Left), ("Right", SidebarSide::Right)];
+
+const RAIL_SIDES: Choices<RailSide> = &[
+    ("Left", RailSide::Left),
+    ("Right", RailSide::Right),
+    ("Match sidebar", RailSide::Match),
+];
 
 const DENSITIES: Choices<Density> = &[
     ("Compact", Density::Compact),
@@ -230,6 +236,17 @@ impl SettingsWindow {
             SIDES,
             cx,
         );
+        let rail = self.choice_row(
+            Setting {
+                id: "rail-side",
+                title: "Icon rail position",
+                about: "Which side of the window the strip of panel and app buttons sits on.",
+                get: |settings| settings.rail_side,
+                set: |settings, side| settings.rail_side = side,
+            },
+            RAIL_SIDES,
+            cx,
+        );
         let density = self.choice_row(
             Setting {
                 id: "density",
@@ -285,7 +302,7 @@ impl SettingsWindow {
         );
         group(
             "Layout",
-            vec![side, density, gap, tab_close, status_bar, motion],
+            vec![side, rail, density, gap, tab_close, status_bar, motion],
         )
     }
 

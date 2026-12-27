@@ -321,7 +321,7 @@ pub fn rail_button(
 /// its [`rail_slot`].
 pub fn rail_mark() -> Div {
     let inset = -(size::rail() - size::rail_button()) / 2.;
-    let on_right = runtime::with(|runtime| runtime.sidebar_side == SidebarSide::Right);
+    let on_right = runtime::with(|runtime| runtime.rail_side == SidebarSide::Right);
     div()
         .absolute()
         .top(size::rail_button() / 2. - size::rail_mark() / 2.)

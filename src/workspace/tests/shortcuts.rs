@@ -176,14 +176,20 @@ fn escape_closes_the_palette_with_a_query(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn rail_button_and_shortcut_share_a_handler(cx: &mut TestAppContext) {
+fn rail_buttons_switch_panels_and_title_button_toggles_sidebar(cx: &mut TestAppContext) {
     let (workspace, cx, _dir) = open_workspace(cx);
-    // The open panel's own button hides the sidebar.
+    // The open panel's own button keeps the sidebar open.
     cx.update(|window, cx| window.click("rail-files", cx));
-    assert!(!read(&workspace, cx, |ws, _| ws.sidebar_open));
+    assert!(read(&workspace, cx, |ws, _| ws.sidebar_open
+        && ws.panel == Panel::Files));
     cx.update(|window, cx| window.click("rail-git", cx));
     assert!(read(&workspace, cx, |ws, _| ws.sidebar_open
         && ws.panel == Panel::SourceControl));
+    // The title bar button is what collapses and reopens it.
+    cx.update(|window, cx| window.click("toggle-sidebar", cx));
+    assert!(!read(&workspace, cx, |ws, _| ws.sidebar_open));
+    cx.update(|window, cx| window.click("toggle-sidebar", cx));
+    assert!(read(&workspace, cx, |ws, _| ws.sidebar_open));
 }
 
 #[gpui_kit::test]

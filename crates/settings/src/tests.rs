@@ -16,6 +16,28 @@ fn defaults_round_trip_and_normalize() {
 }
 
 #[test]
+fn rail_side_defaults_to_match_and_resolves_to_the_sidebar() {
+    let settings = Settings::default();
+    assert_eq!(settings.rail_side, RailSide::Match);
+    assert_eq!(
+        settings.rail_side.resolve(SidebarSide::Left),
+        SidebarSide::Left
+    );
+    assert_eq!(
+        settings.rail_side.resolve(SidebarSide::Right),
+        SidebarSide::Right
+    );
+    assert_eq!(
+        RailSide::Left.resolve(SidebarSide::Right),
+        SidebarSide::Left
+    );
+    assert_eq!(
+        RailSide::Right.resolve(SidebarSide::Left),
+        SidebarSide::Right
+    );
+}
+
+#[test]
 fn missing_fields_take_defaults_and_ranges_clamp() {
     let dir = TempDir::new().expect("temp dir");
     let path = dir.child(SETTINGS_FILE);

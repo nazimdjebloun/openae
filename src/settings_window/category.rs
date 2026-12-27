@@ -111,7 +111,7 @@ impl Category {
             Self::General => {
                 "appearance theme dark light system accent color colors custom theme colors \
                  window opacity glass solid backdrop material usage invert usage values layout \
-                 sidebar position density sidebar gap card gap tab close button status bar \
+                 sidebar position icon rail position rail side density sidebar gap card gap tab close button status bar \
                  reduce motion typography interface font interface font size code font code font \
                  size line height font ligatures startup reopen the last project restore tabs \
                  layout chats default chat model send messages while the agent works sum up long \

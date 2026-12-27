@@ -83,6 +83,9 @@ pub struct Settings {
     pub backdrop: BackdropPref,
     /// Which side the sidebar sits on.
     pub sidebar_side: SidebarSide,
+    /// Which side the icon rail sits on.
+    #[serde(default)]
+    pub rail_side: RailSide,
     /// Row and spacing density.
     pub density: Density,
     /// The gap between the sidebar and the content.
@@ -253,6 +256,7 @@ impl Default for Settings {
             opacity: 70,
             backdrop: BackdropPref::Acrylic,
             sidebar_side: SidebarSide::Left,
+            rail_side: RailSide::Match,
             density: Density::Default,
             card_gap: SidebarGap::Medium,
             tab_close: TabClose::OnHover,

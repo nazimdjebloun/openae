@@ -36,7 +36,7 @@ pub(crate) fn rail(
     if count == 0 {
         return None;
     }
-    let on_right = ui::runtime::with(|runtime| runtime.sidebar_side == SidebarSide::Right);
+    let on_right = ui::runtime::with(|runtime| runtime.rail_side == SidebarSide::Right);
     let updates = updates.clone();
     let list = Popover::new("rail-updates-list")
         .anchor(if on_right {

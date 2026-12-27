@@ -86,12 +86,30 @@ impl Workspace {
                 .into_any_element()
         });
         let project_name = project.map(|project| project.name);
+        let sidebar_on_right =
+            ui::runtime::with(|runtime| runtime.sidebar_side == settings::SidebarSide::Right);
+        let sidebar_button = has_folder.then(|| {
+            let icon = if sidebar_on_right {
+                IconName::PanelRight
+            } else {
+                IconName::PanelLeft
+            };
+            let label = if self.sidebar_open {
+                "Hide sidebar"
+            } else {
+                "Show sidebar"
+            };
+            ui::icon_button("toggle-sidebar", icon, label)
+                .action(Box::new(crate::commands::ToggleSidebar))
+                .on_click(crate::workspace::dispatch(crate::commands::ToggleSidebar))
+        });
         // Clear, so the window tint shows through evenly up to the top edge.
         TitleBar::new().bg(hsla(0., 0., 0., 0.)).child(
             h_flex()
                 .gap(space::s2())
                 .items_center()
                 .text_size(text::sm())
+                .children(sidebar_button)
                 .child(ui::wordmark(size::wordmark()))
                 .when_some(project_name, |row, name| {
                     row.child(div().text_color(color::text_tertiary()).child("/"))
