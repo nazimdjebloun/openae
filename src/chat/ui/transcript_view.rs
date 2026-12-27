@@ -1,9 +1,10 @@
-//! The stateful transcript view: a virtualized, tail-following conversation
-//! with expandable activity groups and tool details.
+//! The stateful transcript view: a tail-following conversation with
+//! expandable activity groups and tool details.
 //!
 //! Message data stays in [`ChatStore`]; this view only owns presentation
-//! state (which groups and tool rows are open, and the scroller) and derives
-//! its rows from the store's [`LiveSession`] whenever the store changes.
+//! state (which groups and tool rows are open, and the scroll position) and
+//! derives its rows from the store's [`LiveSession`] whenever the store
+//! changes.
 
 mod jump;
 mod links;
@@ -18,11 +19,12 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use agent::events::{ErrorCategory, SessionLiveStatus};
-use gpui_kit::component::message_scroller::{MessageScroller, MessageScrollerState};
+use gpui_kit::component::scroll::{Scrollbar, ScrollbarMode};
 use gpui_kit::component::v_flex;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Context, Entity, EventEmitter, ListOffset, Render, StyleRefinement, Subscription, Window, div,
+    AnyElement, Context, Entity, EventEmitter, Pixels, Render, ScrollHandle, Subscription, Window,
+    div, point, px,
 };
 
 use self::links::FileLinks;
@@ -33,7 +35,7 @@ use crate::chat::ui::activity::ActivityTool;
 use crate::chat::ui::sent;
 use crate::chat::ui::transcript::{self, ChatRow, RowMark};
 use crate::ui::pictures::is_picture;
-use crate::ui::{size, space};
+use crate::ui::space;
 
 /// What the transcript asks of the tab around it.
 pub enum TranscriptEvent {
@@ -160,7 +162,10 @@ fn flip(set: &mut HashSet<String>, key: &str) {
 pub struct TranscriptView {
     store: Entity<ChatStore>,
     conversation_id: String,
-    scroller: Entity<MessageScrollerState>,
+    scroll: ScrollHandle,
+    /// A row moved by an anchor that was partway down it: the offset inside
+    /// the row is applied on the frame after the scroll lands at its top.
+    pending_row_offset: Option<(usize, Pixels)>,
     rows: Rc<Vec<ChatRow>>,
     keys: Vec<String>,
     /// One for each row.
@@ -188,16 +193,12 @@ pub struct TranscriptView {
     watching_older: bool,
     _observe: Subscription,
     _transcript_sub: Subscription,
-    _scroller_observe: Subscription,
 }
 
 impl EventEmitter<TranscriptEvent> for TranscriptView {}
 
 impl TranscriptView {
     pub fn new(store: Entity<ChatStore>, conversation_id: String, cx: &mut Context<Self>) -> Self {
-        let scroller = cx.new(|cx| {
-            MessageScrollerState::new(0, cx).with_uniform_item_height(size::chat_row_estimate())
-        });
         let unfold_steps = store.read(cx).unfold_steps();
         let observe = cx.observe(&store, |this, _, cx| {
             this.sync_soon(cx);
@@ -209,13 +210,11 @@ impl TranscriptView {
                 this.sync_soon(cx);
             }
         });
-        let scroller_observe = cx.observe(&scroller, |this, _, cx| {
-            this.on_scrolled(cx);
-        });
         let mut this = Self {
             store,
             conversation_id,
-            scroller,
+            scroll: ScrollHandle::new(),
+            pending_row_offset: None,
             rows: Rc::new(Vec::new()),
             keys: Vec::new(),
             marks: Vec::new(),
@@ -235,10 +234,33 @@ impl TranscriptView {
             watching_older: false,
             _observe: observe,
             _transcript_sub: transcript_sub,
-            _scroller_observe: scroller_observe,
         };
         this.sync(cx);
         this
+    }
+
+    /// Whether the viewport is at (or within a pixel of) the end.
+    fn at_bottom(&self) -> bool {
+        let max = self.scroll.max_offset().y;
+        max <= px(0.5) || self.scroll.offset().y <= -max + px(1.)
+    }
+
+    /// Whether the reader is away from the end of a transcript that scrolls.
+    fn scrolled_up(&self) -> bool {
+        self.scroll.max_offset().y > px(0.5) && !self.at_bottom()
+    }
+
+    /// The row at the top of the viewport and how far into it the viewport is.
+    fn top_row(&self) -> (usize, Pixels) {
+        let index = self.scroll.top_item();
+        let offset = self
+            .scroll
+            .bounds_for_item(index)
+            .map(|bounds| {
+                (self.scroll.bounds().top() - self.scroll.offset().y - bounds.top()).max(px(0.))
+            })
+            .unwrap_or(px(0.));
+        (index, offset)
     }
 
     /// Marks the row whose page the activity panel shows.
@@ -277,14 +299,10 @@ impl TranscriptView {
         let opened = Rc::make_mut(&mut self.opened);
         opened.unfold_steps = unfold_steps;
         opened.turned_groups.clear();
-        let rows = self.keys.len();
-        self.scroller.update(cx, |scroller, cx| {
-            let _ = scroller.remeasure_items(0..rows, cx);
-        });
         true
     }
 
-    /// Derives the rows again and tells the virtual list what changed.
+    /// Derives the rows again and tells the scroll view what changed.
     /// Returns whether anything did.
     fn sync(&mut self, cx: &mut Context<Self>) -> bool {
         let refolded = self.follow_folding(cx);
@@ -348,10 +366,7 @@ impl TranscriptView {
             })
             .collect();
         let keys = transcript::stable_row_keys(&marks);
-        // A fresh scroller starts tail-following; keep that intent across the
-        // diff below so the first layout (or a streaming delta) lands at the
-        // newest row rather than at the top of the history.
-        let follow_tail = self.scroller.read(cx).is_following_tail();
+        let follow_tail = self.at_bottom();
 
         let old_len = self.keys.len();
         let new_len = keys.len();
@@ -362,67 +377,44 @@ impl TranscriptView {
         let suffix = (1..=shortest - prefix)
             .take_while(|&back| self.keys[old_len - back] == keys[new_len - back])
             .count();
-        let removed = prefix..old_len - suffix;
-        let added = prefix..new_len - suffix;
         let cut = matches!(self.rows.get(1), Some(ChatRow::Earlier));
         let restructured = keys != self.keys;
-        // Keep the reader on the same row, at the same offset, when history
-        // is added above or a row is replaced: GPUI resets the anchor to the
-        // start of a spliced range when that range contains it.
-        let restore = if follow_tail || !restructured {
+        // Keep the reader on the same row when history is added above or a
+        // row above them is replaced. Exact layout keeps every height, so
+        // only a row that changed place needs to be anchored again.
+        let anchor = if follow_tail || !restructured || old_len == 0 {
             None
         } else {
-            let top = self.scroller.read(cx).logical_scroll_top();
-            self.keys.get(top.item_ix).and_then(|key| {
-                if let Some(index) = keys.iter().position(|candidate| candidate == key) {
-                    return Some(ListOffset {
-                        item_ix: index,
-                        offset_in_item: top.offset_in_item,
-                    });
+            let (old_top, old_offset) = self.top_row();
+            self.keys.get(old_top).and_then(|key| {
+                let index = keys.iter().position(|candidate| candidate == key);
+                match index {
+                    Some(index) if index == old_top && prefix > old_top => None,
+                    Some(index) => Some((index, old_offset)),
+                    None => (old_top + 1..old_len)
+                        .chain((0..old_top).rev())
+                        .find_map(|old| {
+                            let candidate = &self.keys[old];
+                            keys.iter()
+                                .position(|new| new == candidate)
+                                .map(|index| (index, px(0.)))
+                        }),
                 }
-                (top.item_ix + 1..old_len)
-                    .chain((0..top.item_ix).rev())
-                    .find_map(|old| {
-                        let candidate = &self.keys[old];
-                        keys.iter()
-                            .position(|new| new == candidate)
-                            .map(|index| ListOffset {
-                                item_ix: index,
-                                offset_in_item: gpui_kit::px(0.),
-                            })
-                    })
             })
         };
-        // Rows that stayed but read differently: their height may have moved
-        // too, whether or not other rows came or went.
-        let redrawn: Vec<usize> = (0..prefix)
-            .map(|index| (index, index))
-            .chain((1..=suffix).map(|back| (old_len - back, new_len - back)))
-            .filter(|&(old, new)| self.marks[old].fingerprint != marks[new].fingerprint)
-            .map(|(_, new)| new)
-            .collect();
-        self.scroller.update(cx, |scroller, cx| {
-            if !removed.is_empty() || !added.is_empty() {
-                scroller.splice(removed, added.len(), cx);
-            }
-            if !added.is_empty() {
-                let _ = scroller.remeasure_items(added, cx);
-            }
-            for index in redrawn {
-                let _ = scroller.remeasure_items(index..index + 1, cx);
-            }
-            if follow_tail {
-                scroller.scroll_to_end(cx);
-            } else if let Some(offset) = restore {
-                let _ = scroller.scroll_to_offset(offset, cx);
-            }
-        });
+        if follow_tail {
+            self.pending_row_offset = None;
+            self.scroll.scroll_to_bottom();
+        } else if let Some((index, offset)) = anchor {
+            self.scroll.scroll_to_top_of_item(index);
+            self.pending_row_offset = (offset > px(0.5)).then_some((index, offset));
+        }
 
         if old_len > 0 && keys.last() != self.keys.last()
             || marks.last().map(|mark| mark.fingerprint)
                 != self.marks.last().map(|mark| mark.fingerprint)
         {
-            self.unseen = !follow_tail && self.scroller.read(cx).is_scrolled_up();
+            self.unseen = !follow_tail && self.scrolled_up();
         }
 
         let clocks = Rc::make_mut(&mut self.clocks);
@@ -522,33 +514,38 @@ impl TranscriptView {
 
     /// Scrolls to the newest row and resumes tail-following.
     pub fn scroll_to_latest(&mut self, cx: &mut Context<Self>) {
-        self.scroller
-            .update(cx, |scroller, cx| scroller.scroll_to_end(cx));
+        self.unseen = false;
+        self.scroll.scroll_to_bottom();
+        cx.notify();
     }
 
     /// Scrolls to one transcript row.
     fn jump_to_row(&mut self, index: usize, cx: &mut Context<Self>) {
-        self.scroller.update(cx, |scroller, cx| {
-            let _ = scroller.scroll_to_item(index, cx);
-        });
+        if let Some(bounds) = self.scroll.bounds_for_item(index) {
+            let top = bounds.top() - self.scroll.bounds().top();
+            self.scroll.set_offset(point(px(0.), -top));
+        } else {
+            self.scroll.scroll_to_top_of_item(index);
+        }
         cx.notify();
     }
 
     /// The reader reached or left the scrolled-up state: start watching for
     /// the top edge so older history can load as they scroll.
     fn on_scrolled(&mut self, cx: &mut Context<Self>) {
-        if self.scroller.read(cx).is_scrolled_up() {
+        if self.scrolled_up() {
             self.ensure_older_watcher(cx);
         }
+        cx.notify();
     }
 
     /// While scrolled away from the tail with older history left, check the
-    /// viewport's top row and load the next page when it reaches the start.
+    /// viewport's top edge and load the next page when it reaches the start.
     fn ensure_older_watcher(&mut self, cx: &mut Context<Self>) {
         if self.watching_older {
             return;
         }
-        if self.scroller.read(cx).is_following_tail()
+        if self.at_bottom()
             || !self
                 .store
                 .read(cx)
@@ -576,12 +573,11 @@ impl TranscriptView {
                     {
                         return false;
                     }
-                    let scroller = view.scroller.read(cx);
-                    if scroller.is_following_tail() {
+                    if view.at_bottom() {
                         return false;
                     }
-                    let top = scroller.logical_scroll_top().item_ix;
-                    if top > 2 {
+                    let top_px = -view.scroll.offset().y;
+                    if top_px > px(4.) {
                         armed = true;
                         return true;
                     }
@@ -608,15 +604,8 @@ impl TranscriptView {
         .detach();
     }
 
-    fn remeasure_row(&mut self, index: usize, cx: &mut Context<Self>) {
-        self.scroller.update(cx, |scroller, cx| {
-            let _ = scroller.remeasure_items(index..index + 1, cx);
-        });
-    }
-
-    fn toggle_group(&mut self, index: usize, key: &str, cx: &mut Context<Self>) {
+    fn toggle_group(&mut self, _index: usize, key: &str, cx: &mut Context<Self>) {
         flip(&mut Rc::make_mut(&mut self.opened).turned_groups, key);
-        self.remeasure_row(index, cx);
         cx.notify();
     }
 
@@ -626,27 +615,24 @@ impl TranscriptView {
         cx.notify();
     }
 
-    fn toggle_show_all(&mut self, index: usize, key: &str, cx: &mut Context<Self>) {
+    fn toggle_show_all(&mut self, _index: usize, key: &str, cx: &mut Context<Self>) {
         flip(&mut Rc::make_mut(&mut self.opened).show_all_groups, key);
-        self.remeasure_row(index, cx);
         cx.notify();
     }
 
-    fn toggle_tool(&mut self, index: usize, key: &str, cx: &mut Context<Self>) {
+    fn toggle_tool(&mut self, _index: usize, key: &str, cx: &mut Context<Self>) {
         flip(&mut Rc::make_mut(&mut self.opened).tools, key);
-        self.remeasure_row(index, cx);
         cx.notify();
     }
 
-    fn toggle_error(&mut self, index: usize, key: &str, cx: &mut Context<Self>) {
+    fn toggle_error(&mut self, _index: usize, key: &str, cx: &mut Context<Self>) {
         flip(&mut Rc::make_mut(&mut self.opened).errors, key);
-        self.remeasure_row(index, cx);
         cx.notify();
     }
 }
 
 impl Render for TranscriptView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.rows.is_empty() {
             return v_flex()
                 .size_full()
@@ -654,14 +640,26 @@ impl Render for TranscriptView {
                 .into_any_element();
         }
 
+        if let Some((row, offset)) = self.pending_row_offset {
+            let (top, top_offset) = self.top_row();
+            if top == row && top_offset <= px(1.) {
+                self.pending_row_offset = None;
+                self.scroll
+                    .set_offset(point(px(0.), self.scroll.offset().y - offset));
+            }
+        }
+        if self.at_bottom() {
+            self.scroll.scroll_to_bottom();
+        } else if self
+            .store
+            .read(cx)
+            .has_older_messages(&self.conversation_id)
+        {
+            self.ensure_older_watcher(cx);
+        }
+
         let rows = self.rows.clone();
         let view = cx.entity().downgrade();
-
-        let list_style = StyleRefinement::default()
-            .px_0()
-            .pt(space::s4())
-            .pb(space::s4());
-        let row_style = StyleRefinement::default().px_0().pb_0();
         let (turn_since, retry_at) = {
             let store = self.store.read(cx);
             let live = store.live(&self.conversation_id);
@@ -701,24 +699,52 @@ impl Render for TranscriptView {
             turn_since,
             retry_at,
         };
-        let scroller = MessageScroller::new("chat-transcript", self.scroller.clone(), {
-            let rows = rows.clone();
-            move |index, window, cx| match rows.get(index) {
-                Some(row) => row_view.row(index, row, window, cx),
-                None => div().into_any_element(),
-            }
-        })
-        .scrollbar(true)
-        .jump_button(false)
-        .with_list_style(list_style)
-        .with_row_style(row_style)
-        .into_any_element();
+        let count = rows.len();
+        let mut children: Vec<AnyElement> = Vec::with_capacity(count);
+        for (index, row) in rows.iter().enumerate() {
+            let content = row_view.row(index, row, window, cx);
+            children.push(
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .flex_shrink_0()
+                    .when(index == 0, |row| row.pt(space::s4()))
+                    .when(index + 1 == count, |row| row.pb(space::s4()))
+                    .child(
+                        div()
+                            .w_full()
+                            .min_w_0()
+                            .px(space::s3())
+                            .when(index + 1 < count, |row| row.pb(space::s8()))
+                            .child(content),
+                    )
+                    .into_any_element(),
+            );
+        }
+        let scroll = self.scroll.clone();
+        let scroller = div()
+            .id("chat-transcript")
+            .absolute()
+            .inset_0()
+            .overflow_y_scroll()
+            .track_scroll(&scroll)
+            .flex()
+            .flex_col()
+            .on_scroll(cx.listener(|this, _: &gpui_kit::ScrollEvent, _, cx| this.on_scrolled(cx)))
+            .children(children);
 
         div()
             .relative()
             .size_full()
             .min_h_0()
             .child(scroller)
+            .child(
+                div().absolute().inset_0().child(
+                    Scrollbar::vertical(&scroll)
+                        .viewport_from_layout()
+                        .mode(ScrollbarMode::Always),
+                ),
+            )
             .child(Self::rail_room(cx))
             .child(self.jump_button(cx))
             .children(self.message_rail(cx))

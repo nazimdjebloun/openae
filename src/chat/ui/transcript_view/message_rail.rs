@@ -65,12 +65,10 @@ fn ticks(count: usize) -> Vec<usize> {
 
 impl TranscriptView {
     /// Which of the user's messages the reader is at.
-    fn message_at(&mut self, messages: &[usize], cx: &Context<Self>) -> usize {
-        let scroller = self.scroller.read(cx);
-        let top = scroller.logical_scroll_top().item_ix;
-        let following = scroller.is_following_tail();
-        let at_end = following || !scroller.is_scrolled_up();
-        if following || (!at_end && self.rail.jumped != Some(top)) {
+    fn message_at(&mut self, messages: &[usize]) -> usize {
+        let top = self.scroll.top_item();
+        let at_end = self.at_bottom();
+        if at_end || self.rail.jumped != Some(top) {
             self.rail.jumped = None;
         }
         if let Some(row) = self.rail.jumped
@@ -131,7 +129,7 @@ impl TranscriptView {
         if messages.len() < 2 {
             return None;
         }
-        let current = self.message_at(&messages, cx);
+        let current = self.message_at(&messages);
         let open = self.rail.open;
         let rest = if open {
             color::text_secondary()

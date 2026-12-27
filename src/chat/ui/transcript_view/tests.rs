@@ -11,6 +11,16 @@ fn session() -> String {
     "test-session".to_owned()
 }
 
+/// Puts `row` at the top of the transcript with `offset` pixels above it.
+fn scroll_to_row(view: &TranscriptView, row: usize, offset: Pixels) {
+    let bounds = view
+        .scroll
+        .bounds_for_item(row)
+        .unwrap_or_else(|| panic!("row {row} was laid out"));
+    let top = bounds.top() - view.scroll.bounds().top() + offset;
+    view.scroll.set_offset(point(px(0.), -top));
+}
+
 fn emit(cx: &mut TestAppContext, store: &Entity<ChatStore>, session: &str, event: AgentEvent) {
     let session = session.to_owned();
     cx.update(|cx| {
@@ -132,11 +142,123 @@ fn streaming_and_tool_events_update_rows_and_stay_tail_following(cx: &mut TestAp
     ));
     let (count, following) = cx.update(|cx| {
         let view = view.read(cx);
-        let scroller = view.scroller.read(cx);
-        (scroller.item_count(), scroller.is_following_tail())
+        (view.rows.len(), view.at_bottom())
     });
     assert_eq!(count, 3);
     assert!(following);
+}
+
+#[gpui_kit::test]
+fn a_tall_transcript_keeps_every_row_laid_out_and_follows_its_tail(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::ui::theme::install(cx);
+    });
+    let (store, session) = cx.update(|cx| {
+        let store = cx.new(|_| ChatStore::new(std::path::PathBuf::from(".")));
+        let session = session();
+        store.update(cx, |store, cx| {
+            for index in 0..30 {
+                store.push_entry_for_test(
+                    &session,
+                    TranscriptEntry::User {
+                        text: format!(
+                            "Message {index}: enough words in this message that the bubble wraps over a line or two."
+                        ),
+                    },
+                    cx,
+                );
+            }
+        });
+        (store, session)
+    });
+    let built = Rc::new(RefCell::new(None));
+    let built_in_window = built.clone();
+    let store_for_window = store.clone();
+    let session_for_window = session.clone();
+    let (_, cx) = cx.add_window_view(move |window, cx| {
+        let view = cx.new(|cx| {
+            TranscriptView::new(store_for_window.clone(), session_for_window.clone(), cx)
+        });
+        *built_in_window.borrow_mut() = Some(view.clone());
+        gpui_kit::component::Root::new(view, window, cx)
+    });
+    let view = built.borrow_mut().take().expect("window built");
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        let _ = window.draw(cx);
+    });
+    cx.run_until_parked();
+    cx.update(|_, cx| {
+        let view = view.read(cx);
+        let count = view.rows.len();
+        assert_eq!(view.scroll.children_count(), count);
+        assert!((0..count).all(|index| view.scroll.bounds_for_item(index).is_some()));
+        assert!(view.scroll.max_offset().y > px(200.));
+        assert!(view.at_bottom());
+        assert_eq!(view.scroll.offset().y, -view.scroll.max_offset().y);
+    });
+
+    // Scrolled away, new rows below leave the reader where they are.
+    let kept = cx.update(|_, cx| {
+        let view = view.read(cx);
+        let offset = -view.scroll.max_offset().y + px(240.);
+        view.scroll.set_offset(point(px(0.), offset));
+        offset
+    });
+    cx.update(|window, cx| {
+        let _ = window.draw(cx);
+    });
+    cx.update(|_, cx| {
+        store.update(cx, |store, cx| {
+            store.push_entry_for_test(
+                &session,
+                TranscriptEntry::User {
+                    text: "A message that arrives below the view.".to_owned(),
+                },
+                cx,
+            );
+        });
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        let _ = window.draw(cx);
+    });
+    cx.update(|_, cx| {
+        let view = view.read(cx);
+        assert!(view.scrolled_up());
+        assert_eq!(view.scroll.offset().y, kept);
+    });
+
+    // Jumping to latest resumes following the tail as new rows arrive.
+    cx.update(|_, cx| {
+        view.update(cx, |view, cx| view.scroll_to_latest(cx));
+    });
+    cx.update(|window, cx| {
+        let _ = window.draw(cx);
+    });
+    cx.run_until_parked();
+    cx.update(|_, cx| {
+        store.update(cx, |store, cx| {
+            store.push_entry_for_test(
+                &session,
+                TranscriptEntry::User {
+                    text: "One more message at the tail.".to_owned(),
+                },
+                cx,
+            );
+        });
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        let _ = window.draw(cx);
+    });
+    cx.run_until_parked();
+    cx.update(|_, cx| {
+        let view = view.read(cx);
+        assert!(view.at_bottom());
+        assert_eq!(view.scroll.offset().y, -view.scroll.max_offset().y);
+    });
 }
 
 #[gpui_kit::test]
@@ -248,7 +370,7 @@ fn realistic_long_conversation_renders_with_expanded_details(cx: &mut TestAppCon
 #[gpui_kit::test]
 fn loading_older_history_keeps_the_reader_on_the_same_row(cx: &mut TestAppContext) {
     use crate::chat::store::HarnessKind;
-    use gpui_kit::{ListOffset, px};
+    use gpui_kit::px;
     use sessions::NewMessage;
 
     cx.update(|cx| {
@@ -310,25 +432,19 @@ fn loading_older_history_keeps_the_reader_on_the_same_row(cx: &mut TestAppContex
     });
     cx.update(|_, cx| {
         view.update(cx, |view, cx| {
-            view.scroller.update(cx, |scroller, cx| {
-                assert!(scroller.scroll_to_offset(
-                    ListOffset {
-                        item_ix: activity_index,
-                        offset_in_item: px(6.),
-                    },
-                    cx,
-                ));
-            });
+            scroll_to_row(view, activity_index, px(6.));
+            cx.notify();
         });
     });
     cx.update(|window, cx| {
         let _ = window.draw(cx);
     });
-    cx.update(|_, cx| {
+    let max_before = cx.update(|_, cx| {
         let view = view.read(cx);
-        let top = view.scroller.read(cx).logical_scroll_top();
-        assert_eq!(view.keys.get(top.item_ix), Some(&anchor_key));
-        assert_eq!(top.offset_in_item, px(6.));
+        let count = view.rows.len();
+        assert_eq!(view.scroll.children_count(), count);
+        assert!((0..count).all(|index| view.scroll.bounds_for_item(index).is_some()));
+        view.scroll.max_offset().y
     });
     cx.update(|_, cx| {
         store.update(cx, |store, cx| {
@@ -336,20 +452,27 @@ fn loading_older_history_keeps_the_reader_on_the_same_row(cx: &mut TestAppContex
         });
     });
     cx.run_until_parked();
-    cx.update(|window, cx| {
-        let _ = window.draw(cx);
-    });
+    for _ in 0..3 {
+        cx.update(|window, cx| {
+            let _ = window.draw(cx);
+        });
+        cx.run_until_parked();
+    }
     cx.update(|_, cx| {
         let view = view.read(cx);
-        let top = view.scroller.read(cx).logical_scroll_top();
-        assert_eq!(view.keys.get(top.item_ix), Some(&anchor_key));
-        assert_eq!(top.offset_in_item, px(6.));
+        let (top, offset) = view.top_row();
+        assert_eq!(view.keys.get(top), Some(&anchor_key));
+        assert_eq!(offset, px(6.));
+        let count = view.rows.len();
+        assert_eq!(view.scroll.children_count(), count);
+        assert!((0..count).all(|index| view.scroll.bounds_for_item(index).is_some()));
+        assert!(view.scroll.max_offset().y > max_before);
     });
 }
 
 #[gpui_kit::test]
 fn a_finished_reply_keeps_the_reader_at_the_same_place_in_it(cx: &mut TestAppContext) {
-    use gpui_kit::{ListOffset, px};
+    use gpui_kit::px;
 
     cx.update(|cx| {
         gpui_kit::init(cx);
@@ -401,24 +524,17 @@ fn a_finished_reply_keeps_the_reader_at_the_same_place_in_it(cx: &mut TestAppCon
     });
     cx.update(|_, cx| {
         view.update(cx, |view, cx| {
-            view.scroller.update(cx, |scroller, cx| {
-                assert!(scroller.scroll_to_offset(
-                    ListOffset {
-                        item_ix: index,
-                        offset_in_item: px(24.),
-                    },
-                    cx,
-                ));
-            });
+            scroll_to_row(view, index, px(24.));
+            cx.notify();
         });
     });
     cx.update(|window, cx| {
         let _ = window.draw(cx);
     });
     cx.update(|_, cx| {
-        let top = view.read(cx).scroller.read(cx).logical_scroll_top();
+        let (top, offset) = view.read(cx).top_row();
         assert_eq!(
-            (top.item_ix, top.offset_in_item),
+            (top, offset),
             (index, px(24.)),
             "the scroll took effect before the reply finished"
         );
@@ -429,9 +545,9 @@ fn a_finished_reply_keeps_the_reader_at_the_same_place_in_it(cx: &mut TestAppCon
         });
         view.update(cx, |view, cx| {
             view.sync(cx);
-            let top = view.scroller.read(cx).logical_scroll_top();
-            assert_eq!(view.keys.get(top.item_ix), Some(&key));
-            assert_eq!(top.offset_in_item, px(24.));
+            let (top, offset) = view.top_row();
+            assert_eq!(view.keys.get(top), Some(&key));
+            assert_eq!(offset, px(24.));
         });
     });
 }

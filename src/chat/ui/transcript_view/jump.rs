@@ -18,8 +18,7 @@ const GROUP: &str = "jump-latest";
 
 impl TranscriptView {
     pub(super) fn jump_button(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let scroller = self.scroller.read(cx);
-        let shown = scroller.is_scrolled_up();
+        let shown = self.scrolled_up();
         if !shown {
             self.unseen = false;
         }
