@@ -275,41 +275,42 @@ impl ChatStore {
             // One that can't say what it allows is taken to ask.
             self.picked_access(by).unwrap_or(ModeAccess::Ask)
         };
-        let mode = catalog
-            .mode_for_access(Some(access))
-            .filter(|mode| match mode.access {
-                Some(allows) => allows <= access,
-                None => access == ModeAccess::Full,
-            })
-            .map(|mode| mode.id.clone())
-            .ok_or_else(|| {
+        let chosen_mode = catalog.mode_for_access(Some(access)).ok_or_else(|| {
+            format!(
+                "{} would be allowed more than this chat is, so it can't be started from here. \
+                 Leave out \"agent\" to start one like yourself.",
+                kind.label()
+            )
+        })?;
+        let chosen_permission = if catalog.permissions.is_empty() {
+            None
+        } else {
+            Some(catalog.permission_for_access(Some(access)).ok_or_else(|| {
                 format!(
                     "{} would be allowed more than this chat is, so it can't be started from \
                      here. Leave out \"agent\" to start one like yourself.",
                     kind.label()
                 )
-            })?;
-        let permission = if catalog.permissions.is_empty() {
-            None
-        } else {
-            Some(
-                catalog
-                    .permission_for_access(Some(access))
-                    .filter(|permission| match permission.access {
-                        Some(allows) => allows <= access,
-                        None => access == ModeAccess::Full,
-                    })
-                    .map(|permission| permission.id.clone())
-                    .ok_or_else(|| {
-                        format!(
-                            "{} would be allowed more than this chat is, so it can't be started \
-                             from here. Leave out \"agent\" to start one like yourself.",
-                            kind.label()
-                        )
-                    })?,
-            )
+            })?)
         };
-        Ok((mode, permission))
+        let allowed = if let Some(allows) = chosen_mode.access {
+            allows <= access
+        } else if let Some(permission) = chosen_permission {
+            permission.access.is_some_and(|allows| allows <= access)
+        } else {
+            access == ModeAccess::Full
+        };
+        if !allowed {
+            return Err(format!(
+                "{} would be allowed more than this chat is, so it can't be started from here. \
+                 Leave out \"agent\" to start one like yourself.",
+                kind.label()
+            ));
+        }
+        Ok((
+            chosen_mode.id.clone(),
+            chosen_permission.map(|permission| permission.id.clone()),
+        ))
     }
 
     // Tabs that wait ---------------------------------------------------------

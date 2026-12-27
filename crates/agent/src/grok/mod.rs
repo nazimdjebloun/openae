@@ -1354,9 +1354,28 @@ fn parse_session_list(response: &Value) -> Vec<SessionSummary> {
 }
 
 fn parse_time(text: &str) -> Option<f64> {
-    // Unix timestamps as strings are the common case; ISO dates are only used
-    // for ordering, so a missing parse simply leaves them undated.
-    text.parse::<f64>().ok()
+    if let Ok(number) = text.parse::<f64>() {
+        return Some(number);
+    }
+    let text = text.trim();
+    let (date, time) = text.split_once('T').or_else(|| text.split_once(' '))?;
+    let time = time.trim_end_matches('Z');
+    let mut date_parts = date.split('-');
+    let year: i64 = date_parts.next()?.parse().ok()?;
+    let month: i64 = date_parts.next()?.parse().ok()?;
+    let day: i64 = date_parts.next()?.parse().ok()?;
+    let mut time_parts = time.split(':');
+    let hour: i64 = time_parts.next()?.parse().ok()?;
+    let minute: i64 = time_parts.next()?.parse().ok()?;
+    let second: f64 = time_parts.next()?.parse().ok()?;
+    let year = year - i64::from(month <= 2);
+    let era = if year >= 0 { year } else { year - 399 } / 400;
+    let yoe = year - era * 400;
+    let mp = month + if month > 2 { -3 } else { 9 };
+    let doy = (153 * mp + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    Some((days * 86_400 + hour * 3600 + minute * 60) as f64 + second)
 }
 
 fn set_permission_live(
