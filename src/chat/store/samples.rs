@@ -748,6 +748,8 @@ impl ChatStore {
     /// Puts a stand-in for `kind` in place, which answers everything.
     pub(crate) fn rehearse_for_test(&mut self, kind: HarnessKind, cx: &mut Context<Self>) {
         self.connection_made(kind, Arc::new(Rehearsal::new(kind)), cx);
+        // The stand-in's catalog is known at once; no probe is needed.
+        self.providers[kind].catalog = Rehearsal::new(kind).catalog(None).ok();
     }
 }
 

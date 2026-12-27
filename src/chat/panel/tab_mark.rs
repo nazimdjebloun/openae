@@ -156,3 +156,31 @@ impl TabMark {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[gpui_kit::test]
+    fn delegated_child_states_show_on_the_parent_tab(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(|cx| {
+            let store = cx.new(|_| crate::chat::store::ChatStore::new(Default::default()));
+            store.update(cx, |store, cx| {
+                store.apply_event_for_test("parent", agent::events::AgentEvent::TurnStarted, cx);
+                let live = store.live_mut_for_test("parent");
+                live.delegation_needs_input = Some(true);
+                assert_eq!(TabMark::of(live), TabMark::Permission);
+
+                live.delegation_needs_input = Some(false);
+                assert_eq!(TabMark::of(live), TabMark::Question);
+
+                live.delegation_needs_input = None;
+                live.delegation_waiting = true;
+                assert_eq!(TabMark::of(live), TabMark::Waiting);
+
+                live.delegation_queued = true;
+                assert_eq!(TabMark::of(live), TabMark::Queued);
+            });
+        });
+    }
+}

@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use agent::events::TranscriptEntry;
+use agent::events::{PermissionDecision, TranscriptEntry};
 use agent::{Consent, ToolAnswer, ToolContent, Toolbox};
 use gpui_kit::prelude::*;
 use gpui_kit::{Entity, TestAppContext};
@@ -587,4 +587,107 @@ async fn another_chat_is_open_to_an_agent_once_the_user_links_it(cx: &mut TestAp
         .update(cx, |store, cx| store.unlink_chat("chat-one", &linked, cx));
     let (ok, _) = agents.call("one", "chat_send", message, cx);
     assert!(!ok);
+}
+
+#[gpui_kit::test]
+fn agent_tools_spawn_wait_and_keep_the_same_child(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let folder = assert_fs::TempDir::new().expect("temp dir");
+    let store = cx.new(|_| ChatStore::new(folder.path().to_path_buf()));
+    let (tools, asks) = toolbox();
+    let parent = cx.update(|cx| {
+        store.update(cx, |store, cx| {
+            store.rehearse_for_test(HarnessKind::Claude, cx);
+            let parent = store.seed_conversation_for_test(HarnessKind::OpenCode, "Parent", vec![]);
+            serve(HarnessKind::OpenCode, asks, cx);
+            parent
+        })
+    });
+    let parent_session = format!("native-{parent}");
+    let call = |session: String, tool: &'static str, arguments: Value, cx: &mut TestAppContext| {
+        let tools = tools.clone();
+        let thread = std::thread::spawn(move || tools.call(&session, tool, &arguments));
+        let until = Instant::now() + Duration::from_secs(40);
+        while !thread.is_finished() {
+            assert!(Instant::now() < until, "the tool never answered");
+            cx.executor().advance_clock(Duration::from_millis(200));
+            cx.run_until_parked();
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let answer = thread.join().expect("tool call");
+        let text = answer
+            .content
+            .into_iter()
+            .filter_map(|content| match content {
+                ToolContent::Text(text) => Some(text),
+                ToolContent::Image { .. } => None,
+            })
+            .collect::<String>();
+        (answer.failed, text)
+    };
+
+    let (failed, text) = call(
+        parent_session.clone(),
+        "agent_spawn",
+        json!({
+            "agent": "claude",
+            "title": "Review auth",
+            "task": "Review the auth flow and report problems."
+        }),
+        cx,
+    );
+    assert!(!failed, "{text}");
+    assert!(text.contains("d1"), "{text}");
+    assert!(text.contains("effort medium"), "{text}");
+    let child = cx.update(|cx| {
+        store
+            .read(cx)
+            .delegation_by_handle(&parent, "d1")
+            .expect("delegated run")
+            .child_chat_id
+    });
+
+    // Waiting returns as soon as the child asks the user for permission.
+    let (failed, text) = call(
+        parent_session.clone(),
+        "agent_wait",
+        json!({ "agents": ["d1"] }),
+        cx,
+    );
+    assert!(!failed, "{text}");
+    assert!(text.contains("needs the user"), "{text}");
+
+    // Answering it goes to the child, and waiting again gets its answer.
+    cx.update(|cx| {
+        let request = store
+            .read(cx)
+            .live(&child)
+            .and_then(|live| live.pending_permission().cloned())
+            .expect("permission");
+        store.update(cx, |store, cx| {
+            store.decide(&child, request.id, PermissionDecision::AllowOnce, cx);
+        });
+    });
+    let (failed, text) = call(
+        parent_session.clone(),
+        "agent_wait",
+        json!({ "agents": ["d1"] }),
+        cx,
+    );
+    assert!(!failed, "{text}");
+    assert!(text.contains("Finished"), "{text}");
+    assert!(text.contains("The rows keep their place now"), "{text}");
+
+    // A follow-up goes back to the same child handle.
+    let (failed, text) = call(
+        parent_session.clone(),
+        "agent_message",
+        json!({ "handle": "d1", "message": "Also fix the heading." }),
+        cx,
+    );
+    assert!(!failed, "{text}");
+    assert!(text.contains("d1"), "{text}");
+    cx.update(|cx| {
+        assert_eq!(store.read(cx).delegation_runs(&parent).len(), 1);
+    });
 }

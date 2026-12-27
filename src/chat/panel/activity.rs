@@ -11,6 +11,7 @@
 
 mod console;
 mod delegated;
+mod delegated_question;
 mod detail;
 mod header;
 mod overview;
@@ -37,6 +38,8 @@ use crate::ui::tokens;
 use overview::Filter;
 use page::Page;
 use tray::Tray;
+
+pub(in crate::chat::panel) use delegated_question::DelegatedQuestion;
 
 /// The width the panel was last dragged to, for every chat.
 struct PanelWidth(Pixels);

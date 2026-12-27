@@ -341,8 +341,6 @@ pub(super) fn header_status(snapshot: &PanelSnapshot, now: i64) -> HeaderStatus 
                 .iter()
                 .filter(|activity| activity.status.is_active())
                 .peekable();
-            // The delegated summary is used by the caller; keeping this
-            // branch for provider activities preserves their existing words.
             if active.peek().is_none() {
                 if snapshot.going_out {
                     return HeaderStatus::new("Sending", Glyph::Spin, color::accent()).moving();

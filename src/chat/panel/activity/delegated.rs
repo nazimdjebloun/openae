@@ -15,6 +15,20 @@ use crate::chat::ui::activity_monitor::{duration_text, state_glyph, status_tint}
 /// How much of a long command, diff or plan shows before it scrolls.
 const DETAIL_HEIGHT: Pixels = px(168.);
 
+fn phase_status(phase: DelegationPhase) -> agent::activity::ActivityStatus {
+    use agent::activity::ActivityStatus as Status;
+    match phase {
+        DelegationPhase::Queued => Status::Queued,
+        DelegationPhase::Starting => Status::Starting,
+        DelegationPhase::Running => Status::Running,
+        DelegationPhase::WaitingUser => Status::Waiting,
+        DelegationPhase::Completed => Status::Completed,
+        DelegationPhase::Failed => Status::Failed,
+        DelegationPhase::Cancelled => Status::Cancelled,
+        DelegationPhase::Interrupted => Status::Interrupted,
+    }
+}
+
 impl ChatPanel {
     fn delegated_transcript(
         &mut self,
@@ -28,6 +42,21 @@ impl ChatPanel {
         let child = child.to_owned();
         let view = cx.new(|cx| TranscriptView::new(store, child.clone(), cx));
         self.delegated_views.insert(child, view.clone());
+        view
+    }
+
+    fn delegated_question(
+        &mut self,
+        child: &str,
+        cx: &mut Context<Self>,
+    ) -> Entity<DelegatedQuestion> {
+        if let Some(view) = self.delegated_questions.get(child) {
+            return view.clone();
+        }
+        let store = self.store.clone();
+        let child = child.to_owned();
+        let view = cx.new(|cx| DelegatedQuestion::new(store, child.clone(), cx));
+        self.delegated_questions.insert(child, view.clone());
         view
     }
 
@@ -48,7 +77,7 @@ impl ChatPanel {
     pub(super) fn delegated_detail(
         &mut self,
         info: &ActivityInfo,
-        window: &mut Window,
+        _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let record_id = info
@@ -68,7 +97,6 @@ impl ChatPanel {
         };
         let child = record.child_chat_id.clone();
         let store = self.store.clone();
-        let parent = self.conversation_id.clone();
         let run = store.read(cx).delegation_run(&record);
         let phase = run.phase;
         let active = phase.is_active();
@@ -93,26 +121,8 @@ impl ChatPanel {
             .child(ui::state_chip(
                 SharedString::from(format!("delegated-state-{}", record.id)),
                 state_label,
-                state_glyph(match phase {
-                    DelegationPhase::Queued => agent::activity::ActivityStatus::Queued,
-                    DelegationPhase::Starting => agent::activity::ActivityStatus::Starting,
-                    DelegationPhase::Running => agent::activity::ActivityStatus::Running,
-                    DelegationPhase::WaitingUser => agent::activity::ActivityStatus::Waiting,
-                    DelegationPhase::Completed => agent::activity::ActivityStatus::Completed,
-                    DelegationPhase::Failed => agent::activity::ActivityStatus::Failed,
-                    DelegationPhase::Cancelled => agent::activity::ActivityStatus::Cancelled,
-                    DelegationPhase::Interrupted => agent::activity::ActivityStatus::Interrupted,
-                }),
-                status_tint(match phase {
-                    DelegationPhase::Queued => agent::activity::ActivityStatus::Queued,
-                    DelegationPhase::Starting => agent::activity::ActivityStatus::Starting,
-                    DelegationPhase::Running => agent::activity::ActivityStatus::Running,
-                    DelegationPhase::WaitingUser => agent::activity::ActivityStatus::Waiting,
-                    DelegationPhase::Completed => agent::activity::ActivityStatus::Completed,
-                    DelegationPhase::Failed => agent::activity::ActivityStatus::Failed,
-                    DelegationPhase::Cancelled => agent::activity::ActivityStatus::Cancelled,
-                    DelegationPhase::Interrupted => agent::activity::ActivityStatus::Interrupted,
-                }),
+                state_glyph(phase_status(phase)),
+                status_tint(phase_status(phase)),
             ))
             .child(ui::mark_chip(
                 model.clone(),
@@ -139,7 +149,7 @@ impl ChatPanel {
                     None,
                 )
             }));
-        let duration = duration_text(info, self.activity_now(cx));
+        let duration = duration_text(info, when::unix_now() * 1000);
         let head = v_flex()
             .flex_shrink_0()
             .w_full()
@@ -239,7 +249,6 @@ impl ChatPanel {
                     .into_any_element(),
             );
         }
-        let _ = (window, parent, phase);
         v_flex()
             .size_full()
             .min_h_0()
@@ -247,10 +256,6 @@ impl ChatPanel {
             .min_w_0()
             .children(parts)
             .into_any_element()
-    }
-
-    fn activity_now(&self, _cx: &App) -> i64 {
-        when::unix_now() * 1000
     }
 
     pub(in crate::chat::panel) fn delegated_held_card(
@@ -372,55 +377,7 @@ impl ChatPanel {
                     )
                     .into_any_element()
             }
-            HeldRequest::Question(question) => {
-                let fields: Vec<String> = question
-                    .fields
-                    .iter()
-                    .map(|field| match field {
-                        QuestionField::Text { title, .. }
-                        | QuestionField::Boolean { title, .. }
-                        | QuestionField::MultiChoice { title, .. }
-                        | QuestionField::Link { title, .. } => title.clone(),
-                    })
-                    .collect();
-                v_flex()
-                    .flex_shrink_0()
-                    .w_full()
-                    .min_w_0()
-                    .gap(space::s2())
-                    .p(space::s3())
-                    .border_t_1()
-                    .border_color(color::border_subtle())
-                    .bg(color::block_surface())
-                    .child(
-                        h_flex()
-                            .gap(space::s2())
-                            .items_center()
-                            .child(glyph("delegated-held-mark", Glyph::Ask, 16., color::info()))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .text_size(text::sm())
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(color::text())
-                                    .child(format!("{} asks: {}", title, question.title)),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .text_size(text::xs())
-                            .text_color(color::text_secondary())
-                            .child(fields.join(" · ")),
-                    )
-                    .child(
-                        div()
-                            .text_size(text::xs())
-                            .text_color(color::text_tertiary())
-                            .child("Answer this question from the sub-agent panel once its provider exposes a text reply."),
-                    )
-                    .into_any_element()
-            }
+            HeldRequest::Question(_) => self.delegated_question(child, cx).into_any_element(),
         }
     }
 }

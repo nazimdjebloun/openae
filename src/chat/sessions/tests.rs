@@ -328,3 +328,124 @@ fn a_long_shell_command_leaves_a_visible_clickable_sub_agent_pill(cx: &mut TestA
         assert!(list.read(cx).open_agents.contains(&id));
     });
 }
+
+#[gpui_kit::test]
+fn delegated_child_status_reaches_the_parent_row(cx: &mut TestAppContext) {
+    cx.dispatcher.allow_parking();
+    let (store, parent, child) = cx.update(|cx| {
+        let store = cx.new(|_| ChatStore::new(std::path::PathBuf::from(".")));
+        let (parent, child) = store.update(cx, |store, cx| {
+            store.rehearse_for_test(HarnessKind::Claude, cx);
+            let parent = store.seed_conversation_for_test(HarnessKind::OpenCode, "Parent", vec![]);
+            store
+                .delegate(
+                    &parent,
+                    crate::chat::store::DelegationRequest {
+                        agent: HarnessKind::Claude,
+                        model: None,
+                        effort: None,
+                        access: None,
+                        worktree: false,
+                        title: "Review auth".to_owned(),
+                        task: "Review the auth flow".to_owned(),
+                    },
+                    cx,
+                )
+                .expect("delegate");
+            let child = store
+                .delegation_by_handle(&parent, "d1")
+                .expect("delegation")
+                .child_chat_id;
+            (parent, child)
+        });
+        (store, parent, child)
+    });
+    // The child asks for permission.
+    cx.update(|cx| {
+        store.update(cx, |store, cx| {
+            store.apply_event_for_test(&child, agent::events::AgentEvent::TurnStarted, cx);
+            store.apply_event_for_test(
+                &child,
+                agent::events::AgentEvent::PermissionAsked(agent::events::PermissionRequest {
+                    id: "p1".to_owned(),
+                    action: "Bash".to_owned(),
+                    title: "Run tests".to_owned(),
+                    resources: vec!["cargo test".to_owned()],
+                }),
+                cx,
+            );
+        });
+    });
+    cx.update(|cx| {
+        let state = store.read(cx);
+        let row = state
+            .conversations()
+            .iter()
+            .find(|row| row.record.id == parent)
+            .expect("parent row");
+        let data = RowData::from_row(state, row, crate::when::unix_now(), cx);
+        let face = face(&data, crate::when::unix_now());
+        assert_eq!(face.state, State::NeedsInput);
+        assert!(
+            face.words.contains("Claude needs approval"),
+            "{}",
+            face.words
+        );
+        assert!(face.words.contains("Review auth"), "{}", face.words);
+    });
+}
+
+#[gpui_kit::test]
+fn a_blocked_parent_row_says_who_it_waits_on(cx: &mut TestAppContext) {
+    cx.dispatcher.allow_parking();
+    let (store, parent) = cx.update(|cx| {
+        let store = cx.new(|_| ChatStore::new(std::path::PathBuf::from(".")));
+        let parent = store.update(cx, |store, cx| {
+            store.rehearse_for_test(HarnessKind::Claude, cx);
+            let parent = store.seed_conversation_for_test(HarnessKind::OpenCode, "Parent", vec![]);
+            store
+                .delegate(
+                    &parent,
+                    crate::chat::store::DelegationRequest {
+                        agent: HarnessKind::Claude,
+                        model: None,
+                        effort: None,
+                        access: None,
+                        worktree: false,
+                        title: "Review auth".to_owned(),
+                        task: "Review the auth flow".to_owned(),
+                    },
+                    cx,
+                )
+                .expect("delegate");
+            parent
+        });
+        (store, parent)
+    });
+    let face_now = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            let state = store.read(cx);
+            let row = state
+                .conversations()
+                .iter()
+                .find(|row| row.record.id == parent)
+                .expect("parent row");
+            let data = RowData::from_row(state, row, crate::when::unix_now(), cx);
+            face(&data, crate::when::unix_now())
+        })
+    };
+    // While the child works and the parent is not generating, the parent
+    // stays in the working set and says whom it is waiting for.
+    let working = face_now(cx);
+    assert_eq!(working.state, State::Waiting);
+    assert!(working.words.contains("Review auth"), "{}", working.words);
+
+    cx.update(|cx| {
+        store.update(cx, |store, _| {
+            store.begin_delegation_wait(&parent, vec!["Claude · Review auth".to_owned()]);
+        });
+    });
+    let blocked = face_now(cx);
+    assert_eq!(blocked.state, State::Waiting);
+    assert_eq!(blocked.words, "Waiting on Claude · Review auth");
+}

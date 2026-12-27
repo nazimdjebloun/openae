@@ -58,7 +58,7 @@ mod tests;
 mod usage;
 mod waiting;
 
-use activity::ActivityPanel;
+use activity::{ActivityPanel, DelegatedQuestion};
 use answer::question_card;
 pub(super) use compose::Attached;
 use compose::destination_label;
@@ -141,6 +141,8 @@ pub struct ChatPanel {
     /// Transcript views of delegated children, made when first shown in the
     /// side panel and kept while the parent tab lives.
     delegated_views: HashMap<String, Entity<TranscriptView>>,
+    /// Answer sheets of delegated children's structured questions.
+    delegated_questions: HashMap<String, Entity<DelegatedQuestion>>,
     /// The answer just given to a held request, and how many were.
     answered: Option<Answered>,
     answer_turn: usize,
@@ -305,6 +307,7 @@ impl ChatPanel {
             handoff_error_expanded: false,
             activity: ActivityPanel::new(cx),
             delegated_views: HashMap::new(),
+            delegated_questions: HashMap::new(),
             answered: None,
             answer_turn: 0,
             shown: false,

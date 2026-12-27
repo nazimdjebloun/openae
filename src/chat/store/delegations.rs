@@ -35,7 +35,6 @@ pub(crate) struct DelegationRequest {
 #[derive(Clone, Debug)]
 pub(crate) struct SpawnedDelegation {
     pub(crate) handle: String,
-    pub(crate) child: String,
     pub(crate) title: String,
     pub(crate) provider: HarnessKind,
     pub(crate) model: Option<ModelRef>,
@@ -115,8 +114,6 @@ pub struct DelegationRun {
     pub phase: DelegationPhase,
     /// The child's oldest pending permission or question, when it waits.
     pub held: Option<HeldRequest>,
-    /// The child's newest live streaming text, for the summary line.
-    pub streaming: String,
 }
 
 impl DelegationRun {
@@ -146,14 +143,6 @@ pub struct DelegationSummary {
     pub needs_user: Option<DelegationRun>,
     /// What the parent is explicitly waiting on through a wait tool.
     pub wait: Option<WaitMark>,
-    /// The oldest active child's start, Unix milliseconds.
-    pub since_ms: Option<i64>,
-}
-
-impl DelegationSummary {
-    pub fn has_active(&self) -> bool {
-        self.active > 0
-    }
 }
 
 pub(crate) fn access_word(access: ModeAccess) -> &'static str {
@@ -265,7 +254,6 @@ impl ChatStore {
             record: record.clone(),
             phase: self.delegation_phase(record),
             held: live.and_then(|live| live.held.first().cloned()),
-            streaming: live.map_or_else(String::new, |live| live.streaming_text.clone()),
         }
     }
 
@@ -289,23 +277,12 @@ impl ChatStore {
             .iter()
             .find(|run| run.phase == DelegationPhase::WaitingUser)
             .cloned();
-        let since_ms = runs
-            .iter()
-            .filter(|run| run.phase.is_active())
-            .filter_map(|run| {
-                run.record
-                    .started_at
-                    .or(Some(run.record.created_at))
-                    .map(|at| at * 1000)
-            })
-            .min();
         DelegationSummary {
             runs,
             active,
             queued,
             needs_user,
             wait: self.delegation_waits.get(parent).cloned(),
-            since_ms,
         }
     }
 
@@ -529,21 +506,6 @@ impl ChatStore {
         }
     }
 
-    /// Replaces one delegation row in memory and updates its parent's view.
-    fn store_delegation_record(&mut self, record: DelegationRecord) {
-        if let Some(existing) = self
-            .lists
-            .delegations
-            .iter_mut()
-            .find(|delegation| delegation.id == record.id)
-        {
-            *existing = record.clone();
-        } else {
-            self.lists.delegations.push(record.clone());
-        }
-        self.refresh_delegated_for(&record.parent_chat_id);
-    }
-
     fn set_delegation_record_state(
         &mut self,
         id: &str,
@@ -623,6 +585,7 @@ impl ChatStore {
             return Err(format!("{handle} has already finished."));
         }
         self.cancel_delegation_record(&record, cx);
+        self.pump_delegations(parent, cx);
         self.changed(cx);
         Ok(())
     }
@@ -1197,7 +1160,6 @@ impl ChatStore {
         self.changed(cx);
         Ok(SpawnedDelegation {
             handle,
-            child,
             title: request.title,
             provider: request.agent,
             model,

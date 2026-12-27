@@ -113,6 +113,9 @@ impl ChatStore {
 
     /// Whether the agent of `by` may start one more chat now, or why not.
     pub(crate) fn may_start(&self, by: &str, kind: HarnessKind) -> Result<(), String> {
+        if self.is_delegated(by) {
+            return Err("A delegated sub-agent cannot start another chat or sub-agent.".to_owned());
+        }
         if self
             .started
             .iter()

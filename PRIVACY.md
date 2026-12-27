@@ -16,7 +16,7 @@ the same change, and its history is public.
 
 | What | Where |
 | ---- | ----- |
-| Conversations: your messages, the agents' answers, records of the tools they used, where a session was compacted, titles, models and times, and for each turn the tokens it used and the cost its agent reported | `openae.db` |
+| Conversations: your messages, the agents' answers, records of the tools they used, where a session was compacted, titles, models and times, and for each turn the tokens it used and the cost its agent reported. For a delegated sub-agent, also its parent chat, handle, task, provider, model, effort and access level; its hidden conversation and usage stay here too | `openae.db` |
 | For each tool an agent used: the file, command or address it was about, and up to about 4,000 characters of what came of it. That can be lines of your files, what an edit changed in them, what a command printed, or text of a page. The middle of longer results is left out | `openae.db` |
 | Messages you typed and haven't sent, with the paths of the files attached to them, until you send or discard them | `openae.db` |
 | For each project you open, a list of the sessions its agents already had there: title, model, tokens and cost | `openae.db` |
@@ -142,6 +142,8 @@ that chat's. It goes one way, and lasts until you press Stop sharing on the link
 in the chat or delete either chat. openAE asks you before an agent writes in
 another chat, unless you let its chat do everything. A link does nothing
 until you send it: one that an agent or a web page wrote gives no access.
+
+**Delegated sub-agents.** When one chat's agent hands work to another provider's agent, openAE stores the task, selected provider, model, effort, access level, and the child's hidden conversation. The task and whatever the child reads or does go to its own provider under that provider's existing sign-in, just as if that agent worked in a chat of its own. The parent receives only the child's answer; the full transcript stays local and can be read in the sub-agent panel. A child can never be given more access than its parent, and permanently deleting the parent removes the hidden child and its transcript. Answers to a child's permission or question requests are given by you, never by the parent agent.
 
 **Browser.** Browser tabs run in a Chromium of openAE's own, apart from the
 browser you use. Its reporting, syncing and background updates are turned off.

@@ -3200,16 +3200,58 @@ fn delegated_child_is_hidden_uses_default_effort_and_stays_on_its_handle(cx: &mu
     assert_eq!(spawned.effort.as_deref(), Some("medium"));
     assert_eq!(spawned.access, "ask");
     assert!(!spawned.queued);
+    let child = cx.update(|cx| {
+        store
+            .read(cx)
+            .delegation_by_handle(&parent, "d1")
+            .expect("delegation")
+            .child_chat_id
+    });
+
+    // A delegated child cannot start a visible chat or another sub-agent.
+    cx.update(|cx| {
+        store.update(cx, |store, cx| {
+            assert!(
+                store
+                    .start_for_agent(
+                        &child,
+                        HarnessKind::Claude,
+                        "Nested".to_owned(),
+                        "Should not start",
+                        false,
+                        cx,
+                    )
+                    .is_err()
+            );
+            assert!(
+                store
+                    .delegate(
+                        &child,
+                        DelegationRequest {
+                            agent: HarnessKind::OpenCode,
+                            model: None,
+                            effort: None,
+                            access: None,
+                            worktree: false,
+                            title: "Nested".to_owned(),
+                            task: "Should not start".to_owned(),
+                        },
+                        cx,
+                    )
+                    .is_err()
+            );
+        });
+    });
 
     wait_until(cx, |cx| {
         !claude_handles.sent.lock().is_empty()
-            && store.read(cx).live(&spawned.child).is_some()
-            && store.read(cx).row(&spawned.child).is_some()
+            && store.read(cx).live(&child).is_some()
+            && store.read(cx).row(&child).is_some()
     });
     // Hidden from the user's list, still a normal conversation with the task.
     cx.update(|cx| {
         assert!(store.read(cx).row(&parent).is_some());
-        assert!(store.read(cx).row(&spawned.child).unwrap().record.delegated);
+        assert!(store.read(cx).row(&child).unwrap().record.delegated);
     });
     let sent = claude_handles.sent.lock()[0].1.clone();
     assert!(sent.contains("Review the auth flow"), "{sent}");
@@ -3223,17 +3265,17 @@ fn delegated_child_is_hidden_uses_default_effort_and_stays_on_its_handle(cx: &mu
     // The child answers; it becomes completed and the parent keeps the run.
     cx.update(|cx| {
         store.update(cx, |store, cx| {
-            store.apply_event_for_test(&spawned.child, AgentEvent::TurnStarted, cx);
+            store.apply_event_for_test(&child, AgentEvent::TurnStarted, cx);
             store.apply_event_for_test(
-                &spawned.child,
+                &child,
                 AgentEvent::TextDelta {
                     delta: "Auth retry looks right.".to_owned(),
                 },
                 cx,
             );
-            store.apply_event_for_test(&spawned.child, AgentEvent::TextEnded, cx);
+            store.apply_event_for_test(&child, AgentEvent::TextEnded, cx);
             store.apply_event_for_test(
-                &spawned.child,
+                &child,
                 AgentEvent::TurnCompleted(TurnOutcome::Completed),
                 cx,
             );
@@ -3251,7 +3293,7 @@ fn delegated_child_is_hidden_uses_default_effort_and_stays_on_its_handle(cx: &mu
         assert_eq!(summary.active, 0);
         assert_eq!(summary.runs.len(), 1);
         assert_eq!(summary.runs[0].record.handle, "d1");
-        let answer = state.delegation_answer(&spawned.child);
+        let answer = state.delegation_answer(&child);
         assert!(answer.contains("Auth retry looks right."), "{answer}");
     });
 
@@ -3289,11 +3331,11 @@ fn a_delegated_child_waits_for_the_user_but_never_for_more_access(cx: &mut TestA
     cx.dispatcher.allow_parking();
     let (store, parent, child) = cx.update(|cx| {
         let store = cx.new(|_| ChatStore::new(PathBuf::from(".")));
-        let parent = store.update(cx, |store, cx| {
+        let parent = store.update(cx, |store, _| {
             connect_delegation_test(store, HarnessKind::Claude, test_caps(false));
             store.seed_conversation_for_test(HarnessKind::OpenCode, "Parent", vec![])
         });
-        let spawned = store.update(cx, |store, cx| {
+        let child = store.update(cx, |store, cx| {
             store
                 .delegate(
                     &parent,
@@ -3308,9 +3350,13 @@ fn a_delegated_child_waits_for_the_user_but_never_for_more_access(cx: &mut TestA
                     },
                     cx,
                 )
-                .expect("spawn")
+                .expect("spawn");
+            store
+                .delegation_by_handle(&parent, "d1")
+                .expect("delegation")
+                .child_chat_id
         });
-        (store, parent, spawned.child)
+        (store, parent, child)
     });
     wait_until(cx, |cx| store.read(cx).live(&child).is_some());
     cx.update(|cx| {
@@ -3392,8 +3438,11 @@ fn stopping_a_parent_stops_its_delegated_children(cx: &mut TestAppContext) {
                     },
                     cx,
                 )
-                .expect("spawn")
-                .child
+                .expect("spawn");
+            store
+                .delegation_by_handle(&parent, "d1")
+                .expect("delegation")
+                .child_chat_id
         });
         (store, parent, child)
     });
@@ -3410,5 +3459,137 @@ fn stopping_a_parent_stops_its_delegated_children(cx: &mut TestAppContext) {
         let run = runs.remove(0);
         assert_eq!(run.phase, DelegationPhase::Cancelled);
         assert_eq!(state.delegation_summary(&parent).active, 0);
+    });
+}
+
+#[gpui_kit::test]
+fn a_delegated_question_is_reported_as_needing_the_user(cx: &mut TestAppContext) {
+    cx.dispatcher.allow_parking();
+    let (store, parent, child) = cx.update(|cx| {
+        let store = cx.new(|_| ChatStore::new(PathBuf::from(".")));
+        let parent = store.update(cx, |store, _| {
+            connect_delegation_test(store, HarnessKind::Claude, test_caps(false));
+            store.seed_conversation_for_test(HarnessKind::OpenCode, "Parent", vec![])
+        });
+        let child = store.update(cx, |store, cx| {
+            store
+                .delegate(
+                    &parent,
+                    DelegationRequest {
+                        agent: HarnessKind::Claude,
+                        model: None,
+                        effort: None,
+                        access: None,
+                        worktree: false,
+                        title: "Ask first".to_owned(),
+                        task: "Ask which branch".to_owned(),
+                    },
+                    cx,
+                )
+                .expect("spawn");
+            store
+                .delegation_by_handle(&parent, "d1")
+                .expect("delegation")
+                .child_chat_id
+        });
+        (store, parent, child)
+    });
+    wait_until(cx, |cx| store.read(cx).live(&child).is_some());
+    cx.update(|cx| {
+        store.update(cx, |store, cx| {
+            store.apply_event_for_test(&child, AgentEvent::TurnStarted, cx);
+            store.apply_event_for_test(
+                &child,
+                AgentEvent::QuestionAsked(agent::events::Question {
+                    id: "q1".to_owned(),
+                    title: "Which branch?".to_owned(),
+                    fields: vec![agent::events::QuestionField::Text {
+                        key: "branch".to_owned(),
+                        title: "Branch".to_owned(),
+                        description: None,
+                        required: true,
+                        number: false,
+                    }],
+                }),
+                cx,
+            );
+        });
+    });
+    cx.update(|cx| {
+        let state = store.read(cx);
+        let summary = state.delegation_summary(&parent);
+        let run = summary.needs_user.expect("needs user");
+        assert_eq!(run.phase, DelegationPhase::WaitingUser);
+        assert!(matches!(
+            run.held,
+            Some(agent::events::HeldRequest::Question(_))
+        ));
+        assert!(
+            state
+                .live(&parent)
+                .is_some_and(|live| live.delegation_needs_input == Some(false))
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn delegated_runs_queue_and_start_when_a_slot_frees(cx: &mut TestAppContext) {
+    cx.dispatcher.allow_parking();
+    let (store, parent) = cx.update(|cx| {
+        let store = cx.new(|_| ChatStore::new(PathBuf::from(".")));
+        let parent = store.update(cx, |store, _| {
+            connect_delegation_test(store, HarnessKind::Claude, test_caps(false));
+            store.seed_conversation_for_test(HarnessKind::OpenCode, "Parent", vec![])
+        });
+        (store, parent)
+    });
+    let queued = cx.update(|cx| {
+        store.update(cx, |store, cx| {
+            let mut last = None;
+            for ix in 1..=4 {
+                last = Some(
+                    store
+                        .delegate(
+                            &parent,
+                            DelegationRequest {
+                                agent: HarnessKind::Claude,
+                                model: None,
+                                effort: None,
+                                access: None,
+                                worktree: false,
+                                title: format!("Run {ix}"),
+                                task: format!("Task {ix}"),
+                            },
+                            cx,
+                        )
+                        .expect("delegate"),
+                );
+            }
+            last.expect("fourth run")
+        })
+    });
+    assert_eq!(queued.handle, "d4");
+    assert!(queued.queued);
+    cx.update(|cx| {
+        let state = store.read(cx);
+        let summary = state.delegation_summary(&parent);
+        assert_eq!(summary.active, 4);
+        assert_eq!(summary.queued, 1);
+        let d4 = state.delegation_by_handle(&parent, "d4").unwrap();
+        assert_eq!(state.delegation_phase(&d4), DelegationPhase::Queued);
+    });
+    cx.update(|cx| {
+        store.update(cx, |store, cx| {
+            store
+                .cancel_delegation(&parent, "d1", cx)
+                .expect("cancel d1");
+        });
+    });
+    cx.update(|cx| {
+        let state = store.read(cx);
+        let summary = state.delegation_summary(&parent);
+        assert_eq!(summary.queued, 0);
+        let d4 = state.delegation_by_handle(&parent, "d4").unwrap();
+        assert_eq!(d4.state, sessions::DelegationState::Running);
     });
 }

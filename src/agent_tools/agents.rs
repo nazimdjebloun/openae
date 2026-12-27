@@ -561,12 +561,7 @@ fn wait_answer(
             _ => {}
         }
     }
-    let text = format!("{}\n{PLAINLY}", lines.join("\n\n"));
-    if !ready && timed_out {
-        ToolAnswer::text(text)
-    } else {
-        ToolAnswer::text(text)
-    }
+    ToolAnswer::text(format!("{}\n{PLAINLY}", lines.join("\n\n")))
 }
 
 fn clip(text: &str) -> String {
