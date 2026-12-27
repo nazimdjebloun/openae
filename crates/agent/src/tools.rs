@@ -24,6 +24,13 @@ const GUIDE: &str = "These belong to openAE, the app the user talks to you in: i
     chat_look says what it is and how it stands, conversation_read reads or searches it, and \
     chat_send writes to its agent. Look first, then read only what you need. When you name that \
     chat, link it, as in [its title](openae://chat/ID). \
+    agent_spawn hands work to a hidden sub-agent of another provider. When the user asks for a \
+    particular agent or model, start it directly with agent_spawn and the model they named; do \
+    not ask again for a model or effort they already gave, and when they did not name an \
+    effort, omit it so the model's default is used. Send corrections and follow-up work back to \
+    the same sub-agent with agent_message rather than doing them yourself or starting another \
+    agent, unless the user asks for a different one. agent_wait returns its answer; \
+    agent_list recovers its handle. \
     Work quietly. Find things out with your own tools and say what you found in the chat, run \
     commands in your own shell, and start dev servers and watchers as your own background jobs. \
     Open a terminal or a tab only when the user asks to see something or to use theirs; you may \
@@ -171,7 +178,13 @@ pub fn can_remember(action: &str) -> bool {
         tool.starts_with("terminal_")
             || matches!(
                 tool,
-                "browser_upload" | "pr_reply" | "ci_rerun" | "chat_start" | "chat_send"
+                "browser_upload"
+                    | "pr_reply"
+                    | "ci_rerun"
+                    | "chat_start"
+                    | "chat_send"
+                    | "agent_spawn"
+                    | "agent_message"
             )
     })
 }
@@ -285,6 +298,8 @@ mod tests {
         assert!(!can_remember("mcp__openae__terminal_write"));
         assert!(!can_remember("mcp__openae__browser_upload"));
         assert!(!can_remember("mcp__openae__pr_reply"));
+        assert!(!can_remember("mcp__openae__agent_spawn"));
+        assert!(!can_remember("mcp__openae__agent_message"));
         assert!(can_remember("mcp__openae__browser_open"));
         assert!(can_remember("Bash"));
         assert_eq!(own_tool("mcp__other__terminal_write"), None);

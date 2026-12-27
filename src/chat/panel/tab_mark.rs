@@ -71,6 +71,7 @@ impl TabMark {
         let over = if live
             .activities
             .iter()
+            .chain(live.delegated.iter())
             .any(|activity| activity.status.is_active())
         {
             Self::Waiting

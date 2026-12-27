@@ -22,6 +22,7 @@ use smol::channel::{Receiver, Sender};
 
 use crate::chat::store::{ChatStore, HarnessKind};
 
+mod agents;
 mod browser;
 mod chats;
 mod conversation;
@@ -138,6 +139,7 @@ pub(crate) fn offered() -> Vec<ToolSpec> {
     tools.extend(tabs::specs());
     tools.extend(github::specs());
     tools.extend(chats::specs());
+    tools.extend(agents::specs());
     tools.extend(worktrees::specs());
     tools.push(conversation::spec());
     tools
@@ -254,6 +256,7 @@ enum Kit {
     Tabs,
     GitHub,
     Chats,
+    Agents,
     ThisChat,
     Worktrees,
 }
@@ -269,6 +272,8 @@ impl Kit {
             "github_open" | "github_list" | "pr_read" | "pr_reply" | "pr_draft" | "issue_read"
             | "ci_read" | "ci_wait" | "ci_rerun" => Self::GitHub,
             "chat_start" | "chat_look" | "chat_wait" | "chat_send" => Self::Chats,
+            "agent_spawn" | "agent_wait" | "agent_message" | "agent_cancel" | "agent_list"
+            | "agent_options" => Self::Agents,
             tool if tool.starts_with("browser_") => Self::Browser,
             _ => Self::Terminals,
         }
@@ -290,7 +295,9 @@ fn answer(
             let consent = match &caller {
                 Some(caller) => match kit {
                     // The user is asked for good when it comes to it.
-                    Kit::Tabs | Kit::ThisChat | Kit::Worktrees => Task::ready(Consent::Free),
+                    Kit::Tabs | Kit::ThisChat | Kit::Worktrees | Kit::Agents => {
+                        Task::ready(Consent::Free)
+                    }
                     Kit::GitHub => github::consent(caller, tool, arguments, cx),
                     Kit::Chats => chats::consent(store, caller, tool, arguments, cx),
                     Kit::Browser => Task::ready(browser::consent(caller, tool, arguments, cx)),
@@ -321,6 +328,7 @@ fn answer(
                     Kit::Tabs => tabs::call(caller, tool, arguments, cx),
                     Kit::GitHub => github::call(caller, tool, arguments, cx),
                     Kit::Chats => chats::call(store, caller, tool, arguments, cx),
+                    Kit::Agents => agents::call(store, caller, tool, arguments, cx),
                     Kit::Browser => browser::call(caller, tool, arguments, cx),
                     Kit::Terminals => terminals::call(caller, tool, arguments, cx),
                 },

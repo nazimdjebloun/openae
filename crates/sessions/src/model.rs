@@ -214,12 +214,148 @@ pub struct ConversationRecord {
     pub deleted_at: Option<i64>,
     /// Whether it was started outside openAE and taken over from its provider.
     pub adopted: bool,
+    /// Whether another chat started it as a delegated sub-agent. Delegated
+    /// chats keep their session, transcript and usage, and are left out of
+    /// the user's chat lists.
+    pub delegated: bool,
     /// Creation time, Unix seconds.
     pub created_at: i64,
     /// Last metadata update, Unix seconds.
     pub updated_at: i64,
     /// Last real conversation activity, Unix seconds.
     pub last_activity_at: i64,
+}
+
+/// Lifecycle of one delegated sub-agent run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DelegationState {
+    /// Accepted, waiting for a concurrency slot.
+    Queued,
+    /// Started; the child may be starting, working or waiting for the user.
+    Running,
+    /// The child finished its turn normally.
+    Completed,
+    /// The child or its provider failed.
+    Failed,
+    /// The user or the parent stopped it.
+    Cancelled,
+    /// openAE closed before it finished.
+    Interrupted,
+}
+
+impl DelegationState {
+    /// Stable database value.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Queued => "queued",
+            Self::Running => "running",
+            Self::Completed => "completed",
+            Self::Failed => "failed",
+            Self::Cancelled => "cancelled",
+            Self::Interrupted => "interrupted",
+        }
+    }
+
+    /// Parses a stored database value.
+    pub fn parse(value: &str) -> Option<Self> {
+        Some(match value {
+            "queued" => Self::Queued,
+            "running" => Self::Running,
+            "completed" => Self::Completed,
+            "failed" => Self::Failed,
+            "cancelled" => Self::Cancelled,
+            "interrupted" => Self::Interrupted,
+            _ => return None,
+        })
+    }
+
+    /// Whether the run is still going or waiting for a slot.
+    pub fn is_active(self) -> bool {
+        matches!(self, Self::Queued | Self::Running)
+    }
+
+    /// Whether it has ended for good.
+    pub fn is_terminal(self) -> bool {
+        !self.is_active()
+    }
+}
+
+/// One delegated sub-agent run, owned by a parent chat.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DelegationRecord {
+    /// openAE id of the delegation.
+    pub id: String,
+    /// The chat whose agent asked for it.
+    pub parent_chat_id: String,
+    /// Hidden conversation the child works in.
+    pub child_chat_id: String,
+    /// Short handle the parent uses, such as `d1`.
+    pub handle: String,
+    /// Ordering among the parent's children.
+    pub position: i64,
+    /// Parent turn that asked, when known.
+    pub parent_turn_id: Option<i64>,
+    /// Short name shown in the UI.
+    pub title: String,
+    /// Current lifecycle state.
+    pub state: DelegationState,
+    /// Provider the child runs on.
+    pub provider: String,
+    /// Chosen model, when resolved.
+    pub model: Option<ModelSpec>,
+    /// Chosen reasoning effort, when set.
+    pub effort: Option<String>,
+    /// Abstract access level (`read_only`, `ask`, `edits`, `auto`, `full`).
+    pub access: Option<String>,
+    /// Whether the child works in a worktree of its own.
+    pub worktree: bool,
+    /// Task given at spawn.
+    pub task: String,
+    /// Failure text, when failed.
+    pub error: Option<String>,
+    /// Creation time, Unix seconds.
+    pub created_at: i64,
+    /// When it started running, Unix seconds.
+    pub started_at: Option<i64>,
+    /// When it reached a terminal state, Unix seconds.
+    pub ended_at: Option<i64>,
+    /// Last metadata update, Unix seconds.
+    pub updated_at: i64,
+}
+
+/// Input for creating a delegation row.
+#[derive(Clone, Debug, PartialEq)]
+pub struct NewDelegation {
+    /// openAE id of the delegation.
+    pub id: String,
+    /// The chat whose agent asked for it.
+    pub parent_chat_id: String,
+    /// Hidden conversation the child works in.
+    pub child_chat_id: String,
+    /// Short handle the parent uses.
+    pub handle: String,
+    /// Ordering among the parent's children.
+    pub position: i64,
+    /// Parent turn that asked, when known.
+    pub parent_turn_id: Option<i64>,
+    /// Short name shown in the UI.
+    pub title: String,
+    /// Current lifecycle state.
+    pub state: DelegationState,
+    /// Provider the child runs on.
+    pub provider: String,
+    /// Chosen model, when resolved.
+    pub model: Option<ModelSpec>,
+    /// Chosen reasoning effort, when set.
+    pub effort: Option<String>,
+    /// Abstract access level.
+    pub access: Option<String>,
+    /// Whether the child works in a worktree of its own.
+    pub worktree: bool,
+    /// Task given at spawn.
+    pub task: String,
+    /// Creation time, Unix seconds.
+    pub created_at: i64,
 }
 
 /// A message that was typed in a conversation and not sent.

@@ -30,7 +30,7 @@ pub(super) fn all<T>(
 }
 
 /// The model in the columns `at`, `at + 1` and `at + 2`.
-fn model_at(row: &Row<'_>, at: usize) -> rusqlite::Result<Option<ModelSpec>> {
+pub(super) fn model_at(row: &Row<'_>, at: usize) -> rusqlite::Result<Option<ModelSpec>> {
     let filled = |value: Option<String>| value.filter(|value| !value.is_empty());
     let (Some(provider_id), Some(model_id)) = (filled(row.get(at)?), filled(row.get(at + 1)?))
     else {
@@ -48,7 +48,8 @@ fn model_at(row: &Row<'_>, at: usize) -> rusqlite::Result<Option<ModelSpec>> {
 pub(super) const CONVERSATIONS: &str = "SELECT c.id, c.project_id, main.path, c.checkout_id,
         at.path, c.title, c.title_locked, s.provider, s.native_id, s.mode, s.permission, s.effort,
         s.model_provider, s.model_id, s.model_name, c.seen_turn_id, c.status, c.status_at,
-        c.snoozed_until, c.adopted, c.created_at, c.updated_at, c.active_at
+        c.snoozed_until, c.adopted, c.created_at, c.updated_at, c.active_at,
+        EXISTS (SELECT 1 FROM delegations d WHERE d.child_chat_id = c.id)
      FROM chats c
      JOIN chat_sessions s ON s.id = c.active_session_id
      JOIN checkouts at ON at.id = c.checkout_id
@@ -79,6 +80,7 @@ pub(super) fn conversation_from_row(row: &Row<'_>) -> rusqlite::Result<Conversat
         done_at: since("done"),
         deleted_at: since("trashed"),
         adopted: row.get(19)?,
+        delegated: row.get(23)?,
         created_at: seconds(row.get(20)?),
         updated_at: seconds(row.get(21)?),
         last_activity_at: seconds(row.get(22)?),

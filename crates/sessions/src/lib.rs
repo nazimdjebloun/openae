@@ -25,10 +25,11 @@ pub use compact::{
     unseen_by,
 };
 pub use model::{
-    ActivityRecord, CanonicalMessage, ChatTitles, ConversationRecord, DiscoveredSessionInput,
-    DiscoveredSessionRecord, DraftRecord, ExecutionRecord, ExecutionState, HandoffFinalize,
-    HandoffRecord, HandoffState, MessageKind, ModelSpec, NewConversation, NewHandoff, NewMessage,
-    OrderedMessage, ProviderParticipation, SessionUsage, Tokens,
+    ActivityRecord, CanonicalMessage, ChatTitles, ConversationRecord, DelegationRecord,
+    DelegationState, DiscoveredSessionInput, DiscoveredSessionRecord, DraftRecord, ExecutionRecord,
+    ExecutionState, HandoffFinalize, HandoffRecord, HandoffState, MessageKind, ModelSpec,
+    NewConversation, NewDelegation, NewHandoff, NewMessage, OrderedMessage, ProviderParticipation,
+    SessionUsage, Tokens,
 };
 pub use overview::{Overview, overview, short_title};
 pub use reading::{Passage, TOOL as READ_TOOL, read_passage};

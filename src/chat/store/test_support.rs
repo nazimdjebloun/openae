@@ -14,6 +14,7 @@ impl ChatStore {
     ) {
         let effect = self.apply_event_inner(kind_hint, conversation_id, event);
         self.publish_effect(effect, conversation_id, cx);
+        self.sync_delegation_for_child(conversation_id, cx);
     }
 
     pub(super) fn publish_effect(

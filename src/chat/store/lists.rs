@@ -382,6 +382,7 @@ impl ChatStore {
                 );
             }
         }
+        self.refresh_all_delegated_views();
     }
 
     /// A conversation's row in the session list.
@@ -429,8 +430,10 @@ pub(super) struct Stale {
 /// What the session list shows, as it is in the database.
 #[derive(Default, PartialEq)]
 pub(super) struct Lists {
-    /// Every conversation of the project.
+    /// Every conversation of the project, delegated children included.
     pub(super) conversations: Vec<ConversationRow>,
+    /// Every delegated sub-agent of the project, oldest first.
+    pub(super) delegations: Vec<sessions::DelegationRecord>,
     /// Provider sessions found for the project that belong to none of them.
     pub(super) external: Vec<DiscoveredSessionRecord>,
 }
@@ -471,14 +474,27 @@ impl Lists {
             .never_sent_for_project(project)
             .log_err("chat", "read which chats are unused")
             .unwrap_or_default();
+        let delegations = db
+            .delegations_for_project(project)
+            .log_err("chat", "read the delegated sub-agents")
+            .unwrap_or_default();
+        let delegated_children: std::collections::HashSet<&str> = delegations
+            .iter()
+            .map(|delegation| delegation.child_chat_id.as_str())
+            .collect();
         let conversations = records
             .into_iter()
-            .map(|record| ConversationRow {
-                execution: executions.remove(&record.id),
-                handoff: handoffs.remove(&record.id),
-                participations: participation_map.remove(&record.id).unwrap_or_default(),
-                never_sent: never_sent.contains(&record.id),
-                record,
+            .map(|mut record| {
+                // The query computes this too; keeping it in step here covers
+                // a row read between the two writes.
+                record.delegated = delegated_children.contains(record.id.as_str());
+                ConversationRow {
+                    execution: executions.remove(&record.id),
+                    handoff: handoffs.remove(&record.id),
+                    participations: participation_map.remove(&record.id).unwrap_or_default(),
+                    never_sent: never_sent.contains(&record.id),
+                    record,
+                }
             })
             .collect();
         let external = db
@@ -493,6 +509,7 @@ impl Lists {
             .collect();
         Some(Self {
             conversations,
+            delegations,
             external,
         })
     }

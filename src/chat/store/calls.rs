@@ -52,7 +52,7 @@ impl ChatStore {
     }
 
     /// Something the lists and headers show changed.
-    pub(super) fn changed(&self, cx: &mut Context<Self>) {
+    pub(crate) fn changed(&self, cx: &mut Context<Self>) {
         cx.notify();
         cx.emit(ChatEvent::Changed);
     }

@@ -191,6 +191,7 @@ impl ChatStore {
                 if effect.changed {
                     changed = true;
                 }
+                self.sync_delegation_for_child(&conversation_id, cx);
                 if effect.transcript && !transcript_ids.contains(&conversation_id) {
                     transcript_ids.push(conversation_id.clone());
                 }

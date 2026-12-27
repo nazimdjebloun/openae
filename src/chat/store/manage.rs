@@ -211,6 +211,8 @@ impl ChatStore {
     /// Stops the agent of a conversation that is being put away: nobody is
     /// left to watch it or answer it.
     pub(super) fn stop_for_removal(&mut self, conversation_id: &str, cx: &mut Context<Self>) {
+        // A parent that is put away or loses its folder stops its children.
+        self.cancel_delegations_of(conversation_id, cx);
         // Its message would never go out: it stays in the composer.
         if let Some(text) = self.chats.take_queued(conversation_id) {
             self.return_text(conversation_id, text, cx);

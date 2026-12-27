@@ -47,6 +47,7 @@ impl ChatStore {
                 mode: None,
                 permission: None,
                 place: self.shown.clone(),
+                delegated: false,
             },
             cx,
         );
@@ -234,7 +235,9 @@ impl ChatStore {
                 live.conversation_id.clone(),
             );
         }
+        let id = live.conversation_id.clone();
         self.chats.load(live);
+        self.refresh_delegated_for(&id);
     }
 
     /// Connects the conversation's provider and picks up its session.

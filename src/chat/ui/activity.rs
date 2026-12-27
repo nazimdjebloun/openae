@@ -1105,6 +1105,20 @@ fn own_words(name: &str) -> Option<OwnWords> {
         "chat_look" => words("Looking at another chat", "", "Looked at the chat"),
         "chat_wait" => words("Waiting for another agent", "", "Waited for the chat"),
         "chat_send" => words("Writing in another chat", "", "Wrote in the chat"),
+        "agent_spawn" => words("Delegating to a sub-agent", "Delegating", "Delegated work"),
+        "agent_wait" => words(
+            "Waiting for a sub-agent",
+            "Waiting",
+            "Waited for the sub-agent",
+        ),
+        "agent_message" => words("Sending work back", "Sending", "Sent work back"),
+        "agent_cancel" => words("Stopping a sub-agent", "Stopping", "Stopped the sub-agent"),
+        "agent_list" => words("Listing sub-agents", "", "Listed sub-agents"),
+        "agent_options" => words(
+            "Checking sub-agent choices",
+            "",
+            "Checked sub-agent choices",
+        ),
         "worktree_remove" => words(
             "Asking to remove a worktree",
             "Asking to remove",
@@ -1125,7 +1139,7 @@ fn own_category(tool: &str) -> ToolCategory {
         ToolCategory::Read
     } else if ["github_", "pr_", "issue_", "ci_"].into_iter().any(starts) {
         ToolCategory::GitHub
-    } else if starts("chat_") {
+    } else if starts("chat_") || starts("agent_") {
         ToolCategory::Chat
     } else if starts("worktree_") {
         ToolCategory::Other

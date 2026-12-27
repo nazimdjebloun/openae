@@ -174,7 +174,11 @@ pub fn build_rows(live: &LiveSession) -> Vec<ChatRow> {
     let turn_start = turn_start(live);
     let entries = &live.entries;
     // Work that no step in sight started goes with the turn it began in.
-    let mut unplaced: Vec<&ActivityInfo> = live.activities.iter().collect();
+    let mut unplaced: Vec<&ActivityInfo> = live
+        .activities
+        .iter()
+        .chain(live.delegated.iter())
+        .collect();
     let mut turns: Vec<Turn> = Vec::new();
     let mut rows = Vec::new();
     let mut index = 0usize;

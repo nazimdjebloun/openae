@@ -185,6 +185,7 @@ impl SessionStore {
             done_at: None,
             deleted_at: None,
             adopted: conversation.adopted,
+            delegated: false,
             created_at: conversation.created_at,
             updated_at: conversation.created_at,
             last_activity_at: conversation.created_at,
@@ -247,7 +248,11 @@ impl SessionStore {
 
     /// Runs a statement that changes at most one conversation and says
     /// whether it did.
-    fn change(&self, statement: &str, given: impl rusqlite::Params) -> Result<bool, SessionError> {
+    pub(super) fn change(
+        &self,
+        statement: &str,
+        given: impl rusqlite::Params,
+    ) -> Result<bool, SessionError> {
         let connection = self.connection.lock();
         let changed = connection.prepare_cached(statement)?.execute(given)?;
         Ok(changed > 0)

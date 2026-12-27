@@ -47,6 +47,8 @@ pub(super) struct Draft {
     /// The checkout it works in, and its folder. `None` for the project's
     /// main one.
     pub(super) place: Option<(i64, PathBuf)>,
+    /// Hidden because it is a delegated sub-agent's conversation.
+    pub(super) delegated: bool,
 }
 
 impl ChatStore {
@@ -61,6 +63,7 @@ impl ChatStore {
             mode,
             permission,
             place,
+            delegated,
         } = draft;
         let (checkout_id, folder) = match place {
             Some((checkout, folder)) => (Some(checkout), folder),
@@ -102,7 +105,9 @@ impl ChatStore {
         if effort.is_some() {
             self.store_effort(&id, effort.as_deref());
         }
-        self.reload_row(&id, cx);
+        if !delegated {
+            self.reload_row(&id, cx);
+        }
         id
     }
 
@@ -191,6 +196,7 @@ impl ChatStore {
                 mode: Some(mode),
                 permission,
                 place,
+                delegated: false,
             },
             cx,
         );

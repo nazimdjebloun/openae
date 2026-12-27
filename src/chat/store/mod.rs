@@ -357,6 +357,10 @@ pub struct LiveSession {
     /// background tasks, dev servers, processes), oldest first. Shared, so
     /// a view can hold them for a frame without copying what they printed.
     pub activities: Arc<Vec<agent::activity::ActivityInfo>>,
+    /// Synthetic sub-agent activities for this chat's delegated children.
+    /// Built from the real child conversations for display and status; never
+    /// persisted as provider activities.
+    pub delegated: Arc<Vec<agent::activity::ActivityInfo>>,
     /// The chats the user lets its agent see besides this one.
     pub linked: HashSet<String>,
     /// Whether canonical history older than the loaded entries exists.
@@ -402,6 +406,7 @@ impl LiveSession {
             handovers: HashMap::new(),
             brought: HashMap::new(),
             activities: Arc::default(),
+            delegated: Arc::default(),
             linked: HashSet::new(),
             has_older: false,
             oldest_seq: None,
@@ -455,6 +460,7 @@ impl LiveSession {
             || self
                 .activities
                 .iter()
+                .chain(self.delegated.iter())
                 .any(|activity| activity.status.is_active())
             || self
                 .handoff
@@ -668,6 +674,8 @@ pub struct ChatStore {
     /// The chats agents started since openAE was opened, and how many.
     started: Vec<Started>,
     agents_started: usize,
+    /// Parents currently blocked in a wait tool, by conversation.
+    delegation_waits: HashMap<String, delegations::WaitMark>,
     /// Tabs agents asked for while no window showed the project, and the
     /// conversation of each.
     kept_tabs: Vec<(String, crate::agent_tools::Opening)>,
@@ -693,6 +701,7 @@ mod away;
 mod calls;
 mod connect;
 mod database;
+mod delegations;
 mod events;
 mod folders;
 mod handoff;
@@ -726,6 +735,8 @@ use state::{Chat, Chats, Providers};
 pub use unsent::{PutAway, Standing};
 
 pub(crate) use connect::wait_for_ends;
+pub use delegations::{DelegationPhase, DelegationRun, DelegationSummary};
+pub(crate) use delegations::{DelegationRequest, SpawnedDelegation, access_word, parse_access};
 
 impl Drop for ChatStore {
     fn drop(&mut self) {
@@ -780,6 +791,7 @@ impl ChatStore {
             asked_activity: None,
             started: Vec::new(),
             agents_started: 0,
+            delegation_waits: HashMap::new(),
             kept_tabs: Vec::new(),
             ticker_task: None,
             refresh_count: 0,
@@ -788,6 +800,7 @@ impl ChatStore {
         // It says which tabs come back, so the window waits for it, unless it
         // was read ahead.
         this.read_lists_now();
+        this.reconcile_delegations_on_open();
         this
     }
 

@@ -8,6 +8,7 @@
 //! is a chat there, an execution a turn and a handoff a switch.
 
 mod conversations;
+mod delegations;
 mod discovery;
 mod drafts;
 mod executions;

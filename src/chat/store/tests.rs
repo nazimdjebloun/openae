@@ -2915,6 +2915,7 @@ fn a_separate_permission_axis_is_offered_and_staged_independently(cx: &mut TestA
                     mode: Some("plan".to_owned()),
                     permission: Some("always-approve".to_owned()),
                     place: None,
+                    delegated: false,
                 },
                 cx,
             );

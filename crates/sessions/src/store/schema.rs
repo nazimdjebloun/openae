@@ -40,6 +40,10 @@ pub(super) const MIGRATIONS: &[Migration] = &[
         version: 2,
         sql: include_str!("../../migrations/unreleased/0002_permissions.sql"),
     },
+    Migration {
+        version: 3,
+        sql: include_str!("../../migrations/unreleased/0003_delegations.sql"),
+    },
 ];
 
 /// Marks a file as openAE's: "oAE1".

@@ -790,6 +790,10 @@ impl ChatStore {
 
     /// Stops the running turn.
     pub fn interrupt(&mut self, conversation_id: &str, cx: &mut Context<Self>) {
+        // Stopping the parent stops what it delegated, and a wait in flight
+        // no longer describes it.
+        self.end_delegation_wait(conversation_id);
+        self.cancel_delegations_of(conversation_id, cx);
         // Still waiting for its provider: taking the message back is all
         // there is to stop.
         if !self.handoff_preparing(conversation_id)
