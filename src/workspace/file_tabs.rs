@@ -425,8 +425,36 @@ impl Workspace {
         tab::kind_of(&self.panel(panel, cx)?, cx)
     }
 
+    /// Asks for a line number and puts the active file tab's caret on it.
+    pub(super) fn go_to_line_prompt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !matches!(self.active_kind(cx), Some(TabKind::File(_))) {
+            return;
+        }
+        let this = cx.weak_entity();
+        crate::ui::text_prompt(
+            window,
+            cx,
+            "Go to line",
+            "Go",
+            vec![crate::ui::PromptField::new("Line").placeholder("Line number")],
+            move |values, window, cx| {
+                let Some(line) = values
+                    .first()
+                    .and_then(|value| value.trim().parse::<u32>().ok())
+                    .filter(|line| *line > 0)
+                else {
+                    return;
+                };
+                this.update(cx, |this, cx| {
+                    this.goto_line_in_active(Some(line), window, cx);
+                })
+                .ok();
+            },
+        );
+    }
+
     /// Puts the active file tab's caret on `line` (1-based), if given.
-    fn goto_line_in_active(
+    pub(super) fn goto_line_in_active(
         &mut self,
         line: Option<u32>,
         window: &mut Window,

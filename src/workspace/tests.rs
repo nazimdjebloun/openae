@@ -717,3 +717,15 @@ fn file_tree_open_beside_splits_the_active_pane(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(layout(&workspace, cx).len(), 2);
 }
+
+#[gpui_kit::test]
+fn reopen_closed_tab_opens_the_last_closed_file(cx: &mut TestAppContext) {
+    let (workspace, cx, dir) = open_workspace(cx);
+    open_files(&workspace, cx, dir.path());
+    assert_eq!(tab_count(&workspace, cx), 3);
+    dispatch(cx, Box::new(crate::commands::CloseTab));
+    assert_eq!(tab_count(&workspace, cx), 2);
+    dispatch(cx, Box::new(crate::commands::ReopenClosedTab));
+    assert_eq!(tab_count(&workspace, cx), 3);
+    assert!(layout(&workspace, cx)[0].contains(&"c.txt".to_owned()));
+}

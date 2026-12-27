@@ -18,6 +18,7 @@ use crate::chat::ChatPanel;
 use crate::editor::file_panel::{FileAsks, FilePanel};
 use crate::gallery::Gallery;
 use crate::git::diff_panel::{DiffPanel, DiffTarget};
+use crate::git::history_panel::HistoryPanel;
 use crate::tab::{self, TabActivated, TabKind};
 use crate::terminals::{self, TerminalPanel};
 
@@ -385,6 +386,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let active = self.active_pane(cx);
+        self.remember_closed(panel, cx);
         self.remove_panel(panel, window, cx);
         // Stay in the same pane while it lasts.
         self.active_panel = active.and_then(|active| {
@@ -395,6 +397,161 @@ impl Workspace {
         });
         self.focus_active(window, cx);
         cx.notify();
+    }
+
+    /// Keeps a light record of the tab being closed so it can be reopened.
+    fn remember_closed(&mut self, panel: PanelId, cx: &App) {
+        let Some(view) = self.panel(panel, cx) else {
+            return;
+        };
+        let closed = if let Some(chat) = view.as_any().downcast_ref::<Entity<ChatPanel>>() {
+            let conversation_id = chat.read(cx).conversation_id().to_owned();
+            self.chats
+                .read(cx)
+                .has_conversation(&conversation_id)
+                .then(|| super::ClosedTab::Chat {
+                    conversation_id,
+                    title: tab::face(&view, cx).0.to_string(),
+                })
+        } else if let Some(history) = view.as_any().downcast_ref::<Entity<HistoryPanel>>() {
+            Some(super::ClosedTab::History(history.read(cx).scope().clone()))
+        } else {
+            match tab::kind_of(&view, cx) {
+                Some(TabKind::File(id)) => self.document_path(id, cx).map(super::ClosedTab::File),
+                Some(TabKind::Diff(id, source)) => self
+                    .document_path(id, cx)
+                    .map(|path| super::ClosedTab::Diff(DiffTarget::new(path, source))),
+                _ => None,
+            }
+        };
+        if let Some(closed) = closed {
+            self.closed_tabs.push(closed);
+            if self.closed_tabs.len() > 20 {
+                self.closed_tabs.remove(0);
+            }
+        }
+    }
+
+    /// Reopens the tab closed last, skipping any whose file or chat is gone.
+    pub(super) fn reopen_closed_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        while let Some(closed) = self.closed_tabs.pop() {
+            match closed {
+                super::ClosedTab::File(path) => {
+                    self.open_file(&path, window, cx);
+                    return;
+                }
+                super::ClosedTab::Diff(target) => {
+                    self.open_diff(target, window, cx);
+                    return;
+                }
+                super::ClosedTab::History(scope) => {
+                    self.open_history_tab(scope, None, window, cx);
+                    return;
+                }
+                super::ClosedTab::Chat {
+                    conversation_id,
+                    title,
+                } => {
+                    if self.chats.read(cx).has_conversation(&conversation_id) {
+                        self.open_chat_tab(conversation_id, title, window, cx);
+                        return;
+                    }
+                }
+            }
+        }
+    }
+
+    /// Closes every tab of `keep`'s pane but itself.
+    pub(super) fn close_other_tabs(
+        &mut self,
+        keep: PanelId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(pane) = self
+            .panes(cx)
+            .into_iter()
+            .find(|pane| pane.panels.contains(&keep))
+        else {
+            return;
+        };
+        let panels = pane
+            .panels
+            .into_iter()
+            .filter(|panel| *panel != keep)
+            .collect();
+        self.close_tabs_asking(panels, window, cx);
+    }
+
+    /// Closes every tab after `anchor` in its pane.
+    pub(super) fn close_tabs_to_right(
+        &mut self,
+        anchor: PanelId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(pane) = self
+            .panes(cx)
+            .into_iter()
+            .find(|pane| pane.panels.contains(&anchor))
+        else {
+            return;
+        };
+        let Some(at) = pane.panels.iter().position(|panel| *panel == anchor) else {
+            return;
+        };
+        self.close_tabs_asking(pane.panels[at + 1..].to_vec(), window, cx);
+    }
+
+    /// Closes `panels`, asking once when any holds something unsaved.
+    fn close_tabs_asking(
+        &mut self,
+        panels: Vec<PanelId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if panels.is_empty() {
+            return;
+        }
+        let lost = panels
+            .iter()
+            .filter(|panel| {
+                self.panel(**panel, cx)
+                    .and_then(|panel| tab::unsaved(&panel, cx))
+                    .is_some()
+            })
+            .count();
+        if lost == 0 {
+            for panel in panels {
+                self.close_now(panel, window, cx);
+            }
+            return;
+        }
+        let body = match lost {
+            1 => "One tab holds something unsent, unsaved or still running. It will be lost."
+                .to_owned(),
+            count => format!(
+                "{count} tabs hold something unsent, unsaved or still running. It will be lost."
+            ),
+        };
+        let this = cx.weak_entity();
+        crate::ui::confirm(
+            window,
+            cx,
+            "Close tabs?",
+            body,
+            "Close",
+            true,
+            move |window, cx| {
+                let panels = panels.clone();
+                this.update(cx, |this, cx| {
+                    for panel in panels {
+                        this.close_now(panel, window, cx);
+                    }
+                })
+                .ok();
+            },
+        );
     }
 
     /// The open tabs that hold something unsaved.

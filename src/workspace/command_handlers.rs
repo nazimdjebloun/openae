@@ -7,12 +7,12 @@ use gpui_kit::{Div, Focusable, Window};
 
 use crate::commands::{
     CloseAllTabs, CloseTab, CollapseFolders, CommandPalette, DismissCommandPalette, FocusPane1,
-    FocusPane2, FocusPane3, MoveTabToNextPane, NewBrowserTab, NewChat, NewTerminal, NextTab,
-    OpenDesignSystem, OpenDiff, OpenFolder, OpenLatestRun, OpenRepositoryOverview, OpenSettings,
-    OpenUsage, PreviousTab, RefreshSourceControl, ShowChats, ShowExplorer, ShowFileHistory,
-    ShowGitHub, ShowGitHubCi, ShowHistory, ShowLineCommit, ShowSourceControl, ShowWorktrees,
-    SplitDown, SplitRight, StageAll, ToggleDiffMode, ToggleDiffWrap, ToggleInlineBlame,
-    TogglePreview, ToggleSidebar, UnstageAll,
+    FocusPane2, FocusPane3, GoToLine, MoveTabToNextPane, NewBrowserTab, NewChat, NewTerminal,
+    NextTab, OpenDesignSystem, OpenDiff, OpenFolder, OpenLatestRun, OpenRepositoryOverview,
+    OpenSettings, OpenUsage, PreviousTab, RefreshSourceControl, ReopenClosedTab, RevealActiveFile,
+    ShowChats, ShowExplorer, ShowFileHistory, ShowGitHub, ShowGitHubCi, ShowHistory,
+    ShowLineCommit, ShowSourceControl, ShowWorktrees, SplitDown, SplitRight, StageAll,
+    ToggleDiffMode, ToggleDiffWrap, ToggleInlineBlame, TogglePreview, ToggleSidebar, UnstageAll,
 };
 use crate::git::repo_store::GitWrite;
 use crate::github::panel::GitHubTab;
@@ -114,6 +114,17 @@ impl Workspace {
             this.rail_tooltip_key = this.rail_tooltip_key.wrapping_add(1);
             cx.notify();
             crate::usage::open(window, this.settings.clone(), cx);
+        }))
+        .on_action(cx.listener(|this, _: &ReopenClosedTab, window, cx| {
+            this.reopen_closed_tab(window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &GoToLine, window, cx| {
+            this.go_to_line_prompt(window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &RevealActiveFile, window, cx| {
+            if let Some(path) = this.active_file_path(cx) {
+                this.reveal(&path, window, cx);
+            }
         }))
         .on_action(cx.listener(|this, _: &ShowExplorer, window, cx| {
             this.show_panel(Panel::Files, window, cx);

@@ -6,8 +6,9 @@ use gpui_kit::{App, Menu, MenuItem, OsAction, SystemMenuType, Window};
 
 use crate::commands::{
     CloseTab, CommandPalette, Hide, HideOthers, Minimize, NewBrowserTab, NewChat, NewTerminal,
-    NextTab, OpenFolder, OpenSettings, OpenUsage, PreviousTab, Quit, ShowChats, ShowExplorer,
-    ShowGitHub, ShowSourceControl, ShowWorktrees, SplitDown, SplitRight, ToggleSidebar, Zoom,
+    NextTab, OpenFolder, OpenSettings, OpenUsage, PreviousTab, Quit, ReopenClosedTab, ShowChats,
+    ShowExplorer, ShowGitHub, ShowSourceControl, ShowWorktrees, SplitDown, SplitRight,
+    ToggleSidebar, Zoom,
 };
 
 /// Puts the menus in the menu bar, and answers those that are about openAE as
@@ -55,6 +56,7 @@ fn menus() -> [Menu; 5] {
             MenuItem::action("Open Folder\u{2026}", OpenFolder),
             MenuItem::separator(),
             MenuItem::action("Close Tab", CloseTab),
+            MenuItem::action("Reopen Closed Tab", ReopenClosedTab),
         ]),
         // The system's own dialogs take these keys from here.
         Menu::new("Edit").items([

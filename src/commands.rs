@@ -69,6 +69,12 @@ actions!(
         OpenUsage,
         /// Close the active pane's displayed tab.
         CloseTab,
+        /// Reopen the tab closed last.
+        ReopenClosedTab,
+        /// Put the caret on a line of the active file tab.
+        GoToLine,
+        /// Show the active file in the explorer.
+        RevealActiveFile,
         /// In the active pane, focus the tab to the right of the displayed one.
         NextTab,
         /// In the active pane, focus the tab to the left of the displayed one.
@@ -190,7 +196,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         action: boxed::<NewTerminal>,
         label: "New terminal",
         group: "Terminal",
-        default_keys: &["ctrl-shift-t"],
+        default_keys: &["ctrl-shift-`"],
     },
     CommandSpec {
         action: boxed::<NewBrowserTab>,
@@ -257,6 +263,24 @@ pub const COMMANDS: &[CommandSpec] = &[
         label: "Close tab",
         group: "Tabs",
         default_keys: &["ctrl-w", "ctrl-f4"],
+    },
+    CommandSpec {
+        action: boxed::<ReopenClosedTab>,
+        label: "Reopen closed tab",
+        group: "Tabs",
+        default_keys: &["ctrl-shift-t"],
+    },
+    CommandSpec {
+        action: boxed::<GoToLine>,
+        label: "Go to line…",
+        group: "View",
+        default_keys: &["ctrl-g"],
+    },
+    CommandSpec {
+        action: boxed::<RevealActiveFile>,
+        label: "Reveal active file in explorer",
+        group: "Explorer",
+        default_keys: &[],
     },
     CommandSpec {
         action: boxed::<NextTab>,

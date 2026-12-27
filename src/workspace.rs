@@ -69,6 +69,18 @@ pub fn dispatch<A: Action + Clone>(action: A) -> impl Fn(&ClickEvent, &mut Windo
     move |_, window, cx| window.dispatch_action(action.boxed_clone(), cx)
 }
 
+/// A tab the window closed, kept so the last one can be opened again.
+#[derive(Clone)]
+enum ClosedTab {
+    File(PathBuf),
+    Diff(DiffTarget),
+    History(crate::git::history_panel::HistoryScope),
+    Chat {
+        conversation_id: String,
+        title: String,
+    },
+}
+
 /// Which list the sidebar shows.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Panel {
@@ -201,6 +213,8 @@ pub struct Workspace {
     returning: kept::Returning,
     /// The open menu of a tab.
     tab_menu: Option<tab_menu::TabMenu>,
+    /// Recently closed tabs, newest last, for reopening.
+    closed_tabs: Vec<ClosedTab>,
     /// What agents call the tabs, and which they opened.
     agent_tabs: agent_tabs::AgentTabs,
     /// Held by the workspace root, so commands reach it even when nothing
@@ -687,6 +701,7 @@ impl Workspace {
             kept,
             returning: kept::Returning::new(returning.into()),
             tab_menu: None,
+            closed_tabs: Vec::new(),
             agent_tabs: agent_tabs::AgentTabs::default(),
             focus,
             palette: None,

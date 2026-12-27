@@ -38,6 +38,24 @@ impl Workspace {
     ) {
         let link = self.tab_link(panel, cx);
         let chat = self.chat_to_add_to(panel, cx);
+        let file_path = self
+            .panel(panel, cx)
+            .and_then(|view| match tab::kind_of(&view, cx)? {
+                TabKind::File(id) | TabKind::Diff(id, _) => self.document_path(id, cx),
+                TabKind::History => None,
+            });
+        let (has_others, has_right) = self
+            .panes(cx)
+            .into_iter()
+            .find(|pane| pane.panels.contains(&panel))
+            .map_or((false, false), |pane| {
+                let at = pane.panels.iter().position(|item| *item == panel);
+                (
+                    pane.panels.len() > 1,
+                    at.is_some_and(|at| at + 1 < pane.panels.len()),
+                )
+            });
+        let has_file = file_path.is_some();
         let this = cx.weak_entity();
         let menu = cx.new(|cx| {
             let mut menu = ActionMenu::new(cx);
@@ -56,6 +74,46 @@ impl Workspace {
                         cx.write_to_clipboard(ClipboardItem::new_string(link.to_string()));
                     })
                     .rule();
+            }
+            if let Some(path) = file_path {
+                let copied = path.display().to_string();
+                menu = menu.action(IconName::Copy, "Copy path", move |_, cx| {
+                    cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
+                });
+                let this = this.clone();
+                menu = menu.action(
+                    IconName::FolderOpen,
+                    "Reveal in explorer",
+                    move |window, cx| {
+                        this.update(cx, |this, cx| this.reveal(&path, window, cx))
+                            .ok();
+                    },
+                );
+            }
+            if has_file {
+                menu = menu.rule();
+            }
+            if has_others || has_right {
+                if has_others {
+                    let this = this.clone();
+                    menu = menu.action(IconName::X, "Close other tabs", move |window, cx| {
+                        this.update(cx, |this, cx| {
+                            this.close_other_tabs(panel, window, cx);
+                        })
+                        .ok();
+                    });
+                }
+                if has_right {
+                    let this = this.clone();
+                    menu =
+                        menu.action(IconName::X, "Close tabs to the right", move |window, cx| {
+                            this.update(cx, |this, cx| {
+                                this.close_tabs_to_right(panel, window, cx);
+                            })
+                            .ok();
+                        });
+                }
+                menu = menu.rule();
             }
             menu.action(IconName::X, "Close", move |window, cx| {
                 this.update(cx, |this, cx| this.close_panel(panel, window, cx))
