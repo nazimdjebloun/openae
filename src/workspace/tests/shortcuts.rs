@@ -5,7 +5,10 @@ use std::path::Path;
 
 use gpui_kit::component::command::CommandState;
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{Entity, FocusHandle, Focusable as _, TestAppContext, VisualTestContext};
+use gpui_kit::{
+    Entity, FocusHandle, Focusable as _, Modifiers, MouseButton, TestAppContext, VisualTestContext,
+    point, px,
+};
 
 use super::super::{Panel, Workspace};
 use super::{
@@ -189,6 +192,22 @@ fn rail_buttons_switch_panels_and_title_button_toggles_sidebar(cx: &mut TestAppC
     cx.update(|window, cx| window.click("toggle-sidebar", cx));
     assert!(!read(&workspace, cx, |ws, _| ws.sidebar_open));
     cx.update(|window, cx| window.click("toggle-sidebar", cx));
+    assert!(read(&workspace, cx, |ws, _| ws.sidebar_open));
+}
+
+#[gpui_kit::test]
+fn a_title_button_keeps_its_click_with_a_slight_drift(cx: &mut TestAppContext) {
+    let (workspace, cx, _dir) = open_workspace(cx);
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    let at = cx.update(|window, _| window.find("toggle-sidebar").bounds().center());
+    let drift = point(at.x + px(1.), at.y);
+    cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_move(drift, Some(MouseButton::Left), Modifiers::none());
+    cx.simulate_mouse_up(drift, MouseButton::Left, Modifiers::none());
+    assert!(!read(&workspace, cx, |ws, _| ws.sidebar_open));
+    cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_move(drift, Some(MouseButton::Left), Modifiers::none());
+    cx.simulate_mouse_up(drift, MouseButton::Left, Modifiers::none());
     assert!(read(&workspace, cx, |ws, _| ws.sidebar_open));
 }
 

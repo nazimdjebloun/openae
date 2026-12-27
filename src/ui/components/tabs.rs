@@ -129,7 +129,6 @@ pub fn tab(
         .items_center()
         .rounded(radius::MENU)
         .text_size(text::sm())
-        .truncate()
         .cursor_pointer()
         .focus_visible(|tab| tab.border_1().border_color(color::accent()))
         .tooltip({

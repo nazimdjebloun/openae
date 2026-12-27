@@ -9,18 +9,19 @@ use std::rc::Rc;
 use gpui_kit::base::motion as ui_motion;
 use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{Icon, Sizable as _, h_flex};
+use gpui_kit::component::{Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Action, AnyElement, App, ClickEvent, Div, ElementId, FontWeight, Hsla, IntoElement, RenderOnce,
-    Rgba, Role, SharedString, Stateful, TestSupportExt as _, Window, div, px,
+    Action, AnyElement, App, ClickEvent, Div, ElementId, FontWeight, Hsla, IntoElement,
+    MouseButton, RenderOnce, Rgba, Role, SharedString, Stateful, TestSupportExt as _, Window, div,
+    px,
 };
 
 use settings::SidebarSide;
 
 use super::interaction::pressed_fill;
 use crate::ui::runtime;
-use crate::ui::tokens::{color, motion, radius, size};
+use crate::ui::tokens::{color, motion, radius, size, tight};
 
 type OnClick = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
@@ -150,6 +151,10 @@ impl RenderOnce for IconButton {
         let base = div()
             .id(id)
             .test_support()
+            // Own the pointer over the button: in a title bar's drag area the
+            // platform would otherwise hit-test it as caption and start a
+            // window move instead of a click.
+            .occlude()
             .role(Role::Button)
             .aria_label(tooltip.clone())
             .tab_index(0)
@@ -171,6 +176,15 @@ impl RenderOnce for IconButton {
                         cx.notify();
                     }
                 });
+            })
+            // A press belongs to the button, not the window: inside a title
+            // bar it must not turn into a window move on a one-pixel drift.
+            .on_any_mouse_down(|event, window, cx| {
+                window.prevent_default();
+                cx.stop_propagation();
+                if event.button == MouseButton::Left {
+                    gpui_kit::component::GlobalState::suppress_text_selection(cx);
+                }
             })
             .child(icon)
             .tooltip(move |window, cx| tooltip_for(&tooltip, action.as_deref()).build(window, cx));
@@ -309,11 +323,60 @@ pub fn rail_button(
     tip: RailTip,
     state: RailState,
 ) -> Stateful<Div> {
-    rail_slot(
+    rail_button_face(
         id,
         tip,
         state,
         Icon::empty().path(icon).size(size::rail_icon()),
+        false,
+    )
+}
+
+/// The rail's panel buttons stacked in one bordered capsule with short
+/// dividers, an inverted toolbar tray. Open items light up on the accent.
+pub fn rail_tray(id: impl Into<ElementId>, children: Vec<AnyElement>) -> Stateful<Div> {
+    let mut parts = Vec::with_capacity(children.len() * 2);
+    for (ix, child) in children.into_iter().enumerate() {
+        if ix > 0 {
+            parts.push(
+                div()
+                    .w(size::rail_tray_divider())
+                    .h(size::hairline())
+                    .flex_shrink_0()
+                    .my(tight::XXS)
+                    .bg(color::separator())
+                    .into_any_element(),
+            );
+        }
+        parts.push(child);
+    }
+    v_flex()
+        .id(id)
+        .flex_shrink_0()
+        .items_center()
+        .w(size::rail_tray())
+        .p(tight::XXS)
+        .rounded(radius::LG)
+        .bg(color::panel())
+        .border_1()
+        .border_color(color::border())
+        .children(parts)
+}
+
+/// A [`rail_button`] for the panel capsule: a rounded row that fills the
+/// capsule's inside, with an accent-tinted fill and icon while open.
+pub fn rail_tray_button(
+    id: impl Into<ElementId>,
+    icon: &'static str,
+    tip: RailTip,
+    state: RailState,
+) -> Stateful<Div> {
+    rail_button_face(
+        id,
+        tip,
+        state,
+        Icon::empty().path(icon).size(size::rail_icon()),
+        true,
     )
 }
 
@@ -385,6 +448,16 @@ pub fn rail_slot(
     state: RailState,
     content: impl IntoElement,
 ) -> Stateful<Div> {
+    rail_button_face(id, tip, state, content, false)
+}
+
+fn rail_button_face(
+    id: impl Into<ElementId>,
+    tip: RailTip,
+    state: RailState,
+    content: impl IntoElement,
+    in_tray: bool,
+) -> Stateful<Div> {
     let RailTip {
         label,
         action,
@@ -392,6 +465,7 @@ pub fn rail_slot(
         shown,
     } = tip;
     let icon_color = match state {
+        RailState::Open if in_tray => color::accent(),
         RailState::Open => color::text(),
         // Secondary, not tertiary: at rail size the tertiary grey
         // nearly vanished into the panel in both appearances.
@@ -409,7 +483,7 @@ pub fn rail_slot(
         .items_center()
         .justify_center()
         .size(size::rail_button())
-        .rounded(radius::MD)
+        .rounded(if in_tray { radius::MENU } else { radius::MD })
         .text_color(icon_color)
         .when(state != RailState::Off, |button| {
             button
@@ -419,6 +493,7 @@ pub fn rail_slot(
                 .active(|button| button.bg(color::pressed()))
         })
         .map(|button| match state {
+            RailState::Open if in_tray => button.bg(Hsla::from(color::accent()).opacity(0.16)),
             RailState::Open => button.bg(color::selected()),
             RailState::Rest => {
                 button.hover(|button| button.bg(color::hover()).text_color(color::text()))

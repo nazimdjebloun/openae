@@ -19,8 +19,8 @@ use gpui_kit::component::{IconName, h_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AbsoluteLength, AnyElement, AnyView, App, Div, ElementId, EntityId, MouseButton, Pixels, Point,
-    ScrollHandle, SharedString, Stateful, StyleRefinement, Window, div, px,
+    AnyElement, AnyView, App, Div, DragMoveEvent, ElementId, Entity, EntityId, MouseButton, Pixels,
+    Point, ScrollHandle, SharedString, Stateful, StyleRefinement, Window, div, px,
 };
 
 use super::icon_button::icon_button;
@@ -87,11 +87,75 @@ impl DockAreaRenderer for OpenAeDockSkin {
     }
 }
 
-/// A pane's strip state, kept across frames: where it is scrolled to, and the
-/// tab it last scrolled into view.
+/// A pane's strip state, kept across frames: where it is scrolled to, the
+/// tab it last scrolled into view, and where a dragged tab would land.
 struct PaneStrip {
     scroll: ScrollHandle,
     revealed: Option<EntityId>,
+    /// The active drag session and the panel index it would insert before.
+    drop_at: Option<(u64, usize)>,
+}
+
+fn pane_strip(window: &mut Window, node: u64, cx: &mut App) -> Entity<PaneStrip> {
+    window.use_keyed_state(("pane-strip", node), cx, |_, _| PaneStrip {
+        scroll: ScrollHandle::new(),
+        revealed: None,
+        drop_at: None,
+    })
+}
+
+/// Shows the insertion line at `drop_at`, or hides it with `None`, redrawing
+/// only when it changed.
+fn mark_drop(
+    strip: &Entity<PaneStrip>,
+    drop_at: Option<(u64, usize)>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let moved = strip.update(cx, |strip, _| {
+        let moved = strip.drop_at != drop_at;
+        strip.drop_at = drop_at;
+        moved
+    });
+    if moved {
+        window.refresh();
+    }
+}
+
+/// The index to hand `drop_panel` so the panel lands before `boundary` in the
+/// group's panel list, accounting for the dragged panel leaving it.
+fn insertion_index(group: &TabGroupContext, drag: &DragPanel, boundary: usize, cx: &App) -> usize {
+    let panels = group.panels();
+    let boundary = boundary.min(panels.len());
+    if drag.source() == group.node()
+        && let Some(source) = panels
+            .iter()
+            .position(|panel| panel.panel_id(cx) == drag.panel())
+        && source < boundary
+    {
+        boundary - 1
+    } else {
+        boundary
+    }
+}
+
+/// The vertical separator in the accent color, standing in the gap where the
+/// dragged tab will land.
+fn drop_line(first: bool) -> impl IntoElement {
+    div()
+        .absolute()
+        .top(space::s1())
+        .bottom(space::s1())
+        .w(size::drop_edge())
+        .rounded(radius::XS)
+        .bg(color::accent())
+        .map(|line| {
+            if first {
+                line.left(px(0.))
+            } else {
+                line.left(-size::drop_edge())
+            }
+        })
 }
 
 /// The slot to scroll to so the tab at `slot` lands clear of the strip's end
@@ -128,8 +192,18 @@ impl TabGroupRenderer for OpenAeDockSkin {
         div().id(("pane", group.node().as_u64()))
     }
 
-    fn content_frame(&self, _: &TabGroupContext, _: &mut Window, _: &mut App) -> Stateful<Div> {
-        div().id("pane-content").relative()
+    fn content_frame(&self, group: &TabGroupContext, _: &mut Window, _: &mut App) -> Stateful<Div> {
+        let node = group.node().as_u64();
+        // Moving off the strip into the content leaves no tab insertion line.
+        div()
+            .id("pane-content")
+            .relative()
+            .on_drag_move::<DragPanel>(move |event, window, cx| {
+                if event.bounds.contains(&event.event.position) {
+                    let strip = pane_strip(window, node, cx);
+                    mark_drop(&strip, None, window, cx);
+                }
+            })
     }
 
     fn render_tab_bar(
@@ -139,10 +213,7 @@ impl TabGroupRenderer for OpenAeDockSkin {
         cx: &mut App,
     ) -> AnyElement {
         let node = group.node().as_u64();
-        let strip = window.use_keyed_state(("pane-strip", node), cx, |_, _| PaneStrip {
-            scroll: ScrollHandle::new(),
-            revealed: None,
-        });
+        let strip = pane_strip(window, node, cx);
 
         // Bring the displayed tab into view when it changes.
         let displayed = group.active_panel().map(|panel| panel.view().entity_id());
@@ -153,7 +224,8 @@ impl TabGroupRenderer for OpenAeDockSkin {
             .filter(|(_, panel)| panel.visible(cx))
             .map(|(ix, _)| ix)
             .collect();
-        let scroll = strip.update(cx, |strip, _| {
+        let has_drag = cx.has_active_drag();
+        let (scroll, drop_at) = strip.update(cx, |strip, _| {
             if strip.revealed != displayed {
                 strip.revealed = displayed;
                 if let Some(slot) = visible.iter().position(|ix| *ix == group.active_ix()) {
@@ -162,17 +234,38 @@ impl TabGroupRenderer for OpenAeDockSkin {
                         .scroll_to_item(clear_of_fades(&strip.scroll, slot, visible.len()));
                 }
             }
-            strip.scroll.clone()
+            (
+                strip.scroll.clone(),
+                has_drag.then_some(strip.drop_at).flatten(),
+            )
         });
+        let line_at =
+            drop_at.and_then(|(_, boundary)| visible.iter().copied().find(|ix| *ix >= boundary));
 
         let group = Rc::new(group.clone());
         let tabs: Vec<AnyElement> = visible
             .iter()
-            .map(|ix| self.render_tab(&group, *ix, displayed, cx))
+            .enumerate()
+            .map(|(slot, ix)| {
+                self.render_tab(
+                    &group,
+                    *ix,
+                    displayed,
+                    line_at == Some(*ix),
+                    slot == 0,
+                    &strip,
+                    cx,
+                )
+            })
             .collect();
         let shown = group.active_panel().map(|panel| panel.panel_id(cx));
         let new = (self.new_tab)(shown);
-        let after = vec![drop_space(&group).children(new).into_any_element()];
+        let line_at_end = drop_at.is_some() && line_at.is_none();
+        let after = vec![
+            drop_space(&group, line_at_end, &strip)
+                .children(new)
+                .into_any_element(),
+        ];
         tab_strip(("pane-tabs", node), &scroll, tabs, after, window, cx).into_any_element()
     }
 
@@ -218,6 +311,9 @@ impl OpenAeDockSkin {
         group: &Rc<TabGroupContext>,
         ix: usize,
         displayed: Option<EntityId>,
+        line: bool,
+        first: bool,
+        strip: &Entity<PaneStrip>,
         cx: &App,
     ) -> AnyElement {
         let panel = group.panels()[ix].clone();
@@ -284,16 +380,39 @@ impl OpenAeDockSkin {
             })
             .when(group.is_droppable(), |tab| {
                 let group = group.clone();
-                tab.drag_over::<DragPanel>(|mut tab, _, _, _| {
-                    // A bar on the tab's leading edge: the dropped tab goes
-                    // in front of this one.
-                    tab.border_widths.left = Some(AbsoluteLength::from(size::drop_edge()));
-                    tab.border_color(color::drop_edge())
-                })
+                let drag_strip = strip.clone();
+                let strip = strip.clone();
+                tab.on_drag_move::<DragPanel>(
+                    move |event: &DragMoveEvent<DragPanel>, window, cx| {
+                        if !event.bounds.contains(&event.event.position) {
+                            return;
+                        }
+                        // Dropping on the left half puts the tab before this
+                        // one; the right half goes after it.
+                        let boundary = if event.event.position.x < event.bounds.center().x {
+                            ix
+                        } else {
+                            ix + 1
+                        };
+                        let session = event.drag(cx).drag_session_id();
+                        mark_drop(&drag_strip, Some((session, boundary)), window, cx);
+                    },
+                )
                 .on_drop(move |drag: &DragPanel, window, cx| {
-                    group.drop_panel(drag.clone(), Some(ix), true, window, cx);
+                    let boundary = strip.update(cx, |strip, _| {
+                        strip
+                            .drop_at
+                            .and_then(|(session, boundary)| {
+                                (session == drag.drag_session_id()).then_some(boundary)
+                            })
+                            .unwrap_or(ix)
+                    });
+                    mark_drop(&strip, None, window, cx);
+                    let target = insertion_index(&group, drag, boundary, cx);
+                    group.drop_panel(drag.clone(), Some(target), true, window, cx);
                 })
             })
+            .when(line, |tab| tab.child(drop_line(first)))
             .into_any_element()
     }
 }
@@ -301,11 +420,13 @@ impl OpenAeDockSkin {
 /// Room after the last tab, so a tab can be dropped at the end of the strip.
 /// The buttons for new tabs are at its far end, and as good a place to drop
 /// one. It never gets narrower than they are: the tabs scroll instead.
-fn drop_space(group: &Rc<TabGroupContext>) -> Stateful<Div> {
+fn drop_space(group: &Rc<TabGroupContext>, line: bool, strip: &Entity<PaneStrip>) -> Stateful<Div> {
     let node = group.node();
     let last = group.panels().len().saturating_sub(1);
+    let boundary = group.panels().len();
     h_flex()
         .id("tab-drop-space")
+        .relative()
         .gap(px(2.))
         .items_center()
         .justify_end()
@@ -317,15 +438,24 @@ fn drop_space(group: &Rc<TabGroupContext>) -> Stateful<Div> {
         .rounded(radius::MENU)
         .when(group.is_droppable(), |space| {
             let group = group.clone();
+            let drag_strip = strip.clone();
+            let strip = strip.clone();
             space
-                .drag_over::<DragPanel>(|space, _, _, _| space.bg(color::drop()))
+                .on_drag_move::<DragPanel>(move |event: &DragMoveEvent<DragPanel>, window, cx| {
+                    if event.bounds.contains(&event.event.position) {
+                        let session = event.drag(cx).drag_session_id();
+                        mark_drop(&drag_strip, Some((session, boundary)), window, cx);
+                    }
+                })
                 .on_drop(move |drag: &DragPanel, window, cx| {
+                    mark_drop(&strip, None, window, cx);
                     // A tab from this pane goes last; one from elsewhere is
                     // appended.
                     let ix = (drag.source() == node).then_some(last);
                     group.drop_panel(drag.clone(), ix, true, window, cx);
                 })
         })
+        .when(line, |space| space.child(drop_line(false)))
 }
 
 /// What follows the pointer while a tab is dragged: a copy of the tab.

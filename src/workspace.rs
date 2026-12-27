@@ -986,15 +986,16 @@ impl Render for Workspace {
             } else {
                 (Some(sidebar), None)
             };
-            // The sidebar-to-content gap is its own setting. `h_full`: `h_flex`
-            // centers its children on the cross axis, so without it the
-            // wrapper would hug its content and the cards would collapse.
+            // The sidebar carries its own gap to the content, scaled with its
+            // open width, so a collapsed sidebar leaves the rail's distance to
+            // the content unchanged instead of adding an empty gap. `h_full`:
+            // `h_flex` centers its children on the cross axis, so without it
+            // the wrapper would hug its content and the cards would collapse.
             let panels = h_flex()
                 .h_full()
                 .flex_1()
                 .min_h_0()
                 .min_w_0()
-                .gap(size::card_gap())
                 .children(left)
                 .child(main)
                 .children(right);

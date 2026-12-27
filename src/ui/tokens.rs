@@ -620,6 +620,15 @@ pub mod size {
     pub fn rail_button() -> Pixels {
         px(36.)
     }
+    /// The bordered capsule around the panel buttons on the rail, sized to
+    /// hold a [`rail_button`] per row with its padding and border.
+    pub fn rail_tray() -> Pixels {
+        px(42.)
+    }
+    /// The short divider between the panel buttons inside the rail capsule.
+    pub fn rail_tray_divider() -> Pixels {
+        px(16.)
+    }
     /// The dot on a rail button that has something to show.
     pub fn rail_dot() -> Pixels {
         px(7.)

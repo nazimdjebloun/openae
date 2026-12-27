@@ -99,9 +99,12 @@ impl Workspace {
             } else {
                 "Show sidebar"
             };
+            let this = cx.entity().downgrade();
             ui::icon_button("toggle-sidebar", icon, label)
                 .action(Box::new(crate::commands::ToggleSidebar))
-                .on_click(crate::workspace::dispatch(crate::commands::ToggleSidebar))
+                .on_click(move |_, _, cx| {
+                    this.update(cx, |this, cx| this.toggle_sidebar(cx)).ok();
+                })
         });
         // Clear, so the window tint shows through evenly up to the top edge.
         TitleBar::new().bg(hsla(0., 0., 0., 0.)).child(

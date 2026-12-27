@@ -58,7 +58,7 @@ pub use file_icon::{file_icon, folder_icon, set_scale as set_icon_scale, svg_ima
 pub use git_mark::{git_color, git_mark};
 pub use icon_button::{
     IconButton, RailState, RailTip, icon_button, icon_menu_button, icon_tray, rail_button,
-    rail_count, rail_dot, rail_mark, rail_slot, toggle_button,
+    rail_count, rail_dot, rail_mark, rail_slot, rail_tray, rail_tray_button, toggle_button,
 };
 pub use interaction::InteractionExt;
 pub use lazy_rows::lazy_rows;

@@ -7,7 +7,7 @@ use gpui_kit::component::{IconName, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Action, Animation, AnimationExt, CursorStyle, Div, Entity, Focusable, MouseButton,
+    Action, Animation, AnimationExt, AnyElement, CursorStyle, Div, Entity, Focusable, MouseButton,
     MouseDownEvent, Pixels, Stateful, StyleRefinement, TestSupportExt, Window, div, px,
 };
 use settings::SidebarSide;
@@ -96,7 +96,7 @@ impl Workspace {
         // Without a project there is nothing for a panel to show.
         if self.project_id.is_none() || self.missing.is_some() {
             let tip = ui::RailTip::new(format!("{} · no project open", panel.name()), key);
-            return ui::rail_button(id, icon, tip, RailState::Off);
+            return ui::rail_tray_button(id, icon, tip, RailState::Off);
         }
         let state = if self.sidebar_open && self.panel == panel {
             RailState::Open
@@ -104,7 +104,7 @@ impl Workspace {
             RailState::Rest
         };
         let tip = ui::RailTip::new(label, key).action(action);
-        ui::rail_button(id, icon, tip, state)
+        ui::rail_tray_button(id, icon, tip, state)
             .on_click(cx.listener(move |this, _, window, cx| this.click_panel(panel, window, cx)))
     }
 
@@ -140,6 +140,57 @@ impl Workspace {
         } else {
             Panel::GitHub.name().to_owned()
         };
+        let panels: Vec<AnyElement> = vec![
+            self.panel_button(
+                "rail-files",
+                "icons/rail-files.svg",
+                Panel::Files,
+                Panel::Files.name().to_owned(),
+                ShowExplorer,
+                cx,
+            )
+            .test_support()
+            .into_any_element(),
+            self.panel_button(
+                "rail-git",
+                "icons/rail-source-control.svg",
+                Panel::SourceControl,
+                git_label,
+                ShowSourceControl,
+                cx,
+            )
+            .when(has_project && changes > 0, |button| {
+                button.child(ui::rail_count(changes, color::rail_count()))
+            })
+            .test_support()
+            .into_any_element(),
+            self.panel_button(
+                "rail-github",
+                "icons/github.svg",
+                Panel::GitHub,
+                github_label,
+                ShowGitHub,
+                cx,
+            )
+            .when(ci_failed, |button| {
+                button.child(ui::rail_dot(color::danger()))
+            })
+            .test_support()
+            .into_any_element(),
+            self.panel_button(
+                "rail-chats",
+                "icons/rail-chat.svg",
+                Panel::Chats,
+                chats_label,
+                ShowChats,
+                cx,
+            )
+            .when(has_project && self.chats_waiting > 0, |button| {
+                button.child(ui::rail_count(self.chats_waiting, color::info()))
+            })
+            .test_support()
+            .into_any_element(),
+        ];
         v_flex()
             .w(size::rail())
             .h_full()
@@ -147,59 +198,7 @@ impl Workspace {
             .items_center()
             .gap(space::s1())
             .pb(space::s1())
-            .child(
-                self.panel_button(
-                    "rail-files",
-                    "icons/rail-files.svg",
-                    Panel::Files,
-                    Panel::Files.name().to_owned(),
-                    ShowExplorer,
-                    cx,
-                )
-                .test_support(),
-            )
-            .child(
-                self.panel_button(
-                    "rail-git",
-                    "icons/rail-source-control.svg",
-                    Panel::SourceControl,
-                    git_label,
-                    ShowSourceControl,
-                    cx,
-                )
-                .when(has_project && changes > 0, |button| {
-                    button.child(ui::rail_count(changes, color::rail_count()))
-                })
-                .test_support(),
-            )
-            .child(
-                self.panel_button(
-                    "rail-github",
-                    "icons/github.svg",
-                    Panel::GitHub,
-                    github_label,
-                    ShowGitHub,
-                    cx,
-                )
-                .when(ci_failed, |button| {
-                    button.child(ui::rail_dot(color::danger()))
-                })
-                .test_support(),
-            )
-            .child(
-                self.panel_button(
-                    "rail-chats",
-                    "icons/rail-chat.svg",
-                    Panel::Chats,
-                    chats_label,
-                    ShowChats,
-                    cx,
-                )
-                .when(has_project && self.chats_waiting > 0, |button| {
-                    button.child(ui::rail_count(self.chats_waiting, color::info()))
-                })
-                .test_support(),
-            )
+            .child(ui::rail_tray("rail-panels", panels))
             .child(
                 // Inset hairline between the panels and the projects.
                 div()
@@ -412,7 +411,9 @@ impl Workspace {
                 )
             });
         let at = move |card: Div, shown: f32| {
+            let gap = size::card_gap() * shown;
             card.w(width * shown)
+                .map(|card| if on_right { card.ml(gap) } else { card.mr(gap) })
                 // Drop the hairline border too once fully closed.
                 .when(shown == 0., |card| card.border_0())
         };
