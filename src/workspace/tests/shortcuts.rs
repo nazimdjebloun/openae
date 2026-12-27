@@ -235,3 +235,34 @@ fn keys_are_declared_in_one_place() {
     assert_eq!(declaring.len(), 1, "{declaring:?}");
     assert!(declaring[0].ends_with("commands.rs"));
 }
+
+#[gpui_kit::test]
+fn ctrl_p_opens_quick_open_and_escape_closes_it(cx: &mut TestAppContext) {
+    let (workspace, cx, _dir) = open_workspace(cx);
+    press(&workspace, cx, workspace_root, "ctrl-p");
+    assert!(read(&workspace, cx, |ws, _| ws.quick_open.is_some()));
+    assert!(read(&workspace, cx, |ws, _| ws.palette.is_none()));
+    cx.update(|window, cx| window.press("escape", cx));
+    cx.run_until_parked();
+    assert!(read(&workspace, cx, |ws, _| ws.quick_open.is_none()));
+}
+
+#[gpui_kit::test]
+fn quick_open_finds_and_opens_a_file(cx: &mut TestAppContext) {
+    let (workspace, cx, _dir) = open_workspace(cx);
+    press(&workspace, cx, workspace_root, "ctrl-p");
+    cx.update(|window, cx| {
+        window.input("a.txt", cx);
+    });
+    cx.run_until_parked();
+    // Wait for the background file walk to land.
+    for _ in 0..20 {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(50));
+        cx.run_until_parked();
+    }
+    cx.update(|window, cx| window.press("enter", cx));
+    cx.run_until_parked();
+    assert_eq!(tab_count(&workspace, cx), 1);
+    assert_eq!(layout(&workspace, cx)[0][0], "a.txt");
+}

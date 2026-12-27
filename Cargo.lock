@@ -412,6 +412,7 @@ dependencies = [
  "github",
  "gpui-kit",
  "host",
+ "ignore",
  "image",
  "lsp-types",
  "notify 8.2.2",

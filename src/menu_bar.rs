@@ -5,9 +5,9 @@ use gpui_kit::component::input;
 use gpui_kit::{App, Menu, MenuItem, OsAction, SystemMenuType, Window};
 
 use crate::commands::{
-    CloseTab, CommandPalette, Hide, HideOthers, Minimize, NewBrowserTab, NewChat, NewTerminal,
-    NextTab, OpenFolder, OpenSettings, OpenUsage, PreviousTab, Quit, ReopenClosedTab, ShowChats,
-    ShowExplorer, ShowGitHub, ShowSourceControl, ShowWorktrees, SplitDown, SplitRight,
+    CloseTab, CommandPalette, GoToFile, Hide, HideOthers, Minimize, NewBrowserTab, NewChat,
+    NewTerminal, NextTab, OpenFolder, OpenSettings, OpenUsage, PreviousTab, Quit, ReopenClosedTab,
+    ShowChats, ShowExplorer, ShowGitHub, ShowSourceControl, ShowWorktrees, SplitDown, SplitRight,
     ToggleSidebar, Zoom,
 };
 
@@ -70,6 +70,7 @@ fn menus() -> [Menu; 5] {
         ]),
         Menu::new("View").items([
             MenuItem::action("Command Palette\u{2026}", CommandPalette),
+            MenuItem::action("Go to File\u{2026}", GoToFile),
             MenuItem::separator(),
             MenuItem::action("Toggle Sidebar", ToggleSidebar),
             MenuItem::action("Explorer", ShowExplorer),

@@ -15,6 +15,8 @@ actions!(
     [
         /// Open or close the command palette.
         CommandPalette,
+        /// Go to a file in the project by typing its name.
+        GoToFile,
         /// Show or hide the sidebar.
         ToggleSidebar,
         /// Show the file explorer in the sidebar.
@@ -148,7 +150,13 @@ pub const COMMANDS: &[CommandSpec] = &[
         action: boxed::<CommandPalette>,
         label: "Command palette",
         group: "General",
-        default_keys: &["ctrl-shift-p", "ctrl-p"],
+        default_keys: &["ctrl-shift-p"],
+    },
+    CommandSpec {
+        action: boxed::<GoToFile>,
+        label: "Go to file…",
+        group: "General",
+        default_keys: &["ctrl-p"],
     },
     CommandSpec {
         action: boxed::<ToggleSidebar>,

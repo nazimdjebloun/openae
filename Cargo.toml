@@ -139,6 +139,7 @@ gpui-kit = { version = "1", features = ["syntect"] }
 anyhow = "1"
 lsp-types = "0.97"
 notify.workspace = true
+ignore.workspace = true
 crossbeam-channel.workspace = true
 # Bundles assets/ (the file icons) into the binary; already used by gpui-kit.
 rust-embed = "8"

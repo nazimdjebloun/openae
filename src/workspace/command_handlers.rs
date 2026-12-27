@@ -7,12 +7,13 @@ use gpui_kit::{Div, Focusable, Window};
 
 use crate::commands::{
     CloseAllTabs, CloseTab, CollapseFolders, CommandPalette, DismissCommandPalette, FocusPane1,
-    FocusPane2, FocusPane3, GoToLine, MoveTabToNextPane, NewBrowserTab, NewChat, NewTerminal,
-    NextTab, OpenDesignSystem, OpenDiff, OpenFolder, OpenLatestRun, OpenRepositoryOverview,
-    OpenSettings, OpenUsage, PreviousTab, RefreshSourceControl, ReopenClosedTab, RevealActiveFile,
-    ShowChats, ShowExplorer, ShowFileHistory, ShowGitHub, ShowGitHubCi, ShowHistory,
-    ShowLineCommit, ShowSourceControl, ShowWorktrees, SplitDown, SplitRight, StageAll,
-    ToggleDiffMode, ToggleDiffWrap, ToggleInlineBlame, TogglePreview, ToggleSidebar, UnstageAll,
+    FocusPane2, FocusPane3, GoToFile, GoToLine, MoveTabToNextPane, NewBrowserTab, NewChat,
+    NewTerminal, NextTab, OpenDesignSystem, OpenDiff, OpenFolder, OpenLatestRun,
+    OpenRepositoryOverview, OpenSettings, OpenUsage, PreviousTab, RefreshSourceControl,
+    ReopenClosedTab, RevealActiveFile, ShowChats, ShowExplorer, ShowFileHistory, ShowGitHub,
+    ShowGitHubCi, ShowHistory, ShowLineCommit, ShowSourceControl, ShowWorktrees, SplitDown,
+    SplitRight, StageAll, ToggleDiffMode, ToggleDiffWrap, ToggleInlineBlame, TogglePreview,
+    ToggleSidebar, UnstageAll,
 };
 use crate::git::repo_store::GitWrite;
 use crate::github::panel::GitHubTab;
@@ -105,6 +106,12 @@ impl Workspace {
         }))
         .on_action(cx.listener(|this, _: &DismissCommandPalette, window, cx| {
             this.close_palette(window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &GoToFile, window, cx| {
+            this.open_quick_open(window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &GoToFile, window, cx| {
+            this.open_quick_open(window, cx);
         }))
         .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| this.toggle_sidebar(cx)))
         .on_action(cx.listener(|this, _: &OpenSettings, window, cx| {

@@ -49,6 +49,7 @@ mod new_tab;
 mod panes;
 mod persist;
 mod project_switching;
+mod quick_open;
 mod rendering;
 mod repos;
 mod sidebar;
@@ -222,6 +223,8 @@ pub struct Workspace {
     focus: FocusHandle,
     /// The open command palette, and what had focus before it opened.
     palette: Option<(Entity<CommandState>, Option<FocusHandle>)>,
+    /// The open quick-open file picker, and what had focus before it opened.
+    quick_open: Option<(Entity<quick_open::QuickOpen>, Option<FocusHandle>)>,
     /// The open settings overlay, and what had focus before it opened.
     settings_panel: Option<(
         Entity<crate::settings_window::SettingsWindow>,
@@ -705,6 +708,7 @@ impl Workspace {
             agent_tabs: agent_tabs::AgentTabs::default(),
             focus,
             palette: None,
+            quick_open: None,
             settings_panel: None,
             persist: persist::Persistence {
                 bounds: Some(persist::bounds_state(window)),
@@ -942,7 +946,7 @@ impl Render for Workspace {
             .relative()
             .children(ui::wallpaper::layer())
             .track_focus(&self.focus);
-        let root = if self.settings_panel.is_some() {
+        let root = if self.settings_panel.is_some() || self.quick_open.is_some() {
             root
         } else {
             root.key_context(crate::commands::CONTEXT)
@@ -1037,6 +1041,7 @@ impl Render for Workspace {
             .child(self.title_bar(cx))
             .child(body)
             .children(settings)
+            .children(self.quick_open.as_ref().map(|(view, _)| view.clone()))
             .children(
                 self.tab_menu
                     .as_ref()
