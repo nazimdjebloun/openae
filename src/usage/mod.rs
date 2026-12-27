@@ -1,4 +1,4 @@
-//! Agent usage meter: the percentage limits Claude Code, Codex and OpenCode
+//! Agent usage meter: the percentage limits Claude Code, Codex, OpenCode and Grok Build
 //! report, shown as an overlay page in the workspace window like Settings.
 //!
 //! The readings live in the headless `agent-usage` crate; [`view`] renders

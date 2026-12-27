@@ -1280,6 +1280,6 @@ fn provider_subtitle(kind: HarnessKind) -> &'static str {
         HarnessKind::Claude => "Anthropic · Claude Code",
         HarnessKind::OpenCode => "OpenCode · Coding agent",
         HarnessKind::Codex => "OpenAI · Codex",
-        HarnessKind::Grok => "SpaceXAI · Grok Build",
+        HarnessKind::Grok => "SpaceXSI · Grok Build",
     }
 }

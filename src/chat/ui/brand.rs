@@ -62,7 +62,7 @@ impl Harness {
             Self::Claude => "Anthropic",
             Self::OpenCode => "OpenCode",
             Self::Codex => "OpenAI",
-            Self::Grok => "SpaceXAI",
+            Self::Grok => "SpaceXSI",
         }
     }
 

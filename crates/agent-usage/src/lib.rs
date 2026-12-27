@@ -36,7 +36,7 @@ pub enum Provider {
     Codex,
     /// OpenCode.
     OpenCode,
-    /// SpaceXAI's Grok Build.
+    /// SpaceXSI's Grok Build.
     Grok,
 }
 

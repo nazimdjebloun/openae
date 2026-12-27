@@ -75,9 +75,9 @@ runs it.
 | -- | ---- | ---- |
 | Your Git remotes | What Git sends for a fetch, pull or push | When you do one. Git repositories with a remote are also fetched in the background, every 3 minutes unless you change it or turn it off in Settings |
 | GitHub | Your token, and requests for the repositories you look at, including the pictures a README, pull request, issue, comment or review links to on GitHub's own image hosts; what you write or change there | Only after you sign in. While signed in, openAE also checks for news about once a minute |
-| Anthropic, OpenAI, OpenCode or SpaceXAI, for usage limits | The agent's own sign-in token, or a request through the agent's CLI using its sign-in | Only for providers you allow |
+| Anthropic, OpenAI, OpenCode or SpaceXSI, for usage limits | The agent's own sign-in token, or a request through the agent's CLI using its sign-in | Only for providers you allow |
 | npm (registry.npmjs.org), for agent updates | A plain request naming the agent's package and openAE. Like any site, npm sees your IP address | **On by default:** when openAE starts and once a day, for each of Claude Code, Codex and OpenCode that is installed and switched on. Also when you press Check now |
-| SpaceXAI, for Grok Build updates | Grok's own update check, run as `grok --no-auto-update update --check --json` with the sign-in already on this computer | **On by default** with the other agent update checks, when Grok Build is installed and switched on; also when you press Check now |
+| SpaceXSI, for Grok Build updates | Grok's own update check, run as `grok --no-auto-update update --check --json` with the sign-in already on this computer | **On by default** with the other agent update checks, when Grok Build is installed and switched on; also when you press Check now |
 | The agent's own download servers, for an update | Whatever that agent's updater sends | Only when you press Update |
 | Google's download server (storage.googleapis.com) | A plain request for the browser, about 130 MB | Once, when you press Download in a browser tab or in Settings → Browser, and again when a later version of openAE uses a newer one |
 | The pages open in browser tabs | What any browser sends | When you open one, or an agent does. In a chat that is allowed everything, which new chats are unless you change it in Settings → Providers, an agent visits sites without asking. In any other, you are asked before it visits one that isn't on your computer |
@@ -85,7 +85,7 @@ runs it.
 **Agent updates.** The first check happens the first time openAE starts,
 without asking you. Turn the check off in Settings → Providers. An update runs the agent's own update command, such as
 `claude update`; openAE downloads nothing itself. For Grok Build it runs
-`grok --no-auto-update update --check --json` to ask SpaceXAI for the newest
+`grok --no-auto-update update --check --json` to ask SpaceXSI for the newest
 version and `grok update` when you press Update. Some of those updaters report
 more than openAE does: OpenCode's, for example, sends the version you have. The
 agents can also check for updates on their own, which their own settings
@@ -174,7 +174,7 @@ the chat it works in, of chats it started, and of those you link. What was passe
 chat, where you can read it. When you start a chat with Claude or Codex, the
 beginning of your first message goes to that same provider a second time, in a
 small request that writes the chat's title; it counts toward your usage there.
-OpenCode writes titles itself. A chat started in openAE is called “openAE · ” and
+OpenCode and Grok Build write titles themselves. A chat started in openAE is called “openAE · ” and
 its title in the agent's own list of sessions, and gets a new title there when
 you rename it here. That stays there when you delete the chat in openAE. Turn it
 off in Settings → General.
@@ -184,7 +184,7 @@ What these services do with your data is covered by their own policies:
 [Anthropic](https://www.anthropic.com/legal/privacy),
 [OpenAI](https://openai.com/policies/privacy-policy/),
 [OpenCode](https://opencode.ai/legal/privacy-policy) and
-[SpaceXAI](https://x.ai/legal/privacy-policy). For OpenCode, the model provider you chose
+[SpaceXSI](https://spacexsi.com/legal/privacy-policy). For OpenCode, the model provider you chose
 has its own policy as well.
 
 **The relay.** The code contains an optional service for instant GitHub

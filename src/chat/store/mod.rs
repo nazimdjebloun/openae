@@ -58,7 +58,7 @@ pub enum HarnessKind {
     Claude,
     /// OpenAI's Codex app-server.
     Codex,
-    /// SpaceXAI's Grok Build CLI over ACP.
+    /// SpaceXSI's Grok Build CLI over ACP.
     Grok,
 }
 

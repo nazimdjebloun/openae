@@ -1,4 +1,4 @@
-//! Chat: openAE drives Claude Code, Codex and OpenCode through one
+//! Chat: openAE drives Claude Code, Codex, OpenCode and Grok Build through one
 //! provider-neutral harness interface.
 //!
 //! [`store::ChatStore`] owns the connected providers for one project window,
