@@ -6,6 +6,7 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use files_core::file_tree::FileTreeModel;
+use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::tooltip::Tooltip;
@@ -53,6 +54,7 @@ impl Render for FileTree {
         let menu_open = self.menu_open.clone();
         let tooltip_menu_open = self.menu_open.clone();
         let root = self.model.root().to_path_buf();
+        let menu_root = root.clone();
 
         // A loaded-but-empty folder says so; a blank tree reads as broken.
         let empty = !loading_root && self.model.is_empty();
@@ -127,6 +129,7 @@ impl Render for FileTree {
                             .when(!entry.is_folder(), |list_item| {
                                 let open = {
                                     let this = this.clone();
+                                    let path = path.clone();
                                     move |cx: &mut App| {
                                         this.update(cx, |_, cx| {
                                             cx.emit(FileTreeEvent::OpenFile(path.clone()))
@@ -134,7 +137,15 @@ impl Render for FileTree {
                                         .ok();
                                     }
                                 };
-                                let open_on_middle = open.clone();
+                                let open_beside = {
+                                    let this = this.clone();
+                                    move |cx: &mut App| {
+                                        this.update(cx, |_, cx| {
+                                            cx.emit(FileTreeEvent::OpenBeside(path.clone()))
+                                        })
+                                        .ok();
+                                    }
+                                };
                                 let list_item = match open_click {
                                     settings::OpenClick::Single => {
                                         list_item.on_click(move |_, _, cx| open(cx))
@@ -151,15 +162,16 @@ impl Render for FileTree {
                                     ),
                                 };
                                 list_item
-                                    // A middle-click (wheel press) opens it too.
+                                    // A middle-click (wheel press) opens the file
+                                    // beside the active pane, like a file link.
                                     .on_mouse_down(MouseButton::Middle, move |_, _, cx| {
                                         cx.stop_propagation();
-                                        open_on_middle(cx);
+                                        open_beside(cx);
                                     })
                             })
                     })
-                    // Files get "Open"; changed ones "Open diff" too. Folders
-                    // get "Copy path" (their only useful action here).
+                    // Files get their ways to open and inspect; folders get
+                    // paths and their place on disk.
                     .context_menu(move |_, entry, menu, _, cx| {
                         menu_open.set(true);
                         let closed = menu_open.clone();
@@ -167,32 +179,85 @@ impl Render for FileTree {
                             .detach();
                         let path = PathBuf::from(entry.item().id.as_ref());
                         let copied = path.display().to_string();
-                        let copy_item =
-                            PopupMenuItem::new("Copy path").on_click(move |_, _, cx| {
-                                cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
-                            });
+                        let relative = path
+                            .strip_prefix(&menu_root)
+                            .unwrap_or(&path)
+                            .display()
+                            .to_string();
+                        let name = path
+                            .file_name()
+                            .map(|name| name.to_string_lossy().into_owned())
+                            .unwrap_or_else(|| copied.clone());
+                        let copy_item = |label: &'static str, text: String| {
+                            PopupMenuItem::new(label)
+                                .icon(Icon::new(Lucide::Copy))
+                                .on_click(move |_, _, cx| {
+                                    cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+                                })
+                        };
+                        let item =
+                            |label: &'static str,
+                             icon: Lucide,
+                             event: fn(PathBuf) -> FileTreeEvent| {
+                                let tree = menu_tree.clone();
+                                let path = path.clone();
+                                PopupMenuItem::new(label).icon(Icon::new(icon)).on_click(
+                                    move |_, _, cx| {
+                                        tree.update(cx, |_, cx| cx.emit(event(path.clone()))).ok();
+                                    },
+                                )
+                            };
                         if entry.is_folder() {
-                            return menu.item(copy_item);
+                            return menu
+                                .item(copy_item("Copy path", copied))
+                                .item(copy_item("Copy relative path", relative))
+                                .separator()
+                                .item(item(
+                                    "Reveal in file manager",
+                                    Lucide::FolderSymlink,
+                                    FileTreeEvent::RevealInFileManager,
+                                ));
                         }
                         let changed = menu_git
                             .as_ref()
                             .is_some_and(|git| git.of(&path, false).is_some());
-                        let item = |label: &'static str, event: fn(PathBuf) -> FileTreeEvent| {
-                            let tree = menu_tree.clone();
-                            let path = path.clone();
-                            PopupMenuItem::new(label).on_click(move |_, _, cx| {
-                                tree.update(cx, |_, cx| cx.emit(event(path.clone()))).ok();
-                            })
-                        };
-                        let mut menu = menu.item(item("Open", FileTreeEvent::OpenFile));
+                        let mut menu = menu
+                            .item(item("Open", Lucide::FileText, FileTreeEvent::OpenFile))
+                            .item(item(
+                                "Open to the side",
+                                Lucide::Columns2,
+                                FileTreeEvent::OpenBeside,
+                            ));
                         if changed {
-                            menu = menu.item(item("Open diff", FileTreeEvent::OpenDiff));
+                            menu = menu.item(item(
+                                "Open diff",
+                                Lucide::GitCompare,
+                                FileTreeEvent::OpenDiff,
+                            ));
                         }
                         // Marks are there only in a repo.
                         if menu_git.is_some() {
-                            menu = menu.item(item("File history", FileTreeEvent::FileHistory));
+                            menu = menu.item(item(
+                                "File history",
+                                Lucide::GitCommitHorizontal,
+                                FileTreeEvent::FileHistory,
+                            ));
                         }
-                        menu.item(copy_item)
+                        menu.separator()
+                            .item(item(
+                                "Open with system app",
+                                Lucide::ExternalLink,
+                                FileTreeEvent::OpenWithSystem,
+                            ))
+                            .item(item(
+                                "Reveal in file manager",
+                                Lucide::FolderSymlink,
+                                FileTreeEvent::RevealInFileManager,
+                            ))
+                            .separator()
+                            .item(copy_item("Copy path", copied))
+                            .item(copy_item("Copy relative path", relative))
+                            .item(copy_item("Copy file name", name))
                     })
                     .size_full(),
                 )

@@ -702,3 +702,18 @@ fn the_picked_session_filter_is_kept_in_the_settings(cx: &mut TestAppContext) {
     });
     assert_eq!(kept, picked);
 }
+
+#[gpui_kit::test]
+fn file_tree_open_beside_splits_the_active_pane(cx: &mut TestAppContext) {
+    let (workspace, cx, dir) = open_workspace(cx);
+    open_files(&workspace, cx, dir.path());
+    let path = dir.path().join("a.txt");
+    cx.update(|_, cx| {
+        let tree = workspace.read(cx).tree.clone();
+        tree.update(cx, |_, cx| {
+            cx.emit(crate::files::file_tree::FileTreeEvent::OpenBeside(path));
+        });
+    });
+    cx.run_until_parked();
+    assert_eq!(layout(&workspace, cx).len(), 2);
+}

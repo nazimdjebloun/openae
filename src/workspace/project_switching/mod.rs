@@ -42,6 +42,7 @@ mod confirm;
 mod new_project;
 mod tile_menu;
 mod util;
+pub(crate) use util::reveal_in_file_manager;
 
 pub(in crate::workspace) use ahead::Ahead;
 use ahead::{LONGEST, Wanted, shown_chats};

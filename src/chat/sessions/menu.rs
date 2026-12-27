@@ -60,6 +60,10 @@ impl RowMenu {
                 self.act(|store, id, cx| store.open_conversation(id, cx)),
             )
             .action(Lucide::Pencil, "Rename…", self.rename());
+        let title = self.title.clone();
+        let menu = menu.action(Lucide::Copy, "Copy title", move |_, cx| {
+            cx.write_to_clipboard(ClipboardItem::new_string(title.clone()));
+        });
         // One nothing was sent in has nothing to see.
         let menu = if self.standing == Standing::Started {
             let link = TabLink::Chat {

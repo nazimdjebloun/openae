@@ -37,12 +37,18 @@ const SYNC_INTERVAL: Duration = Duration::from_millis(50);
 
 pub enum FileTreeEvent {
     OpenFile(PathBuf),
+    /// Open a file in a pane split beside the active one.
+    OpenBeside(PathBuf),
     /// A folder opened or closed.
     ExpandedChanged,
     /// "Open diff" on a changed file's row.
     OpenDiff(PathBuf),
     /// "File history" on a file's row, in a repo.
     FileHistory(PathBuf),
+    /// Open a file with the operating system's default program.
+    OpenWithSystem(PathBuf),
+    /// Show a file or folder in the system file manager.
+    RevealInFileManager(PathBuf),
 }
 
 /// What the settings have the tree list.

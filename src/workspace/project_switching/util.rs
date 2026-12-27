@@ -17,7 +17,7 @@ pub(super) fn show_error(
     ui::alert_error(window, cx, title, message, "OK");
 }
 
-pub(super) fn reveal_in_file_manager(path: &Path) {
+pub(crate) fn reveal_in_file_manager(path: &Path) {
     #[cfg(target_os = "windows")]
     {
         let _ = std::process::Command::new("explorer").arg(path).spawn();

@@ -312,7 +312,8 @@ pub(super) fn external(
         Some(model) => format!("{provider} · {model} · {project}"),
         None => format!("{provider} · {project}"),
     };
-    let native = &session.native_session_id;
+    let native = session.native_session_id.clone();
+    let menu_title = title.clone();
     let first = h_flex()
         .child(title_line(
             format!("external-title-{native}"),
@@ -357,13 +358,32 @@ pub(super) fn external(
         move |event: &MouseDownEvent, window, cx| {
             cx.stop_propagation();
             let adopt = adopt_from_menu.clone();
+            let native = native.clone();
+            let title = menu_title.clone();
             list.update(cx, |list, cx| {
                 list.open_menu(
                     event.position,
                     move |menu| {
+                        let native = native.clone();
+                        let title = title.clone();
                         menu.action(Lucide::MessageSquare, "Open in openAE", move |_, cx| {
                             adopt(cx)
                         })
+                        .rule()
+                        .action(Lucide::Copy, "Copy session ID", move |_, cx| {
+                            cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
+                                native.clone(),
+                            ));
+                        })
+                        .action(
+                            Lucide::Copy,
+                            "Copy title",
+                            move |_, cx| {
+                                cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
+                                    title.clone(),
+                                ));
+                            },
+                        )
                     },
                     window,
                     cx,

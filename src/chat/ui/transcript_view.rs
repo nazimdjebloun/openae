@@ -19,23 +19,25 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use agent::events::{ErrorCategory, SessionLiveStatus};
+use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::scroll::{Scrollbar, ScrollbarMode};
 use gpui_kit::component::v_flex;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, Context, Entity, EventEmitter, Pixels, Render, ScrollHandle, Subscription, Window,
-    div, point, px,
+    AnyElement, ClipboardItem, Context, DismissEvent, Entity, EventEmitter, Focusable, MouseButton,
+    MouseDownEvent, Pixels, Point, Render, ScrollHandle, Subscription, Window, div, point, px,
 };
 
 use self::links::FileLinks;
 use self::message_rail::Rail;
 use self::rows::RowView;
+use crate::agent_tools::TabLink;
 use crate::chat::store::{ChatEvent, ChatStore};
 use crate::chat::ui::activity::ActivityTool;
 use crate::chat::ui::sent;
 use crate::chat::ui::transcript::{self, ChatRow, RowMark};
 use crate::ui::pictures::is_picture;
-use crate::ui::space;
+use crate::ui::{self, ActionMenu, space};
 
 /// What the transcript asks of the tab around it.
 pub enum TranscriptEvent {
@@ -191,6 +193,8 @@ pub struct TranscriptView {
     sync_due: bool,
     /// A task checking the scroll position while older history loads.
     watching_older: bool,
+    /// A row's right-click menu, where it opened, and its dismissal.
+    menu: Option<(Point<Pixels>, Entity<ActionMenu>, Subscription)>,
     _observe: Subscription,
     _transcript_sub: Subscription,
 }
@@ -232,6 +236,7 @@ impl TranscriptView {
             unseen: false,
             sync_due: false,
             watching_older: false,
+            menu: None,
             _observe: observe,
             _transcript_sub: transcript_sub,
         };
@@ -629,6 +634,32 @@ impl TranscriptView {
         flip(&mut Rc::make_mut(&mut self.opened).errors, key);
         cx.notify();
     }
+
+    /// Opens the context menu of a transcript row at `at`.
+    fn open_menu(
+        &mut self,
+        at: Point<Pixels>,
+        build: impl FnOnce(ActionMenu) -> ActionMenu,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let before = window.focused(cx);
+        let menu = cx.new(|cx| build(ActionMenu::new(cx)));
+        menu.focus_handle(cx).focus(window, cx);
+        let closed = cx.subscribe_in(
+            &menu,
+            window,
+            move |this, _, _: &DismissEvent, window, cx| {
+                this.menu = None;
+                if let Some(before) = &before {
+                    before.focus(window, cx);
+                }
+                cx.notify();
+            },
+        );
+        self.menu = Some((at, menu, closed));
+        cx.notify();
+    }
 }
 
 impl Render for TranscriptView {
@@ -700,9 +731,68 @@ impl Render for TranscriptView {
             retry_at,
         };
         let count = rows.len();
+        let conversation = self.conversation_id.clone();
         let mut children: Vec<AnyElement> = Vec::with_capacity(count);
         for (index, row) in rows.iter().enumerate() {
             let content = row_view.row(index, row, window, cx);
+            let menu_data = match row {
+                ChatRow::User { text, message } => Some((text.clone(), *message, false)),
+                ChatRow::Assistant {
+                    text,
+                    message,
+                    streaming,
+                } => Some((text.clone(), *message, !*streaming)),
+                ChatRow::FromChat { text, .. } => Some((text.clone(), None, false)),
+                _ => None,
+            };
+            let content = div()
+                .w_full()
+                .min_w_0()
+                .px(space::s3())
+                .when(index + 1 < count, |row| row.pb(space::s8()))
+                .child(content)
+                .when_some(menu_data, |row, (text, message, can_link)| {
+                    let conversation = conversation.clone();
+                    row.on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                            cx.stop_propagation();
+                            let text = text.clone();
+                            let link = can_link.then_some(message).flatten().map(|message| {
+                                TabLink::Chat {
+                                    conversation: conversation.clone(),
+                                    message: Some(message),
+                                }
+                            });
+                            this.open_menu(
+                                event.position,
+                                move |menu| {
+                                    let text = text.clone();
+                                    let mut menu =
+                                        menu.action(Lucide::Copy, "Copy message", move |_, cx| {
+                                            cx.write_to_clipboard(ClipboardItem::new_string(
+                                                text.clone(),
+                                            ));
+                                        });
+                                    if let Some(link) = link {
+                                        menu = menu.action(
+                                            Lucide::Link,
+                                            "Copy link to this message for agent",
+                                            move |_, cx| {
+                                                cx.write_to_clipboard(ClipboardItem::new_string(
+                                                    link.to_string(),
+                                                ));
+                                            },
+                                        );
+                                    }
+                                    menu
+                                },
+                                window,
+                                cx,
+                            );
+                        }),
+                    )
+                });
             children.push(
                 div()
                     .w_full()
@@ -710,14 +800,7 @@ impl Render for TranscriptView {
                     .flex_shrink_0()
                     .when(index == 0, |row| row.pt(space::s4()))
                     .when(index + 1 == count, |row| row.pb(space::s4()))
-                    .child(
-                        div()
-                            .w_full()
-                            .min_w_0()
-                            .px(space::s3())
-                            .when(index + 1 < count, |row| row.pb(space::s8()))
-                            .child(content),
-                    )
+                    .child(content)
                     .into_any_element(),
             );
         }
@@ -748,6 +831,11 @@ impl Render for TranscriptView {
             .child(Self::rail_room(cx))
             .child(self.jump_button(cx))
             .children(self.message_rail(cx))
+            .children(
+                self.menu
+                    .as_ref()
+                    .map(|(at, menu, _)| ui::menu_at(menu, *at, window)),
+            )
             .into_any_element()
     }
 }
