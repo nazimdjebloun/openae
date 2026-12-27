@@ -194,7 +194,7 @@ impl GitHub {
 
     /// A text answer, such as a log or a raw README; `None` on 404.
     pub(super) fn get_text(&self, path: &str, accept: &str) -> Result<Option<String>, ForgeError> {
-        match self.get_bytes(path, accept, 64 * 1024 * 1024) {
+        match self.get_bytes(path, &[], accept, 64 * 1024 * 1024) {
             // A log holds whatever a job printed, not always clean UTF-8.
             Ok(bytes) => Ok(Some(String::from_utf8(bytes).unwrap_or_else(|error| {
                 String::from_utf8_lossy(error.as_bytes()).into_owned()
@@ -204,20 +204,50 @@ impl GitHub {
         }
     }
 
-    /// An answer as it comes, up to `limit` bytes, such as an artifact.
+    /// An answer as it comes from a whole URL on GitHub's own hosts, such as
+    /// a picture in a comment. The caller has already checked the host.
+    pub(super) fn get_url_bytes(
+        &self,
+        url: &str,
+        accept: &str,
+        limit: u64,
+    ) -> Result<Vec<u8>, ForgeError> {
+        self.net.read(url, Size::Download, |attempt| {
+            let mut response = attempt
+                .get(url)
+                .header("Authorization", &format!("Bearer {}", self.token))
+                .header("Accept", accept)
+                .header("X-GitHub-Api-Version", "2022-11-28")
+                .call()
+                .map_err(Failure::Net)?;
+            self.limits.record(&response);
+            match response.status().as_u16() {
+                200..=299 => net::body(&mut response, limit),
+                _ => match read::<serde_json::Value>(&mut response) {
+                    Err(error) => Err(error),
+                    Ok(_) => Err(ForgeError::Decode("unexpected answer".to_owned()).into()),
+                },
+            }
+        })
+    }
+
+    /// An answer as it comes, up to `limit` bytes, such as an artifact or a
+    /// file on a branch.
     pub(super) fn get_bytes(
         &self,
         path: &str,
+        query: &[(&str, String)],
         accept: &str,
         limit: u64,
     ) -> Result<Vec<u8>, ForgeError> {
         self.net.read(path, Size::Download, |attempt| {
             // Logs and artifacts redirect to a signed storage URL; ureq
             // drops the token on the way, as that host needs none.
-            let mut response = self
-                .asking(attempt, path, accept)
-                .call()
-                .map_err(Failure::Net)?;
+            let mut request = self.asking(attempt, path, accept);
+            for (key, value) in query {
+                request = request.query(*key, value);
+            }
+            let mut response = request.call().map_err(Failure::Net)?;
             match response.status().as_u16() {
                 200..=299 => net::body(&mut response, limit),
                 _ => match read::<serde_json::Value>(&mut response) {

@@ -102,6 +102,17 @@ pub(crate) struct Contents {
     pub(crate) encoding: String,
     pub(crate) sha: String,
 }
+
+/// The README from the readme endpoint.
+#[derive(Deserialize)]
+pub(crate) struct WireReadme {
+    #[serde(default)]
+    pub(crate) content: String,
+    #[serde(default)]
+    pub(crate) encoding: String,
+    #[serde(default)]
+    pub(crate) path: String,
+}
 #[derive(Deserialize)]
 pub(crate) struct WireRelease {
     #[serde(default)]

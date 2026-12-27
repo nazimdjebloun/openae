@@ -4,23 +4,29 @@ use gpui_kit::component::text::TextView;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, Rgba, div};
+use gpui_kit::{AnyElement, ImageSource, Rgba, SharedUri, div};
 
 use crate::ui::glyph::Glyph;
-use crate::ui::pictures;
 use crate::ui::tokens;
 use crate::ui::{color, space, text};
 
 // Shared pieces -------------------------------------------------------------
 
-pub(crate) fn markdown(id: impl Into<gpui_kit::ElementId>, body: String) -> AnyElement {
+pub(crate) fn markdown_with<F>(
+    id: impl Into<gpui_kit::ElementId>,
+    body: String,
+    source: F,
+) -> AnyElement
+where
+    F: Fn(&SharedUri) -> ImageSource + Send + Sync + 'static,
+{
     div()
         .p(space::s3())
         .rounded(crate::ui::tokens::radius::MD)
         .bg(color::sunken())
         .text_size(text::base())
         .text_color(color::text())
-        .child(TextView::markdown(id, body).image_source(pictures::in_text))
+        .child(TextView::markdown(id, body).image_source(source))
         .into_any_element()
 }
 

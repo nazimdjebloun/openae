@@ -69,7 +69,7 @@ the sign-ins they already have.
 | To | What | When |
 | -- | ---- | ---- |
 | Your Git remotes | What Git sends for a fetch, pull or push | When you do one. Git repositories with a remote are also fetched in the background, every 3 minutes unless you change it or turn it off in Settings |
-| GitHub | Your token, and requests for the repositories you look at; what you write or change there | Only after you sign in. While signed in, openAE also checks for news about once a minute |
+| GitHub | Your token, and requests for the repositories you look at, including the pictures a README, pull request, issue, comment or review links to on GitHub's own image hosts; what you write or change there | Only after you sign in. While signed in, openAE also checks for news about once a minute |
 | Anthropic, OpenAI or OpenCode, for usage limits | The agent's own sign-in token | Only for providers you allow |
 | npm (registry.npmjs.org), for agent updates | A plain request naming the agent's package and openAE. Like any site, npm sees your IP address | **On by default:** when openAE starts and once a day, for each agent that is installed and switched on. Also when you press Check now |
 | The agent's own download servers, for an update | Whatever that agent's updater sends | Only when you press Update |
@@ -147,6 +147,11 @@ takes, go to its AI provider.
 look. The pictures in a Markdown file are read from its project only: nothing
 in a Markdown file or an SVG is loaded from the web, or from elsewhere on your
 computer. A link to a website opens in your own browser when you click it.
+In a GitHub repository's overview, the pictures its README links to from that
+same repository are read from GitHub with your sign-in; pictures from other
+sites are not fetched. Pull requests, issues, comments and reviews read the
+pictures they link to on GitHub's own image hosts with your sign-in too; other
+sites' pictures are not fetched there either.
 
 **The agents are separate programs.** What you write to them, and the files
 and command output they read, goes to the AI provider behind them. They can

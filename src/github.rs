@@ -7,6 +7,7 @@ pub(crate) mod account;
 pub(crate) mod compose_panel;
 pub(crate) mod dispatch_panel;
 pub(crate) mod forge_store;
+pub(crate) mod images;
 pub(crate) mod issue_panel;
 pub(crate) mod job_log;
 pub(crate) mod panel;

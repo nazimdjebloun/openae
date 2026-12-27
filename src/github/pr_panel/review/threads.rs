@@ -493,7 +493,11 @@ impl PullRequestPanel {
                             words.to_lowercase(),
                             since(review.submitted_at),
                             Vec::new(),
-                            prose(("review", review.id as usize), review.body.clone()),
+                            prose(
+                                ("review", review.id as usize),
+                                review.body.clone(),
+                                &self.images(cx),
+                            ),
                             None,
                         ),
                         false,

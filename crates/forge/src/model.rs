@@ -62,6 +62,15 @@ pub struct Account {
     pub host: String,
 }
 
+/// A repo's README, as Markdown, and where it lives in the repo.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Readme {
+    /// The README's Markdown.
+    pub markdown: String,
+    /// Its path in the repo, such as `README.md` or `docs/README.md`.
+    pub path: String,
+}
+
 /// A repo's metadata.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Repository {

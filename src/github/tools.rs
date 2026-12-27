@@ -20,6 +20,7 @@ use gpui_kit::{
 };
 
 use super::forge_store::ForgeStore;
+use super::images::Images;
 use super::panel::{Need, since};
 use super::pr_panel::review_face;
 use super::widgets::{
@@ -48,6 +49,11 @@ pub(crate) trait Host: Sized + 'static {
     fn need(&self) -> Need;
     /// Reads the item again after a write.
     fn reread(&mut self, cx: &mut Context<Self>);
+
+    /// The GitHub pictures its Markdown may show.
+    fn images(&self, cx: &App) -> Images {
+        Images::from_store(self.forge_store().read(cx), self.tools().images_version, cx)
+    }
 }
 
 /// What the edit menus offer, read once a tab can edit.
@@ -71,6 +77,8 @@ pub(crate) struct Tools {
     choices_error: Option<SharedString>,
     /// Reading them failed for a reason that may pass: read them again.
     choices_again: bool,
+    /// Another number makes comment pictures load again after a refresh.
+    images_version: u32,
     _choices_task: Option<Task<()>>,
 }
 
@@ -89,8 +97,14 @@ impl Tools {
             choices: None,
             choices_error: None,
             choices_again: false,
+            images_version: 0,
             _choices_task: None,
         }
+    }
+
+    /// Makes the next render load comment pictures again.
+    pub(crate) fn reload_images(&mut self) {
+        self.images_version = self.images_version.wrapping_add(1);
     }
 
     /// Something is being edited here, so closing would lose it.
@@ -325,7 +339,7 @@ pub(crate) fn comment_parts<V: Host>(
     }
     CommentParts {
         tools,
-        body: prose((tag, key), body.to_owned()),
+        body: prose((tag, key), body.to_owned(), &this.images(cx)),
         reactions: (!pills.is_empty()).then(|| {
             h_flex()
                 .gap(space::s1())
@@ -388,7 +402,11 @@ pub(crate) fn description<V: Host>(
             "opened this",
             ago,
             Vec::new(),
-            prose(("item-body", this.item_number() as usize), body.to_owned()),
+            prose(
+                ("item-body", this.item_number() as usize),
+                body.to_owned(),
+                &this.images(cx),
+            ),
             None,
         ),
         (None, None) => comment_card(

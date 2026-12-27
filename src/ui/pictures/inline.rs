@@ -38,11 +38,36 @@ pub struct Linked {
     pub version: u32,
 }
 
+/// A picture fetched by the caller, such as a file from a GitHub repo.
+#[derive(Clone)]
+struct Remote {
+    /// Tells it apart from other pictures and other versions of itself.
+    key: String,
+    version: u32,
+    load: Arc<dyn Fn() -> Option<Vec<u8>> + Send + Sync>,
+}
+
+impl PartialEq for Remote {
+    fn eq(&self, other: &Self) -> bool {
+        self.key == other.key && self.version == other.version
+    }
+}
+
+impl Eq for Remote {}
+
+impl Hash for Remote {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.key.hash(state);
+        self.version.hash(state);
+    }
+}
+
 #[derive(Clone, PartialEq, Eq)]
 enum From {
     /// In the text, as a `data:` address.
     Written(SharedUri),
     File(Linked),
+    Remote(Remote),
 }
 
 impl Hash for From {
@@ -58,6 +83,7 @@ impl Hash for From {
                 text[text.len().saturating_sub(ENDS)..].hash(state);
             }
             Self::File(file) => file.hash(state),
+            Self::Remote(remote) => remote.hash(state),
         }
     }
 }
@@ -92,6 +118,7 @@ impl Asset for Decode {
                     }
                     read(&real)?
                 }
+                From::Remote(remote) => (remote.load)()?,
             };
             if image::guess_format(&bytes).is_err() {
                 return shape(&bytes, asked.width as f32, &svg);
@@ -168,8 +195,32 @@ pub fn in_text(address: &SharedUri) -> ImageSource {
 pub fn linked(file: Option<Linked>) -> ImageSource {
     match file {
         Some(file) => source(From::File(file)),
-        None => ImageSource::Custom(Arc::new(|_, _| Some(Err(missing())))),
+        None => unavailable(),
     }
+}
+
+/// A picture the caller fetches itself, cached by `key` and `version`.
+///
+/// The loader runs off the UI thread, so it may make a network request.
+pub fn remote(
+    key: impl Into<String>,
+    version: u32,
+    load: impl Fn() -> Option<Vec<u8>> + Send + Sync + 'static,
+) -> ImageSource {
+    source(From::Remote(Remote {
+        key: key.into(),
+        version,
+        load: Arc::new(load),
+    }))
+}
+
+/// A picture that can't be shown here, such as one from another site.
+pub fn unavailable() -> ImageSource {
+    ImageSource::Custom(Arc::new(|_, _| {
+        Some(Err(ImageCacheError::Asset(
+            "This picture isn't available here.".into(),
+        )))
+    }))
 }
 
 fn missing() -> ImageCacheError {

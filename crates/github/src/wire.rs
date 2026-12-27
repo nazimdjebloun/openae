@@ -71,5 +71,5 @@ pub(crate) use ci::{
 };
 pub(crate) use issues::WireIssue;
 pub(crate) use pulls::{WireComment, WireCommit, WireCommitDetail, WireFile, WirePull};
-pub(crate) use repo::{Contents, Login, Repo, WireMilestone, WireRelease};
+pub(crate) use repo::{Contents, Login, Repo, WireMilestone, WireReadme, WireRelease};
 pub(crate) use review::{Message, WireNotification, WireReview, WireReviewComment};

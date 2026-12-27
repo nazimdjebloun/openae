@@ -22,7 +22,7 @@ pub use model::{
     Account, Annotation, AnnotationLevel, Artifact, Capabilities, CheckRun, CheckState,
     CheckSummary, CommentKind, Fetched, ForgeCommit, Issue, IssueEdit, IssueState, Job, JobStep,
     Label, Milestone, NewReviewComment, Notification, NotificationSubject, PrCommit, PrFile,
-    PrFileStatus, PrState, PullRequest, Reaction, Release, RepoKey, Repository, Review,
+    PrFileStatus, PrState, PullRequest, Reaction, Readme, Release, RepoKey, Repository, Review,
     ReviewComment, ReviewState, ReviewThread, RunConclusion, RunStatus, Workflow, WorkflowInput,
     WorkflowRun, check_state,
 };
@@ -172,8 +172,8 @@ pub trait Forge: Send + Sync {
     /// The newest release that isn't a draft, if any.
     fn latest_release(&self, repo: &RemoteRepo) -> Result<Option<Release>, ForgeError>;
 
-    /// The README, as Markdown, if the repo has one.
-    fn readme(&self, repo: &RemoteRepo) -> Result<Option<String>, ForgeError>;
+    /// The README, as Markdown and its path, if the repo has one.
+    fn readme(&self, repo: &RemoteRepo) -> Result<Option<Readme>, ForgeError>;
 
     // Writes ------------------------------------------------------------------
 
@@ -323,6 +323,18 @@ pub trait Forge: Send + Sync {
         path: &str,
         branch: &str,
     ) -> Result<(String, String), ForgeError>;
+
+    /// A file's raw bytes on `branch`, such as a picture a README links to.
+    /// `None` reads the repo's default branch.
+    fn file_bytes(
+        &self,
+        repo: &RemoteRepo,
+        path: &str,
+        branch: Option<&str>,
+    ) -> Result<Vec<u8>, ForgeError>;
+
+    /// A picture from GitHub's own image hosts, such as a user's attachment.
+    fn image_bytes(&self, url: &str) -> Result<Vec<u8>, ForgeError>;
 
     /// Commits `text` as `path` on `branch`, over the version `sha`.
     fn commit_file(

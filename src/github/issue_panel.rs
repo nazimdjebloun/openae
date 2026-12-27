@@ -229,6 +229,7 @@ impl IssuePanel {
                 Ok(read) => {
                     this.read = Some(read);
                     this.error = None;
+                    this.tools_mut().reload_images();
                     tools::load_choices(this, cx);
                 }
                 Err(error) => this.error = Some(explain(&error, Need::Issues).into()),

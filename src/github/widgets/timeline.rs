@@ -9,8 +9,10 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, ElementId, FontWeight, Rgba, SharedString, div, px};
 
 use super::framed;
+use crate::github::images::{Images, prepare_markdown};
 use crate::ui::glyph::{Glyph, resting};
-use crate::ui::{color, pictures, size, space, text, tight};
+use crate::ui::runtime::{self, Appearance};
+use crate::ui::{color, size, space, text, tight};
 
 /// How wide the rail is: a node, or the avatar in its place.
 const RAIL: f32 = 24.;
@@ -111,12 +113,15 @@ pub(crate) fn comment_card(
 }
 
 /// Markdown someone wrote, as running text.
-pub(crate) fn prose(id: impl Into<ElementId>, body: String) -> AnyElement {
+pub(crate) fn prose(id: impl Into<ElementId>, body: String, images: &Images) -> AnyElement {
+    let dark = runtime::palette().appearance == Appearance::Dark;
+    let body = prepare_markdown(&body, dark);
+    let images = images.clone();
     div()
         .w_full()
         .min_w_0()
         .text_size(text::sm())
         .text_color(color::text())
-        .child(TextView::markdown(id, body).image_source(pictures::in_text))
+        .child(TextView::markdown(id, body).image_source(move |address| images.source(address)))
         .into_any_element()
 }

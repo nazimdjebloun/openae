@@ -7,8 +7,8 @@ use forge::{
     Account, Annotation, Artifact, Capabilities, CheckRun, CheckSummary, CloseReason, Comment,
     CommentKind, Fetched, Forge, ForgeCommit, ForgeError, Issue, IssueEdit, Job, Label, ListState,
     MergeMethod, Milestone, NewPullRequest, NewReviewComment, Notification, PrCommit, PrFile,
-    PullRequest, RateLimit, Reaction, Release, RemoteRepo, Repository, Review, ReviewComment,
-    ReviewThread, ReviewVerdict, Workflow, WorkflowInput, WorkflowRun,
+    PullRequest, RateLimit, Reaction, Readme, Release, RemoteRepo, Repository, Review,
+    ReviewComment, ReviewThread, ReviewVerdict, Workflow, WorkflowInput, WorkflowRun,
 };
 
 use serde_json::json;
@@ -302,11 +302,28 @@ impl Forge for GitHub {
         }
     }
 
-    fn readme(&self, repo: &RemoteRepo) -> Result<Option<String>, ForgeError> {
-        self.get_text(
-            &format!("{}/readme", Self::repo_path(repo)),
-            "application/vnd.github.raw+json",
-        )
+    fn readme(&self, repo: &RemoteRepo) -> Result<Option<Readme>, ForgeError> {
+        let path = format!("{}/readme", Self::repo_path(repo));
+        let found: wire::WireReadme = match self.get_fresh(&path, &[]) {
+            Ok(found) => found,
+            Err(ForgeError::NotFound) => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        let markdown = if found.encoding == "base64" {
+            let packed: String = found.content.split_whitespace().collect();
+            let bytes = base64::engine::general_purpose::STANDARD
+                .decode(packed)
+                .map_err(|error| ForgeError::Decode(error.to_string()))?;
+            String::from_utf8_lossy(&bytes).into_owned()
+        } else {
+            // Files over the contents API's size limit come raw instead.
+            self.get_text(&path, "application/vnd.github.raw+json")?
+                .unwrap_or_default()
+        };
+        Ok(Some(Readme {
+            markdown,
+            path: found.path,
+        }))
     }
 
     fn add_comment(
@@ -463,6 +480,7 @@ impl Forge for GitHub {
     fn download_artifact(&self, repo: &RemoteRepo, artifact: u64) -> Result<Vec<u8>, ForgeError> {
         self.get_bytes(
             &format!("{}/actions/artifacts/{artifact}/zip", Self::repo_path(repo)),
+            &[],
             "application/vnd.github+json",
             2 * 1024 * 1024 * 1024,
         )
@@ -697,6 +715,34 @@ impl Forge for GitHub {
         Ok(())
     }
 
+    fn file_bytes(
+        &self,
+        repo: &RemoteRepo,
+        path: &str,
+        branch: Option<&str>,
+    ) -> Result<Vec<u8>, ForgeError> {
+        let query: Vec<(&str, String)> = branch
+            .map(|branch| vec![("ref", branch.to_owned())])
+            .unwrap_or_default();
+        self.get_bytes(
+            &format!("{}/contents/{}", Self::repo_path(repo), encode_path(path)),
+            &query,
+            "application/vnd.github.raw+json",
+            16 * 1024 * 1024,
+        )
+    }
+
+    fn image_bytes(&self, url: &str) -> Result<Vec<u8>, ForgeError> {
+        let host = image_url_host(url)
+            .ok_or_else(|| ForgeError::Forbidden("this picture isn't on GitHub".to_owned()))?;
+        if !self.image_host_allowed(host) {
+            return Err(ForgeError::Forbidden(
+                "this picture isn't on GitHub".to_owned(),
+            ));
+        }
+        self.get_url_bytes(url, "*/*", 16 * 1024 * 1024)
+    }
+
     fn file_text(
         &self,
         repo: &RemoteRepo,
@@ -906,6 +952,35 @@ impl Forge for GitHub {
         )?;
         Ok(())
     }
+}
+
+impl GitHub {
+    /// Whether `host` is one of GitHub's own hosts that may hold a picture
+    /// linked from a repository, comment or review.
+    fn image_host_allowed(&self, host: &str) -> bool {
+        if host.eq_ignore_ascii_case(&self.host) {
+            return true;
+        }
+        self.host.eq_ignore_ascii_case("github.com")
+            && matches!(
+                host.to_ascii_lowercase().as_str(),
+                "github.com"
+                    | "www.github.com"
+                    | "raw.githubusercontent.com"
+                    | "user-images.githubusercontent.com"
+                    | "private-user-images.githubusercontent.com"
+            )
+    }
+}
+
+/// The host of an `https://` URL, without a port.
+fn image_url_host(url: &str) -> Option<&str> {
+    let rest = url.strip_prefix("https://")?;
+    let authority = rest.split(['/', '?', '#']).next()?;
+    if authority.is_empty() || authority.contains('@') {
+        return None;
+    }
+    Some(authority.split(':').next().unwrap_or(authority))
 }
 
 /// A diff-line thread from its GraphQL node.

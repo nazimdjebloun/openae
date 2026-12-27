@@ -53,7 +53,7 @@ use crate::tab::TabActivated;
 use crate::ui::glyph::Glyph;
 use crate::ui::{Button, DiffCards};
 
-pub(crate) use discussion::{markdown, review_face, section_title};
+pub(crate) use discussion::{markdown_with, review_face, section_title};
 use patch::parse_patch;
 
 /// Cards drawn at most; a larger pull request says how many more there are.
@@ -502,7 +502,10 @@ impl PullRequestPanel {
             &forge,
             &repo,
             move |forge, repo| forge.comments(repo, number),
-            |this, answer, _| this.fill(|read| &mut read.comments, answer),
+            |this, answer, _| {
+                this.fill(|read| &mut read.comments, answer);
+                this.tools_mut().reload_images();
+            },
         );
         self.read_part(
             cx,
@@ -510,7 +513,10 @@ impl PullRequestPanel {
             &forge,
             &repo,
             move |forge, repo| forge.reviews(repo, number),
-            |this, answer, _| this.fill(|read| &mut read.reviews, answer),
+            |this, answer, _| {
+                this.fill(|read| &mut read.reviews, answer);
+                this.tools_mut().reload_images();
+            },
         );
         self.read_part(
             cx,
@@ -518,7 +524,10 @@ impl PullRequestPanel {
             &forge,
             &repo,
             move |forge, repo| forge.review_comments(repo, number),
-            |this, answer, _| this.fill(|read| &mut read.review_comments, answer),
+            |this, answer, _| {
+                this.fill(|read| &mut read.review_comments, answer);
+                this.tools_mut().reload_images();
+            },
         );
         self.read_part(
             cx,
@@ -571,6 +580,7 @@ impl PullRequestPanel {
         }
         read.pull = pull;
         read.pull_landed = true;
+        self.tools_mut().reload_images();
         let Ok((repo, forge)) = self.store.read(cx).client(cx) else {
             return;
         };

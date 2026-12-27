@@ -29,7 +29,7 @@ use crate::ui::components::skeleton;
 use crate::ui::tokens::{color, radius, space, text};
 
 pub use icon::icon;
-pub use inline::{Linked, in_text, linked};
+pub use inline::{Linked, in_text, linked, remote, unavailable};
 pub use load::MAX_FILE;
 pub use stage::{Moved, PictureStage};
 pub use viewer::open;

@@ -3,9 +3,10 @@
 //! latest release, what is open now, and the README. Read when opened and
 //! on Refresh. Not saved with the layout.
 
+use super::images::{Images, prepare_markdown};
 use crate::tab::TabPanel;
 use crate::ui::Button;
-use forge::{Release, Repository};
+use forge::{Forge, Readme, Release, RemoteRepo, Repository};
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::dock::{BasePanel, PanelEvent, PanelState};
 use gpui_kit::component::menu::PopupMenuItem;
@@ -20,10 +21,11 @@ use gpui_kit::{
 
 use super::forge_store::{ForgeChanged, ForgeStore};
 use super::panel::{Need, explain, since};
-use super::pr_panel::{markdown, section_title};
+use super::pr_panel::{markdown_with, section_title};
 use super::reads::{Lane, Reads};
 use super::widgets::trouble;
 use crate::tab::TabActivated;
+use crate::ui::runtime::{self, Appearance};
 use crate::ui::tokens;
 use crate::ui::{self, chip, color, size, space, text};
 
@@ -36,9 +38,12 @@ struct Read {
     release: Option<Release>,
     /// Why there is no release line, when its read failed (vs none released).
     release_note: Option<SharedString>,
-    readme: Option<String>,
+    readme: Option<Readme>,
     /// Why there is no README, when its read failed (vs simply absent).
     readme_note: Option<SharedString>,
+    /// The GitHub repo the README came from, and the client that read it.
+    remote: RemoteRepo,
+    forge: std::sync::Arc<dyn Forge>,
 }
 
 pub struct RepoPanel {
@@ -48,6 +53,8 @@ pub struct RepoPanel {
     reads: Reads,
     /// There was no sign-in to read with: read once there is.
     waiting: bool,
+    /// Another number makes README pictures load again after a refresh.
+    images_version: u32,
     focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
 }
@@ -91,6 +98,7 @@ impl RepoPanel {
             error: None,
             reads: Reads::default(),
             waiting: false,
+            images_version: 0,
             focus,
             _subscriptions: subscriptions,
         };
@@ -139,6 +147,8 @@ impl RepoPanel {
         if !Self::READS.begin(self, cx) {
             return;
         }
+        let read_remote = repo.clone();
+        let read_forge = std::sync::Arc::clone(&forge);
         Self::READS.read(
             self,
             cx,
@@ -180,6 +190,8 @@ impl RepoPanel {
                         release_note,
                         readme,
                         readme_note,
+                        remote: read_remote,
+                        forge: read_forge,
                     })
                 })
             },
@@ -187,6 +199,7 @@ impl RepoPanel {
                 Ok(read) => {
                     this.read = Some(read);
                     this.error = None;
+                    this.images_version = this.images_version.wrapping_add(1);
                 }
                 Err(error) => this.error = Some(explain(&error, Need::Repository).into()),
             },
@@ -409,11 +422,24 @@ impl Render for RepoPanel {
                     .children(read.release.as_ref().map(release))
                     .children(read.release_note.clone().map(ui::note_line))
                     .child(match read.readme.clone() {
-                        Some(readme) => v_flex()
-                            .gap(space::s1())
-                            .child(section_title("README".to_owned()))
-                            .child(markdown("repo-readme", strip_images(&readme)))
-                            .into_any_element(),
+                        Some(readme) => {
+                            let images = Images::new(
+                                read.forge.clone(),
+                                read.remote.clone(),
+                                readme.path.clone(),
+                                Some(read.repository.default_branch.clone()),
+                                self.images_version,
+                            );
+                            let dark = runtime::palette().appearance == Appearance::Dark;
+                            let body = prepare_markdown(&readme.markdown, dark);
+                            v_flex()
+                                .gap(space::s1())
+                                .child(section_title("README".to_owned()))
+                                .child(markdown_with("repo-readme", body, move |address| {
+                                    images.source(address)
+                                }))
+                                .into_any_element()
+                        }
                         None => match &read.readme_note {
                             Some(note) => ui::note_line(note.clone()).into_any_element(),
                             None => ui::note("No README").into_any_element(),
@@ -511,33 +537,6 @@ fn language_tint(name: &str, ix: usize) -> Hsla {
         0x60a5fa, 0xf59e0b, 0x34d399, 0xf472b6, 0xa78bfa, 0xf87171, 0x9ca3af,
     ];
     gpui_kit::rgb(TINTS[ix % TINTS.len()]).into()
-}
-
-/// Markdown images (README badges and screenshots) don't load here; the
-/// renderer showed them as broken-image glyphs. Keep the alt text, drop
-/// the image — nested `[![alt](img)](link)` collapses to the alt text.
-fn strip_images(markdown: &str) -> String {
-    let mut out = String::with_capacity(markdown.len());
-    let mut rest = markdown;
-    while let Some(start) = rest.find("![") {
-        out.push_str(&rest[..start]); // up to the '!'
-        let after = &rest[start + 2..];
-        match after.find("](") {
-            Some(close) => {
-                out.push_str(&after[..close]);
-                rest = match after[close..].find(')') {
-                    Some(end) => &after[close + end + 1..],
-                    None => "",
-                };
-            }
-            None => {
-                out.push_str(&rest[start + 1..]);
-                rest = "";
-            }
-        }
-    }
-    out.push_str(rest);
-    out
 }
 
 fn release(release: &Release) -> AnyElement {

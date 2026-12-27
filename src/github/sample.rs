@@ -12,7 +12,7 @@ use forge::{
     CheckSummary, CloseReason, Comment, CommentKind, Fetched, Forge, ForgeCommit, ForgeError,
     Issue, IssueEdit, IssueState, Job, JobStep, Label, ListState, MergeMethod, Milestone,
     NewPullRequest, NewReviewComment, Notification, NotificationSubject, PrCommit, PrFile,
-    PrFileStatus, PrState, PullRequest, Reaction, Release, RemoteRepo, Repository, Review,
+    PrFileStatus, PrState, PullRequest, Reaction, Readme, Release, RemoteRepo, Repository, Review,
     ReviewComment, ReviewState, ReviewThread, ReviewVerdict, RunConclusion, RunStatus, Workflow,
     WorkflowInput, WorkflowRun,
 };
@@ -1145,7 +1145,7 @@ impl Forge for SampleForge {
         read(None)
     }
 
-    fn readme(&self, _: &RemoteRepo) -> Result<Option<String>, ForgeError> {
+    fn readme(&self, _: &RemoteRepo) -> Result<Option<Readme>, ForgeError> {
         read(None)
     }
 
@@ -1342,6 +1342,14 @@ impl Forge for SampleForge {
 
     fn react(&self, _: &RemoteRepo, _: CommentKind, _: u64, _: Reaction) -> Result<(), ForgeError> {
         refused()
+    }
+
+    fn file_bytes(&self, _: &RemoteRepo, _: &str, _: Option<&str>) -> Result<Vec<u8>, ForgeError> {
+        read(Vec::new())
+    }
+
+    fn image_bytes(&self, _: &str) -> Result<Vec<u8>, ForgeError> {
+        read(Vec::new())
     }
 
     fn file_text(&self, _: &RemoteRepo, _: &str, _: &str) -> Result<(String, String), ForgeError> {
