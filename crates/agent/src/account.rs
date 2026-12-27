@@ -130,23 +130,24 @@ fn grok_account_from_about(about: &Value) -> ProviderAccount {
         .map(str::trim)
         .filter(|email| !email.is_empty())
         .map(str::to_owned);
-    let plan = about
+    let reported_plan = about
         .get("subscriptionTier")
         .and_then(Value::as_str)
         .map(str::trim)
-        .filter(|tier| !tier.is_empty() && !tier.eq_ignore_ascii_case("unknown"))
-        .map(|tier| {
-            if tier.to_ascii_lowercase().starts_with("grok") {
-                tier.to_owned()
-            } else {
-                format!("Grok {}", title_word(tier))
-            }
-        });
+        .filter(|tier| !tier.is_empty() && !tier.eq_ignore_ascii_case("unknown"));
+    let logged_in = email.is_some() || reported_plan.is_some();
+    let plan = reported_plan.map(|tier| {
+        if tier.to_ascii_lowercase().starts_with("grok") {
+            tier.to_owned()
+        } else {
+            format!("Grok {tier}")
+        }
+    });
     ProviderAccount {
         email,
         plan,
         plan_ended: false,
-        logged_in: true,
+        logged_in,
     }
 }
 
@@ -325,6 +326,7 @@ mod tests {
 
     use super::{
         account_from_opencode_auth_list, claude_account_from_config, codex_account_from_auth,
+        grok_account_from_about,
     };
 
     fn token(claims: &serde_json::Value) -> String {
@@ -370,6 +372,26 @@ mod tests {
         assert_eq!(account.email, None);
         assert_eq!(account.plan, None);
         assert!(!account.plan_ended);
+        assert!(!account.logged_in);
+    }
+
+    #[test]
+    fn grok_reads_email_and_plan_from_about() {
+        let about = serde_json::json!({
+            "userEmail": "dev@example.com",
+            "subscriptionTier": "SuperGrok"
+        });
+        let account = grok_account_from_about(&about);
+        assert_eq!(account.email.as_deref(), Some("dev@example.com"));
+        assert_eq!(account.plan.as_deref(), Some("Grok SuperGrok"));
+        assert!(account.logged_in);
+        assert!(!account.plan_ended);
+    }
+
+    #[test]
+    fn grok_without_account_is_not_logged_in() {
+        let account = grok_account_from_about(&serde_json::json!({}));
+        assert_eq!(account.email, None);
         assert!(!account.logged_in);
     }
 

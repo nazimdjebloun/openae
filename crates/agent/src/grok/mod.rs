@@ -483,7 +483,12 @@ impl GrokHarness {
                 meta.insert("yoloMode".to_string(), json!(false));
                 meta.insert("autoMode".to_string(), json!(false));
             }
-            _ => {}
+            _ => {
+                // Nothing picked: start safe, never inheriting an auto or
+                // always-approve default from the user's Grok config.
+                meta.insert("yoloMode".to_string(), json!(false));
+                meta.insert("autoMode".to_string(), json!(false));
+            }
         }
         Value::Object(meta)
     }
@@ -575,19 +580,29 @@ impl Harness for GrokHarness {
         let (tx, rx) = crossbeam_channel::unbounded();
         drop(rx);
         let session = self.connect_process(directory, tx)?;
-        let result = session.request(
-            "session/list",
-            json!({ "cwd": directory.to_string_lossy() }),
-            RPC_TIMEOUT,
-        );
-        let result = match result {
-            Ok(result) => result,
-            Err(error) => {
-                session.stop();
-                return Err(error.into_harness());
+        let mut summaries = Vec::new();
+        let mut cursor: Option<String> = None;
+        let mut seen = std::collections::BTreeSet::new();
+        loop {
+            let mut params = json!({ "cwd": directory.to_string_lossy() });
+            if let Some(cursor) = &cursor {
+                params["cursor"] = json!(cursor);
             }
-        };
-        let summaries = parse_session_list(&result);
+            let result = match session.request("session/list", params, RPC_TIMEOUT) {
+                Ok(result) => result,
+                Err(error) => {
+                    session.stop();
+                    return Err(error.into_harness());
+                }
+            };
+            summaries.extend(parse_session_list(&result));
+            match result.get("nextCursor").and_then(Value::as_str) {
+                Some(next) if !next.is_empty() && seen.insert(next.to_string()) => {
+                    cursor = Some(next.to_string());
+                }
+                _ => break,
+            }
+        }
         session.stop();
         Ok(summaries)
     }
@@ -1395,6 +1410,9 @@ fn set_effort_live(
 fn finish_prompt(session: &Arc<Session>, result: Result<Value, RpcError>) {
     let outcome = match result {
         Ok(response) => {
+            if let Some(usage) = usage_from_prompt(&response) {
+                session.emit(AgentEvent::UsageUpdated(usage));
+            }
             let stop = response
                 .get("stopReason")
                 .and_then(Value::as_str)
@@ -1419,6 +1437,36 @@ fn finish_prompt(session: &Arc<Session>, result: Result<Value, RpcError>) {
         state.pending.clear();
     }
     session.emit(AgentEvent::TurnCompleted(outcome));
+}
+
+/// Token counts from the `_meta` of a completed Grok prompt response.
+fn usage_from_prompt(response: &Value) -> Option<crate::events::Usage> {
+    let meta = response.get("_meta")?;
+    let count = |key: &str| meta.get(key).and_then(Value::as_u64).unwrap_or(0);
+    let tokens = crate::events::TokenCounts {
+        input: count("inputTokens"),
+        output: count("outputTokens"),
+        cache_read: count("cachedReadTokens"),
+        cache_write: count("cacheCreationTokens").max(
+            meta.pointer("/usage/cacheCreationTokens")
+                .and_then(Value::as_u64)
+                .unwrap_or(0),
+        ),
+        reasoning: count("reasoningTokens"),
+    };
+    let cost_usd = meta
+        .pointer("/usage/costUsdTicks")
+        .or_else(|| meta.get("costUsdTicks"))
+        .and_then(Value::as_f64)
+        .map(|ticks| ticks / 10_000_000_000.0);
+    if tokens.input == 0 && tokens.output == 0 && tokens.reasoning == 0 && cost_usd.is_none() {
+        return None;
+    }
+    Some(crate::events::Usage {
+        cost_usd,
+        tokens,
+        tokens_of_turn: true,
+    })
 }
 
 fn run_stderr(stderr: std::process::ChildStderr, session: Arc<Session>) {
@@ -2146,6 +2194,54 @@ mod tests {
                 ..
             } if id == "t1" && name == "Read"
         ));
+    }
+
+    #[test]
+    fn session_list_and_prompt_usage_map_to_universal_shapes() {
+        let list = json!({
+            "sessions": [{
+                "sessionId": "s1",
+                "title": "Fix the login bug",
+                "updatedAt": "2026-12-27T10:00:00Z",
+                "modelId": "grok-4.7"
+            }]
+        });
+        let summaries = parse_session_list(&list);
+        assert_eq!(summaries.len(), 1);
+        assert_eq!(summaries[0].session.provider_session_id, "s1");
+        assert_eq!(summaries[0].title, "Fix the login bug");
+        assert_eq!(summaries[0].model.as_ref().unwrap().model_id, "grok-4.7");
+
+        let response = json!({
+            "stopReason": "end_turn",
+            "_meta": {
+                "inputTokens": 100,
+                "outputTokens": 20,
+                "cachedReadTokens": 30,
+                "reasoningTokens": 5,
+                "usage": { "cacheCreationTokens": 4 }
+            }
+        });
+        let usage = usage_from_prompt(&response).expect("usage");
+        assert_eq!(usage.tokens.input, 100);
+        assert_eq!(usage.tokens.output, 20);
+        assert_eq!(usage.tokens.cache_read, 30);
+        assert_eq!(usage.tokens.cache_write, 4);
+        assert_eq!(usage.tokens.reasoning, 5);
+        assert!(usage.tokens_of_turn);
+    }
+
+    #[test]
+    fn new_session_ids_are_uuids() {
+        let one = new_uuid();
+        let two = new_uuid();
+        assert_ne!(one, two);
+        assert_eq!(one.len(), 36);
+        assert_eq!(one.as_bytes()[8], b'-');
+        assert_eq!(one.as_bytes()[13], b'-');
+        assert_eq!(one.as_bytes()[14], b'4');
+        assert_eq!(one.as_bytes()[18], b'-');
+        assert_eq!(one.as_bytes()[23], b'-');
     }
 
     #[test]

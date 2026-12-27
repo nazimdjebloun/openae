@@ -86,6 +86,14 @@ impl OwnTools {
     }
 }
 
+impl Drop for OwnTools {
+    fn drop(&mut self) {
+        // Wake the accept loop so it sees no owner is left and closes its
+        // listener (and removes a Unix socket file).
+        let _ = connect(&self.endpoint);
+    }
+}
+
 fn socket_name(endpoint: &str) -> std::io::Result<interprocess::local_socket::Name<'static>> {
     if GenericNamespaced::is_supported() {
         Ok(endpoint.to_owned().to_ns_name::<GenericNamespaced>()?)
