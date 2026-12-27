@@ -229,7 +229,7 @@ impl SettingsWindow {
             Setting {
                 id: "sidebar-side",
                 title: "Sidebar position",
-                about: "Which side of the window the icon rail and its panels sit on.",
+                about: "Which side of the window the sidebar panel sits on.",
                 get: |settings| settings.sidebar_side,
                 set: |settings, side| settings.sidebar_side = side,
             },
