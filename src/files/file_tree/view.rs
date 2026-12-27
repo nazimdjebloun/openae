@@ -138,16 +138,7 @@ impl Render for FileTree {
                                         .ok();
                                     }
                                 };
-                                let open_beside = {
-                                    let this = this.clone();
-                                    move |cx: &mut App| {
-                                        this.update(cx, |_, cx| {
-                                            cx.emit(FileTreeEvent::OpenBeside(path.clone()))
-                                        })
-                                        .ok();
-                                    }
-                                };
-                                let list_item = match open_click {
+                                match open_click {
                                     settings::OpenClick::Single => {
                                         list_item.on_click(move |_, _, cx| open(cx))
                                     }
@@ -161,14 +152,7 @@ impl Render for FileTree {
                                             }
                                         },
                                     ),
-                                };
-                                list_item
-                                    // A middle-click (wheel press) opens the file
-                                    // beside the active pane, like a file link.
-                                    .on_mouse_down(MouseButton::Middle, move |_, _, cx| {
-                                        cx.stop_propagation();
-                                        open_beside(cx);
-                                    })
+                                }
                             })
                     })
                     // Files get their ways to open and inspect; folders get

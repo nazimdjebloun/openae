@@ -193,10 +193,15 @@ impl Render for QuickOpen {
         });
         h_flex()
             .absolute()
-            .top(size::palette_top())
-            .left_0()
-            .right_0()
+            .inset_0()
+            .occlude()
+            .items_start()
             .justify_center()
+            .pt(size::palette_top())
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, window, cx| this.close(window, cx)),
+            )
             .child(
                 div()
                     .w(size::palette_width())
@@ -230,17 +235,15 @@ impl Render for QuickOpen {
                         v_flex()
                             .w_full()
                             .min_w_0()
-                            .child(div().px(space::s1()).pt(space::s1()).child(ui::field_with(
-                                &self.input,
-                                cx,
-                                |input| {
+                            .child(div().px(space::s1()).pt(space::s1()).pb(space::s1()).child(
+                                ui::field_with(&self.input, cx, |input| {
                                     input.large().cleanable(true).prefix(
                                         Icon::new(Lucide::Search)
                                             .size(size::icon_sm())
                                             .text_color(color::text_tertiary()),
                                     )
-                                },
-                            )))
+                                }),
+                            ))
                             .child(
                                 div()
                                     .id("quick-open-results")

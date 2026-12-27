@@ -144,6 +144,7 @@ impl Render for SourceControl {
         }
         let this = cx.entity().downgrade();
         let (list, root) = (self.list.clone(), self.root.clone());
+        let pan_list = self.list.read(cx).scroll_handle().clone();
         let changes = self.view == View::Changes;
         v_flex()
             .size_full()
@@ -186,6 +187,13 @@ impl Render for SourceControl {
                     .flex_1()
                     .min_h_0()
                     .pb(size::panel_inset())
+                    .on_mouse_down(
+                        gpui_kit::MouseButton::Middle,
+                        move |event: &gpui_kit::MouseDownEvent, window, cx| {
+                            cx.stop_propagation();
+                            ui::scroll_pan::begin(event, &pan_list, window);
+                        },
+                    )
                     .child(List::new(&self.list).flex_1().min_h_0())
                     .context_menu(move |menu, _, cx| Self::menu_for(&this, &list, &root, menu, cx))
                     // No row under the open menu shows its tooltip.

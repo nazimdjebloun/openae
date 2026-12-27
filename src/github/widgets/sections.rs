@@ -7,8 +7,8 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnimationExt as _, AnyElement, App, ClickEvent, Div, FontWeight, Pixels, Rgba, ScrollHandle,
-    SharedString, Window, canvas, div, ease_out_quint, px,
+    AnimationExt as _, AnyElement, App, ClickEvent, Div, FontWeight, MouseButton, MouseDownEvent,
+    Pixels, Rgba, ScrollHandle, SharedString, Window, canvas, div, ease_out_quint, px,
 };
 
 use crate::ui::glyph::{Glyph, glyph, once, ongoing};
@@ -221,6 +221,13 @@ pub(crate) fn page(
                 .flex()
                 .flex_col()
                 .items_center()
+                .on_mouse_down(MouseButton::Middle, {
+                    let pan = scroll.clone();
+                    move |event: &MouseDownEvent, window, cx| {
+                        cx.stop_propagation();
+                        ui::scroll_pan::begin(event, &pan, window);
+                    }
+                })
                 .child(
                     v_flex()
                         .w_full()

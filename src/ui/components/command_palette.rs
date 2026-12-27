@@ -23,6 +23,7 @@ pub fn command_palette(
     let palette = groups
         .into_iter()
         .fold(Command::new(state), Command::group)
+        .rounded(radius::MD)
         .placeholder("Run a command…")
         .bordered(false)
         .large()

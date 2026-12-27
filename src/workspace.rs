@@ -15,7 +15,7 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     Action, App, ClickEvent, Entity, FocusHandle, MouseButton, MouseMoveEvent, Subscription, Task,
-    Window, div,
+    Window, div, px,
 };
 
 use crate::chat::at_work::{self, AgentsAtWork};
@@ -934,6 +934,7 @@ impl Render for Workspace {
         let palette = self.palette(cx);
         let settings = self.settings_overlay();
         let usage = self.usage_overlay();
+        let scroll_anchor = ui::scroll_pan::anchor(window);
         let (sidebar_on_right, rail_on_right, status_bar) = ui::runtime::with(|runtime| {
             (
                 runtime.sidebar_side == SidebarSide::Right,
@@ -1015,7 +1016,7 @@ impl Render for Workspace {
         // Sidebar resize drag: moves and releases land here, on the root,
         // so the drag keeps tracking outside the thin handle itself.
         let root = root
-            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
+            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
                 if this.sidebar_drag.is_some() {
                     // The button came up outside the window.
                     if event.pressed_button != Some(MouseButton::Left) {
@@ -1024,32 +1025,66 @@ impl Render for Workspace {
                         this.drag_sidebar(event.position.x, cx);
                     }
                 }
-                if ui::scroll_pan::active(window) {
-                    if event.pressed_button == Some(MouseButton::Middle) {
-                        if ui::scroll_pan::drag(window, event.position) {
-                            window.refresh();
-                        }
-                    } else {
-                        ui::scroll_pan::end(window);
-                    }
-                }
             }))
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(|this, _, _, cx| this.end_sidebar_drag(cx)),
             )
-            .on_mouse_up(
-                MouseButton::Middle,
-                cx.listener(|_, _, window, _| ui::scroll_pan::end(window)),
+            .on_key_down(
+                cx.listener(|this, event: &gpui_kit::KeyDownEvent, window, cx| {
+                    if event.keystroke.key == "escape" && this.quick_open.is_some() {
+                        cx.stop_propagation();
+                        this.close_quick_open(window, cx);
+                    }
+                }),
             );
         self.command_handlers(root, cx)
             .text_color(color::text())
             .text_size(text::base())
+            .child(ui::scroll_pan::listener())
             .child(self.title_bar(cx))
             .child(body)
             .children(usage)
             .children(settings)
             .children(self.quick_open.as_ref().map(|(view, _)| view.clone()))
+            .children(scroll_anchor.map(|at| {
+                let extent = size::icon_button();
+                div()
+                    .absolute()
+                    .left(at.x)
+                    .top(at.y)
+                    .ml(px(-f32::from(extent) / 2.))
+                    .mt(px(-f32::from(extent) / 2.))
+                    .size(extent)
+                    .rounded_full()
+                    .border_1()
+                    .border_color(color::border())
+                    .bg(color::overlay())
+                    .shadow_md()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(
+                        v_flex()
+                            .items_center()
+                            .gap_0()
+                            .child(
+                                gpui_kit::component::Icon::new(
+                                    gpui_kit::component::IconName::ChevronUp,
+                                )
+                                .size(size::icon_xs())
+                                .text_color(color::text_secondary()),
+                            )
+                            .child(
+                                gpui_kit::component::Icon::new(
+                                    gpui_kit::component::IconName::ChevronDown,
+                                )
+                                .size(size::icon_xs())
+                                .text_color(color::text_secondary()),
+                            ),
+                    )
+                    .into_any_element()
+            }))
             .children(
                 self.tab_menu
                     .as_ref()
