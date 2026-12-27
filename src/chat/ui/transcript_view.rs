@@ -20,6 +20,7 @@ use std::time::{Duration, Instant};
 
 use agent::events::{ErrorCategory, SessionLiveStatus};
 use gpui_kit::assets::IconName as Lucide;
+use gpui_kit::base::TextSelection;
 use gpui_kit::component::scroll::{Scrollbar, ScrollbarMode};
 use gpui_kit::component::v_flex;
 use gpui_kit::prelude::*;
@@ -809,6 +810,11 @@ impl Render for TranscriptView {
                         cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                             cx.stop_propagation();
                             let text = text.clone();
+                            let selected = {
+                                let picked = TextSelection::selected_text(window, cx);
+                                let picked = picked.trim();
+                                (!picked.is_empty()).then(|| picked.to_owned())
+                            };
                             let link = can_link.then_some(message).flatten().map(|message| {
                                 TabLink::Chat {
                                     conversation: conversation.clone(),
@@ -819,12 +825,24 @@ impl Render for TranscriptView {
                                 event.position,
                                 move |menu| {
                                     let text = text.clone();
-                                    let mut menu =
-                                        menu.action(Lucide::Copy, "Copy message", move |_, cx| {
-                                            cx.write_to_clipboard(ClipboardItem::new_string(
-                                                text.clone(),
-                                            ));
-                                        });
+                                    let mut menu = match selected {
+                                        Some(selected) => {
+                                            menu.action(Lucide::Copy, "Copy", move |_, cx| {
+                                                cx.write_to_clipboard(ClipboardItem::new_string(
+                                                    selected.clone(),
+                                                ));
+                                            })
+                                        }
+                                        None => menu.action(
+                                            Lucide::Copy,
+                                            "Copy message",
+                                            move |_, cx| {
+                                                cx.write_to_clipboard(ClipboardItem::new_string(
+                                                    text.clone(),
+                                                ));
+                                            },
+                                        ),
+                                    };
                                     if let Some(link) = link {
                                         menu = menu.action(
                                             Lucide::Link,

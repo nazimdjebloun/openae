@@ -17,6 +17,8 @@ use gpui_kit::{
     Window, anchored, deferred, div, ease_out_quint, point, px,
 };
 
+use gpui_kit::base::ElementExt as _;
+
 use crate::ui::glyph::{on, quick};
 use crate::ui::tokens::{color, motion, radius, space, text};
 
@@ -380,6 +382,9 @@ impl Render for ActionMenu {
                     ),
             )
             .children(rows)
+            // Picking an item acts on a selection behind the menu; the press
+            // must not clear it before the action runs.
+            .keep_text_selection("action-menu-keep-selection")
             .with_animation(
                 "menu-in",
                 Animation::new(motion::menu()).with_easing(ease_out_quint()),
