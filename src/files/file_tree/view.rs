@@ -51,6 +51,7 @@ impl Render for FileTree {
         let menu_tree = this.clone();
         let row_tree = this.clone();
         let open_click = self.open_click;
+        let pan_scroll = self.state.read(cx).scroll_handle().clone();
         let menu_open = self.menu_open.clone();
         let tooltip_menu_open = self.menu_open.clone();
         let root = self.model.root().to_path_buf();
@@ -262,6 +263,13 @@ impl Render for FileTree {
                     .size_full(),
                 )
             })
+            .on_mouse_down(
+                MouseButton::Middle,
+                move |event: &gpui_kit::MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    ui::scroll_pan::begin(event, &pan_scroll, window);
+                },
+            )
     }
 }
 

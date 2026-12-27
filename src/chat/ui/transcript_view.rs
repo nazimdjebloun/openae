@@ -195,6 +195,10 @@ pub struct TranscriptView {
     watching_older: bool,
     /// A row's right-click menu, where it opened, and its dismissal.
     menu: Option<(Point<Pixels>, Entity<ActionMenu>, Subscription)>,
+    /// Where smooth wheel scrolling is heading.
+    wheel_target: Option<Pixels>,
+    /// The task easing toward `wheel_target` while it runs.
+    smoothing: Option<gpui_kit::Task<()>>,
     _observe: Subscription,
     _transcript_sub: Subscription,
 }
@@ -237,6 +241,8 @@ impl TranscriptView {
             sync_due: false,
             watching_older: false,
             menu: None,
+            wheel_target: None,
+            smoothing: None,
             _observe: observe,
             _transcript_sub: transcript_sub,
         };
@@ -635,6 +641,51 @@ impl TranscriptView {
         cx.notify();
     }
 
+    /// Smoothly scrolls by a wheel delta, easing toward a target offset.
+    fn wheel_scroll(&mut self, delta: Pixels, cx: &mut Context<Self>) {
+        let current = self.wheel_target.unwrap_or(self.scroll.offset().y);
+        let max = self.scroll.max_offset().y;
+        let target = (current + delta).clamp(-max, px(0.));
+        self.wheel_target = Some(target);
+        if self.smoothing.is_some() {
+            cx.notify();
+            return;
+        }
+        self.smoothing = Some(cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(16))
+                    .await;
+                let keep = this
+                    .update(cx, |view, cx| {
+                        let Some(target) = view.wheel_target else {
+                            return false;
+                        };
+                        let current = view.scroll.offset().y;
+                        let diff = target - current;
+                        if diff.abs() <= px(0.5) {
+                            view.wheel_target = None;
+                            view.scroll.set_offset(point(px(0.), target));
+                        } else {
+                            view.scroll.set_offset(point(px(0.), current + diff * 0.28));
+                        }
+                        view.on_scrolled(cx);
+                        cx.notify();
+                        view.wheel_target.is_some()
+                    })
+                    .unwrap_or(false);
+                if !keep {
+                    break;
+                }
+            }
+            this.update(cx, |view, _| {
+                view.smoothing = None;
+                view.wheel_target = None;
+            })
+            .ok();
+        }));
+    }
+
     /// Opens the context menu of a transcript row at `at`.
     fn open_menu(
         &mut self,
@@ -805,15 +856,34 @@ impl Render for TranscriptView {
             );
         }
         let scroll = self.scroll.clone();
+        let pan_handle = self.scroll.clone();
         let scroller = div()
             .id("chat-transcript")
             .absolute()
             .inset_0()
-            .overflow_y_scroll()
+            .overflow_hidden()
             .track_scroll(&scroll)
             .flex()
             .flex_col()
-            .on_scroll(cx.listener(|this, _: &gpui_kit::ScrollEvent, _, cx| this.on_scrolled(cx)))
+            .on_scroll(
+                cx.listener(|this, event: &gpui_kit::ScrollEvent, window, cx| {
+                    let delta = event.delta.pixel_delta(window.line_height()).y;
+                    if delta == px(0.) {
+                        return;
+                    }
+                    cx.stop_propagation();
+                    this.wheel_scroll(delta, cx);
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Middle,
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    this.wheel_target = None;
+                    this.smoothing = None;
+                    ui::scroll_pan::begin(event, &pan_handle, window);
+                }),
+            )
             .children(children);
 
         div()

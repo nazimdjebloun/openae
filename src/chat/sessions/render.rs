@@ -253,6 +253,7 @@ impl SessionList {
                 |entry| entry_row(entry, &context, true),
             )
         });
+        let pan_handle = self.list_state.clone();
         div()
             .relative()
             .flex_1()
@@ -267,6 +268,13 @@ impl SessionList {
                     .min_w_0()
                     .min_h_0()
                     .pb(space::s2())
+                    .on_mouse_down(
+                        gpui_kit::MouseButton::Middle,
+                        move |event: &gpui_kit::MouseDownEvent, window, cx| {
+                            cx.stop_propagation();
+                            ui::scroll_pan::begin(event, &pan_handle, window);
+                        },
+                    )
                     .child(rows.size_full())
                     .vertical_scrollbar(&self.list_state),
             )

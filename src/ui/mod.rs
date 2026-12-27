@@ -22,6 +22,7 @@ pub mod fonts;
 pub mod glyph;
 pub mod pictures;
 pub mod runtime;
+pub mod scroll_pan;
 pub mod theme;
 pub mod tokens;
 pub mod wallpaper;

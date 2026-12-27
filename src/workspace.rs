@@ -1004,20 +1004,32 @@ impl Render for Workspace {
         // Sidebar resize drag: moves and releases land here, on the root,
         // so the drag keeps tracking outside the thin handle itself.
         let root = root
-            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
-                if this.sidebar_drag.is_none() {
-                    return;
+            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
+                if this.sidebar_drag.is_some() {
+                    // The button came up outside the window.
+                    if event.pressed_button != Some(MouseButton::Left) {
+                        this.end_sidebar_drag(cx);
+                    } else {
+                        this.drag_sidebar(event.position.x, cx);
+                    }
                 }
-                // The button came up outside the window.
-                if event.pressed_button != Some(MouseButton::Left) {
-                    this.end_sidebar_drag(cx);
-                    return;
+                if ui::scroll_pan::active(window) {
+                    if event.pressed_button == Some(MouseButton::Middle) {
+                        if ui::scroll_pan::drag(window, event.position) {
+                            window.refresh();
+                        }
+                    } else {
+                        ui::scroll_pan::end(window);
+                    }
                 }
-                this.drag_sidebar(event.position.x, cx);
             }))
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(|this, _, _, cx| this.end_sidebar_drag(cx)),
+            )
+            .on_mouse_up(
+                MouseButton::Middle,
+                cx.listener(|_, _, window, _| ui::scroll_pan::end(window)),
             );
         self.command_handlers(root, cx)
             .text_color(color::text())
