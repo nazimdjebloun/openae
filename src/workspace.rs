@@ -469,6 +469,7 @@ impl Workspace {
         chats.update(cx, |store, cx| {
             store.set_provider_prefs(provider_prefs, cx);
             store.set_default_chat(default_chat);
+            store.refresh_provider_accounts(cx);
             store.set_steering(steering);
             store.set_summaries(summaries);
             store.set_marking(marking);
@@ -618,6 +619,7 @@ impl Workspace {
             this.chats.update(cx, |store, cx| {
                 store.set_provider_prefs(settings.providers.clone(), cx);
                 store.set_default_chat(settings.default_chat.clone());
+                store.refresh_provider_accounts(cx);
                 store.set_steering(settings.steer_agents);
                 store.set_summaries(settings.summarize_switches);
                 store.set_marking(settings.mark_chats);
@@ -643,8 +645,10 @@ impl Workspace {
                 crate::windows::turned_to(window.window_handle().window_id(), cx);
                 // New chats work in the folder the user looks at.
                 let shown = this.checkout.clone();
-                this.chats
-                    .update(cx, |store, _| store.show_checkout(shown.as_ref()));
+                this.chats.update(cx, |store, cx| {
+                    store.show_checkout(shown.as_ref());
+                    store.refresh_provider_accounts(cx);
+                });
                 this.projects
                     .update(cx, |store, cx| store.look_at_folders(cx));
                 this.look_at_worktree(window, cx);

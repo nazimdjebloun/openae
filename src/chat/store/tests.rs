@@ -1603,6 +1603,51 @@ fn provider_preferences_disable_providers_and_pick_new_chat_model(cx: &mut TestA
 }
 
 #[gpui_kit::test]
+fn an_ended_claude_subscription_is_not_offered_in_new_chats_or_models(cx: &mut TestAppContext) {
+    cx.dispatcher.allow_parking();
+    cx.update(|cx| {
+        let store = cx.new(|_| ChatStore::new(PathBuf::from(".")));
+        store.update(cx, |store, cx| {
+            store.set_default_chat(Some(settings::DefaultChat {
+                provider: "claude".into(),
+                model: ProviderModelPreference {
+                    provider_id: "anthropic".into(),
+                    model_id: "claude-opus".into(),
+                },
+                effort: Some("high".into()),
+            }));
+            let opus = ModelRef {
+                provider_id: "anthropic".into(),
+                model_id: "claude-opus".into(),
+                name: "Opus".into(),
+            };
+            store.providers[HarnessKind::Claude].catalog = Some(Catalog {
+                models: vec![opus.clone()],
+                ..Catalog::default()
+            });
+            // With a plan active the default applies.
+            assert_eq!(store.default_provider(), HarnessKind::Claude);
+            assert!(store.offers(HarnessKind::Claude, &opus));
+
+            // Once it ends, Claude is not available for new chats or models.
+            store.providers[HarnessKind::Claude].plan_ended = true;
+            assert!(store.provider_plan_ended(HarnessKind::Claude));
+            assert!(!store.provider_available(HarnessKind::Claude));
+            assert!(store.default_chat().is_none());
+            assert!(store.models_for(HarnessKind::Claude).is_empty());
+            assert!(!store.offers(HarnessKind::Claude, &opus));
+
+            // A new chat opens on another provider with no model picked.
+            store.new_chat(cx);
+            let live = store.chats.lives().next().expect("draft live session");
+            assert_ne!(live.harness, HarnessKind::Claude);
+            assert!(live.model.is_none());
+            assert!(store.needs_model(&live.conversation_id));
+        });
+    });
+}
+
+#[gpui_kit::test]
 fn staged_provider_switch_waits_for_send_and_can_be_undone(cx: &mut TestAppContext) {
     cx.dispatcher.allow_parking();
     let (store, id, codex_handles) = cx.update(|cx| {

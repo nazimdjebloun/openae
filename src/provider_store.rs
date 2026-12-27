@@ -16,9 +16,52 @@ use crate::chat::store::HarnessKind;
 /// The dropdown entry that leaves a provider on its own default model.
 pub const PROVIDER_DEFAULT_MODEL: &str = "Provider default";
 
+/// Whether a provider can be used right now, and why not when it can't.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ProviderStatus {
+    /// Its account and installation haven't been read yet.
+    #[default]
+    Checking,
+    /// Installed, signed in, and its plan is active.
+    Ready,
+    /// Its program isn't on this computer.
+    NotInstalled,
+    /// Installed, but no sign-in was found.
+    NoLogin,
+    /// Signed in, but its subscription has ended.
+    SubscriptionEnded,
+}
+
+impl ProviderStatus {
+    /// Whether the provider can be used in chats and the model pickers.
+    pub fn is_usable(self) -> bool {
+        matches!(self, Self::Ready)
+    }
+
+    /// Whether the provider is known to be unusable right now.
+    pub fn is_unavailable(self) -> bool {
+        matches!(
+            self,
+            Self::NotInstalled | Self::NoLogin | Self::SubscriptionEnded
+        )
+    }
+
+    /// The short status shown beside a card that isn't ready.
+    pub fn label(self) -> Option<&'static str> {
+        match self {
+            Self::Checking | Self::Ready => None,
+            Self::NotInstalled => Some("Not installed"),
+            Self::NoLogin => Some("No login detected"),
+            Self::SubscriptionEnded => Some("Subscription ended"),
+        }
+    }
+}
+
 /// What one provider's card shows, and how far loading it has got.
 #[derive(Clone, Debug, Default)]
 pub struct ProviderInfo {
+    /// Whether the provider is installed, signed in and its plan active.
+    pub status: ProviderStatus,
     /// The account the local CLI is signed in with.
     pub account: ProviderAccount,
     /// The models the provider's harness currently offers.
@@ -135,8 +178,21 @@ fn model_base_name(model: &ModelRef) -> &str {
 }
 
 struct ProviderLoad {
+    status: ProviderStatus,
     account: ProviderAccount,
     catalog: Result<Catalog, String>,
+}
+
+fn status_of(installed: bool, account: &ProviderAccount) -> ProviderStatus {
+    if !installed {
+        ProviderStatus::NotInstalled
+    } else if account.plan_ended {
+        ProviderStatus::SubscriptionEnded
+    } else if !account.logged_in {
+        ProviderStatus::NoLogin
+    } else {
+        ProviderStatus::Ready
+    }
 }
 
 /// The app-wide provider store, created and loaded on first use.
@@ -212,6 +268,7 @@ impl ProviderStore {
             let loaded = smol::unblock(move || load_provider(kind)).await;
             this.update(cx, |this, cx| {
                 let info = &mut this.providers[ix];
+                info.status = loaded.status;
                 info.account = loaded.account;
                 info.loading = false;
                 info.loaded = true;
@@ -241,7 +298,9 @@ impl ProviderStore {
         account: ProviderAccount,
         models: Vec<ModelRef>,
     ) {
+        let status = status_of(true, &account);
         self.providers[index(kind)] = ProviderInfo {
+            status,
             account,
             models,
             efforts: Vec::new(),
@@ -262,23 +321,34 @@ fn index(kind: HarnessKind) -> usize {
 
 #[cfg(not(test))]
 fn load_provider(kind: HarnessKind) -> ProviderLoad {
+    let installed = host::process::find_program(kind.agent().program()).is_some();
     let account = match kind {
         HarnessKind::Claude => agent::account::claude_account(),
         HarnessKind::OpenCode => agent::account::opencode_account(),
         HarnessKind::Codex => agent::account::codex_account(),
     };
+    let status = status_of(installed, &account);
     let catalog = kind
         .start(None)
         .and_then(|harness| harness.catalog(None))
         .map_err(|error| error.to_string());
-    ProviderLoad { account, catalog }
+    ProviderLoad {
+        status,
+        account,
+        catalog,
+    }
 }
 
 /// Tests never start real CLIs; they seed the providers they show.
 #[cfg(test)]
 fn load_provider(_kind: HarnessKind) -> ProviderLoad {
+    let account = ProviderAccount {
+        logged_in: true,
+        ..ProviderAccount::default()
+    };
     ProviderLoad {
-        account: ProviderAccount::default(),
+        status: ProviderStatus::Ready,
+        account,
         catalog: Ok(Catalog::default()),
     }
 }
@@ -333,6 +403,30 @@ mod tests {
         assert_eq!(info.default_label(&preference), "Sonnet");
         preference.model = Some(model_preference(&model("anthropic", "gone", "Gone")));
         assert_eq!(info.default_label(&preference), "gone");
+    }
+
+    #[test]
+    fn status_distinguishes_missing_login_and_ended_plan() {
+        let ready = ProviderAccount {
+            logged_in: true,
+            ..ProviderAccount::default()
+        };
+        assert_eq!(status_of(false, &ready), ProviderStatus::NotInstalled);
+        assert_eq!(
+            status_of(true, &ProviderAccount::default()),
+            ProviderStatus::NoLogin
+        );
+        assert_eq!(
+            status_of(
+                true,
+                &ProviderAccount {
+                    plan_ended: true,
+                    ..ready.clone()
+                }
+            ),
+            ProviderStatus::SubscriptionEnded
+        );
+        assert_eq!(status_of(true, &ready), ProviderStatus::Ready);
     }
 
     #[test]

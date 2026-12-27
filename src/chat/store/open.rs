@@ -22,7 +22,7 @@ impl ChatStore {
         let first = || {
             HarnessKind::ALL
                 .into_iter()
-                .find(|kind| self.provider_enabled(*kind))
+                .find(|kind| self.provider_available(*kind))
         };
         let Some(kind) = default.as_ref().map(|(kind, _)| *kind).or_else(first) else {
             return;

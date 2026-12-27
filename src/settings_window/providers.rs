@@ -19,17 +19,18 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnimationExt as _, AnyElement, App, Context, Div, Entity, FontWeight, Hsla, Pixels,
+    AnimationExt as _, AnyElement, App, Context, Div, Entity, FontWeight, Hsla, Pixels, Role,
     SharedString, TestSupportExt as _, Window, div, ease_in_out, px, relative,
 };
 use settings::{ProviderPreference, ProviderPreferences};
 
 use super::SettingsWindow;
 use super::controls::row_label;
+use super::masked_email::masked_email;
 use crate::chat::store::HarnessKind;
 use crate::chat::ui::brand::Harness;
 use crate::chat::ui::mode_picker::mode_name;
-use crate::provider_store::{ProviderInfo, ProviderStore, model_preference};
+use crate::provider_store::{ProviderInfo, ProviderStatus, ProviderStore, model_preference};
 use crate::provider_updates::{Step, menu};
 use crate::ui::tokens;
 use crate::ui::tokens::{radius, size, space, text};
@@ -110,11 +111,11 @@ impl SettingsWindow {
         info: ProviderInfo,
         cx: &mut Context<Self>,
     ) -> Div {
-        let header = self.provider_header(kind, &preference, cx);
+        let header = self.provider_header(kind, &preference, &info, cx);
         let account_row = card_row(
             "Account",
-            "Email signed in through this provider's CLI.",
-            self.account_control(&info),
+            "Sign-in status read from this provider's CLI.",
+            self.account_control(index, kind, &info, cx),
         );
         let default_row = self.default_model_row(index, kind, &preference, &info, cx);
         let mode_row = card_row(
@@ -132,6 +133,7 @@ impl SettingsWindow {
             .border_1()
             .border_color(color::separator())
             .overflow_hidden()
+            .when(info.status.is_unavailable(), |card| card.opacity(0.62))
             .child(header)
             .child(divider())
             .child(account_row)
@@ -178,9 +180,11 @@ impl SettingsWindow {
         &self,
         kind: HarnessKind,
         preference: &ProviderPreference,
+        info: &ProviderInfo,
         cx: &Context<Self>,
     ) -> Div {
         let enabled = preference.enabled;
+        let unavailable = info.status.is_unavailable();
         let (version, path) = if enabled {
             self.version_words(kind, cx)
         } else {
@@ -194,6 +198,10 @@ impl SettingsWindow {
         let problem = enabled
             .then(|| menu::problem(&self.updates, kind, cx))
             .flatten();
+        let status_chip = info
+            .status
+            .label()
+            .map(|label| wash_chip(label, color::warning(), None));
         let settings = self.settings.clone();
         let enable_id = format!("provider-enabled-{}", kind.id());
         let enable_switch = ui::switch(enable_id, enabled, format!("Enable {}", kind.label()))
@@ -236,7 +244,7 @@ impl SettingsWindow {
             .child(
                 Harness::from(kind)
                     .mark()
-                    .when(!enabled, |mark| mark.opacity(0.5)),
+                    .when(!enabled || unavailable, |mark| mark.opacity(0.5)),
             )
             .child(
                 v_flex()
@@ -247,7 +255,7 @@ impl SettingsWindow {
                         div()
                             .text_size(text::base())
                             .font_weight(FontWeight::MEDIUM)
-                            .text_color(if enabled {
+                            .text_color(if enabled && !unavailable {
                                 color::text()
                             } else {
                                 color::text_secondary()
@@ -274,6 +282,7 @@ impl SettingsWindow {
                     )
                     .children(problem),
             )
+            .children(status_chip)
             .children(update)
             .children(reset)
             .child(
@@ -290,34 +299,98 @@ impl SettingsWindow {
             .child(enable_switch)
     }
 
-    fn account_control(&self, info: &ProviderInfo) -> AnyElement {
+    fn account_control(
+        &self,
+        index: usize,
+        kind: HarnessKind,
+        info: &ProviderInfo,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        match info.status {
+            ProviderStatus::NotInstalled => {
+                return status_text("Not installed");
+            }
+            ProviderStatus::NoLogin => {
+                return status_text("No login detected");
+            }
+            ProviderStatus::SubscriptionEnded if info.account.email.is_none() => {
+                return v_flex()
+                    .items_end()
+                    .child(wash_chip("Subscription ended", color::warning(), None))
+                    .into_any_element();
+            }
+            ProviderStatus::Checking if info.loading && !info.loaded => {
+                return status_text("Checking…");
+            }
+            _ => {}
+        }
         if let Some(email) = info.account.email.clone() {
+            let (plan, tint) =
+                if info.account.plan_ended || info.status == ProviderStatus::SubscriptionEnded {
+                    (Some("Subscription ended".to_owned()), color::warning())
+                } else {
+                    (info.account.plan.clone(), color::accent())
+                };
+            let hide = self.settings.read(cx).settings().hide_emails;
+            let revealed = !hide || self.revealed_emails[index];
+            let email_row: AnyElement = if revealed {
+                let id = format!("provider-email-{}", kind.id());
+                let text = div()
+                    .max_w(tokens::settings::ACCOUNT)
+                    .truncate()
+                    .text_size(text::sm())
+                    .text_color(color::text_secondary())
+                    .child(email);
+                let row = div().id(id).test_support().child(text);
+                if hide {
+                    row.role(Role::Button)
+                        .aria_label("Hide email address")
+                        .cursor_pointer()
+                        .rounded(radius::SM)
+                        .px(px(2.))
+                        .hover(|row| row.bg(color::hover()))
+                        .tooltip(|window, cx| Tooltip::new("Click to hide email").build(window, cx))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.revealed_emails[index] = false;
+                            cx.notify();
+                        }))
+                        .into_any_element()
+                } else {
+                    row.into_any_element()
+                }
+            } else {
+                let id = format!("provider-email-mask-{}", kind.id());
+                div()
+                    .id(id)
+                    .role(Role::Button)
+                    .aria_label("Reveal email address")
+                    .cursor_pointer()
+                    .rounded(radius::SM)
+                    .px(px(2.))
+                    .hover(|row| row.bg(color::hover()))
+                    .tooltip(|window, cx| Tooltip::new("Click to reveal email").build(window, cx))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.revealed_emails[index] = true;
+                        cx.notify();
+                    }))
+                    .test_support()
+                    .child(masked_email(&email))
+                    .into_any_element()
+            };
             return v_flex()
                 .items_end()
                 .gap(space::s1())
-                .child(
-                    div()
-                        .max_w(tokens::settings::ACCOUNT)
-                        .truncate()
-                        .text_size(text::sm())
-                        .text_color(color::text_secondary())
-                        .child(email),
-                )
-                .when_some(info.account.plan.clone(), |column, plan| {
-                    column.child(wash_chip(plan, color::accent(), None))
+                .child(email_row)
+                .when_some(plan, |column, plan| {
+                    column.child(wash_chip(plan, tint, None))
                 })
                 .into_any_element();
         }
-        let label = if info.loading && !info.loaded {
-            "Checking…"
+        if info.status == ProviderStatus::Ready {
+            status_text("Signed in")
         } else {
-            "Not signed in"
-        };
-        div()
-            .text_size(text::sm())
-            .text_color(color::text_tertiary())
-            .child(label)
-            .into_any_element()
+            status_text("No login detected")
+        }
     }
 
     /// The permission mode new chats start in, picked from those the provider
@@ -384,6 +457,15 @@ impl SettingsWindow {
     ) -> Div {
         let open = self.provider_models_open[index];
         let current = info.default_label(preference);
+        let unavailable = preference.model.as_ref().is_some_and(|choice| {
+            info.status.is_unavailable()
+                || (info.loaded
+                    && info.error.is_none()
+                    && !info.models.is_empty()
+                    && !info.models.iter().any(|model| {
+                        model.provider_id == choice.provider_id && model.model_id == choice.model_id
+                    }))
+        });
         let toggle = Button::new(format!("provider-models-toggle-{}", kind.id()))
             .icon(if open {
                 IconName::ChevronUp
@@ -421,6 +503,9 @@ impl SettingsWindow {
                     })
                     .child(current),
             )
+            .when(unavailable, |row| {
+                row.child(wash_chip("Not available", color::warning(), None))
+            })
             .child(toggle);
         card_row(
             "Default model",
@@ -444,15 +529,43 @@ impl SettingsWindow {
             .value()
             .trim()
             .to_owned();
+        let status_note: Option<SharedString> = match info.status {
+            ProviderStatus::NotInstalled => Some(
+                format!(
+                    "{} isn't installed on this computer. Install it from the Updates section \
+                     above.",
+                    kind.label()
+                )
+                .into(),
+            ),
+            ProviderStatus::NoLogin => Some(
+                format!(
+                    "No login detected for {}. Sign in with its CLI to load its models.",
+                    kind.label()
+                )
+                .into(),
+            ),
+            ProviderStatus::SubscriptionEnded => Some(
+                format!(
+                    "{}'s subscription ended. Its models come back when a plan is active again.",
+                    kind.label()
+                )
+                .into(),
+            ),
+            ProviderStatus::Checking | ProviderStatus::Ready => None,
+        };
+        let unavailable = status_note.is_some();
         let loading = info.loading && info.models.is_empty();
         let failed = info.error.is_some() && info.models.is_empty();
-        let listed = if loading || failed {
+        let listed = if unavailable || loading || failed {
             Vec::new()
         } else {
             info.listed_models(preference, &query)
         };
 
-        let count = if loading {
+        let count = if let Some(label) = info.status.label() {
+            label.to_owned()
+        } else if loading {
             "Loading models…".to_owned()
         } else if failed {
             "Unavailable".to_owned()
@@ -494,6 +607,7 @@ impl SettingsWindow {
 
         if let Some(error) = info.error.clone()
             && !info.models.is_empty()
+            && !unavailable
         {
             let category = agent::events::classify_error(&error, None);
             let (_, explanation) = crate::chat::ui::transcript::error_copy(category);
@@ -573,7 +687,28 @@ impl SettingsWindow {
             );
         }
 
-        let body = if loading {
+        let body = if let Some(note) = status_note {
+            v_flex()
+                .h(MODEL_LIST_HEIGHT)
+                .w_full()
+                .items_center()
+                .justify_center()
+                .gap(space::s2())
+                .child(
+                    Icon::new(IconName::CircleAlert)
+                        .size(size::icon_md())
+                        .text_color(color::warning()),
+                )
+                .child(
+                    div()
+                        .max_w(size::prompt())
+                        .text_center()
+                        .text_size(text::sm())
+                        .text_color(color::text_tertiary())
+                        .child(note),
+                )
+                .into_any_element()
+        } else if loading {
             skeleton_list(kind).into_any_element()
         } else if failed {
             let error = info.error.clone().unwrap_or_default();
@@ -976,6 +1111,14 @@ impl SettingsWindow {
             .autohide(true);
         window.push_notification(note, cx);
     }
+}
+
+fn status_text(label: &'static str) -> AnyElement {
+    div()
+        .text_size(text::sm())
+        .text_color(color::text_secondary())
+        .child(label)
+        .into_any_element()
 }
 
 fn retry_models_button(

@@ -69,7 +69,7 @@ impl Category {
     /// The line under the page's title.
     pub(super) fn summary(self) -> &'static str {
         match self {
-            Self::General => "Appearance, layout, fonts and what openAE does at startup.",
+            Self::General => "Appearance, layout, fonts, privacy and what openAE does at startup.",
             Self::Providers => {
                 "Agent harnesses, versions, accounts, default models and usage access."
             }
@@ -111,6 +111,7 @@ impl Category {
             Self::General => {
                 "appearance theme dark light system accent color colors custom theme colors \
                  window opacity glass solid backdrop material usage invert usage values layout \
+                 privacy hide email addresses blur account email \
                  sidebar position icon rail position rail side density sidebar gap card gap tab close button status bar \
                  reduce motion typography interface font interface font size code font code font \
                  size line height font ligatures startup reopen the last project restore tabs \

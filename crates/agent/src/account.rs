@@ -16,8 +16,16 @@ use serde_json::Value;
 pub struct ProviderAccount {
     /// The email address the CLI is signed in with, when its config has one.
     pub email: Option<String>,
-    /// A readable subscription label (for example `Claude Pro`), when known.
+    /// A readable subscription label (for example `Claude Pro`), when known
+    /// and still active.
     pub plan: Option<String>,
+    /// The paid subscription behind this login has ended. The CLI can still be
+    /// signed in, so its files keep the last plan, but models aren't usable
+    /// until a subscription is active again.
+    pub plan_ended: bool,
+    /// A sign-in was found: an account identity, a saved token, or an API key
+    /// the CLI or environment carries.
+    pub logged_in: bool,
 }
 
 /// Reads the Claude Code account: `~/.claude.json` stores the OAuth account
@@ -33,12 +41,47 @@ pub fn claude_account() -> ProviderAccount {
         candidates.push(home.join(".claude.json"));
         candidates.push(home.join(".claude").join(".claude.json"));
     }
-    candidates
+    let mut account = candidates
         .into_iter()
         .find_map(|path| fs::read_to_string(path).ok())
         .and_then(|text| serde_json::from_str::<Value>(&text).ok())
         .map(|config| claude_account_from_config(&config))
-        .unwrap_or_default()
+        .unwrap_or_default();
+    if !account.logged_in {
+        account.logged_in = claude_credentials_logged_in()
+            || env_nonempty("ANTHROPIC_API_KEY")
+            || env_nonempty("CLAUDE_CODE_OAUTH_TOKEN");
+    }
+    account
+}
+
+fn claude_credentials_logged_in() -> bool {
+    let mut paths = Vec::new();
+    if let Some(path) = host::user_env::var_os("CLAUDE_CREDENTIALS_PATH") {
+        paths.push(PathBuf::from(path));
+    }
+    if let Some(dir) = host::user_env::var_os("CLAUDE_CONFIG_DIR") {
+        paths.push(PathBuf::from(dir).join(".credentials.json"));
+    }
+    if let Some(home) = dirs::home_dir() {
+        paths.push(home.join(".claude").join(".credentials.json"));
+    }
+    paths.into_iter().any(|path| {
+        fs::read_to_string(path)
+            .ok()
+            .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+            .and_then(|value| {
+                value
+                    .pointer("/claudeAiOauth/accessToken")
+                    .and_then(Value::as_str)
+                    .map(|token| !token.trim().is_empty())
+            })
+            .unwrap_or(false)
+    })
+}
+
+fn env_nonempty(name: &str) -> bool {
+    host::user_env::var_os(name).is_some_and(|value| !value.is_empty())
 }
 
 /// Reads the Codex account from `$CODEX_HOME/auth.json` (default
@@ -71,11 +114,28 @@ fn claude_account_from_config(config: &Value) -> ProviderAccount {
         .map(str::trim)
         .filter(|email| !email.is_empty())
         .map(str::to_owned);
-    let plan = account
-        .and_then(|account| account.get("organizationType"))
+    // Claude Code refreshes the profile behind `oauthAccount`, but keeps the
+    // last plan tier after a subscription lapses. A paying login says
+    // `stripe_subscription`; one with no billing left says `none`. Files that
+    // don't say are treated as before.
+    let plan_ended = account
+        .and_then(|account| account.get("billingType"))
         .and_then(Value::as_str)
-        .and_then(claude_plan);
-    ProviderAccount { email, plan }
+        .is_some_and(|billing| billing.trim().eq_ignore_ascii_case("none"));
+    let plan = (!plan_ended)
+        .then(|| {
+            account
+                .and_then(|account| account.get("organizationType"))
+                .and_then(Value::as_str)
+                .and_then(claude_plan)
+        })
+        .flatten();
+    ProviderAccount {
+        email,
+        plan,
+        plan_ended,
+        logged_in: account.is_some_and(Value::is_object),
+    }
 }
 
 /// `claude_pro` becomes `Claude Pro`; internal tier names without a plan
@@ -103,12 +163,25 @@ fn claude_plan(raw: &str) -> Option<String> {
 }
 
 fn codex_account_from_auth(auth: &Value) -> ProviderAccount {
-    let Some(claims) = auth
-        .pointer("/tokens/id_token")
+    let tokens = auth.get("tokens");
+    let present = |value: Option<&Value>| {
+        value
+            .and_then(Value::as_str)
+            .is_some_and(|text| !text.trim().is_empty())
+    };
+    let logged_in = present(tokens.and_then(|tokens| tokens.get("id_token")))
+        || present(tokens.and_then(|tokens| tokens.get("access_token")))
+        || present(auth.get("OPENAI_API_KEY"))
+        || present(auth.get("CODEX_API_KEY"));
+    let Some(claims) = tokens
+        .and_then(|tokens| tokens.get("id_token"))
         .and_then(Value::as_str)
         .and_then(jwt_claims)
     else {
-        return ProviderAccount::default();
+        return ProviderAccount {
+            logged_in,
+            ..ProviderAccount::default()
+        };
     };
     let email = claims
         .get("email")
@@ -123,7 +196,12 @@ fn codex_account_from_auth(auth: &Value) -> ProviderAccount {
         .map(str::trim)
         .filter(|plan| !plan.is_empty())
         .map(|plan| format!("ChatGPT {}", title_word(plan)));
-    ProviderAccount { email, plan }
+    ProviderAccount {
+        email,
+        plan,
+        plan_ended: false,
+        logged_in,
+    }
 }
 
 fn jwt_claims(token: &str) -> Option<Value> {
@@ -144,14 +222,22 @@ fn account_from_opencode_auth_list(output: &str) -> Option<ProviderAccount> {
         if !provider.eq_ignore_ascii_case("opencode") {
             continue;
         }
-        if let Some(email) = words.find(|word| word.contains('@')) {
+        let rest: Vec<&str> = words.collect();
+        if rest.is_empty() {
+            continue;
+        }
+        let email = rest.iter().find(|word| word.contains('@')).map(|email| {
+            email
+                .trim_matches(|ch: char| matches!(ch, ',' | ';' | '(' | ')' | '<' | '>'))
+                .to_owned()
+        });
+        let stored = email.is_some() || rest.iter().any(|word| word.eq_ignore_ascii_case("stored"));
+        if stored {
             return Some(ProviderAccount {
-                email: Some(
-                    email
-                        .trim_matches(|ch: char| matches!(ch, ',' | ';' | '(' | ')' | '<' | '>'))
-                        .to_owned(),
-                ),
+                email,
                 plan: None,
+                plan_ended: false,
+                logged_in: true,
             });
         }
     }
@@ -214,6 +300,33 @@ mod tests {
         let account = claude_account_from_config(&config);
         assert_eq!(account.email.as_deref(), Some("someone@example.com"));
         assert_eq!(account.plan.as_deref(), Some("Claude Pro"));
+        assert!(!account.plan_ended);
+        assert!(account.logged_in);
+    }
+
+    #[test]
+    fn claude_marks_an_ended_subscription_instead_of_keeping_the_old_plan() {
+        let config = json!({
+            "oauthAccount": {
+                "emailAddress": "someone@example.com",
+                "organizationType": "claude_pro",
+                "billingType": "none"
+            }
+        });
+        let account = claude_account_from_config(&config);
+        assert_eq!(account.email.as_deref(), Some("someone@example.com"));
+        assert_eq!(account.plan, None);
+        assert!(account.plan_ended);
+        assert!(account.logged_in);
+    }
+
+    #[test]
+    fn claude_without_an_account_is_not_logged_in() {
+        let account = claude_account_from_config(&json!({}));
+        assert_eq!(account.email, None);
+        assert_eq!(account.plan, None);
+        assert!(!account.plan_ended);
+        assert!(!account.logged_in);
     }
 
     #[test]
@@ -229,6 +342,17 @@ mod tests {
         let account = codex_account_from_auth(&auth);
         assert_eq!(account.email.as_deref(), Some("dev@example.com"));
         assert_eq!(account.plan.as_deref(), Some("ChatGPT Plus"));
+        assert!(!account.plan_ended);
+        assert!(account.logged_in);
+    }
+
+    #[test]
+    fn codex_with_only_an_api_key_is_logged_in_without_an_email() {
+        let account = codex_account_from_auth(&json!({ "OPENAI_API_KEY": "sk-test" }));
+        assert_eq!(account.email, None);
+        assert_eq!(account.plan, None);
+        assert!(account.logged_in);
+        assert!(!codex_account_from_auth(&json!({})).logged_in);
     }
 
     #[test]
@@ -237,6 +361,8 @@ mod tests {
         let account = account_from_opencode_auth_list(output).expect("account");
         assert_eq!(account.email.as_deref(), Some("dev@example.com"));
         assert_eq!(account.plan, None);
+        assert!(!account.plan_ended);
+        assert!(account.logged_in);
         assert!(account_from_opencode_auth_list("nothing here").is_none());
     }
 }

@@ -22,7 +22,7 @@ use crate::chat::ui::harness_picker::{
     HarnessPill, OnRetry, PickerBody, Picks, content, effort_label, harness_kind,
     model_matches_query,
 };
-use crate::provider_store::{ProviderStore, model_preference};
+use crate::provider_store::{ProviderStatus, ProviderStore, model_preference};
 use crate::settings_store::SettingsStore;
 use crate::ui::{radius, size, space};
 
@@ -73,12 +73,17 @@ impl DefaultModelPicker {
         Some((HarnessKind::from_id(&default.provider)?, default))
     }
 
-    /// The providers to choose from: the ones that are on.
+    /// The providers to choose from: the ones that are on and have an active
+    /// plan.
     fn available(&self, cx: &App) -> Vec<Harness> {
         let providers = &self.settings.read(cx).settings().providers;
+        let store = self.providers.read(cx);
         Harness::ALL
             .into_iter()
-            .filter(|harness| providers.enabled(harness_kind(*harness).id()))
+            .filter(|harness| {
+                let kind = harness_kind(*harness);
+                providers.enabled(kind.id()) && store.info(kind).status.is_usable()
+            })
             .collect()
     }
 
@@ -143,6 +148,28 @@ impl DefaultModelPicker {
             let why = "Its agent is turned off. Until it's on, you pick a model in each new chat.";
             return Some(("Turned off", why));
         }
+        let info = self.providers.read(cx).info(kind);
+        match info.status {
+            ProviderStatus::NotInstalled => {
+                return Some((
+                    "Not installed",
+                    "Its agent isn't installed on this computer. Until it is, you pick a model in \
+                     each new chat.",
+                ));
+            }
+            ProviderStatus::NoLogin => {
+                return Some((
+                    "No login detected",
+                    "Its agent isn't signed in. Until it is, you pick a model in each new chat.",
+                ));
+            }
+            ProviderStatus::SubscriptionEnded => {
+                let why = "Its subscription ended. Until it's active again, you pick a model in \
+                           each new chat.";
+                return Some(("Not available", why));
+            }
+            _ => {}
+        }
         if providers
             .get(kind.id())
             .disabled_models
@@ -152,7 +179,6 @@ impl DefaultModelPicker {
                 "You turned this model off. Until it's on, you pick a model in each new chat.";
             return Some(("Turned off", why));
         }
-        let info = self.providers.read(cx).info(kind);
         let gone = info.loaded
             && info.error.is_none()
             && !info.models.is_empty()
@@ -218,17 +244,20 @@ impl Render for DefaultModelPicker {
         let query = self.search.read(cx).value().trim().to_lowercase();
         let info = self.providers.read(cx).info(kind);
         let preference = self.settings.read(cx).settings().providers.get(kind.id());
-        let models: Vec<ModelRef> = info
-            .listed_models(&preference, "")
-            .into_iter()
-            .filter(|model| {
-                !preference
-                    .disabled_models
-                    .contains(&model_preference(model))
-                    && model_matches_query(model, &query)
-            })
-            .cloned()
-            .collect();
+        let models: Vec<ModelRef> = if !info.status.is_usable() {
+            Vec::new()
+        } else {
+            info.listed_models(&preference, "")
+                .into_iter()
+                .filter(|model| {
+                    !preference
+                        .disabled_models
+                        .contains(&model_preference(model))
+                        && model_matches_query(model, &query)
+                })
+                .cloned()
+                .collect()
+        };
         let selected = current.and_then(|default| {
             models
                 .iter()
@@ -247,6 +276,16 @@ impl Render for DefaultModelPicker {
         });
         let empty: SharedString = if !query.is_empty() {
             "No models match your search.".into()
+        } else if info.status.is_unavailable() {
+            match info.status {
+                ProviderStatus::NotInstalled => {
+                    format!("{} isn't installed on this computer.", kind.label()).into()
+                }
+                ProviderStatus::NoLogin => {
+                    format!("No login detected for {}.", kind.label()).into()
+                }
+                _ => format!("{}'s subscription ended.", kind.label()).into(),
+            }
         } else if info.loading {
             format!("Reading {}'s models…", kind.label()).into()
         } else if info.error.is_some() {
@@ -254,7 +293,7 @@ impl Render for DefaultModelPicker {
         } else {
             "No models offered.".into()
         };
-        let retry = (query.is_empty() && !info.loading).then(|| {
+        let retry = (query.is_empty() && !info.loading && info.status.is_usable()).then(|| {
             let providers = self.providers.clone();
             Rc::new(move |_: &mut Window, cx: &mut App| {
                 providers.update(cx, |store, cx| store.refresh(kind, cx));

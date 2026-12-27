@@ -285,13 +285,8 @@ impl ChatStore {
         text: String,
         cx: &mut Context<Self>,
     ) -> bool {
-        if !self.provider_enabled(kind) {
-            self.report(
-                conversation_id,
-                "Couldn't send the message",
-                format!("{} is switched off in settings.", kind.label()),
-                cx,
-            );
+        if let Some(why) = self.provider_unavailable(kind) {
+            self.report(conversation_id, "Couldn't send the message", why, cx);
             return false;
         }
         self.hold_message(conversation_id, &text, cx);

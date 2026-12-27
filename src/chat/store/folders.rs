@@ -812,8 +812,8 @@ impl ChatStore {
     /// Why the chat's own provider can't take it to another folder now.
     fn cant_hand_over(&self, conversation_id: &str) -> Option<String> {
         let kind = self.harness_of_conversation(conversation_id);
-        if !self.provider_enabled(kind) {
-            return Some(format!("{} is switched off in settings.", kind.label()));
+        if let Some(why) = self.provider_unavailable(kind) {
+            return Some(why);
         }
         (self.too_busy_to_switch(conversation_id) || self.handoff_preparing(conversation_id))
             .then(|| BUSY.to_owned())

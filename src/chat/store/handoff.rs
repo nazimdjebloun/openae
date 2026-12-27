@@ -64,7 +64,7 @@ impl ChatStore {
         destination: Option<Destination>,
         cx: &mut Context<Self>,
     ) -> bool {
-        if !self.provider_enabled(to) {
+        if !self.provider_available(to) {
             return false;
         }
         let now = when::unix_now();

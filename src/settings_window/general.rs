@@ -92,6 +92,7 @@ impl SettingsWindow {
             ),
             self.appearance_group(cx),
             self.usage_group(cx),
+            self.privacy_group(cx),
             self.layout_group(cx),
             self.typography_group(cx),
             self.startup_group(cx),
@@ -222,6 +223,29 @@ impl SettingsWindow {
             cx,
         );
         group("Usage", vec![invert])
+    }
+
+    fn privacy_group(&self, cx: &mut Context<Self>) -> Div {
+        let setting = Setting {
+            id: "hide-emails",
+            title: "Hide email addresses",
+            about: "Blur account emails in Settings until you click one to show it.",
+            get: |settings| settings.hide_emails,
+            set: |settings, on| settings.hide_emails = on,
+        };
+        let on = (setting.get)(self.settings.read(cx).settings());
+        let settings = self.settings.clone();
+        let control = crate::ui::switch(setting.id, on, "Hide email addresses").on_click(
+            cx.listener(move |this, _, _, cx| {
+                settings.update(cx, |store, cx| {
+                    store.update_settings(cx, |settings| settings.hide_emails = !on);
+                });
+                this.revealed_emails = [false; 3];
+                cx.notify();
+            }),
+        );
+        let toggle = self.setting_row(&setting, control, cx);
+        group("Privacy", vec![toggle])
     }
 
     fn layout_group(&self, cx: &mut Context<Self>) -> Div {
@@ -481,6 +505,7 @@ impl SettingsWindow {
         self.settings.update(cx, |store, cx| {
             store.update_settings(cx, |current| *current = settings);
         });
+        self.revealed_emails = [false; 3];
         self.sync_controls(window, cx);
     }
 

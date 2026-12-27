@@ -106,6 +106,88 @@ fn model(provider_id: &str, model_id: &str, name: &str) -> agent::events::ModelR
 }
 
 #[gpui_kit::test]
+fn privacy_setting_blurs_provider_emails_until_one_is_clicked(cx: &mut TestAppContext) {
+    let (view, cx) = open_settings_seeded(cx, |store| {
+        store.seed_for_test(
+            crate::chat::store::HarnessKind::Claude,
+            agent::ProviderAccount {
+                email: Some("claude@example.com".into()),
+                plan: Some("Claude Pro".into()),
+                plan_ended: false,
+                logged_in: true,
+            },
+            vec![model("anthropic", "claude-opus", "Claude Opus")],
+        );
+        store.seed_for_test(
+            crate::chat::store::HarnessKind::OpenCode,
+            agent::ProviderAccount {
+                email: Some("opencode@example.com".into()),
+                plan: None,
+                plan_ended: false,
+                logged_in: true,
+            },
+            vec![model("opencode-go", "gpt-6-luna", "GPT-6 Luna")],
+        );
+        store.seed_for_test(
+            crate::chat::store::HarnessKind::Codex,
+            agent::ProviderAccount {
+                email: Some("codex@example.com".into()),
+                plan: Some("ChatGPT Plus".into()),
+                plan_ended: false,
+                logged_in: true,
+            },
+            vec![model("openai", "gpt-5-codex", "GPT-5 Codex")],
+        );
+    });
+    cx.run_until_parked();
+    view.update(cx, |view, cx| {
+        view.category = Category::Providers;
+        view.provider_store
+            .update(cx, |store, cx| store.ensure_loaded(cx));
+        cx.notify();
+    });
+    cx.run_until_parked();
+    cx.simulate_resize(gpui_kit::size(gpui_kit::px(1000.), gpui_kit::px(2000.)));
+    cx.run_until_parked();
+
+    // Hidden by default: the blurred stand-in is there, the address is not.
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("provider-email-mask-claude").is_some());
+        assert!(window.try_find("provider-email-claude").is_none());
+    });
+
+    // Clicking the blur shows the address for that provider.
+    cx.update(|window, cx| window.click("provider-email-mask-claude", cx));
+    cx.run_until_parked();
+    view.read_with(cx, |view, _| assert!(view.revealed_emails[0]));
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("provider-email-claude").is_some());
+        assert!(window.try_find("provider-email-mask-claude").is_none());
+    });
+
+    // Clicking it again hides it.
+    cx.update(|window, cx| window.click("provider-email-claude", cx));
+    cx.run_until_parked();
+    view.read_with(cx, |view, _| assert!(!view.revealed_emails[0]));
+
+    // Turning the privacy setting off shows the address without a click.
+    view.update(cx, |view, cx| {
+        view.settings.update(cx, |store, cx| {
+            store.update_settings(cx, |settings| settings.hide_emails = false);
+        });
+        cx.notify();
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("provider-email-claude").is_some());
+        assert!(window.try_find("provider-email-mask-claude").is_none());
+    });
+}
+
+#[gpui_kit::test]
 fn provider_page_lists_every_provider_and_edits_its_settings(cx: &mut TestAppContext) {
     let (view, cx) = open_settings_seeded(cx, |store| {
         store.seed_for_test(
@@ -113,6 +195,8 @@ fn provider_page_lists_every_provider_and_edits_its_settings(cx: &mut TestAppCon
             agent::ProviderAccount {
                 email: Some("claude@example.com".into()),
                 plan: Some("Claude Pro".into()),
+                plan_ended: false,
+                logged_in: true,
             },
             vec![
                 model("anthropic", "claude-opus", "Claude Opus"),
@@ -124,6 +208,8 @@ fn provider_page_lists_every_provider_and_edits_its_settings(cx: &mut TestAppCon
             agent::ProviderAccount {
                 email: Some("opencode@example.com".into()),
                 plan: None,
+                plan_ended: false,
+                logged_in: true,
             },
             vec![model("opencode-go", "gpt-6-luna", "GPT-6 Luna")],
         );
@@ -132,6 +218,8 @@ fn provider_page_lists_every_provider_and_edits_its_settings(cx: &mut TestAppCon
             agent::ProviderAccount {
                 email: Some("codex@example.com".into()),
                 plan: Some("ChatGPT Plus".into()),
+                plan_ended: false,
+                logged_in: true,
             },
             vec![model("openai", "gpt-5-codex", "GPT-5 Codex")],
         );

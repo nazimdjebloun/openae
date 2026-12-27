@@ -203,6 +203,9 @@ pub(super) struct Provider {
     pub(super) reading_catalog: bool,
     /// The last time, it couldn't be read.
     pub(super) catalog_failed: bool,
+    /// The provider's paid subscription has ended (Claude): it stays signed
+    /// in, but isn't offered for new chats or models until it is active again.
+    pub(super) plan_ended: bool,
     /// Its session list is being read.
     pub(super) refreshing: Reading,
 }

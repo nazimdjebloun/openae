@@ -116,6 +116,9 @@ pub struct Settings {
     pub restore_tabs: bool,
     /// Show what is left of each usage limit instead of what has been used.
     pub invert_usage: bool,
+    /// Blur account emails in Settings until one is clicked to show it.
+    #[serde(default = "yes")]
+    pub hide_emails: bool,
     /// Per-provider switches, usage permission and default model.
     pub providers: ProviderPreferences,
     /// The built-in theme worn, by [`Preset::id`]; `None` for the default.
@@ -271,6 +274,7 @@ impl Default for Settings {
             reopen_last: true,
             restore_tabs: true,
             invert_usage: false,
+            hide_emails: true,
             providers: ProviderPreferences::default(),
             preset: None,
             custom_colors: CustomThemeColors::default(),

@@ -166,7 +166,7 @@ impl ChatStore {
         to: HarnessKind,
         cx: &mut Context<Self>,
     ) {
-        if !self.provider_enabled(to) {
+        if !self.provider_available(to) {
             return;
         }
         if self.is_draft_conversation(conversation_id) {

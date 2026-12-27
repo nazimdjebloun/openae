@@ -26,10 +26,10 @@ impl ChatStore {
             return;
         }
         self.provider_prefs = prefs;
-        if !self.provider_enabled(self.harness_kind)
+        if !self.provider_available(self.harness_kind)
             && let Some(next) = HarnessKind::ALL
                 .into_iter()
-                .find(|kind| self.provider_enabled(*kind))
+                .find(|kind| self.provider_available(*kind))
         {
             self.harness_kind = next;
         }
@@ -42,16 +42,67 @@ impl ChatStore {
         self.default_chat = default;
     }
 
-    /// The default new chat, when there is one and its provider is on.
+    /// The default new chat, when there is one and its provider is on and
+    /// can be used.
     pub(super) fn default_chat(&self) -> Option<(HarnessKind, settings::DefaultChat)> {
         let default = self.default_chat.clone()?;
         let kind = HarnessKind::from_id(&default.provider)?;
-        self.provider_enabled(kind).then_some((kind, default))
+        self.provider_available(kind).then_some((kind, default))
     }
 
     /// Whether this provider is switched on in settings.
     pub fn provider_enabled(&self, kind: HarnessKind) -> bool {
         self.provider_prefs.enabled(kind.id())
+    }
+
+    /// Whether the provider's paid subscription has ended. It remains signed
+    /// in, but its models can't be used until a plan is active again.
+    pub fn provider_plan_ended(&self, kind: HarnessKind) -> bool {
+        self.providers[kind].plan_ended
+    }
+
+    /// Whether a provider can be used for new chats and in the model picker:
+    /// switched on in settings and not known to have no active plan.
+    pub fn provider_available(&self, kind: HarnessKind) -> bool {
+        self.provider_enabled(kind) && !self.provider_plan_ended(kind)
+    }
+
+    /// Why a provider can't be used for something new, when it can't.
+    pub fn provider_unavailable(&self, kind: HarnessKind) -> Option<String> {
+        if self.provider_plan_ended(kind) {
+            Some(format!("{}'s subscription ended.", kind.label()))
+        } else if !self.provider_enabled(kind) {
+            Some(format!("{} is switched off in settings.", kind.label()))
+        } else {
+            None
+        }
+    }
+
+    /// Reads the local account files again, so a Claude subscription that
+    /// ended or came back shows up without restarting. Runs off the UI thread.
+    pub fn refresh_provider_accounts(&mut self, cx: &mut Context<Self>) {
+        // Headless tests seed the ended flag themselves; they never read the
+        // real account files.
+        if cfg!(test) {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            let ended = smol::unblock(|| agent::account::claude_account().plan_ended).await;
+            this.update(cx, |this, cx| {
+                let provider = &mut this.providers[HarnessKind::Claude];
+                if provider.plan_ended == ended {
+                    return;
+                }
+                provider.plan_ended = ended;
+                let needs_catalog = !ended && provider.catalog.is_none();
+                if needs_catalog {
+                    this.refresh_catalog(HarnessKind::Claude, cx);
+                }
+                this.changed(cx);
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// The default model saved for a provider, when one was picked that it
@@ -74,13 +125,14 @@ impl ChatStore {
             provider_id: model.provider_id.clone(),
             model_id: model.model_id.clone(),
         };
-        let switched_off = self
-            .provider_prefs
-            .0
-            .get(kind.id())
-            .is_some_and(|preference| {
-                !preference.enabled || preference.disabled_models.contains(&key)
-            });
+        let switched_off = self.providers[kind].plan_ended
+            || self
+                .provider_prefs
+                .0
+                .get(kind.id())
+                .is_some_and(|preference| {
+                    !preference.enabled || preference.disabled_models.contains(&key)
+                });
         let listed = match &self.providers[kind].catalog {
             // A list with nothing on it says nothing about one model.
             Some(catalog) if !catalog.models.is_empty() => {
@@ -305,6 +357,9 @@ impl ChatStore {
     /// The models a provider offers for pickers: disabled models are hidden,
     /// pinned models come first, and the rest keep the catalog's order.
     pub fn models_for(&self, kind: HarnessKind) -> Vec<ModelRef> {
+        if self.providers[kind].plan_ended {
+            return Vec::new();
+        }
         let preference = self.provider_prefs.get(kind.id());
         let mut models: Vec<ModelRef> = self.providers[kind]
             .catalog

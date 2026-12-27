@@ -114,8 +114,8 @@ impl ChatStore {
                     .to_owned(),
             );
         }
-        if !self.provider_enabled(kind) {
-            return Err(format!("{} is switched off in settings.", kind.label()));
+        if let Some(why) = self.provider_unavailable(kind) {
+            return Err(why);
         }
         let at_work = self
             .started

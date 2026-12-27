@@ -203,20 +203,21 @@ impl HarnessPicker {
             let kind = harness_kind(self.effective_harness(cx));
             let conversation_id = self.conversation_id.clone();
             self.store.update(cx, |store, cx| {
-                // With none picked, one that was switched off is no place to
-                // start looking.
-                let other = HarnessKind::ALL
-                    .into_iter()
-                    .find(|kind| store.provider_enabled(*kind));
-                match other {
-                    Some(other)
-                        if !store.provider_enabled(kind) && store.needs_model(&conversation_id) =>
+                store.refresh_provider_accounts(cx);
+                // With none picked, or the one in use ended or switched off,
+                // open on one that can be used.
+                if !store.provider_available(kind) {
+                    if store.needs_model(&conversation_id)
+                        && let Some(other) = HarnessKind::ALL
+                            .into_iter()
+                            .find(|kind| store.provider_available(*kind))
                     {
                         store.stage_provider(&conversation_id, other, cx);
                         store.refresh_catalog(other, cx);
                     }
-                    _ => store.refresh_catalog(kind, cx),
+                    return;
                 }
+                store.refresh_catalog(kind, cx);
             });
         } else {
             self.to_send = false;
@@ -240,6 +241,16 @@ impl HarnessPicker {
             return ("No models match your search.".into(), false);
         }
         let store = self.store.read(cx);
+        if store.provider_plan_ended(kind) {
+            return (
+                format!(
+                    "{}'s subscription ended. Pick another provider.",
+                    kind.label()
+                )
+                .into(),
+                false,
+            );
+        }
         match store.models_read(kind) {
             ModelsRead::Reading => (format!("Reading {}'s models…", kind.label()).into(), false),
             ModelsRead::Failed => {
@@ -388,7 +399,10 @@ impl Render for HarnessPicker {
                 .into_iter()
                 .filter(|candidate| {
                     let kind = harness_kind(*candidate);
-                    kind == active_kind || Some(kind) == staged_kind || store.provider_enabled(kind)
+                    !store.provider_plan_ended(kind)
+                        && (kind == active_kind
+                            || Some(kind) == staged_kind
+                            || store.provider_enabled(kind))
                 })
                 .collect()
         };
@@ -1382,10 +1396,7 @@ fn provider_rail(
     available: &[Harness],
     current: Harness,
 ) -> impl IntoElement + use<> {
-    let at = available
-        .iter()
-        .position(|harness| *harness == current)
-        .unwrap_or(0);
+    let at = available.iter().position(|harness| *harness == current);
     div()
         .w(px(TILE + 12.))
         .flex_shrink_0()
@@ -1395,7 +1406,7 @@ fn provider_rail(
             v_flex()
                 .relative()
                 .gap(px(TILE_GAP))
-                .child(
+                .children(at.map(|at| {
                     div()
                         .absolute()
                         .left_0()
@@ -1406,8 +1417,8 @@ fn provider_rail(
                             "harness-fill",
                             quick(at as f32 * (TILE + TILE_GAP)).with_epsilon(0.05),
                             |fill, top| fill.top(px(top)),
-                        ),
-                )
+                        )
+                }))
                 .children(available.iter().copied().map(|harness| {
                     harness_tile(picks.harness.clone(), harness, harness == current)
                 })),

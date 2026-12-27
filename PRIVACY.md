@@ -53,8 +53,10 @@ openAE uses the Claude Code, Codex and OpenCode programs you installed, with
 the sign-ins they already have.
 
 - **Settings → Providers** shows which account each agent is signed in with.
-  For that, openAE reads the email address and plan from the agent's own files
-  or asks the agent. They are shown on screen, not saved or sent.
+  For that, openAE reads the email address, plan and whether a subscription is
+  active from the agent's own files or asks the agent. They are shown on
+  screen, not saved or sent. Email addresses are hidden (blurred) by default
+  until you turn that off or click one to reveal it.
 - **Usage limits** need the agent's own sign-in token. This is off until you
   allow it for each provider. The token is then used only to ask that provider
   for your limits.

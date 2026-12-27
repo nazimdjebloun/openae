@@ -53,7 +53,7 @@ impl ChatStore {
     /// not connected yet.
     pub fn refresh_discovery(&mut self, cx: &mut Context<Self>) {
         for kind in HarnessKind::ALL {
-            if !self.provider_enabled(kind) {
+            if !self.provider_available(kind) {
                 continue;
             }
             if self.providers[kind].connected() {

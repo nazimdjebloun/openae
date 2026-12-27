@@ -41,6 +41,7 @@ mod files;
 mod general;
 mod github;
 mod keybindings;
+mod masked_email;
 mod pages;
 mod providers;
 mod source_control;
@@ -149,6 +150,9 @@ pub struct SettingsWindow {
     provider_models_open: [bool; 3],
     /// Which provider cards show their raw catalog error, in the same order.
     provider_errors_open: [bool; 3],
+    /// Provider emails clicked open while emails are hidden, in the same
+    /// order. Cleared when the privacy switch changes or General resets.
+    revealed_emails: [bool; 3],
     opacity: Entity<SliderState>,
     /// Bumped on every category or search change. It is part of the scroll
     /// area's element id, so a new id gets a fresh scroll handle at the top:
@@ -393,6 +397,7 @@ impl SettingsWindow {
             provider_searches,
             provider_models_open: [false; 3],
             provider_errors_open: [false; 3],
+            revealed_emails: [false; 3],
             opacity,
             page_generation: 0,
             sidebar_width,
