@@ -389,43 +389,52 @@ impl Workspace {
         ))
     }
 
+    /// The usage view as a modal card over the whole window, like Settings.
+    pub(super) fn usage_overlay(&self) -> Option<Div> {
+        let (view, _) = self.usage_panel.as_ref()?;
+        Some(modal_card(view.clone(), size::usage_overlay()))
+    }
+
     /// The settings view as a modal card over the whole window, with a scrim
     /// that keeps the workspace behind it from answering.
     pub(super) fn settings_overlay(&self) -> Option<Div> {
         let (panel, _) = self.settings_panel.as_ref()?;
-        let extent = size::settings_window();
-        Some(
+        Some(modal_card(panel.clone(), size::settings_window()))
+    }
+}
+
+/// A centered modal card over the whole window with a scrim that keeps the
+/// workspace behind it from answering.
+fn modal_card(child: impl IntoElement, extent: gpui_kit::Size<gpui_kit::Pixels>) -> Div {
+    div()
+        .absolute()
+        .inset_0()
+        .size_full()
+        .occlude()
+        .flex()
+        .items_center()
+        .justify_center()
+        .p(space::s4())
+        .bg(color::dialog_backdrop())
+        .on_mouse_down(gpui_kit::MouseButton::Left, |_, _, cx| {
+            cx.stop_propagation();
+        })
+        .child(
             div()
-                .absolute()
-                .inset_0()
-                .size_full()
-                .occlude()
+                .w(extent.width)
+                .h(extent.height)
+                .max_w_full()
+                .max_h_full()
                 .flex()
-                .items_center()
-                .justify_center()
-                .p(space::s4())
-                .bg(color::dialog_backdrop())
+                .rounded(crate::ui::radius::XL)
+                .border_1()
+                .border_color(color::border())
+                .bg(color::window_opaque())
+                .shadow_lg()
+                .overflow_hidden()
                 .on_mouse_down(gpui_kit::MouseButton::Left, |_, _, cx| {
                     cx.stop_propagation();
                 })
-                .child(
-                    div()
-                        .w(extent.width)
-                        .h(extent.height)
-                        .max_w_full()
-                        .max_h_full()
-                        .flex()
-                        .rounded(crate::ui::radius::XL)
-                        .border_1()
-                        .border_color(color::border())
-                        .bg(color::window_opaque())
-                        .shadow_lg()
-                        .overflow_hidden()
-                        .on_mouse_down(gpui_kit::MouseButton::Left, |_, _, cx| {
-                            cx.stop_propagation();
-                        })
-                        .child(panel.clone()),
-                ),
+                .child(child),
         )
-    }
 }

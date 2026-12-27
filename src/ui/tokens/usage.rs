@@ -1,18 +1,6 @@
-//! The usage window.
+//! The usage overlay.
 
-use gpui_kit::{Pixels, Size, px};
-
-/// The smallest the window gets.
-pub const WINDOW_LEAST: Size<Pixels> = Size {
-    width: px(400.),
-    height: px(320.),
-};
-
-/// A provider and one of its limits, for the height the window opens at, and
-/// the least that is.
-pub const GROUP_GUESS: Pixels = px(56.);
-pub const ROW_GUESS: Pixels = px(62.);
-pub const OPENING_LEAST: Pixels = px(360.);
+use gpui_kit::{Pixels, Rgba, px};
 
 /// A provider's logo, and the ones shown where there is no usage yet.
 pub const LOGO: Pixels = px(15.);
@@ -21,9 +9,41 @@ pub const EMPTY_WIDTH: Pixels = px(300.);
 
 /// A limit's name, and how much of it is used.
 pub const LABEL: Pixels = px(150.);
-pub const VALUE: Pixels = px(68.);
+pub const VALUE: Pixels = px(104.);
 
-/// What stands in for a limit's name, its reset and its value.
-pub const BAR_LABEL: Pixels = px(64.);
-pub const BAR_RESET: Pixels = px(96.);
-pub const BAR_VALUE: Pixels = px(40.);
+/// The height of a usage meter.
+pub const BAR_HEIGHT: Pixels = px(14.);
+
+/// The meter colors of each provider. Claude is the orange of its logo
+/// (hsl(14.8, 63.1%, 59.6%)); Codex fades from white to grey; OpenCode is
+/// light blue.
+pub const CLAUDE_BAR: Rgba = Rgba {
+    r: 0.851,
+    g: 0.467,
+    b: 0.341,
+    a: 1.,
+};
+pub const CODEX_BAR_FROM: Rgba = Rgba {
+    r: 0.96,
+    g: 0.96,
+    b: 0.96,
+    a: 1.,
+};
+pub const CODEX_BAR_TO: Rgba = Rgba {
+    r: 0.62,
+    g: 0.64,
+    b: 0.67,
+    a: 1.,
+};
+pub const CODEX_BAR: Rgba = Rgba {
+    r: 0.82,
+    g: 0.84,
+    b: 0.86,
+    a: 1.,
+};
+pub const OPENCODE_BAR: Rgba = Rgba {
+    r: 0.498,
+    g: 0.784,
+    b: 1.,
+    a: 1.,
+};

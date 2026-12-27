@@ -176,6 +176,7 @@ pub fn board(id: impl Into<ElementId>, state: Board, size: f32) -> BoardMark {
         id: id.into(),
         state,
         size,
+        tint: None,
     }
 }
 
@@ -185,15 +186,31 @@ pub struct BoardMark {
     id: ElementId,
     state: Board,
     size: f32,
+    tint: Option<Rgba>,
+}
+
+impl BoardMark {
+    /// Draws every dot in `tint` instead of the state's own color.
+    pub fn tint(mut self, tint: Rgba) -> Self {
+        self.tint = Some(tint);
+        self
+    }
 }
 
 impl RenderOnce for BoardMark {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        draw(self.id, self.state, self.size, window, cx)
+        draw(self.id, self.state, self.size, self.tint, window, cx)
     }
 }
 
-fn draw(id: ElementId, state: Board, size: f32, window: &mut Window, cx: &mut App) -> AnyElement {
+fn draw(
+    id: ElementId,
+    state: Board,
+    size: f32,
+    tint: Option<Rgba>,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
     let shown = window.use_keyed_state(id.clone(), cx, |_, _| Shown {
         now: state,
         before: state,
@@ -211,12 +228,13 @@ fn draw(id: ElementId, state: Board, size: f32, window: &mut Window, cx: &mut Ap
     });
     let slot = div().flex_shrink_0().size(px(size));
     let entering = turned.is_some_and(|at| at.elapsed() < ENTRANCE);
+    let base_tint = tint.unwrap_or_else(|| state.tint());
     if still() || !entering {
-        if let Some(moving) = loops::board(state, size, state.tint()).filter(|_| !still()) {
+        if let Some(moving) = loops::board(state, size, base_tint).filter(|_| !still()) {
             return moving.into_any_element();
         }
         return slot
-            .child(drawing(state.tint(), move |pen| {
+            .child(drawing(base_tint, move |pen| {
                 for ix in 0..9 {
                     dot(pen, ix, state.light(ix, f32::MAX), state.spread(), 0.);
                 }
@@ -226,16 +244,22 @@ fn draw(id: ElementId, state: Board, size: f32, window: &mut Window, cx: &mut Ap
     slot.with_animation(
         ElementId::from((id, format!("{turns}"))),
         Animation::new(ENTRANCE),
-        move |slot, _| slot.child(turning(before, state, turned)),
+        move |slot, _| slot.child(turning(before, state, turned, tint)),
     )
     .into_any_element()
 }
 
 /// The board at this moment, on its way from `before` to `now`.
-fn turning(before: Board, now: Board, turned: Option<Instant>) -> impl IntoElement {
+fn turning(
+    before: Board,
+    now: Board,
+    turned: Option<Instant>,
+    tint: Option<Rgba>,
+) -> impl IntoElement {
     let since = turned.map_or(f32::MAX, |at| at.elapsed().as_secs_f32());
     let along = ease_out(since / TURN);
-    drawing(mix(before.tint(), now.tint(), along), move |pen| {
+    let tint = tint.unwrap_or_else(|| mix(before.tint(), now.tint(), along));
+    drawing(tint, move |pen| {
         let spread = before.spread() + (now.spread() - before.spread()) * along;
         let dx = if now == Board::Failed {
             1.4 * shake((since - 0.12) / 0.45)

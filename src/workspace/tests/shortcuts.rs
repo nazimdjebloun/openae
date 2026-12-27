@@ -144,7 +144,7 @@ fn palette_lists_filters_and_runs_commands(cx: &mut TestAppContext) {
     cx.update(|window, cx| {
         window.render_frame(cx);
         assert_eq!(palette.read(cx).query(cx).as_ref(), "close");
-        assert_eq!(palette.read(cx).matched_count(), 2);
+        assert_eq!(palette.read(cx).matched_count(), 3);
         window.press("enter", cx);
     });
     cx.run_until_parked();
@@ -265,4 +265,22 @@ fn quick_open_finds_and_opens_a_file(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(tab_count(&workspace, cx), 1);
     assert_eq!(layout(&workspace, cx)[0][0], "a.txt");
+}
+
+#[gpui_kit::test]
+fn the_usage_rail_button_opens_the_overlay_in_this_window(cx: &mut TestAppContext) {
+    let (workspace, cx, _dir) = open_workspace(cx);
+    let windows = |cx: &mut VisualTestContext| cx.update(|_, cx| cx.windows().len());
+    assert_eq!(windows(cx), 1);
+    cx.update(|window, cx| window.click("rail-usage", cx));
+    cx.run_until_parked();
+    assert_eq!(
+        windows(cx),
+        1,
+        "usage is an overlay in the workspace window"
+    );
+    assert!(read(&workspace, cx, |ws, _| ws.usage_panel.is_some()));
+    cx.update(|window, cx| window.press("escape", cx));
+    cx.run_until_parked();
+    assert!(read(&workspace, cx, |ws, _| ws.usage_panel.is_none()));
 }

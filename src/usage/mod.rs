@@ -1,10 +1,10 @@
-//! Agent usage meter: a standalone OS window showing the percentage limits
-//! Claude Code, Codex and OpenCode report.
+//! Agent usage meter: the percentage limits Claude Code, Codex and OpenCode
+//! report, shown as an overlay page in the workspace window like Settings.
 //!
-//! The readings live in the headless `agent-usage` crate; [`window`] renders
+//! The readings live in the headless `agent-usage` crate; [`view`] renders
 //! them, refreshes on request, and only reads providers whose usage access is
 //! turned on in Settings > Providers.
 
-mod window;
+mod view;
 
-pub use window::open;
+pub use view::{UsageEvent, UsageView, embedded};

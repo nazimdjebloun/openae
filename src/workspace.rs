@@ -230,6 +230,8 @@ pub struct Workspace {
         Entity<crate::settings_window::SettingsWindow>,
         Option<FocusHandle>,
     )>,
+    /// The open usage overlay, and what had focus before it opened.
+    usage_panel: Option<(Entity<crate::usage::UsageView>, Option<FocusHandle>)>,
     /// Bounds and the debounced save that writes them back out.
     persist: persist::Persistence,
     /// The user agreed to close the window and lose what is unsaved.
@@ -710,6 +712,7 @@ impl Workspace {
             palette: None,
             quick_open: None,
             settings_panel: None,
+            usage_panel: None,
             persist: persist::Persistence {
                 bounds: Some(persist::bounds_state(window)),
                 moved: false,
@@ -930,6 +933,7 @@ impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = self.palette(cx);
         let settings = self.settings_overlay();
+        let usage = self.usage_overlay();
         let (sidebar_on_right, rail_on_right, status_bar) = ui::runtime::with(|runtime| {
             (
                 runtime.sidebar_side == SidebarSide::Right,
@@ -946,7 +950,10 @@ impl Render for Workspace {
             .relative()
             .children(ui::wallpaper::layer())
             .track_focus(&self.focus);
-        let root = if self.settings_panel.is_some() || self.quick_open.is_some() {
+        let root = if self.settings_panel.is_some()
+            || self.usage_panel.is_some()
+            || self.quick_open.is_some()
+        {
             root
         } else {
             root.key_context(crate::commands::CONTEXT)
@@ -1040,6 +1047,7 @@ impl Render for Workspace {
             .text_size(text::base())
             .child(self.title_bar(cx))
             .child(body)
+            .children(usage)
             .children(settings)
             .children(self.quick_open.as_ref().map(|(view, _)| view.clone()))
             .children(

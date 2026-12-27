@@ -1,6 +1,7 @@
-//! The usage window: each provider's limits as a group of rows, with every
-//! meter on the same column so the limits compare at a glance. A meter stays
-//! in the accent color until its limit runs low.
+//! The usage overlay: each provider's limits as a group of rows, with every
+//! meter on the same column so the limits compare at a glance. Providers have
+//! no card of their own: a separator alone divides them, and each meter wears
+//! its provider's color until a limit runs low.
 //!
 //! Readings come from the headless `agent-usage` crate on a background
 //! thread. Only providers whose usage access is turned on in Settings >
@@ -9,25 +10,23 @@
 
 use std::time::{Duration, SystemTime};
 
-use crate::ui::Button;
 use agent_usage::{LimitWindow, Provider};
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{Icon, h_flex, v_flex};
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Animation, AnimationExt as _, AnyElement, AnyWindowHandle, App, Bounds, Context, Div, Entity,
-    FocusHandle, Focusable, FontWeight, Global, HighlightStyle, KeyDownEvent, Pixels, Rgba, Role,
-    StyledText, Subscription, Window, WindowBounds, WindowControlArea, WindowKind, WindowOptions,
-    div, ease_out_quint, px, relative,
+    AnyElement, App, Context, Div, Entity, EventEmitter, FocusHandle, Focusable, FontWeight,
+    HighlightStyle, KeyDownEvent, Pixels, Rgba, Role, SharedString, StyledText, Subscription,
+    Window, div, linear_color_stop, linear_gradient, px, relative,
 };
 
 use crate::chat::ui::brand::Harness;
 use crate::settings_store::SettingsStore;
-use crate::ui::glyph::{Glyph, glyph};
+use crate::ui::Button;
+use crate::ui::glyph::{Board, Glyph, board, glyph, ongoing};
 use crate::ui::tokens;
-use crate::ui::{self, color, motion, radius, size, skeleton, space, text, tight};
+use crate::ui::{self, color, size, space, text, tight};
 
 /// How often the reset countdowns and the "Updated" note are redrawn.
 const CLOCK_TICK: Duration = Duration::from_secs(30);
@@ -35,60 +34,22 @@ const CLOCK_TICK: Duration = Duration::from_secs(30);
 const LOW_PERCENT: f32 = 75.;
 const CRITICAL_PERCENT: f32 = 90.;
 
-/// The window already on screen, brought forward instead of opening another.
-struct OpenUsageWindow(AnyWindowHandle);
-
-impl Global for OpenUsageWindow {}
-
-/// Opens the usage window, centered over `parent`, or brings the open one to
-/// the front.
-pub fn open(parent: &Window, settings: Entity<SettingsStore>, cx: &mut App) {
-    if let Some(handle) = cx.try_global::<OpenUsageWindow>().map(|open| open.0)
-        && handle
-            .update(cx, |_, window, _| window.activate_window())
-            .is_ok()
-    {
-        return;
-    }
-    let display_id = parent.display(cx).map(|display| display.id());
-    let parent_bounds = parent.bounds();
-    let mut extent = size::usage_window();
-    let prefs = &settings.read(cx).settings().providers;
-    extent.height = opening_height(
-        Provider::ALL
-            .into_iter()
-            .filter(|provider| prefs.usage_allowed(provider.id())),
-    )
-    .min(extent.height);
-    let origin = parent_bounds.center() - gpui_kit::point(extent.width / 2., extent.height / 2.);
-    let options = crate::ui::window_identity::identify(WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(Bounds::new(origin, extent))),
-        display_id,
-        kind: WindowKind::Normal,
-        is_resizable: true,
-        is_minimizable: true,
-        window_min_size: Some(tokens::usage::WINDOW_LEAST),
-        window_background: crate::ui::theme::backdrop(),
-        ..ui::window_buttons::in_header()
-    });
-    gpui_kit::open_window(options, cx, move |window, cx| {
-        window.set_window_title("Usage");
-        crate::ui::theme::shade_glass(window);
-        cx.set_global(OpenUsageWindow(window.window_handle()));
-        cx.new(|cx| UsageWindow::new(window, settings, cx))
-    })
-    .detach_and_log_err(cx);
+/// What the usage overlay asks its host workspace to do.
+pub enum UsageEvent {
+    /// Close the overlay.
+    Closed,
+    /// Show the Providers settings page.
+    OpenProviders,
 }
 
-/// A height that fits `providers` without scrolling, so the window opens
-/// snug around them.
-fn opening_height(providers: impl Iterator<Item = Provider>) -> Pixels {
-    let groups = providers.fold(px(0.), |height, provider| {
-        height
-            + tokens::usage::GROUP_GUESS
-            + tokens::usage::ROW_GUESS * expected_rows(provider) as f32
-    });
-    (size::settings_header() + groups + space::s4()).max(tokens::usage::OPENING_LEAST)
+/// Opens the usage view inside the workspace window, as an overlay like
+/// Settings.
+pub fn embedded(
+    settings: Entity<SettingsStore>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Entity<UsageView> {
+    cx.new(|cx| UsageView::new(window, settings, cx))
 }
 
 /// What one provider's group shows.
@@ -131,17 +92,28 @@ struct ProviderStatus {
     task: Option<gpui_kit::Task<()>>,
 }
 
-pub struct UsageWindow {
+pub struct UsageView {
     focus: FocusHandle,
     settings: Entity<SettingsStore>,
     providers: Vec<ProviderStatus>,
     /// When a read last landed.
     updated_at: Option<SystemTime>,
+    /// A manual refresh is in flight: keep promising the old values quietly
+    /// instead of showing the first-load animation.
+    refreshing: bool,
     _clock: gpui_kit::Task<()>,
     _subscriptions: Vec<Subscription>,
 }
 
-impl UsageWindow {
+impl EventEmitter<UsageEvent> for UsageView {}
+
+impl Focusable for UsageView {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl UsageView {
     fn new(window: &mut Window, settings: Entity<SettingsStore>, cx: &mut Context<Self>) -> Self {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
@@ -185,6 +157,7 @@ impl UsageWindow {
                 })
                 .collect(),
             updated_at: None,
+            refreshing: false,
             _clock: clock,
             _subscriptions: vec![settings_changed, appearance_changed],
         };
@@ -192,8 +165,8 @@ impl UsageWindow {
         this
     }
 
-    fn close(&mut self, window: &mut Window) {
-        window.remove_window();
+    fn close(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        cx.emit(UsageEvent::Closed);
     }
 
     /// Aligns the groups with the usage switches: a provider whose usage is
@@ -215,6 +188,13 @@ impl UsageWindow {
                 _ => {}
             }
         }
+        if !self
+            .providers
+            .iter()
+            .any(|entry| matches!(entry.state, LoadState::Loading { .. }))
+        {
+            self.refreshing = false;
+        }
     }
 
     /// Re-reads every provider whose usage is allowed. Off providers are
@@ -226,6 +206,10 @@ impl UsageWindow {
             .iter()
             .map(|entry| prefs.usage_allowed(entry.provider.id()))
             .collect();
+        if !allowed.iter().any(|allowed| *allowed) {
+            return;
+        }
+        self.refreshing = true;
         for (ix, allowed) in allowed.into_iter().enumerate() {
             if allowed {
                 self.start_fetch(ix, cx);
@@ -270,26 +254,29 @@ impl UsageWindow {
                         previous: entry.state.windows().cloned(),
                     },
                 };
+                if !this
+                    .providers
+                    .iter()
+                    .any(|entry| matches!(entry.state, LoadState::Loading { .. }))
+                {
+                    this.refreshing = false;
+                }
                 cx.notify();
             })
             .ok();
         }));
     }
 
-    fn open_providers(&self, window: &mut Window, cx: &mut Context<Self>) {
-        crate::settings_window::open_at(
-            window,
-            self.settings.clone(),
-            crate::settings_window::Category::Providers,
-            cx,
-        );
+    fn open_providers(&self, _: &mut Window, cx: &mut Context<Self>) {
+        cx.emit(UsageEvent::OpenProviders);
     }
 
-    fn top_bar(&self, any_allowed: bool, window: &Window, cx: &mut Context<Self>) -> Div {
-        let refreshing = self
-            .providers
-            .iter()
-            .any(|entry| matches!(entry.state, LoadState::Loading { .. }));
+    fn top_bar(&self, any_allowed: bool, initial_loading: bool, cx: &mut Context<Self>) -> Div {
+        let refreshing = !initial_loading
+            && self
+                .providers
+                .iter()
+                .any(|entry| matches!(entry.state, LoadState::Loading { .. }));
         let status = if refreshing {
             Some("Updating\u{2026}".to_owned())
         } else {
@@ -301,7 +288,7 @@ impl UsageWindow {
         h_flex()
             .h(size::settings_header())
             .flex_shrink_0()
-            .pl(ui::window_buttons::header_start(window))
+            .pl(space::s6())
             .pr(space::s3())
             .gap(space::s1())
             .items_center()
@@ -311,36 +298,37 @@ impl UsageWindow {
                     .min_w_0()
                     .h_full()
                     .items_center()
-                    .window_control_area(WindowControlArea::Drag)
                     .text_size(text::lg())
                     .font_weight(FontWeight::MEDIUM)
                     .child("Usage"),
             )
             .when(any_allowed, |bar| {
-                bar.children(status.map(|status| {
-                    div()
-                        .pr(space::s1())
-                        .text_size(text::xs())
-                        .text_color(color::text_tertiary())
-                        .child(status)
-                }))
-                .child(if refreshing {
-                    div()
-                        .size(size::icon_button())
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(glyph(
-                            "usage-refreshing",
-                            Glyph::Spin,
-                            14.,
-                            color::text_secondary(),
-                        ))
-                        .into_any_element()
-                } else {
-                    ui::icon_button("usage-refresh", Lucide::RefreshCw, "Refresh")
-                        .on_click(cx.listener(|this, _, _, cx| this.refresh(cx)))
-                        .into_any_element()
+                bar.when(!initial_loading, |bar| {
+                    bar.children(status.map(|status| {
+                        div()
+                            .pr(space::s1())
+                            .text_size(text::xs())
+                            .text_color(color::text_tertiary())
+                            .child(status)
+                    }))
+                    .child(if refreshing {
+                        div()
+                            .size(size::icon_button())
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(glyph(
+                                "usage-refreshing",
+                                Glyph::Spin,
+                                14.,
+                                color::text_secondary(),
+                            ))
+                            .into_any_element()
+                    } else {
+                        ui::icon_button("usage-refresh", Lucide::RefreshCw, "Refresh")
+                            .on_click(cx.listener(|this, _, _, cx| this.refresh(cx)))
+                            .into_any_element()
+                    })
                 })
                 .child(
                     ui::icon_button("usage-providers", Lucide::Settings2, "Choose providers")
@@ -349,15 +337,36 @@ impl UsageWindow {
                         })),
                 )
             })
-            .when(!ui::window_buttons::BY_SYSTEM, |bar| {
-                bar.child(
-                    ui::icon_button("usage-close", Lucide::Close, "Close (Esc)")
-                        .on_click(cx.listener(|this, _, window, _| this.close(window))),
-                )
-            })
+            .child(
+                Button::new("usage-close")
+                    .icon(Lucide::Close)
+                    .ghost()
+                    .small()
+                    .tooltip("Close (Esc)")
+                    .on_click(cx.listener(|this, _, window, cx| this.close(window, cx))),
+            )
     }
 
     fn body(&self, invert: bool) -> AnyElement {
+        let groups: Vec<&ProviderStatus> = self
+            .providers
+            .iter()
+            .filter(|entry| shows_group(entry))
+            .collect();
+        let mut children: Vec<AnyElement> = Vec::new();
+        for (ix, entry) in groups.into_iter().enumerate() {
+            if ix > 0 {
+                children.push(
+                    div()
+                        .h(px(1.))
+                        .w_full()
+                        .flex_shrink_0()
+                        .bg(color::border())
+                        .into_any_element(),
+                );
+            }
+            children.push(provider_group(entry, invert).into_any_element());
+        }
         div()
             .id("usage-scroll")
             .flex_1()
@@ -366,15 +375,63 @@ impl UsageWindow {
             .child(
                 v_flex()
                     .w_full()
+                    .max_w(size::settings_page())
+                    .mx_auto()
                     .px(space::s6())
+                    .pt(space::s2())
                     .pb(space::s6())
-                    .gap(space::s6())
-                    .children(
-                        self.providers
-                            .iter()
-                            .filter(|entry| !matches!(entry.state, LoadState::Off))
-                            .map(|entry| provider_group(entry, invert)),
-                    ),
+                    .gap(space::s4())
+                    .children(children),
+            )
+            .into_any_element()
+    }
+
+    fn loading_state(&self) -> AnyElement {
+        v_flex()
+            .flex_1()
+            .min_h_0()
+            .items_center()
+            .justify_center()
+            .gap(space::s3())
+            .child(
+                board(SharedString::from("usage-loading"), Board::Working, 28.).tint(color::text()),
+            )
+            .child(ongoing("Loading usage…", color::text_secondary()))
+            .into_any_element()
+    }
+
+    fn no_plans_state(&self, cx: &mut Context<Self>) -> AnyElement {
+        v_flex()
+            .flex_1()
+            .min_h_0()
+            .px(space::s8())
+            .pb(size::settings_header())
+            .items_center()
+            .justify_center()
+            .child(
+                div()
+                    .text_size(text::base())
+                    .font_weight(FontWeight::MEDIUM)
+                    .child("No active usage plans"),
+            )
+            .child(
+                div()
+                    .pt(space::s1())
+                    .max_w(tokens::usage::EMPTY_WIDTH)
+                    .text_center()
+                    .text_size(text::sm())
+                    .text_color(color::text_secondary())
+                    .child("Only providers with an active usage plan are shown."),
+            )
+            .child(
+                div().pt(space::s4()).child(
+                    Button::new("usage-open-providers")
+                        .label("Choose providers")
+                        .secondary()
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.open_providers(window, cx);
+                        })),
+                ),
             )
             .into_any_element()
     }
@@ -384,7 +441,6 @@ impl UsageWindow {
             .flex_1()
             .min_h_0()
             .px(space::s8())
-            // Lifted by the header's height, so it centers in the window.
             .pb(size::settings_header())
             .items_center()
             .justify_center()
@@ -421,45 +477,44 @@ impl UsageWindow {
     }
 }
 
-impl Focusable for UsageWindow {
-    fn focus_handle(&self, _: &App) -> FocusHandle {
-        self.focus.clone()
-    }
-}
-
-impl Render for UsageWindow {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+impl Render for UsageView {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let current = self.settings.read(cx).settings();
         let invert = current.invert_usage;
         let any_allowed = Provider::ALL
             .iter()
             .any(|provider| current.providers.usage_allowed(provider.id()));
-        let top = self.top_bar(any_allowed, window, cx);
-        let body = if any_allowed {
+        let initial_loading = any_allowed
+            && !self.refreshing
+            && self
+                .providers
+                .iter()
+                .any(|entry| matches!(entry.state, LoadState::Loading { previous: None }));
+        let top = self.top_bar(any_allowed, initial_loading, cx);
+        let body = if !any_allowed {
+            self.empty_state(cx)
+        } else if initial_loading {
+            self.loading_state()
+        } else if self.providers.iter().any(shows_group) {
             self.body(invert)
         } else {
-            self.empty_state(cx)
+            self.no_plans_state(cx)
         };
         v_flex()
             .size_full()
             .track_focus(&self.focus)
             .key_context("Usage")
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, _| {
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 if event.keystroke.key == "escape" {
-                    this.close(window);
+                    cx.stop_propagation();
+                    this.close(window, cx);
                 }
             }))
             .text_color(color::text())
             .text_size(text::base())
-            // As a page of the settings window: the two read as one family.
             .bg(color::card())
             .child(top)
             .child(body)
-            .with_animation(
-                "usage-open",
-                Animation::new(motion::window_open()).with_easing(ease_out_quint()),
-                |root, delta| root.opacity(delta),
-            )
     }
 }
 
@@ -473,12 +528,12 @@ fn harness(provider: Provider) -> Harness {
     }
 }
 
-/// How many limits a provider usually reports, for the placeholders and the
-/// window's opening height.
-fn expected_rows(provider: Provider) -> usize {
+/// The color of a provider's meter when the limit is not running low.
+fn provider_tint(provider: Provider) -> Rgba {
     match provider {
-        Provider::Codex => 2,
-        Provider::Claude | Provider::OpenCode => 3,
+        Provider::Claude => tokens::usage::CLAUDE_BAR,
+        Provider::Codex => tokens::usage::CODEX_BAR,
+        Provider::OpenCode => tokens::usage::OPENCODE_BAR,
     }
 }
 
@@ -494,50 +549,65 @@ fn provider_mark(provider: Provider, extent: Pixels) -> Div {
         .child(harness(provider).logo(extent))
 }
 
-/// A provider's name over its limits, one row each.
+/// Whether a provider has a group to show: hidden when usage is off, or when
+/// its read failed before it ever reported limits (no plan, signed out, or
+/// unreachable), so only providers with usage to show are listed.
+fn shows_group(entry: &ProviderStatus) -> bool {
+    entry.state.windows().is_some()
+}
+
+/// A provider's name over its limits, one row each. The rows sit directly on
+/// the page; a separator between groups is all that divides providers.
 fn provider_group(entry: &ProviderStatus, invert: bool) -> Div {
     let provider = entry.provider;
-    let mut rows: Vec<AnyElement> = match (entry.state.windows(), &entry.state) {
-        (Some(windows), _) => windows
-            .iter()
-            .enumerate()
-            .map(|(ix, window)| limit_row(provider, ix, window, invert))
-            .collect(),
-        (None, LoadState::Loading { .. }) => (0..expected_rows(provider))
-            .map(|_| skeleton_row())
-            .collect(),
-        (None, _) => Vec::new(),
+    let header = || {
+        h_flex()
+            .px(space::s1())
+            .gap(space::s2())
+            .items_center()
+            .child(provider_mark(provider, tokens::usage::LOGO))
+            .child(
+                div()
+                    .text_size(text::sm())
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(provider.name()),
+            )
     };
+    let mut rows: Vec<AnyElement> = entry
+        .state
+        .windows()
+        .map(|windows| {
+            windows
+                .iter()
+                .enumerate()
+                .map(|(ix, window)| limit_row(provider, ix, window, invert))
+                .collect()
+        })
+        .unwrap_or_default();
     if let LoadState::Failed { message, .. } = &entry.state {
         rows.push(failure_row(message));
     }
     v_flex()
         .w_full()
         .gap(space::s2())
-        .child(
-            h_flex()
-                .px(space::s1())
-                .gap(space::s2())
-                .items_center()
-                .child(provider_mark(provider, tokens::usage::LOGO))
-                .child(
-                    div()
-                        .text_size(text::sm())
-                        .font_weight(FontWeight::MEDIUM)
-                        .child(provider.name()),
-                ),
-        )
+        .child(header())
         .child(
             v_flex()
                 .w_full()
-                .rounded(radius::LG)
-                .bg(color::group())
-                .border_1()
-                .border_color(color::separator())
                 .children(rows.into_iter().enumerate().map(|(ix, row)| {
                     div()
-                        .when(ix > 0, |row| {
-                            row.border_t_1().border_color(color::separator())
+                        .relative()
+                        .w_full()
+                        .when(ix > 0, |shell| {
+                            shell.child(
+                                div()
+                                    .absolute()
+                                    .top_0()
+                                    .left(space::s4())
+                                    .right(space::s4())
+                                    .h(px(1.))
+                                    .bg(color::separator()),
+                            )
                         })
                         .child(row)
                 })),
@@ -550,7 +620,7 @@ fn row_columns(label: Div, meter: Div, value: Div) -> Div {
     h_flex()
         .w_full()
         .px(space::s4())
-        .py(space::s2())
+        .py(space::s3())
         .gap(space::s4())
         .items_center()
         .child(label.w(tokens::usage::LABEL).flex_shrink_0())
@@ -562,6 +632,21 @@ fn limit_row(provider: Provider, ix: usize, window: &LimitWindow, invert: bool) 
     let used = window.used_percent.clamp(0., 100.);
     let shown = if invert { 100. - used } else { used };
     let percent = shown.round() as i32;
+    let expected = window_seconds(provider, &window.label)
+        .and_then(|seconds| expected_percent(window, seconds, SystemTime::now()));
+    let pace = expected.map(|expected| pace(used, expected));
+    let marker = expected.map(|expected| {
+        let at = if invert { 100. - expected } else { expected };
+        div()
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .left(relative((at / 100.).clamp(0., 1.)))
+            .ml(px(-1.))
+            .w(px(2.))
+            .bg(color::text())
+            .rounded_full()
+    });
     // The other side of the same limit, taken from the rounded number so
     // that the two always add up to 100.
     let (suffix, other) = if invert {
@@ -570,7 +655,8 @@ fn limit_row(provider: Provider, ix: usize, window: &LimitWindow, invert: bool) 
         ("used", "left")
     };
     let rest = 100 - percent;
-    let tint = level_tint(used);
+    let fill = provider_tint(provider);
+    let value_tint = level_tint(used).unwrap_or(fill);
     let reset = window.resets_at.map(reset_text);
     let caption = if used >= 100. {
         Some(reset.map_or_else(
@@ -595,15 +681,22 @@ fn limit_row(provider: Provider, ix: usize, window: &LimitWindow, invert: bool) 
                 .truncate()
                 .child(caption)
         }));
-    let meter = track().child(
-        div()
-            .h_full()
-            // A sliver of use still shows as a dot rather than nothing.
-            .when(shown > 0., |fill| fill.min_w(METER_HEIGHT))
-            .w(relative(shown / 100.))
-            .rounded_full()
-            .bg(tint.unwrap_or_else(color::accent)),
-    );
+    let bar = div()
+        .h_full()
+        // A sliver of use still shows as a dot rather than nothing.
+        .when(shown > 0., |bar| bar.min_w(METER_HEIGHT))
+        .w(relative(shown / 100.))
+        .rounded_full();
+    let bar = if provider == Provider::Codex {
+        bar.bg(linear_gradient(
+            90.,
+            linear_color_stop(tokens::usage::CODEX_BAR_FROM, 0.),
+            linear_color_stop(tokens::usage::CODEX_BAR_TO, 1.),
+        ))
+    } else {
+        bar.bg(fill)
+    };
+    let meter = track().child(bar).children(marker);
     let value = v_flex()
         .items_end()
         .child(
@@ -614,7 +707,7 @@ fn limit_row(provider: Provider, ix: usize, window: &LimitWindow, invert: bool) 
                     div()
                         .text_size(text::base())
                         .font_weight(FontWeight::MEDIUM)
-                        .text_color(tint.unwrap_or_else(color::text))
+                        .text_color(value_tint)
                         .child(format!("{percent}%")),
                 )
                 .child(
@@ -629,28 +722,113 @@ fn limit_row(provider: Provider, ix: usize, window: &LimitWindow, invert: bool) 
                 .text_size(text::xs())
                 .text_color(color::text_tertiary())
                 .child(format!("{rest}% {other}")),
-        );
+        )
+        .children(pace.map(|(words, over)| {
+            div()
+                .whitespace_nowrap()
+                .text_size(text::xs())
+                .text_color(if over {
+                    color::warning()
+                } else {
+                    color::text_tertiary()
+                })
+                .child(words)
+        }));
+    let expected_note = expected.map(|expected| {
+        format!(
+            ", {}% by now ({}% {})",
+            expected.round() as i32,
+            (used - expected).abs().round() as i32,
+            if used > expected {
+                "over pace"
+            } else {
+                "under pace"
+            }
+        )
+    });
     row_columns(label, meter, value)
         .id((provider.id(), ix))
         .role(Role::ProgressIndicator)
         .aria_label(format!("{} {}", provider.name(), window.label))
-        .aria_value(format!("{percent}% {suffix}, {rest}% {other}"))
+        .aria_value(format!(
+            "{percent}% {suffix}, {rest}% {other}{}",
+            expected_note.unwrap_or_default()
+        ))
         .into_any_element()
 }
 
-const METER_HEIGHT: Pixels = px(6.);
+const METER_HEIGHT: Pixels = tokens::usage::BAR_HEIGHT;
 
 /// A meter's empty track.
 fn track() -> Div {
     div()
+        .relative()
         .h(METER_HEIGHT)
         .rounded_full()
         .bg(color::pressed())
         .overflow_hidden()
 }
 
+/// The full length of a limit window, from its provider and label.
+fn window_seconds(provider: Provider, label: &str) -> Option<f64> {
+    const HOUR: f64 = 3600.;
+    const DAY: f64 = 86_400.;
+    match provider {
+        Provider::Claude => match label {
+            "Session" => Some(5. * HOUR),
+            "Weekly" => Some(7. * DAY),
+            _ if label.starts_with("Weekly") => Some(7. * DAY),
+            _ => None,
+        },
+        Provider::OpenCode => match label {
+            "5-hour" => Some(5. * HOUR),
+            "Weekly" => Some(7. * DAY),
+            "Monthly" => Some(30. * DAY),
+            _ => None,
+        },
+        Provider::Codex => match label {
+            "5-hour" => Some(5. * HOUR),
+            "Daily" => Some(DAY),
+            "Weekly" => Some(7. * DAY),
+            "Monthly" => Some(30. * DAY),
+            _ => {
+                let mut parts = label.split_whitespace();
+                let number = parts.next()?.parse::<f64>().ok()?;
+                match parts.next()? {
+                    "min" => Some(number * 60.),
+                    "hours" => Some(number * HOUR),
+                    "days" => Some(number * DAY),
+                    _ => None,
+                }
+            }
+        },
+    }
+}
+
+/// How much of the window has elapsed, as a percentage, at `now`.
+fn expected_percent(window: &LimitWindow, seconds: f64, now: SystemTime) -> Option<f32> {
+    if seconds <= 0. {
+        return None;
+    }
+    let remaining = window.resets_at?.duration_since(now).ok()?.as_secs_f64();
+    let elapsed = (seconds - remaining).clamp(0., seconds);
+    Some((elapsed / seconds * 100.) as f32)
+}
+
+/// Whether `used` is ahead of or behind `expected`, and by how much.
+fn pace(used: f32, expected: f32) -> (String, bool) {
+    let diff = used - expected;
+    if diff.abs() < 1. {
+        ("on pace".to_owned(), false)
+    } else if diff > 0. {
+        (format!("{}% over pace", diff.round() as i32), true)
+    } else {
+        (format!("{}% under pace", (-diff).round() as i32), false)
+    }
+}
+
 /// The warning color for a limit that is running low; `None` while there is
-/// plenty left.
+/// plenty left, when the meter wears its provider's color.
 fn level_tint(used: f32) -> Option<Rgba> {
     if used >= CRITICAL_PERCENT {
         Some(color::danger())
@@ -688,29 +866,6 @@ fn reset_text(at: SystemTime) -> String {
             format!("Resets in {days}d")
         }
     }
-}
-
-/// A row the shape of a limit, while the first read is out.
-fn skeleton_row() -> AnyElement {
-    let bar = |width: Pixels, height: Pixels| {
-        div()
-            .w(width)
-            .h(height)
-            .rounded(radius::SM)
-            .bg(color::pressed())
-    };
-    row_columns(
-        v_flex()
-            .py(space::s1())
-            .gap(space::s2())
-            .child(bar(tokens::usage::BAR_LABEL, skeleton::LABEL))
-            .child(bar(tokens::usage::BAR_RESET, skeleton::LINE)),
-        track(),
-        h_flex()
-            .justify_end()
-            .child(bar(tokens::usage::BAR_VALUE, skeleton::LABEL)),
-    )
-    .into_any_element()
 }
 
 /// Why a provider couldn't be read. Commands the message names between
@@ -754,4 +909,42 @@ fn failure_row(message: &str) -> AnyElement {
                 .child(StyledText::new(plain).with_highlights(commands)),
         )
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{Duration, UNIX_EPOCH};
+
+    #[test]
+    fn window_lengths_come_from_the_provider_and_label() {
+        assert_eq!(window_seconds(Provider::Claude, "Session"), Some(18_000.));
+        assert_eq!(window_seconds(Provider::Claude, "Weekly"), Some(604_800.));
+        assert_eq!(
+            window_seconds(Provider::Claude, "Weekly · Opus"),
+            Some(604_800.)
+        );
+        assert_eq!(window_seconds(Provider::OpenCode, "5-hour"), Some(18_000.));
+        assert_eq!(
+            window_seconds(Provider::OpenCode, "Monthly"),
+            Some(2_592_000.)
+        );
+        assert_eq!(window_seconds(Provider::Codex, "Daily"), Some(86_400.));
+        assert_eq!(window_seconds(Provider::Codex, "3 days"), Some(259_200.));
+    }
+
+    #[test]
+    fn expected_percent_is_the_elapsed_share_of_the_window() {
+        let now = UNIX_EPOCH + Duration::from_secs(1_000_000);
+        let window = LimitWindow {
+            label: "5-hour".into(),
+            used_percent: 40.,
+            resets_at: Some(now + Duration::from_secs(3_600)),
+        };
+        // 4 of the 5 hours have elapsed.
+        assert_eq!(expected_percent(&window, 18_000., now), Some(80.));
+        assert_eq!(pace(40., 80.), ("40% under pace".to_owned(), false));
+        assert_eq!(pace(90., 80.), ("10% over pace".to_owned(), true));
+        assert_eq!(pace(80.4, 80.), ("on pace".to_owned(), false));
+    }
 }

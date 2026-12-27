@@ -482,7 +482,6 @@ pub mod skeleton {
     pub const META: Pixels = px(7.);
     pub const LINE: Pixels = px(8.);
     pub const TITLE: Pixels = px(9.);
-    pub const LABEL: Pixels = px(10.);
     pub const PAGE_TITLE: Pixels = px(13.);
     pub const HEADING: Pixels = px(14.);
 }
@@ -878,11 +877,11 @@ pub mod size {
             height: px(720.),
         }
     }
-    /// The usage window's width, and the tallest it opens.
-    pub fn usage_window() -> gpui_kit::Size<Pixels> {
+    /// The usage overlay, a little narrower than Settings.
+    pub fn usage_overlay() -> gpui_kit::Size<Pixels> {
         gpui_kit::Size {
-            width: px(500.),
-            height: px(720.),
+            width: px(820.),
+            height: px(680.),
         }
     }
     pub fn settings_nav() -> Pixels {

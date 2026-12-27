@@ -53,6 +53,15 @@ impl Workspace {
     // Settings overlay -------------------------------------------------------
 
     pub(super) fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_settings_at(crate::settings_window::Category::General, window, cx);
+    }
+
+    pub(super) fn open_settings_at(
+        &mut self,
+        category: crate::settings_window::Category,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         // The overlay opens over the pointer, so this window never sees the
         // rail button leave: drop the button's tooltip.
         self.rail_tooltip_key = self.rail_tooltip_key.wrapping_add(1);
@@ -63,13 +72,11 @@ impl Workspace {
             cx.notify();
             return;
         }
+        if self.usage_panel.is_some() {
+            self.close_usage(window, cx);
+        }
         let previous = window.focused(cx);
-        let panel = crate::settings_window::embedded(
-            self.settings.clone(),
-            crate::settings_window::Category::General,
-            window,
-            cx,
-        );
+        let panel = crate::settings_window::embedded(self.settings.clone(), category, window, cx);
         cx.subscribe_in(
             &panel,
             window,
@@ -97,6 +104,50 @@ impl Workspace {
         cx.notify();
     }
 
+    // Usage overlay ----------------------------------------------------------
+
+    pub(super) fn open_usage(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.rail_tooltip_key = self.rail_tooltip_key.wrapping_add(1);
+        if let Some((view, _)) = self.usage_panel.as_ref() {
+            let focus = view.focus_handle(cx);
+            window.focus(&focus, cx);
+            cx.notify();
+            return;
+        }
+        if self.settings_panel.is_some() {
+            self.close_settings(window, cx);
+        }
+        let previous = window.focused(cx);
+        let view = crate::usage::embedded(self.settings.clone(), window, cx);
+        cx.subscribe_in(
+            &view,
+            window,
+            |this, _, event: &crate::usage::UsageEvent, window, cx| match event {
+                crate::usage::UsageEvent::Closed => this.close_usage(window, cx),
+                crate::usage::UsageEvent::OpenProviders => {
+                    this.close_usage(window, cx);
+                    this.open_settings_at(crate::settings_window::Category::Providers, window, cx);
+                }
+            },
+        )
+        .detach();
+        let focus = view.focus_handle(cx);
+        window.focus(&focus, cx);
+        self.usage_panel = Some((view, previous));
+        cx.notify();
+    }
+
+    pub(super) fn close_usage(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((_view, previous)) = self.usage_panel.take() else {
+            return;
+        };
+        match previous {
+            Some(previous) => window.focus(&previous, cx),
+            None => window.focus(&self.focus, cx),
+        }
+        cx.notify();
+    }
+
     // Commands ---------------------------------------------------------------
 
     /// Registers a handler for every command in [`COMMANDS`](crate::commands::COMMANDS).
@@ -118,9 +169,7 @@ impl Workspace {
             this.open_settings(window, cx);
         }))
         .on_action(cx.listener(|this, _: &OpenUsage, window, cx| {
-            this.rail_tooltip_key = this.rail_tooltip_key.wrapping_add(1);
-            cx.notify();
-            crate::usage::open(window, this.settings.clone(), cx);
+            this.open_usage(window, cx);
         }))
         .on_action(cx.listener(|this, _: &ReopenClosedTab, window, cx| {
             this.reopen_closed_tab(window, cx);
