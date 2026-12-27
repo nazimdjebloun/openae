@@ -13,6 +13,7 @@
 //! The popup ([`PickerBody`]) and the pill know nothing of the chat: Settings
 //! picks the default model with the same two.
 
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use agent::events::ModelRef;
@@ -21,13 +22,15 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{Input, InputEvent, InputState, TextareaState};
 use gpui_kit::component::popover::Popover;
 use gpui_kit::component::scroll::ScrollableElement as _;
+use gpui_kit::component::scroll::{ScrollableMask, Scrollbar, ScrollbarMode};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Icon, Selectable, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     Anchor, Animation, AnimationExt, AnyElement, App, Context, Div, Entity, FocusHandle,
-    FontWeight, Hsla, IntoElement, Render, RenderOnce, Role, SharedString, Stateful,
-    StyleRefinement, Subscription, WeakEntity, Window, div, ease_out_quint, px,
+    FontWeight, Hsla, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, Render, RenderOnce,
+    Role, ScrollHandle, SharedString, Stateful, StyleRefinement, Subscription, WeakEntity, Window,
+    canvas, div, ease_out_quint, px,
 };
 
 use crate::chat::store::{ChatStore, EffortChoice, HarnessKind, ModelsRead};
@@ -36,10 +39,61 @@ use crate::chat::ui::brand::{Harness, display_model_name};
 use crate::chat::ui::composer;
 use crate::ui::Button;
 use crate::ui::components::InteractionExt as _;
-use crate::ui::glyph::quick;
+use crate::ui::glyph::{Glyph, glyph, quick};
 use crate::ui::tight;
 use crate::ui::tokens;
 use crate::ui::tokens::{color, motion, radius, size, space, text};
+
+// ---------------------------------------------------------------------------
+// New picker geometry (shared by the popup content below)
+// ---------------------------------------------------------------------------
+
+const RAIL_TILE: f32 = 36.;
+const RAIL_GAP: f32 = 8.;
+const STRIP_INSET: f32 = 12.;
+const STRIP_TOP: f32 = 6.;
+const STRIP_BAND: f32 = 8.;
+const STRIP_H: f32 = 52.;
+const SEARCH_H: f32 = 36.;
+const LIST_H: f32 = 176.;
+const MODEL_ROW_H: f32 = 30.;
+const FOOTER_H: f32 = 112.;
+const SLIDER_H: f32 = 58.;
+const TRACK_H: f32 = 24.;
+const TRACK_CENTER: f32 = 21.;
+const KNOB: f32 = 30.;
+const DOT: f32 = 4.;
+const DISABLED_DOTS: usize = 5;
+
+#[derive(Clone, Copy, Default)]
+struct SliderBounds {
+    left: f32,
+    width: f32,
+}
+
+fn slider_stop(x: f32, count: usize, bounds: SliderBounds) -> Option<usize> {
+    if count == 0 || bounds.width <= 0. {
+        return None;
+    }
+    let usable = (bounds.width - KNOB).max(1.);
+    let ratio = ((x - bounds.left - KNOB / 2.) / usable).clamp(0., 1.);
+    Some(if count <= 1 {
+        0
+    } else {
+        (ratio * (count - 1) as f32).round() as usize
+    })
+}
+
+fn stop_x(index: f32, count: usize, width: f32) -> f32 {
+    if width <= 0. {
+        return 0.;
+    }
+    if count <= 1 {
+        return width / 2.;
+    }
+    let usable = (width - KNOB).max(0.);
+    KNOB / 2. + (index / (count - 1) as f32).clamp(0., 1.) * usable
+}
 
 /// The harness/model picker, bound to the chat store and one session.
 pub struct HarnessPicker {
@@ -57,6 +111,11 @@ pub struct HarnessPicker {
     /// The composer's input, read only for its grown height: the popup
     /// clears the whole composer card instead of covering the input.
     composer_input: Option<Entity<TextareaState>>,
+    strip_scroll: ScrollHandle,
+    list_scroll: ScrollHandle,
+    slider_bounds: Rc<RefCell<SliderBounds>>,
+    dragging: bool,
+    drag_stop: Option<usize>,
     _search_sub: Subscription,
 }
 
@@ -73,6 +132,7 @@ impl HarnessPicker {
         let search_sub = cx.subscribe_in(&search, window, |this, _, event: &InputEvent, _, cx| {
             if matches!(event, InputEvent::Change) {
                 this.query = this.search.read(cx).value().to_string();
+                this.list_scroll.set_offset(Default::default());
                 cx.notify();
             }
         });
@@ -87,6 +147,11 @@ impl HarnessPicker {
             focus: cx.focus_handle(),
             return_focus,
             composer_input,
+            strip_scroll: ScrollHandle::new(),
+            list_scroll: ScrollHandle::new(),
+            slider_bounds: Rc::new(RefCell::new(SliderBounds::default())),
+            dragging: false,
+            drag_stop: None,
             _search_sub: search_sub,
         }
     }
@@ -125,6 +190,10 @@ impl HarnessPicker {
         self.open = open;
         if open {
             self.query.clear();
+            self.dragging = false;
+            self.drag_stop = None;
+            self.strip_scroll.set_offset(Default::default());
+            self.list_scroll.set_offset(Default::default());
             self.search
                 .update(cx, |input, cx| input.set_value("", window, cx));
             let search_focus = self.search.read(cx).focus_handle(cx);
@@ -209,6 +278,9 @@ impl HarnessPicker {
     fn pick_harness(&mut self, harness: Harness, window: &mut Window, cx: &mut Context<Self>) {
         let kind = harness_kind(harness);
         self.query.clear();
+        self.dragging = false;
+        self.drag_stop = None;
+        self.list_scroll.set_offset(Default::default());
         self.search
             .update(cx, |input, cx| input.set_value("", window, cx));
         let conversation_id = self.conversation_id.clone();
@@ -221,21 +293,73 @@ impl HarnessPicker {
 
     fn pick_model(&mut self, model: ModelRef, window: &mut Window, cx: &mut Context<Self>) {
         let conversation_id = self.conversation_id.clone();
+        let kind = harness_kind(self.effective_harness(cx));
+        let default_effort = self
+            .store
+            .read(cx)
+            .model_efforts(kind, &model)
+            .and_then(|efforts| efforts.default);
         self.store.update(cx, |store, cx| {
             store.stage_model(&conversation_id, model, cx);
+            store.set_effort(&conversation_id, default_effort, cx);
         });
+        self.dragging = false;
+        self.drag_stop = None;
         if self.to_send {
             self.set_open(false, window, cx);
         }
         cx.notify();
     }
 
-    fn pick_effort(&mut self, level: Option<String>, cx: &mut Context<Self>) {
+    fn effort_levels(&self, cx: &App) -> Vec<String> {
+        self.store
+            .read(cx)
+            .effort_choice(&self.conversation_id)
+            .map(|choice| choice.levels)
+            .unwrap_or_default()
+    }
+
+    fn set_effort_stop(&mut self, index: usize, levels: &[String], cx: &mut Context<Self>) {
+        let Some(level) = levels.get(index).cloned() else {
+            return;
+        };
         let conversation_id = self.conversation_id.clone();
         self.store.update(cx, |store, cx| {
-            store.set_effort(&conversation_id, level, cx);
+            store.set_effort(&conversation_id, Some(level), cx);
         });
         cx.notify();
+    }
+
+    fn begin_effort(&mut self, x: f32, cx: &mut Context<Self>) {
+        let levels = self.effort_levels(cx);
+        let bounds = *self.slider_bounds.borrow();
+        let Some(index) = slider_stop(x, levels.len(), bounds) else {
+            return;
+        };
+        self.dragging = true;
+        self.drag_stop = Some(index);
+        self.set_effort_stop(index, &levels, cx);
+    }
+
+    fn drag_effort(&mut self, x: f32, cx: &mut Context<Self>) {
+        if !self.dragging {
+            return;
+        }
+        let levels = self.effort_levels(cx);
+        let bounds = *self.slider_bounds.borrow();
+        let Some(index) = slider_stop(x, levels.len(), bounds) else {
+            return;
+        };
+        if self.drag_stop == Some(index) {
+            return;
+        }
+        self.drag_stop = Some(index);
+        self.set_effort_stop(index, &levels, cx);
+    }
+
+    fn end_effort(&mut self) {
+        self.dragging = false;
+        self.drag_stop = None;
     }
 }
 
@@ -301,19 +425,57 @@ impl Render for HarnessPicker {
             model_name = format!("{model_name} · {}", effort_label(effort));
         }
         let model_name: SharedString = model_name.into();
-        let search = self.search.clone();
         let picker_offset = composer::popup_offset(self.composer_input.as_ref(), cx);
 
+        let kind = harness_kind(harness);
+        let (empty, _again) = self.nothing_listed(kind, cx);
+        let reading = query.is_empty()
+            && models.is_empty()
+            && self.store.read(cx).models_read(kind) == ModelsRead::Reading;
+        let levels = efforts
+            .as_ref()
+            .map(|efforts| efforts.levels.clone())
+            .unwrap_or_default();
+        let current_level = efforts.as_ref().and_then(|efforts| efforts.current.clone());
+        let default_level = next_model
+            .as_ref()
+            .and_then(|model| self.store.read(cx).model_efforts(kind, model))
+            .and_then(|efforts| efforts.default);
+        let default_ix = default_level
+            .as_deref()
+            .and_then(|level| levels.iter().position(|lvl| lvl == level));
+        let effort_ix = current_level
+            .or(default_level)
+            .as_deref()
+            .and_then(|level| levels.iter().position(|lvl| lvl == level))
+            .or(default_ix)
+            .or_else(|| (!levels.is_empty()).then(|| levels.len() / 2));
+        let body = NewBody {
+            search: self.search.clone(),
+            available,
+            harness,
+            models,
+            selected,
+            staged: has_staged,
+            empty,
+            reading,
+            levels,
+            effort_ix,
+            default_ix,
+            picked: next_model.is_some(),
+            bounds: self.slider_bounds.clone(),
+            strip_scroll: self.strip_scroll.clone(),
+            list_scroll: self.list_scroll.clone(),
+        };
+
         Popover::new("harness-picker")
-            // Centered on the composer (see the trigger slot below) and
-            // clamped inside the window, so the popup rises from the
-            // middle of the input without running off the right edge.
-            .anchor(Anchor::BottomCenter)
+            // Anchor to the trigger slot's right edge: the flexible slot's
+            // right edge stays put when the mode, place or model pill changes
+            // width, so switching provider never slides the popup sideways.
+            .anchor(Anchor::BottomRight)
             // The trigger slot takes the composer's middle (see the
             // toolbar in `composer::composer`, where the picker is the
-            // flexible item), with the pill justified to its end: the
-            // centered anchor then lands on the slot's center — the
-            // composer input's center — not on the pill.
+            // flexible item), with the pill justified to its end.
             .trigger_style(
                 StyleRefinement::default()
                     .flex_1()
@@ -342,35 +504,668 @@ impl Render for HarnessPicker {
                 field: false,
             })
             .content({
-                let kind = harness_kind(harness);
-                let (empty, again) = self.nothing_listed(kind, cx);
-                let retry = again.then(|| {
-                    let store = self.store.clone();
-                    Rc::new(move |_: &mut Window, cx: &mut App| {
-                        store.update(cx, |store, cx| store.refresh_catalog(kind, cx));
-                    }) as OnRetry
-                });
-                let body = PickerBody {
-                    search,
-                    available,
-                    harness,
-                    models,
-                    selected,
-                    staged: has_staged,
-                    empty,
-                    retry,
-                    efforts,
-                    picked: next_model.is_some(),
-                    picks: Picks::to(
-                        this,
-                        Self::pick_harness,
-                        Self::pick_model,
-                        |picker, level, _, cx| picker.pick_effort(level, cx),
-                    ),
-                };
-                move |_, _, _| content(body.clone())
+                let this = this.clone();
+                move |_, _, _| new_content(body.clone(), this.clone())
             })
     }
+}
+
+/// Everything the new popup body needs, read from the store for one frame.
+#[derive(Clone)]
+struct NewBody {
+    search: Entity<InputState>,
+    available: Vec<Harness>,
+    harness: Harness,
+    models: Vec<ModelRef>,
+    selected: Option<usize>,
+    staged: bool,
+    empty: SharedString,
+    reading: bool,
+    levels: Vec<String>,
+    effort_ix: Option<usize>,
+    default_ix: Option<usize>,
+    picked: bool,
+    bounds: Rc<RefCell<SliderBounds>>,
+    strip_scroll: ScrollHandle,
+    list_scroll: ScrollHandle,
+}
+
+fn new_content(body: NewBody, this: WeakEntity<HarnessPicker>) -> AnyElement {
+    let NewBody {
+        search,
+        available,
+        harness,
+        models,
+        selected,
+        staged,
+        empty,
+        reading,
+        levels,
+        effort_ix,
+        default_ix,
+        picked,
+        bounds,
+        strip_scroll,
+        list_scroll,
+    } = body;
+    let card = v_flex()
+        .w(PICKER_WIDTH)
+        .rounded(radius::XL)
+        .overflow_hidden()
+        .on_mouse_move({
+            let this = this.clone();
+            move |event: &MouseMoveEvent, _, cx| {
+                this.update(cx, |picker, cx| {
+                    picker.drag_effort(f32::from(event.position.x), cx);
+                })
+                .ok();
+            }
+        })
+        .on_mouse_up(MouseButton::Left, {
+            let this = this.clone();
+            move |_: &gpui_kit::MouseUpEvent, _, cx| {
+                this.update(cx, |picker, _| picker.end_effort()).ok();
+            }
+        })
+        .on_mouse_up_out(MouseButton::Left, {
+            let this = this.clone();
+            move |_: &gpui_kit::MouseUpEvent, _, cx| {
+                this.update(cx, |picker, _| picker.end_effort()).ok();
+            }
+        })
+        .child(new_provider_strip(
+            &available,
+            harness,
+            &strip_scroll,
+            this.clone(),
+        ))
+        .child(new_separator())
+        .child(new_search_header(search))
+        .child(
+            div()
+                .relative()
+                .w_full()
+                .h(px(LIST_H))
+                .flex_shrink_0()
+                .child(new_model_list(
+                    &models,
+                    selected,
+                    staged,
+                    &empty,
+                    reading,
+                    &list_scroll,
+                    this.clone(),
+                ))
+                .child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .child(Scrollbar::vertical(&list_scroll).mode(ScrollbarMode::Scrolling)),
+                ),
+        )
+        .child(new_separator())
+        .child(new_footer(
+            levels, effort_ix, default_ix, picked, bounds, this,
+        ));
+    card.with_animation(
+        "harness-picker-enter",
+        Animation::new(motion::menu()).with_easing(ease_out_quint()),
+        |content, delta| content.opacity(delta).top(motion::RISE * (1. - delta)),
+    )
+    .into_any_element()
+}
+
+fn new_separator() -> Div {
+    div()
+        .w_full()
+        .h(size::hairline())
+        .flex_shrink_0()
+        .bg(color::separator())
+}
+
+fn new_search_header(search: Entity<InputState>) -> Div {
+    div()
+        .w_full()
+        .h(px(SEARCH_H))
+        .flex_shrink_0()
+        .px(space::s3())
+        .flex()
+        .items_center()
+        .child(
+            Input::new(&search)
+                .small()
+                .w_full()
+                .min_w_0()
+                .appearance(false)
+                .bordered(false)
+                .cleanable(true)
+                .prefix(
+                    Icon::new(IconName::Search)
+                        .size(size::icon_md())
+                        .text_color(color::text_tertiary()),
+                ),
+        )
+}
+
+fn new_provider_strip(
+    available: &[Harness],
+    current: Harness,
+    scroll: &ScrollHandle,
+    this: WeakEntity<HarnessPicker>,
+) -> AnyElement {
+    let overflow = PickerOverflow::of(scroll);
+    let show_bar = overflow.before || overflow.after;
+    let watched = scroll.clone();
+    let at = available.iter().position(|harness| *harness == current);
+    let tiles: Vec<Stateful<Div>> = available
+        .iter()
+        .copied()
+        .map(|harness| {
+            let selected = harness == current;
+            let click = this.clone();
+            div()
+                .id(("model-picker-provider", harness as usize))
+                .role(Role::Button)
+                .aria_label(harness.name())
+                .aria_selected(selected)
+                .size(px(RAIL_TILE))
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(radius::MD)
+                .cursor_pointer()
+                .when(!selected, |tile| tile.hover(|tile| tile.bg(color::hover())))
+                .active(|tile| tile.bg(color::pressed()))
+                .tooltip(move |window, cx| {
+                    Tooltip::new(format!("{} · {}", harness.name(), harness.maker()))
+                        .build(window, cx)
+                })
+                .on_click(move |_, window, cx| {
+                    click
+                        .update(cx, |picker, cx| picker.pick_harness(harness, window, cx))
+                        .ok();
+                })
+                .child(harness.logo(px(20.)))
+        })
+        .collect();
+    let fill = at.map(|ix| {
+        div()
+            .absolute()
+            .left_0()
+            .top_0()
+            .size(px(RAIL_TILE))
+            .rounded(radius::MD)
+            .bg(color::accent().opacity(0.12))
+            .with_spring(
+                SharedString::from("model-picker-provider-fill"),
+                quick(ix as f32 * (RAIL_TILE + RAIL_GAP)).with_epsilon(0.05),
+                |fill, x| fill.left(px(x)),
+            )
+    });
+    let row: AnyElement = if available.is_empty() {
+        h_flex()
+            .size_full()
+            .items_center()
+            .justify_center()
+            .text_size(text::xs())
+            .text_color(color::text_tertiary())
+            .child("No providers")
+            .into_any_element()
+    } else {
+        h_flex()
+            .id("model-picker-strip-scroll")
+            .w_full()
+            .h_full()
+            .overflow_x_scroll()
+            .track_scroll(scroll)
+            .child(
+                h_flex()
+                    .relative()
+                    .h_full()
+                    .flex_shrink_0()
+                    .items_center()
+                    .gap(px(RAIL_GAP))
+                    .children(fill)
+                    .children(tiles),
+            )
+            .into_any_element()
+    };
+    v_flex()
+        .w_full()
+        .h(px(STRIP_H))
+        .flex_shrink_0()
+        .pt(px(STRIP_TOP))
+        .child(
+            div()
+                .relative()
+                .w_full()
+                .h(px(RAIL_TILE))
+                .px(px(STRIP_INSET))
+                .child(row)
+                .when(!available.is_empty(), |header| {
+                    header.child(ScrollableMask::vertical_wheel(scroll))
+                })
+                .child(
+                    canvas(
+                        move |_, window, _| {
+                            if PickerOverflow::of(&watched) != overflow {
+                                window.request_animation_frame();
+                            }
+                        },
+                        |_, _, _, _| {},
+                    )
+                    .absolute()
+                    .size_0(),
+                ),
+        )
+        .child(
+            div()
+                .relative()
+                .w_full()
+                .h(px(STRIP_BAND))
+                .mt(px(2.))
+                .px(px(STRIP_INSET))
+                .when(show_bar, |band| band.child(new_slim_scrollbar(scroll))),
+        )
+        .into_any_element()
+}
+
+fn new_model_list(
+    models: &[ModelRef],
+    selected: Option<usize>,
+    staged: bool,
+    empty: &SharedString,
+    reading: bool,
+    scroll: &ScrollHandle,
+    this: WeakEntity<HarnessPicker>,
+) -> AnyElement {
+    let mut children: Vec<AnyElement> = Vec::new();
+    if models.is_empty() {
+        let note: AnyElement = if reading {
+            h_flex()
+                .w_full()
+                .h(px(MODEL_ROW_H * 2.))
+                .items_center()
+                .justify_center()
+                .gap(space::s2())
+                .text_size(text::sm())
+                .text_color(color::text_tertiary())
+                .child(glyph(
+                    "model-picker-reading",
+                    Glyph::Spin,
+                    14.,
+                    color::text_tertiary(),
+                ))
+                .child(empty.clone())
+                .into_any_element()
+        } else {
+            h_flex()
+                .w_full()
+                .h(px(64.))
+                .items_center()
+                .justify_center()
+                .px(space::s3())
+                .text_center()
+                .text_size(text::xs())
+                .text_color(color::text_tertiary())
+                .child(empty.clone())
+                .into_any_element()
+        };
+        children.push(note);
+    } else {
+        for (index, model) in models.iter().enumerate() {
+            children.push(new_model_row(
+                model,
+                index,
+                selected == Some(index),
+                staged,
+                this.clone(),
+            ));
+        }
+    }
+    v_flex()
+        .id("model-picker-list")
+        .size_full()
+        .w_full()
+        .min_w_0()
+        .overflow_y_scroll()
+        .track_scroll(scroll)
+        .pl(space::s2())
+        .pr(size::scrollbar_lane())
+        .py(space::s2())
+        .gap(px(2.))
+        .children(children)
+        .into_any_element()
+}
+
+fn new_model_row(
+    model: &ModelRef,
+    index: usize,
+    selected: bool,
+    staged: bool,
+    this: WeakEntity<HarnessPicker>,
+) -> AnyElement {
+    let raw_name = if model.name.trim().is_empty() {
+        model.model_id.as_str()
+    } else {
+        model.name.as_str()
+    };
+    let name = display_model_name(raw_name);
+    let click_model = model.clone();
+    h_flex()
+        .id(("model-picker-row", index))
+        .role(Role::Button)
+        .aria_label(name.clone())
+        .aria_selected(selected)
+        .flex_shrink_0()
+        .w_full()
+        .min_w_0()
+        .h(px(MODEL_ROW_H))
+        .px(space::s2())
+        .gap(space::s2())
+        .items_center()
+        .whitespace_nowrap()
+        .rounded(radius::MD)
+        .cursor_pointer()
+        .when(selected, |row| row.bg(color::selected()))
+        .when(!selected, |row| row.hover(|row| row.bg(color::hover())))
+        .active(|row| row.bg(color::pressed()))
+        .on_click(move |_, window, cx| {
+            let model = click_model.clone();
+            this.update(cx, |picker, cx| picker.pick_model(model, window, cx))
+                .ok();
+        })
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_size(text::sm())
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(color::text())
+                .child(name),
+        )
+        .child(
+            div()
+                .w(size::icon())
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .when(selected, |slot| {
+                    slot.child(Icon::new(IconName::Check).size(size::icon_md()).text_color(
+                        if staged {
+                            color::accent()
+                        } else {
+                            color::text_secondary()
+                        },
+                    ))
+                }),
+        )
+        .into_any_element()
+}
+
+fn new_footer(
+    levels: Vec<String>,
+    effort_ix: Option<usize>,
+    default_ix: Option<usize>,
+    picked: bool,
+    bounds: Rc<RefCell<SliderBounds>>,
+    this: WeakEntity<HarnessPicker>,
+) -> AnyElement {
+    let caption = if !picked {
+        Some("Pick a model first")
+    } else if levels.is_empty() {
+        Some("Not offered for this model")
+    } else {
+        None
+    };
+    let level_label = effort_ix
+        .and_then(|ix| levels.get(ix))
+        .map(|level| effort_label(level));
+    let face = if let Some(label) = level_label {
+        div()
+            .text_size(text::sm())
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(color::text())
+            .child(label)
+    } else {
+        div()
+            .text_size(text::xs())
+            .text_color(color::text_tertiary())
+            .child(caption.unwrap_or(""))
+    };
+    let on_down = {
+        let click = this;
+        move |event: &MouseDownEvent, _: &mut Window, cx: &mut App| {
+            cx.stop_propagation();
+            click
+                .update(cx, |picker, cx| {
+                    picker.begin_effort(f32::from(event.position.x), cx);
+                })
+                .ok();
+        }
+    };
+    let slider = new_effort_slider(&levels, effort_ix, default_ix, bounds, on_down);
+    v_flex()
+        .w_full()
+        .h(px(FOOTER_H))
+        .flex_shrink_0()
+        .px(space::s3())
+        .py(px(10.))
+        .gap(px(8.))
+        .child(
+            h_flex()
+                .w_full()
+                .h(px(26.))
+                .items_center()
+                .gap(space::s2())
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .text_size(text::xs())
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(color::text_tertiary())
+                        .child("Effort"),
+                )
+                .child(div().flex_1().min_w_0().truncate().child(face)),
+        )
+        .child(slider)
+        .into_any_element()
+}
+
+fn new_effort_slider(
+    levels: &[String],
+    effort_ix: Option<usize>,
+    default_ix: Option<usize>,
+    bounds: Rc<RefCell<SliderBounds>>,
+    on_down: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
+) -> AnyElement {
+    let width = bounds.borrow().width;
+    let enabled = !levels.is_empty();
+    let count = levels.len();
+    let active = effort_ix.unwrap_or(0) as f32;
+    let last = count.saturating_sub(1) as f32;
+    let dot_count = if enabled { count } else { DISABLED_DOTS };
+
+    let geometry = bounds.clone();
+    let measure = canvas(
+        move |bounds, window, _| {
+            let new = SliderBounds {
+                left: f32::from(bounds.origin.x),
+                width: f32::from(bounds.size.width),
+            };
+            let mut current = geometry.borrow_mut();
+            if current.left != new.left || current.width != new.width {
+                *current = new;
+                window.request_animation_frame();
+            }
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full();
+
+    let track = div()
+        .absolute()
+        .left_0()
+        .right_0()
+        .top(px(TRACK_CENTER - TRACK_H / 2.))
+        .h(px(TRACK_H))
+        .rounded_full()
+        .bg(color::pressed());
+
+    let fill = enabled.then(|| {
+        div()
+            .absolute()
+            .left_0()
+            .top(px(TRACK_CENTER - TRACK_H / 2.))
+            .h(px(TRACK_H))
+            .rounded_full()
+            .bg(color::accent())
+            .with_spring(
+                SharedString::from("model-picker-fill"),
+                quick(active).with_epsilon(0.002),
+                move |fill, at| {
+                    let at = at.clamp(0., last);
+                    let reach = if at <= 0.001 {
+                        0.
+                    } else {
+                        stop_x(at, count, width)
+                    };
+                    fill.w(px(reach))
+                },
+            )
+    });
+
+    let dots = (0..dot_count).map(move |ix| {
+        let x = stop_x(ix as f32, dot_count, width);
+        let on_fill = enabled && ix <= effort_ix.unwrap_or(0);
+        let tint = if !enabled {
+            color::text_tertiary().opacity(0.35)
+        } else if on_fill {
+            color::on_accent().opacity(0.75)
+        } else {
+            color::text_tertiary().opacity(0.55)
+        };
+        div()
+            .absolute()
+            .top(px(TRACK_CENTER - DOT / 2.))
+            .left(px(x - DOT / 2.))
+            .size(px(DOT))
+            .rounded_full()
+            .bg(tint)
+    });
+
+    let knob: AnyElement = if enabled {
+        div()
+            .absolute()
+            .top(px(TRACK_CENTER - KNOB / 2.))
+            .size(px(KNOB))
+            .rounded_full()
+            .bg(color::text())
+            .border_1()
+            .border_color(color::overlay())
+            .with_spring(
+                SharedString::from("model-picker-knob"),
+                quick(active).with_epsilon(0.002),
+                move |knob, at| {
+                    let at = at.clamp(0., last);
+                    knob.left(px((stop_x(at, count, width) - KNOB / 2.).max(0.)))
+                },
+            )
+            .into_any_element()
+    } else {
+        div()
+            .absolute()
+            .top(px(TRACK_CENTER - KNOB / 2.))
+            .left(px((stop_x(0., dot_count, width) - KNOB / 2.).max(0.)))
+            .size(px(KNOB))
+            .rounded_full()
+            .bg(color::text_tertiary())
+            .into_any_element()
+    };
+
+    // A small "Default" under the stop the model starts on, so the model's
+    // default effort stays visible even after picking another level.
+    const DEFAULT_LABEL_W: f32 = 56.;
+    let default_label = (enabled && width > 0.)
+        .then_some(default_ix)
+        .flatten()
+        .filter(|ix| *ix < count)
+        .map(|ix| {
+            let x = stop_x(ix as f32, count, width);
+            let left = (x - DEFAULT_LABEL_W / 2.).clamp(0., (width - DEFAULT_LABEL_W).max(0.));
+            div()
+                .absolute()
+                .top(px(TRACK_CENTER + TRACK_H / 2. + 4.))
+                .left(px(left))
+                .w(px(DEFAULT_LABEL_W))
+                .text_center()
+                .text_size(text::xs())
+                .text_color(color::text_tertiary())
+                .child("Default")
+        });
+
+    let mut slider = div()
+        .relative()
+        .w_full()
+        .h(px(SLIDER_H))
+        .flex_shrink_0()
+        .opacity(if enabled { 1. } else { 0.55 });
+    if enabled {
+        slider = slider
+            .cursor_pointer()
+            .on_mouse_down(MouseButton::Left, on_down);
+    }
+    slider
+        .child(measure)
+        .child(track)
+        .children(fill)
+        .children(dots)
+        .child(knob)
+        .children(default_label)
+        .into_any_element()
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct PickerOverflow {
+    before: bool,
+    after: bool,
+}
+
+impl PickerOverflow {
+    fn of(scroll: &ScrollHandle) -> Self {
+        let max = scroll.max_offset().x;
+        let offset = scroll.offset().x;
+        Self {
+            before: offset < px(-0.5),
+            after: offset > -max + px(0.5),
+        }
+    }
+}
+
+fn new_slim_scrollbar(scroll: &ScrollHandle) -> Scrollbar {
+    Scrollbar::horizontal(scroll)
+        .viewport_from_layout()
+        .mode(ScrollbarMode::Always)
+        .styles(|styles| {
+            styles
+                .track(|track| track.width(size::scrollbar_slim_lane()))
+                .thumb(|thumb| {
+                    thumb
+                        .width(size::scrollbar_slim())
+                        .inset(size::scrollbar_slim_inset())
+                })
+                .thumb_hover(|thumb| {
+                    thumb
+                        .width(size::scrollbar_slim_hover())
+                        .inset(size::scrollbar_slim_inset())
+                })
+        })
 }
 
 /// The catalog/provider kind behind a picker harness.

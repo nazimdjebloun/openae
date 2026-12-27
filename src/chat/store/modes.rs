@@ -147,6 +147,16 @@ impl ChatStore {
         })
     }
 
+    /// The effort levels one model offers, whether or not it is the model in
+    /// use. Read-only, for pickers that preview a model before staging it.
+    pub fn model_efforts(&self, provider: HarnessKind, model: &ModelRef) -> Option<ModelEfforts> {
+        self.providers[provider]
+            .catalog
+            .as_ref()?
+            .efforts_for(model)
+            .cloned()
+    }
+
     /// Sets the reasoning effort of the next message; `None` for the model's
     /// default. Like a mode, it goes with a staged provider or model when
     /// there is one.
