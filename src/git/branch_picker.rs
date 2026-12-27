@@ -20,7 +20,7 @@ use gpui_kit::component::list::{List, ListState};
 use gpui_kit::component::popover::Popover;
 use gpui_kit::{
     App, AppContext as _, Context, Entity, Focusable as _, IntoElement, Render, SharedString,
-    Styled as _, Subscription, Window, px,
+    StyleRefinement, Styled as _, Subscription, Window, px,
 };
 
 use crate::git::branch_picker::list::Branches;
@@ -166,7 +166,12 @@ impl Render for BranchPicker {
         let this = cx.weak_entity();
         let list = self.list.clone();
         let focus = self.list.focus_handle(cx);
+        let label = self.head_label(cx);
         Popover::new("branch-picker")
+            // The panel gives the picker a shrinking slot; the trigger
+            // container has to shrink with it or a long branch name paints
+            // over what sits beside it.
+            .trigger_style(StyleRefinement::default().min_w_0())
             .p(px(4.))
             .rounded(crate::ui::radius::LG)
             .open(self.open)
@@ -177,10 +182,12 @@ impl Render for BranchPicker {
             .track_focus(&focus)
             .trigger(
                 Button::new("scm-branch-picker")
-                    .label(self.head_label(cx))
+                    .label(label.clone())
                     .ghost()
                     .xsmall()
-                    .tooltip("Switch branch"),
+                    .min_w_0()
+                    .flex_shrink_1()
+                    .tooltip(format!("{label} · Switch branch")),
             )
             .content(move |_, _, _| {
                 List::new(&list)

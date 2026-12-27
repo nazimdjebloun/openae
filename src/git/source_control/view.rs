@@ -288,17 +288,24 @@ impl SourceControl {
                             .flex_1()
                             .min_w_0()
                             .child(self.branch_picker.clone()),
+                    ),
+            )
+            .child(
+                h_flex()
+                    .gap(space::s1())
+                    .items_center()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .pl(size::icon_sm() + space::s1() + tight::XXS)
+                            .text_size(text::xs())
+                            .text_color(color::text_tertiary())
+                            .truncate()
+                            .children(upstream_text),
                     )
                     .child(self.sync_buttons.clone()),
             )
-            .children(upstream_text.map(|upstream| {
-                div()
-                    .pl(size::icon_sm() + space::s1() + tight::XXS)
-                    .text_size(text::xs())
-                    .text_color(color::text_tertiary())
-                    .truncate()
-                    .child(upstream)
-            }))
             .children(operation.map(|operation| {
                 let step =
                     |id: &'static str, label: &'static str, step: OperationStep| {
