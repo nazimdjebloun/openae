@@ -18,8 +18,8 @@ use gpui_kit::component::{Icon, IndexPath, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Div, FontWeight, Role, SharedString, TestSupportExt as _, WeakEntity, Window,
-    div,
+    AnyElement, App, Div, ElementId, FontWeight, Role, SharedString, TestSupportExt as _,
+    WeakEntity, Window, div,
 };
 
 use super::actions::{FileAction, action_id};
@@ -136,10 +136,27 @@ impl ListDelegate for Rows {
     }
 }
 
+/// The hover group of one row. Each row has its own name: a single shared
+/// name lets one row's group hitbox win while the pointer is over another
+/// row's buttons, which hides them just as they are reached.
+fn row_group(ix: usize) -> SharedString {
+    format!("scm-row-{ix}").into()
+}
+
+/// An icon button in a row that keeps the row's hover group alive while the
+/// pointer is on the button.
+fn row_button(
+    id: impl Into<ElementId>,
+    icon: impl Into<Icon>,
+    tooltip: impl Into<SharedString>,
+) -> ui::IconButton {
+    ui::icon_button(id, icon, tooltip).no_occlude()
+}
+
 /// A card row: rounded, with a hairline edge, on the panel's surface.
 fn card_item(ix: usize) -> ListItem {
     ListItem::new(("scm-row", ix))
-        .group("scm-row")
+        .group(row_group(ix))
         .h(size::card_row())
         .my(tight::XXS)
         .mx(size::panel_inset())
@@ -156,7 +173,7 @@ fn card_item(ix: usize) -> ListItem {
 /// A group header row: plain, the same height as a card.
 fn header_item(ix: usize) -> ListItem {
     ListItem::new(("scm-row", ix))
-        .group("scm-row")
+        .group(row_group(ix))
         .h(size::card_row())
         .my(tight::XXS)
         .mx(size::panel_inset())
@@ -171,7 +188,7 @@ fn header_item(ix: usize) -> ListItem {
 /// They keep their room while hidden (visibility, not display: an element
 /// that hover took out of the layout between prepaint and paint would
 /// panic).
-fn hover_buttons(shown: bool) -> Div {
+fn hover_buttons(shown: bool, ix: usize) -> Div {
     h_flex()
         .flex_shrink_0()
         .gap(tight::HAIR)
@@ -179,21 +196,21 @@ fn hover_buttons(shown: bool) -> Div {
         .when(!shown, |buttons| {
             buttons
                 .invisible()
-                .group_hover("scm-row", |style| style.visible())
+                .group_hover(row_group(ix), |style| style.visible())
         })
 }
 
 /// One slot that shows `rest` (a file's counts, a stash's age) at rest
 /// and `buttons` over it while the pointer is over the row or it is
 /// selected. `count` buttons set the slot's least width.
-fn swap_slot(rest: Option<Div>, buttons: Div, count: usize, selected: bool) -> Div {
+fn swap_slot(rest: Option<Div>, buttons: Div, count: usize, selected: bool, ix: usize) -> Div {
     let Some(rest) = rest else {
         return buttons;
     };
     let rest = if selected {
         rest.invisible()
     } else {
-        rest.group_hover("scm-row", |style| style.invisible())
+        rest.group_hover(row_group(ix), |style| style.invisible())
     };
     h_flex()
         .relative()
@@ -306,19 +323,19 @@ pub(super) fn action_buttons(
     } else {
         row_actions(group).collect()
     };
-    hover_buttons(shown).children(actions.into_iter().map(|action| {
+    hover_buttons(shown, ix).children(actions.into_iter().map(|action| {
         let owner = owner.clone();
         // Discard is destructive: it wears the danger tint, and it trails
         // the safe action.
         let button = if matches!(action, FileAction::Discard) {
-            ui::icon_button(
+            row_button(
                 (action_id(action), ix),
                 group.action_icon(action),
                 group.action_label(action, all),
             )
             .danger()
         } else {
-            ui::icon_button(
+            row_button(
                 (action_id(action), ix),
                 group.action_icon(action),
                 group.action_label(action, all),
@@ -448,6 +465,7 @@ pub(super) fn render_row(
                             action_buttons(owner, file.group, Target::Row(ix), ix, selected),
                             row_actions(file.group).count(),
                             selected,
+                            ix,
                         ))
                         .child(
                             div()
@@ -486,24 +504,20 @@ pub(super) fn render_row(
                             .text_color(color::text_tertiary())
                             .child(stash.ago.clone()),
                     ),
-                    hover_buttons(selected)
+                    hover_buttons(selected, ix)
                         .child({
                             let (owner, commit) = (owner.clone(), stash.commit);
-                            ui::icon_button(
-                                ("scm-stash-apply", ix),
-                                Lucide::ArchiveRestore,
-                                "Apply",
-                            )
-                            .on_click(move |_, _, cx| {
-                                cx.stop_propagation();
-                                owner
-                                    .update(cx, |this, cx| this.apply_stash(commit, false, cx))
-                                    .ok();
-                            })
+                            row_button(("scm-stash-apply", ix), Lucide::ArchiveRestore, "Apply")
+                                .on_click(move |_, _, cx| {
+                                    cx.stop_propagation();
+                                    owner
+                                        .update(cx, |this, cx| this.apply_stash(commit, false, cx))
+                                        .ok();
+                                })
                         })
                         .child({
                             let (owner, commit) = (owner.clone(), stash.commit);
-                            ui::icon_button(("scm-stash-drop", ix), Lucide::Trash, "Drop…")
+                            row_button(("scm-stash-drop", ix), Lucide::Trash, "Drop…")
                                 .danger()
                                 .on_click(move |_, window, cx| {
                                     cx.stop_propagation();
@@ -514,6 +528,7 @@ pub(super) fn render_row(
                         }),
                     2,
                     selected,
+                    ix,
                 )),
         ),
         Row::Tag(tag) => card_item(ix).child(
@@ -524,10 +539,10 @@ pub(super) fn render_row(
                 .child(row_name(tag.name.clone()))
                 .child(row_detail(tag.detail.clone()))
                 .child(
-                    hover_buttons(selected)
+                    hover_buttons(selected, ix)
                         .child({
                             let (owner, name) = (owner.clone(), tag.name.to_string());
-                            ui::icon_button(("scm-tag-push", ix), Lucide::CloudUpload, "Push tag")
+                            row_button(("scm-tag-push", ix), Lucide::CloudUpload, "Push tag")
                                 .on_click(move |_, _, cx| {
                                     cx.stop_propagation();
                                     owner
@@ -539,25 +554,21 @@ pub(super) fn render_row(
                         })
                         .child({
                             let (owner, name) = (owner.clone(), tag.name.to_string());
-                            ui::icon_button(
-                                ("scm-tag-delete", ix),
-                                Lucide::Trash,
-                                "Delete locally…",
-                            )
-                            .danger()
-                            .on_click(move |_, window, cx| {
-                                cx.stop_propagation();
-                                owner
-                                    .update(cx, |this, cx| this.delete_tag(&name, window, cx))
-                                    .ok();
-                            })
+                            row_button(("scm-tag-delete", ix), Lucide::Trash, "Delete locally…")
+                                .danger()
+                                .on_click(move |_, window, cx| {
+                                    cx.stop_propagation();
+                                    owner
+                                        .update(cx, |this, cx| this.delete_tag(&name, window, cx))
+                                        .ok();
+                                })
                         }),
                 ),
         ),
         Row::Submodule(module) => {
             let button = module.needs_update.then(|| {
                 let (owner, path) = (owner.clone(), module.path.clone());
-                ui::icon_button(("scm-submodule-update", ix), Lucide::RefreshCw, "Update").on_click(
+                row_button(("scm-submodule-update", ix), Lucide::RefreshCw, "Update").on_click(
                     move |_, _, cx| {
                         cx.stop_propagation();
                         owner
@@ -574,13 +585,14 @@ pub(super) fn render_row(
                 module.needs_update,
                 button,
                 selected,
+                ix,
             )
         }
         Row::Lfs(lfs) => {
             let missing = lfs.installed && lfs.missing > 0;
             let button = missing.then(|| {
                 let owner = owner.clone();
-                ui::icon_button(
+                row_button(
                     ("scm-lfs-pull", ix),
                     Lucide::CloudDownload,
                     "Pull LFS files",
@@ -598,6 +610,7 @@ pub(super) fn render_row(
                 missing || !lfs.installed,
                 button,
                 selected,
+                ix,
             )
         }
         Row::Worktree(worktree) => {
@@ -605,17 +618,18 @@ pub(super) fn render_row(
             let can_remove = worktree.ours && !worktree.is_current && !worktree.prunable;
             let open = can_open.then(|| {
                 let (owner, row) = (owner.clone(), worktree.clone());
-                ui::icon_button(("scm-worktree-open", ix), Lucide::FolderOpen, "Open here")
-                    .on_click(move |_, _, cx| {
+                row_button(("scm-worktree-open", ix), Lucide::FolderOpen, "Open here").on_click(
+                    move |_, _, cx| {
                         cx.stop_propagation();
                         owner
                             .update(cx, |this, cx| this.open_worktree(&row, cx))
                             .ok();
-                    })
+                    },
+                )
             });
             let remove = can_remove.then(|| {
                 let (owner, row) = (owner.clone(), worktree.clone());
-                ui::icon_button(("scm-worktree-remove", ix), Lucide::Trash, "Remove…")
+                row_button(("scm-worktree-remove", ix), Lucide::Trash, "Remove…")
                     .danger()
                     .on_click(move |_, _, cx| {
                         cx.stop_propagation();
@@ -634,7 +648,7 @@ pub(super) fn render_row(
                             .when(worktree.prunable, |name| name.line_through()),
                     )
                     .child(row_detail(worktree.detail.clone()))
-                    .child(hover_buttons(selected).children(open).children(remove)),
+                    .child(hover_buttons(selected, ix).children(open).children(remove)),
             )
         }
     }
@@ -650,6 +664,7 @@ fn outside_row(
     warn: bool,
     button: Option<ui::IconButton>,
     selected: bool,
+    ix: usize,
 ) -> ListItem {
     item.child(
         h_flex()
@@ -658,19 +673,19 @@ fn outside_row(
             .child(row_icon(icon, false))
             .child(row_name(name))
             .child(row_detail(detail).when(warn, |detail| detail.text_color(color::warning())))
-            .child(hover_buttons(selected).children(button)),
+            .child(hover_buttons(selected, ix).children(button)),
     )
 }
 
 /// What a group header offers besides its files' actions: stashing the
 /// changes, making a tag, pushing every tag.
 fn header_buttons(owner: &WeakEntity<SourceControl>, group: Group, ix: usize, shown: bool) -> Div {
-    let buttons = hover_buttons(shown);
+    let buttons = hover_buttons(shown, ix);
     match group {
         Group::Changes | Group::Stashes => {
             let owner = owner.clone();
             buttons.child(
-                ui::icon_button(("scm-stash", ix), Lucide::Archive, "Stash all changes…").on_click(
+                row_button(("scm-stash", ix), Lucide::Archive, "Stash all changes…").on_click(
                     move |_, window, cx| {
                         cx.stop_propagation();
                         owner
@@ -684,7 +699,7 @@ fn header_buttons(owner: &WeakEntity<SourceControl>, group: Group, ix: usize, sh
             let (create, push) = (owner.clone(), owner.clone());
             buttons
                 .child(
-                    ui::icon_button(("scm-tag-create", ix), Lucide::Plus, "Create tag…").on_click(
+                    row_button(("scm-tag-create", ix), Lucide::Plus, "Create tag…").on_click(
                         move |_, window, cx| {
                             cx.stop_propagation();
                             create
@@ -694,7 +709,7 @@ fn header_buttons(owner: &WeakEntity<SourceControl>, group: Group, ix: usize, sh
                     ),
                 )
                 .child(
-                    ui::icon_button(("scm-tags-push", ix), Lucide::CloudUpload, "Push all tags")
+                    row_button(("scm-tags-push", ix), Lucide::CloudUpload, "Push all tags")
                         .on_click(move |_, _, cx| {
                             cx.stop_propagation();
                             push.update(cx, |this, cx| this.push_tags(None, cx)).ok();
@@ -704,7 +719,7 @@ fn header_buttons(owner: &WeakEntity<SourceControl>, group: Group, ix: usize, sh
         Group::Submodules => {
             let owner = owner.clone();
             buttons.child(
-                ui::icon_button(
+                row_button(
                     ("scm-submodules-update", ix),
                     Lucide::RefreshCw,
                     "Update all",
@@ -719,15 +734,14 @@ fn header_buttons(owner: &WeakEntity<SourceControl>, group: Group, ix: usize, sh
         }
         Group::Worktrees => {
             let (owner, all) = (owner.clone(), owner.clone());
-            let show_all =
-                ui::icon_button(("scm-worktrees-all", ix), Lucide::List, "Show all in a tab")
-                    .on_click(move |_, _, cx| {
-                        cx.stop_propagation();
-                        all.update(cx, |_, cx| cx.emit(SourceControlEvent::ShowWorktrees))
-                            .ok();
-                    });
+            let show_all = row_button(("scm-worktrees-all", ix), Lucide::List, "Show all in a tab")
+                .on_click(move |_, _, cx| {
+                    cx.stop_propagation();
+                    all.update(cx, |_, cx| cx.emit(SourceControlEvent::ShowWorktrees))
+                        .ok();
+                });
             buttons.child(show_all).child(
-                ui::icon_button(("scm-worktree-add", ix), Lucide::Plus, "New worktree…").on_click(
+                row_button(("scm-worktree-add", ix), Lucide::Plus, "New worktree…").on_click(
                     move |_, _, cx| {
                         cx.stop_propagation();
                         owner

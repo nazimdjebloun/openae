@@ -35,6 +35,7 @@ pub struct IconButton {
     selected: bool,
     danger: bool,
     compact: bool,
+    occlude: bool,
     action: Option<Box<dyn Action>>,
     on_click: Option<OnClick>,
 }
@@ -52,6 +53,7 @@ impl IconButton {
             selected: false,
             danger: false,
             compact: false,
+            occlude: true,
             action: None,
             on_click: None,
         }
@@ -86,6 +88,14 @@ impl IconButton {
     /// The size that fits inside another control, such as a tab.
     pub fn compact(mut self) -> Self {
         self.compact = true;
+        self
+    }
+
+    /// Lets the pointer remain in the hover group around the button. Needed
+    /// when controls are revealed by a parent's `group_hover`: occluding the
+    /// pointer would hide them just as it reaches them.
+    pub fn no_occlude(mut self) -> Self {
+        self.occlude = false;
         self
     }
 }
@@ -148,13 +158,13 @@ impl RenderOnce for IconButton {
         let icon = self.icon.size(glyph).text_color(ink);
         let tooltip = self.tooltip.clone();
         let action = self.action;
-        let base = div()
-            .id(id)
-            .test_support()
-            // Own the pointer over the button: in a title bar's drag area the
-            // platform would otherwise hit-test it as caption and start a
-            // window move instead of a click.
-            .occlude()
+        let base = div().id(id).test_support();
+        // Own the pointer over the button: in a title bar's drag area the
+        // platform would otherwise hit-test it as caption and start a window
+        // move instead of a click. Rows that reveal controls on group hover
+        // opt out so reaching the button keeps the row hovered.
+        let base = if self.occlude { base.occlude() } else { base };
+        let base = base
             .role(Role::Button)
             .aria_label(tooltip.clone())
             .tab_index(0)
