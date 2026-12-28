@@ -13,6 +13,7 @@ use super::{
     ActivityPage, MARK, RowView, TranscriptEvent, TranscriptView, quiet_time, step, step_line,
 };
 use crate::chat::ui::activity_monitor::{agents_label, now_ms, step_mark, summarize_steps};
+use crate::chat::ui::brand::Harness;
 use crate::chat::ui::transcript::{AgentStep, AgentsBlock};
 use crate::ui::glyph::{Glyph, glyph, ongoing, resting, swap};
 use crate::ui::{self, color, radius, space, text, tight};
@@ -162,7 +163,10 @@ impl RowView {
     /// One sub-agent or background task. A click opens it in the panel, and
     /// another one closes that again.
     fn agent(&self, agent: &AgentStep, joined: bool, now: i64) -> AnyElement {
-        let mark = step_mark("agent", agent);
+        let mark = match agent.provider {
+            Some(kind) => Harness::from(kind).logo(px(MARK)).into_any_element(),
+            None => step_mark("agent", agent),
+        };
         let active = agent.status.is_active();
         let detail = (!agent.detail.is_empty()).then(|| {
             let line = div().min_w_0().flex_1().text_size(text::xs());

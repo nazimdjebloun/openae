@@ -112,11 +112,52 @@ impl ChatPanel {
             })
             .unwrap_or_else(|| "default model".to_owned());
         let state_label = phase.word();
-        let chips = h_flex()
+        let identity = h_flex()
             .w_full()
             .min_w_0()
             .flex_wrap()
-            .gap(space::s1())
+            .gap(space::s3())
+            .items_center()
+            .child(
+                h_flex()
+                    .flex_shrink_0()
+                    .gap(space::s2())
+                    .items_center()
+                    .child(crate::chat::ui::activity_monitor::provider_mark(
+                        info,
+                        size::icon_sm(),
+                    ))
+                    .child(
+                        div()
+                            .text_size(text::xs())
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(color::text())
+                            .child(run.provider_label().to_owned()),
+                    ),
+            )
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .text_size(text::xs())
+                    .text_color(color::text_secondary())
+                    .child(model.clone()),
+            )
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .text_size(text::xs())
+                    .text_color(color::text_secondary())
+                    .child(record.effort.as_deref().unwrap_or("default").to_owned()),
+            );
+        let access = record
+            .access
+            .clone()
+            .unwrap_or_else(|| access_word(agent::events::ModeAccess::Ask).to_owned());
+        let status = h_flex()
+            .w_full()
+            .min_w_0()
+            .flex_wrap()
+            .gap(space::s2())
             .items_center()
             .child(ui::state_chip(
                 SharedString::from(format!("delegated-state-{}", record.id)),
@@ -124,30 +165,19 @@ impl ChatPanel {
                 state_glyph(phase_status(phase)),
                 status_tint(phase_status(phase)),
             ))
-            .child(ui::mark_chip(
-                model.clone(),
-                crate::chat::ui::activity_monitor::provider_mark(info, size::icon_xs()),
-                color::text_secondary(),
-            ))
-            .child(ui::wash_chip(
-                format!("effort {}", record.effort.as_deref().unwrap_or("default")),
-                color::text_secondary(),
-                None,
-            ))
-            .child(ui::wash_chip(
-                record
-                    .access
-                    .clone()
-                    .unwrap_or_else(|| access_word(agent::events::ModeAccess::Ask).to_owned()),
-                color::text_secondary(),
-                None,
-            ))
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .text_size(text::xs())
+                    .text_color(color::text_secondary())
+                    .child(access),
+            )
             .children(record.worktree.then(|| {
-                ui::wash_chip(
-                    "separate worktree".to_owned(),
-                    color::text_secondary(),
-                    None,
-                )
+                div()
+                    .flex_shrink_0()
+                    .text_size(text::xs())
+                    .text_color(color::text_secondary())
+                    .child("separate worktree")
             }));
         let duration = duration_text(info, when::unix_now() * 1000);
         let head = v_flex()
@@ -182,7 +212,8 @@ impl ChatPanel {
                             .child(duration)
                     })),
             )
-            .child(chips)
+            .child(identity)
+            .child(status)
             .child(
                 div()
                     .w_full()

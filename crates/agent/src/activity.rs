@@ -290,6 +290,8 @@ pub struct ActivityInfo {
     /// with a model present means the UI labels it as inherited from the
     /// session; `false` with none means unavailable.
     pub model_reported: bool,
+    /// Reasoning effort chosen for this activity, when openAE orchestrated it.
+    pub effort: Option<String>,
     /// Current state.
     pub status: ActivityStatus,
     /// When the work started, Unix milliseconds.
@@ -348,6 +350,7 @@ impl ActivityInfo {
             agent_type: None,
             model: None,
             model_reported: false,
+            effort: None,
             status: ActivityStatus::Running,
             started_at_ms: None,
             completed_at_ms: None,
@@ -434,6 +437,9 @@ impl ActivityInfo {
         if fresh.model.is_some() {
             self.model = fresh.model;
             self.model_reported = fresh.model_reported;
+        }
+        if fresh.effort.is_some() {
+            self.effort = fresh.effort;
         }
         // Revival: a stopped/interrupted row may come back when the
         // provider authoritatively reports it active again (job list on

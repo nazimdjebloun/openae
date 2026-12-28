@@ -95,6 +95,8 @@ pub struct AgentStep {
     pub status: ActivityStatus,
     /// What it does now, or what is known about it.
     pub detail: String,
+    /// The provider the agent runs on, for a delegated sub-agent.
+    pub provider: Option<HarnessKind>,
     /// The glyph of what it does now.
     pub glyph: Glyph,
     pub started_at_ms: Option<i64>,
@@ -104,6 +106,11 @@ pub struct AgentStep {
 impl AgentStep {
     pub fn new(info: &ActivityInfo) -> Self {
         let title = activity::one_line(&info.title);
+        let provider = info
+            .id
+            .starts_with(crate::chat::store::DELEGATION_ACTIVITY_PREFIX)
+            .then(|| HarnessKind::from_id(&info.provider))
+            .flatten();
         let doing = info
             .tools
             .last()
@@ -127,12 +134,26 @@ impl AgentStep {
                 (glyph, activity::beyond_title(&title, detail))
             }
         };
+        // A delegated sub-agent's main-chat line names the provider and
+        // effort the user chose; its live tool activity stays in the child's
+        // own panel.
+        let detail = match provider {
+            Some(kind) => {
+                let effort = info.effort.as_deref().unwrap_or("default");
+                match info.model.as_deref().filter(|model| !model.is_empty()) {
+                    Some(model) => format!("{} · {model} · {effort}", kind.label()),
+                    None => format!("{} · {effort}", kind.label()),
+                }
+            }
+            None => detail,
+        };
         Self {
             id: info.id.clone(),
             title,
             kind: info.kind,
             status: info.status,
             detail,
+            provider,
             glyph,
             started_at_ms: info.started_at_ms,
             completed_at_ms: info.completed_at_ms,

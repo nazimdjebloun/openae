@@ -407,6 +407,12 @@ impl ChatStore {
             }
         });
         info.model_reported = info.model.is_some();
+        info.effort = Some(
+            record
+                .effort
+                .clone()
+                .unwrap_or_else(|| "default".to_owned()),
+        );
         info.status = run.phase.activity_status();
         info.started_at_ms = Some(record.started_at.unwrap_or(record.created_at) * 1000);
         info.completed_at_ms = record.ended_at.map(|at| at * 1000);

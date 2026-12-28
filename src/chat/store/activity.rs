@@ -527,6 +527,7 @@ pub(super) fn activity_info_from_record(record: &ActivityRecord) -> Option<Activ
         agent_type: record.agent_type.clone(),
         model: record.model.clone(),
         model_reported: record.model_reported,
+        effort: None,
         status,
         started_at_ms: record.started_at_ms,
         completed_at_ms,

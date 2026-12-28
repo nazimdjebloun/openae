@@ -745,8 +745,10 @@ use state::{Chat, Chats, Providers};
 pub use unsent::{PutAway, Standing};
 
 pub(crate) use connect::wait_for_ends;
+pub(crate) use delegations::{
+    ACTIVITY_PREFIX as DELEGATION_ACTIVITY_PREFIX, DelegationRequest, access_word, parse_access,
+};
 pub use delegations::{DelegationPhase, DelegationRun, DelegationSummary};
-pub(crate) use delegations::{DelegationRequest, access_word, parse_access};
 
 impl Drop for ChatStore {
     fn drop(&mut self) {
