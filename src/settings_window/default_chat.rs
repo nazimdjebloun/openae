@@ -411,6 +411,28 @@ impl SettingsWindow {
                 ),
                 self.switch_row(
                     Setting {
+                        id: "wrap-code-blocks",
+                        title: "Word wrap code blocks in chat",
+                        about: "Long code lines break to fit the card width. Off, they stay on one \
+                                line with a horizontal scrollbar.",
+                        get: |settings| settings.wrap_code_blocks,
+                        set: |settings, on| settings.wrap_code_blocks = on,
+                    },
+                    cx,
+                ),
+                self.switch_row(
+                    Setting {
+                        id: "wrap-tables",
+                        title: "Word wrap tables in chat",
+                        about: "Long cells break across lines to fit the table width. Off, each row \
+                                stays on one line with a horizontal scrollbar.",
+                        get: |settings| settings.wrap_tables,
+                        set: |settings, on| settings.wrap_tables = on,
+                    },
+                    cx,
+                ),
+                self.switch_row(
+                    Setting {
                         id: "warn-limits",
                         title: "Warn when a usage limit is near",
                         about: "A line in the chat, for every agent that reports it. You can hide \

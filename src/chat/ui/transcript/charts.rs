@@ -16,7 +16,7 @@ use gpui_kit::{
 
 use self::parse::{Bar, Chart, Figure, Spark, is_drawing};
 use super::pinned::Pinned;
-use super::{CODE_LINE, DRAWING_LINE, markdown_view};
+use super::{CODE_LINE, DRAWING_LINE, Follow, blocks, plain_markdown_view};
 use crate::ui::copy_button;
 use crate::ui::size;
 use crate::ui::tight;
@@ -39,17 +39,28 @@ const MAX_TICKS: usize = 6;
 /// card's height.
 const MAX_DRAWING: usize = 3500;
 
-/// `view` with its text charts drawn.
-pub(super) fn drawn(view: TextView) -> TextView {
+/// `view` with its text charts drawn, and code blocks and tables able to
+/// switch between wrapping and scrolling.
+pub(super) fn drawn(view: TextView, key: &str, follow: Option<Follow>) -> TextView {
+    let code_key = key.to_owned();
+    let table_key = key.to_owned();
+    let table_follow = follow;
     view.markdown_block_parser(read)
         .markdown_block_renderer(CHART, |node, _, _| match node.data::<Figure>() {
             Some(figure) => card(node, figure),
             None => div().into_any_element(),
         })
         .markdown_block_renderer(DRAWING, |node, _, _| {
-            markdown_view("drawing", fenced(node.as_text()), DRAWING_LINE)
+            plain_markdown_view("drawing", fenced(node.as_text()), DRAWING_LINE)
                 .text_size(text::base())
                 .line_height(relative(CODE_LINE))
+        })
+        .markdown_block_parser(blocks::read)
+        .markdown_block_renderer(blocks::CODE, move |node, window, cx| {
+            blocks::render_code(node, &code_key, window, cx)
+        })
+        .markdown_block_renderer(blocks::TABLE, move |node, window, cx| {
+            blocks::render_table(node, &table_key, table_follow.clone(), window, cx)
         })
 }
 

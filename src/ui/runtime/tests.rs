@@ -205,6 +205,26 @@ fn what_a_theme_leaves_out_stays_readable_on_a_diff() {
 }
 
 #[test]
+fn chat_wrap_defaults_follow_settings() {
+    let mut runtime = Runtime::default();
+    assert!(runtime.wrap_code_blocks);
+    assert!(runtime.wrap_tables);
+
+    let mut settings = Settings::default();
+    settings.wrap_code_blocks = false;
+    settings.wrap_tables = true;
+    runtime.apply(&settings, false);
+    assert!(!runtime.wrap_code_blocks);
+    assert!(runtime.wrap_tables);
+
+    settings.wrap_code_blocks = true;
+    settings.wrap_tables = false;
+    runtime.apply(&settings, false);
+    assert!(runtime.wrap_code_blocks);
+    assert!(!runtime.wrap_tables);
+}
+
+#[test]
 fn a_theme_s_colors_decide_how_it_is_drawn() {
     let mut settings = Settings::default();
     settings.create_theme(

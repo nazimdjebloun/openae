@@ -223,7 +223,12 @@ impl MarkdownView {
         let view = TextView::new(state)
             .markdown_extensions(extensions)
             .plugin(FrontmatterPlugin::new());
-        transcript::document(view)
+        let follow: transcript::Follow = std::sync::Arc::new(move |link, window, cx| {
+            this.update(cx, |this, cx| this.follow(link, window, cx))
+                .ok();
+        });
+        let key = format!("markdown-preview:{}", self.path.display());
+        transcript::document(view, &key, Some(follow))
             .scrollable(true)
             .px(side)
             .pt(space::s4())
@@ -236,10 +241,6 @@ impl MarkdownView {
                     within: root.clone(),
                     version,
                 }))
-            })
-            .on_link_click(move |link, _, window, cx| {
-                this.update(cx, |this, cx| this.follow(link, window, cx))
-                    .ok();
             })
     }
 }

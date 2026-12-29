@@ -198,6 +198,14 @@ pub struct Settings {
     /// them is one line until it is clicked.
     #[serde(default)]
     pub unfold_steps: bool,
+    /// Long lines in chat code blocks wrap to the card width. Off, they stay
+    /// on one line with a horizontal scrollbar.
+    #[serde(default = "yes")]
+    pub wrap_code_blocks: bool,
+    /// Long cells in chat tables wrap to the card width. Off, rows stay on one
+    /// line with a horizontal scrollbar.
+    #[serde(default = "yes")]
+    pub wrap_tables: bool,
     /// A chat says when a usage limit is nearly used up. One that is used up
     /// is always said.
     #[serde(default = "yes")]
@@ -297,6 +305,8 @@ impl Default for Settings {
             steer_agents: true,
             summarize_switches: true,
             unfold_steps: false,
+            wrap_code_blocks: true,
+            wrap_tables: true,
             warn_limits: true,
             hidden_limits: Vec::new(),
             mark_chats: true,

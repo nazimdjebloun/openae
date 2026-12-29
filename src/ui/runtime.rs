@@ -756,6 +756,10 @@ pub struct Runtime {
     pub ligatures: bool,
     /// Collapse animation when the user asks for reduced motion.
     pub reduced_motion: bool,
+    /// Long lines in chat code blocks wrap instead of scrolling sideways.
+    pub wrap_code_blocks: bool,
+    /// Long cells in chat tables wrap instead of scrolling sideways.
+    pub wrap_tables: bool,
 }
 
 impl Default for Runtime {
@@ -782,6 +786,8 @@ impl Default for Runtime {
             line_height: LineHeight::Normal.factor(),
             ligatures: true,
             reduced_motion: settings.reduce_motion,
+            wrap_code_blocks: settings.wrap_code_blocks,
+            wrap_tables: settings.wrap_tables,
         };
         runtime.apply(&settings, false);
         runtime
@@ -824,6 +830,8 @@ impl Runtime {
         self.line_height = settings.line_height.factor();
         self.ligatures = settings.ligatures;
         self.reduced_motion = settings.reduce_motion;
+        self.wrap_code_blocks = settings.wrap_code_blocks;
+        self.wrap_tables = settings.wrap_tables;
     }
 }
 

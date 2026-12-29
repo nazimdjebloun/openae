@@ -198,6 +198,8 @@ fn behaviour_settings_default_and_clamp() {
     assert_eq!(settings.sidebar_width, DEFAULT_SIDEBAR_WIDTH);
     assert!(!settings.sidebar_resizable);
     assert!(!settings.show_build_folders);
+    assert!(settings.wrap_code_blocks);
+    assert!(settings.wrap_tables);
     assert_eq!(settings.explorer_sort, ExplorerSort::Name);
     assert_eq!(settings.open_click, OpenClick::Single);
 
@@ -211,6 +213,8 @@ fn behaviour_settings_default_and_clamp() {
     assert_eq!(settings.sidebar_width, *SIDEBAR_WIDTH_RANGE.end());
     assert_eq!(settings.auto_fetch, AutoFetchPref::Every3Min);
     assert!(settings.confirm_discard);
+    assert!(settings.wrap_code_blocks);
+    assert!(settings.wrap_tables);
 }
 
 #[test]

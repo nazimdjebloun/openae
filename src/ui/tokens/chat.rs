@@ -75,6 +75,9 @@ pub const MODEL_NOTE: Pixels = px(104.);
 pub const MODEL_PILL: Pixels = px(268.);
 pub const MODE_PILL: Pixels = px(180.);
 
+/// The room around the words of a code card, under its header.
+pub const CODE_PADDING: Pixels = px(14.);
+
 /// A chart's card, and what its title leaves free for the button in the corner.
 pub const CHART_PADDING: Pixels = px(14.);
 pub const CHART_CORNER: Pixels = px(32.);

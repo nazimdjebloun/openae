@@ -1,6 +1,7 @@
 use super::*;
 use crate::chat::store::{ErrorLine, HarnessKind, LiveSession};
 use agent::events::{ErrorCategory, SessionLiveStatus, TokenCounts, TranscriptEntry, Usage};
+use gpui_kit::TestAppContext;
 
 fn session(entries: Vec<TranscriptEntry>, status: SessionLiveStatus) -> LiveSession {
     let persisted = vec![None; entries.len()];
@@ -398,4 +399,157 @@ fn markdown_code_and_tables_are_rounded_and_scroll_both_ways() {
         style.table_head.text.white_space,
         Some(gpui_kit::WhiteSpace::Nowrap)
     ));
+}
+
+#[test]
+fn word_wrap_switches_code_and_table_layouts() {
+    let wrapped_code = code_text_style(true);
+    assert!(matches!(
+        wrapped_code.code_block.text.white_space,
+        Some(gpui_kit::WhiteSpace::Normal)
+    ));
+    let scrolling_code = code_text_style(false);
+    assert!(matches!(
+        scrolling_code.code_block.text.white_space,
+        Some(gpui_kit::WhiteSpace::Nowrap)
+    ));
+
+    let wrapped_table = table_text_style(true);
+    assert!(wrapped_table.table.overflow.x.is_none());
+    assert!(matches!(
+        wrapped_table.table_cell.text.white_space,
+        Some(gpui_kit::WhiteSpace::Normal)
+    ));
+    assert!(matches!(
+        wrapped_table.table_head.text.white_space,
+        Some(gpui_kit::WhiteSpace::Normal)
+    ));
+
+    let scrolling_table = table_text_style(false);
+    assert!(matches!(
+        scrolling_table.table.overflow.x,
+        Some(Overflow::Scroll)
+    ));
+    assert!(matches!(
+        scrolling_table.table_cell.text.white_space,
+        Some(gpui_kit::WhiteSpace::Nowrap)
+    ));
+}
+
+#[gpui_kit::test]
+fn a_code_block_wraps_when_its_word_wrap_button_is_clicked(cx: &mut TestAppContext) {
+    use gpui_kit::test::TestWindowExt as _;
+    use gpui_kit::{Context, Render, Window, div, px};
+
+    struct Probe(&'static str);
+
+    impl Render for Probe {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .w(px(300.))
+                .child(agent_message_with_id("code-card", self.0))
+        }
+    }
+
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::ui::theme::install(cx);
+    });
+    let code = "~~~\na very long code line that has to wrap when word wrap is on for this narrow card\n~~~";
+    let (_, cx) = cx.add_window_view(|_, _| Probe(code));
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        let _ = window.draw(cx);
+    });
+
+    let id: gpui_kit::ElementId = "code-card".into();
+    let key = format!("{id:?}");
+    let frame_id = format!("chat-code-{key}-0-frame");
+    let wrap_id = format!("chat-code-{key}-0-actions-wrap");
+    let viewport_id = format!("chat-code-{key}-0-viewport");
+    let content_id = format!("chat-code-{key}-0-content");
+    let before = cx.update(|window, _| window.find(frame_id.clone()).bounds().size.height);
+    let initial_tip =
+        cx.update(|window, _| window.find(wrap_id.clone()).label().map(|s| s.to_string()));
+    assert_eq!(initial_tip.as_deref(), Some("Turn off word wrap"));
+    // Word wrap is on by default. Turning it off puts the long line on one
+    // line that scrolls sideways.
+    cx.update(|window, cx| window.click(wrap_id.clone(), cx));
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        let _ = window.draw(cx);
+    });
+    let after = cx.update(|window, _| window.find(frame_id).bounds().size.height);
+    assert!(
+        after < before,
+        "turning word wrap off should make the card shorter: before {before:?}, after {after:?}"
+    );
+    let tip = cx.update(|window, _| window.find(wrap_id).label().map(|s| s.to_string()));
+    assert_eq!(tip.as_deref(), Some("Word wrap"));
+    let x_before = cx.update(|window, _| window.find(content_id.clone()).bounds().origin.x);
+    cx.update(|window, cx| {
+        window.scroll(
+            viewport_id,
+            gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(-80.), px(0.))),
+            cx,
+        );
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        let _ = window.draw(cx);
+    });
+    let x_after = cx.update(|window, _| window.find(content_id).bounds().origin.x);
+    assert!(
+        x_after < x_before,
+        "a horizontal wheel scroll should move the nowrap code left: before {x_before:?}, after {x_after:?}"
+    );
+}
+
+#[gpui_kit::test]
+fn a_table_wraps_its_cells_when_its_word_wrap_button_is_clicked(cx: &mut TestAppContext) {
+    use gpui_kit::test::TestWindowExt as _;
+    use gpui_kit::{Context, Render, Window, div, px};
+
+    struct Probe(&'static str);
+
+    impl Render for Probe {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .w(px(300.))
+                .child(agent_message_with_id("table-card", self.0))
+        }
+    }
+
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::ui::theme::install(cx);
+    });
+    let table = "| Name | Description |\n| --- | --- |\n| foo | a long description that has to wrap over several lines when word wrap is on for this narrow card |";
+    let (_, cx) = cx.add_window_view(|_, _| Probe(table));
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        let _ = window.draw(cx);
+    });
+
+    let id: gpui_kit::ElementId = "table-card".into();
+    let key = format!("{id:?}");
+    let frame_id = format!("chat-table-{key}-0-frame");
+    let wrap_id = format!("chat-table-{key}-0-actions-wrap");
+    let before = cx.update(|window, _| window.find(frame_id.clone()).bounds().size.height);
+    let initial_tip =
+        cx.update(|window, _| window.find(wrap_id.clone()).label().map(|s| s.to_string()));
+    assert_eq!(initial_tip.as_deref(), Some("Turn off word wrap"));
+    // Word wrap is on by default. Turning it off puts each row back on one line.
+    cx.update(|window, cx| window.click(wrap_id.clone(), cx));
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        let _ = window.draw(cx);
+    });
+    let after = cx.update(|window, _| window.find(frame_id).bounds().size.height);
+    assert!(
+        after < before,
+        "turning table word wrap off should make the table shorter: before {before:?}, after {after:?}"
+    );
+    let tip = cx.update(|window, _| window.find(wrap_id).label().map(|s| s.to_string()));
+    assert_eq!(tip.as_deref(), Some("Word wrap"));
 }

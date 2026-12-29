@@ -8,6 +8,7 @@
 //! a row. [`TranscriptView`](super::TranscriptView) renders the rows with
 //! expandable activity sections and tail-following scrolling.
 
+mod blocks;
 mod cards;
 mod charts;
 mod pinned;
@@ -118,6 +119,67 @@ fn markdown_style(code_line: f32) -> TextViewStyle {
         table_cell,
         ..Default::default()
     }
+}
+
+/// The link handler a reply and its table cells share.
+pub type Follow = std::sync::Arc<dyn Fn(&str, &mut Window, &mut App) + Send + Sync>;
+
+/// The bare code text inside a code card. The card draws the frame, padding
+/// and actions; this only keeps the code's typography and wrapping.
+fn code_text_style(wrap: bool) -> TextViewStyle {
+    let mut code_block = gpui_kit::StyleRefinement::default()
+        .bg(gpui_kit::transparent_black())
+        .border_0()
+        .p_0()
+        .rounded(px(0.))
+        .text_size(code_size())
+        .line_height(relative(CODE_LINE))
+        .text_color(color::text());
+    code_block = if wrap {
+        code_block.whitespace_normal()
+    } else {
+        code_block.whitespace_nowrap()
+    };
+    let mut style = markdown_style(CODE_LINE);
+    style.paragraph_gap = rems(0.);
+    style.code_block = code_block;
+    style
+}
+
+/// The table layout for its mode: wrapped cells inside the card width, or a
+/// single line per cell with the frame scrolling sideways.
+fn table_text_style(wrap: bool) -> TextViewStyle {
+    let block_surface = color::block_surface();
+    let header_surface = color::block_surface_header();
+    let mut table = gpui_kit::StyleRefinement::default()
+        .bg(block_surface)
+        .rounded(radius::LG)
+        .border_color(color::border_subtle())
+        .text_color(color::text());
+    if !wrap {
+        table.overflow.x = Some(Overflow::Scroll);
+    }
+    let mut table_cell = gpui_kit::StyleRefinement::default()
+        .py(CELL_PADDING)
+        .line_height(relative(CELL_LINE))
+        .text_color(color::text());
+    let mut table_head = gpui_kit::StyleRefinement::default()
+        .bg(header_surface)
+        .line_height(relative(CELL_LINE))
+        .text_color(color::text());
+    if wrap {
+        table_cell = table_cell.whitespace_normal();
+        table_head = table_head.whitespace_normal();
+    } else {
+        table_cell = table_cell.whitespace_nowrap();
+        table_head = table_head.whitespace_nowrap();
+    }
+    let mut style = markdown_style(CODE_LINE);
+    style.paragraph_gap = rems(0.);
+    style.table = table;
+    style.table_head = table_head;
+    style.table_cell = table_cell;
+    style
 }
 
 /// Inline code styling: a quiet raised pill inside prose.
@@ -261,7 +323,9 @@ pub fn agent_message(text: &str) -> AnyElement {
 /// The same markdown response under a caller-supplied stable element id, so
 /// a streaming response keeps its layout state across deltas.
 pub fn agent_message_with_id(id: impl Into<ElementId>, text: &str) -> AnyElement {
-    message(markdown_view(id, text.to_owned(), CODE_LINE))
+    let id = id.into();
+    let key = format!("{id:?}");
+    message(markdown_view(id, text.to_owned(), CODE_LINE, &key, None))
 }
 
 /// The same, with `follow` given the address of a link that is clicked.
@@ -270,14 +334,24 @@ pub fn agent_reply(
     text: &str,
     follow: impl Fn(&str, &mut App) + Send + Sync + 'static,
 ) -> AnyElement {
-    let view = markdown_view(id, text.to_owned(), CODE_LINE);
-    message(view.on_link_click(move |link, _, _, cx| follow(link, cx)))
+    let id = id.into();
+    let key = format!("{id:?}");
+    let follow = std::sync::Arc::new(follow);
+    let handler: Follow = std::sync::Arc::new(move |link, _window, cx| follow(link, cx));
+    message(markdown_view(
+        id,
+        text.to_owned(),
+        CODE_LINE,
+        &key,
+        Some(handler),
+    ))
 }
 
 /// A whole Markdown document in the reply's style, for a file's preview.
-pub fn document(view: TextView) -> TextView {
-    charts::drawn(dressed(view, CODE_LINE))
-        .text_size(text::base())
+pub fn document(view: TextView, key: &str, follow: Option<Follow>) -> TextView {
+    let view = charts::drawn(dressed(view, CODE_LINE), key, follow.clone());
+    let view = with_follow(view, follow);
+    view.text_size(text::base())
         .line_height(relative(1.7))
         .text_color(color::text())
 }
@@ -291,17 +365,39 @@ fn message(view: TextView) -> AnyElement {
         .line_height(relative(1.7))
         .text_color(color::text())
         .child(
-            charts::drawn(view)
-                .text_size(text::base())
+            view.text_size(text::base())
                 .line_height(relative(1.7))
                 .text_color(color::text()),
         )
         .into_any_element()
 }
 
-/// Markdown in the reply's style, every fenced block with a copy action that
-/// stays in view while the block is.
+fn with_follow(view: TextView, follow: Option<Follow>) -> TextView {
+    match follow {
+        Some(follow) => view.on_link_click(move |link, _, window, cx| {
+            let link: &str = link.as_ref();
+            follow(link, window, cx)
+        }),
+        None => view,
+    }
+}
+
+/// Markdown in the reply's style, every fenced block and table switchable
+/// between scrolling and wrapping.
 fn markdown_view(
+    id: impl Into<ElementId>,
+    text: impl Into<SharedString>,
+    code_line: f32,
+    key: &str,
+    follow: Option<Follow>,
+) -> TextView {
+    let view = plain_markdown_view(id, text, code_line);
+    let drawn = charts::drawn(view, key, follow.clone());
+    with_follow(drawn, follow)
+}
+
+/// Markdown in the reply's style without the chat's custom block renderers.
+fn plain_markdown_view(
     id: impl Into<ElementId>,
     text: impl Into<SharedString>,
     code_line: f32,
