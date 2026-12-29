@@ -2,6 +2,7 @@
 name = "sessions"
 version = "0.1.0"
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 description = "openAE-owned conversation persistence, executions, handoffs and provider-independent compaction"
@@ -17,7 +18,7 @@ host.workspace = true
 thiserror.workspace = true
 parking_lot.workspace = true
 # The app's own SQLite file for canonical conversations, executions and handoffs.
-rusqlite = { version = "0.37", features = ["bundled", "backup"] }
+rusqlite = { version = "0.41", features = ["bundled", "backup"] }
 
 [dev-dependencies]
 assert_fs.workspace = true

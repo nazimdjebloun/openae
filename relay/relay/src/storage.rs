@@ -12,7 +12,24 @@ use rusqlite::{Connection, OptionalExtension as _, params};
 use crate::crypto::{now, sha256};
 
 /// How long a delivery id is remembered. GitHub redelivers within hours.
-const DELIVERY_KEEP_SECS: u64 = 3 * 24 * 3600;
+const DELIVERY_KEEP_SECS: i64 = 3 * 24 * 3600;
+
+/// SQLite stores signed 64-bit integers; openAE's ids and times fit.
+fn sql_time(seconds: u64) -> i64 {
+    i64::try_from(seconds).unwrap_or(i64::MAX)
+}
+
+fn sql_id(id: u64) -> i64 {
+    i64::try_from(id).unwrap_or(i64::MAX)
+}
+
+fn id_from_sql(id: i64) -> u64 {
+    u64::try_from(id).unwrap_or_default()
+}
+
+fn now_sql() -> i64 {
+    sql_time(now())
+}
 
 /// A storage failure.
 #[derive(Debug, thiserror::Error)]
@@ -153,7 +170,7 @@ impl Storage {
         self.run(move |connection| {
             let added = connection.execute(
                 "INSERT OR IGNORE INTO deliveries (id, seen_at) VALUES (?1, ?2)",
-                params![id, now()],
+                params![id, now_sql()],
             )?;
             Ok(added == 1)
         })
@@ -164,7 +181,7 @@ impl Storage {
     /// finished, sessions expired or revoked a while ago.
     pub async fn prune(&self) -> Result<(), StorageError> {
         self.run(|connection| {
-            let now = now();
+            let now = now_sql();
             connection.execute(
                 "DELETE FROM deliveries WHERE seen_at < ?1",
                 params![now.saturating_sub(DELIVERY_KEEP_SECS)],
@@ -199,7 +216,7 @@ impl Storage {
                     start.challenge,
                     start.port,
                     start.client_state,
-                    now() + ttl
+                    sql_time(now().saturating_add(ttl))
                 ],
             )?;
             Ok(())
@@ -214,7 +231,7 @@ impl Storage {
                 .query_row(
                     "SELECT challenge, port, client_state FROM auth_starts
                      WHERE state = ?1 AND expires_at >= ?2",
-                    params![state, now()],
+                    params![state, now_sql()],
                     |row| {
                         Ok(AuthStart {
                             challenge: row.get(0)?,
@@ -239,10 +256,10 @@ impl Storage {
                  VALUES (?1, ?2, ?3, ?4, ?5)",
                 params![
                     hash,
-                    grant.user.id,
+                    sql_id(grant.user.id),
                     grant.user.login,
                     grant.challenge,
-                    now() + ttl
+                    sql_time(now().saturating_add(ttl))
                 ],
             )?;
             Ok(())
@@ -258,11 +275,11 @@ impl Storage {
                 .query_row(
                     "SELECT user_id, login, challenge FROM grants
                      WHERE code_hash = ?1 AND expires_at >= ?2",
-                    params![hash, now()],
+                    params![hash, now_sql()],
                     |row| {
                         Ok(Grant {
                             user: User {
-                                id: row.get(0)?,
+                                id: id_from_sql(row.get(0)?),
                                 login: row.get(1)?,
                             },
                             challenge: row.get(2)?,
@@ -286,11 +303,19 @@ impl Storage {
     ) -> Result<(), StorageError> {
         let hash = sha256(refresh.as_bytes());
         self.run(move |connection| {
-            let now = now();
+            let raw = now();
+            let now = sql_time(raw);
             connection.execute(
                 "INSERT INTO sessions (id, user_id, login, refresh_hash, created_at, refreshed_at, expires_at)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?5, ?6)",
-                params![id, user.id, user.login, hash, now, now + ttl],
+                params![
+                    id,
+                    sql_id(user.id),
+                    user.login,
+                    hash,
+                    now,
+                    sql_time(raw.saturating_add(ttl))
+                ],
             )?;
             Ok(())
         })
@@ -306,7 +331,8 @@ impl Storage {
     ) -> Result<Refreshed, StorageError> {
         let (old_hash, new_hash) = (sha256(old.as_bytes()), sha256(new.as_bytes()));
         self.run(move |connection| {
-            let now = now();
+            let raw = now();
+            let now = sql_time(raw);
             let found = connection
                 .query_row(
                     "SELECT id, user_id, login FROM sessions
@@ -316,7 +342,7 @@ impl Storage {
                         Ok((
                             row.get::<_, String>(0)?,
                             User {
-                                id: row.get(1)?,
+                                id: id_from_sql(row.get(1)?),
                                 login: row.get(2)?,
                             },
                         ))
@@ -327,7 +353,7 @@ impl Storage {
                 connection.execute(
                     "UPDATE sessions SET previous_hash = refresh_hash, refresh_hash = ?1,
                      refreshed_at = ?2, expires_at = ?3 WHERE id = ?4",
-                    params![new_hash, now, now + ttl, id],
+                    params![new_hash, now, sql_time(raw.saturating_add(ttl)), id],
                 )?;
                 return Ok(Refreshed::Session { id, user });
             }
@@ -358,7 +384,7 @@ impl Storage {
                 .optional()?;
             connection.execute(
                 "UPDATE sessions SET revoked_at = ?1 WHERE refresh_hash = ?2 AND revoked_at IS NULL",
-                params![now(), hash],
+                params![now_sql(), hash],
             )?;
             Ok(id)
         })
@@ -370,7 +396,7 @@ impl Storage {
         self.run(move |connection| {
             connection.execute(
                 "UPDATE sessions SET revoked_at = ?1 WHERE user_id = ?2 AND revoked_at IS NULL",
-                params![now(), user_id],
+                params![now_sql(), sql_id(user_id)],
             )
         })
         .await
@@ -382,12 +408,305 @@ impl Storage {
             let live = connection
                 .query_row(
                     "SELECT 1 FROM sessions WHERE id = ?1 AND revoked_at IS NULL AND expires_at >= ?2",
-                    params![id, now()],
+                    params![id, now_sql()],
                     |_| Ok(()),
                 )
                 .optional()?;
             Ok(live.is_some())
         })
         .await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    use super::*;
+
+    struct TestDb {
+        folder: PathBuf,
+        storage: Option<Storage>,
+    }
+
+    impl TestDb {
+        fn new() -> Self {
+            static NEXT: AtomicU64 = AtomicU64::new(0);
+            let folder = std::env::temp_dir().join(format!(
+                "openae-relay-storage-{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            ));
+            std::fs::create_dir_all(&folder).expect("temp folder");
+            let storage = Storage::open(&folder.join("relay.db")).expect("open");
+            Self {
+                folder,
+                storage: Some(storage),
+            }
+        }
+
+        fn storage(&self) -> &Storage {
+            self.storage.as_ref().expect("storage")
+        }
+    }
+
+    impl Drop for TestDb {
+        fn drop(&mut self) {
+            drop(self.storage.take());
+            let _ = std::fs::remove_dir_all(&self.folder);
+        }
+    }
+
+    fn user(id: u64) -> User {
+        User {
+            id,
+            login: "octo".to_owned(),
+        }
+    }
+
+    #[tokio::test]
+    async fn deliveries_are_recorded_once_and_old_ones_are_pruned() {
+        let db = TestDb::new();
+        let storage = db.storage();
+        assert!(storage.ready().await);
+        assert!(
+            storage
+                .first_delivery("delivery-1".to_owned())
+                .await
+                .expect("first")
+        );
+        assert!(
+            !storage
+                .first_delivery("delivery-1".to_owned())
+                .await
+                .expect("second")
+        );
+        storage
+            .connection
+            .lock()
+            .execute("UPDATE deliveries SET seen_at = 0", [])
+            .expect("age delivery");
+        storage.prune().await.expect("prune");
+        assert!(
+            storage
+                .first_delivery("delivery-1".to_owned())
+                .await
+                .expect("after prune")
+        );
+    }
+
+    #[tokio::test]
+    async fn auth_starts_are_single_use_and_expire() {
+        let db = TestDb::new();
+        let storage = db.storage();
+        let start = AuthStart {
+            challenge: "challenge".to_owned(),
+            port: 43210,
+            client_state: "state-value".to_owned(),
+        };
+        storage
+            .put_auth_start("state-1".to_owned(), start.clone(), 60)
+            .await
+            .expect("put");
+        let taken = storage
+            .take_auth_start("state-1".to_owned())
+            .await
+            .expect("take")
+            .expect("found");
+        assert_eq!(taken.challenge, "challenge");
+        assert_eq!(taken.port, 43210);
+        assert_eq!(taken.client_state, "state-value");
+        assert!(
+            storage
+                .take_auth_start("state-1".to_owned())
+                .await
+                .expect("second take")
+                .is_none()
+        );
+
+        storage
+            .put_auth_start("expired".to_owned(), start, 60)
+            .await
+            .expect("put expired");
+        storage
+            .connection
+            .lock()
+            .execute(
+                "UPDATE auth_starts SET expires_at = 0 WHERE state = ?1",
+                params!["expired"],
+            )
+            .expect("expire");
+        assert!(
+            storage
+                .take_auth_start("expired".to_owned())
+                .await
+                .expect("take expired")
+                .is_none()
+        );
+    }
+
+    #[tokio::test]
+    async fn grants_are_single_use_and_expire() {
+        let db = TestDb::new();
+        let storage = db.storage();
+        let grant = Grant {
+            user: user(4242),
+            challenge: "challenge".to_owned(),
+        };
+        storage
+            .put_grant("code-1", grant.clone(), 60)
+            .await
+            .expect("put");
+        let taken = storage
+            .take_grant("code-1")
+            .await
+            .expect("take")
+            .expect("found");
+        assert_eq!(taken.user, user(4242));
+        assert_eq!(taken.challenge, "challenge");
+        assert!(storage.take_grant("code-1").await.expect("again").is_none());
+
+        storage
+            .put_grant("expired", grant, 60)
+            .await
+            .expect("put expired");
+        storage
+            .connection
+            .lock()
+            .execute("UPDATE grants SET expires_at = 0", [])
+            .expect("expire");
+        assert!(
+            storage
+                .take_grant("expired")
+                .await
+                .expect("take expired")
+                .is_none()
+        );
+    }
+
+    #[tokio::test]
+    async fn refresh_rotation_detects_reuse_and_revokes_the_session() {
+        let db = TestDb::new();
+        let storage = db.storage();
+        storage
+            .create_session("session-1".to_owned(), user(7), "refresh-1", 3600)
+            .await
+            .expect("create");
+        assert!(
+            storage
+                .session_live("session-1".to_owned())
+                .await
+                .expect("live")
+        );
+        match storage
+            .refresh_session("refresh-1", "refresh-2", 3600)
+            .await
+            .expect("refresh")
+        {
+            Refreshed::Session { id, user: owner } => {
+                assert_eq!(id, "session-1");
+                assert_eq!(owner, user(7));
+            }
+            other => panic!("unexpected refresh: {other:?}"),
+        }
+        assert!(
+            storage
+                .session_live("session-1".to_owned())
+                .await
+                .expect("still live")
+        );
+        assert!(matches!(
+            storage
+                .refresh_session("refresh-1", "refresh-3", 3600)
+                .await
+                .expect("reuse"),
+            Refreshed::Reused
+        ));
+        assert!(
+            !storage
+                .session_live("session-1".to_owned())
+                .await
+                .expect("revoked")
+        );
+        assert!(matches!(
+            storage
+                .refresh_session("refresh-2", "refresh-4", 3600)
+                .await
+                .expect("after revoke"),
+            Refreshed::Unknown
+        ));
+    }
+
+    #[tokio::test]
+    async fn expired_sessions_are_not_refreshed_or_live() {
+        let db = TestDb::new();
+        let storage = db.storage();
+        storage
+            .create_session("old".to_owned(), user(7), "refresh-old", 60)
+            .await
+            .expect("create");
+        storage
+            .connection
+            .lock()
+            .execute("UPDATE sessions SET expires_at = 0", [])
+            .expect("expire");
+        assert!(!storage.session_live("old".to_owned()).await.expect("live"));
+        assert!(matches!(
+            storage
+                .refresh_session("refresh-old", "refresh-new", 60)
+                .await
+                .expect("refresh"),
+            Refreshed::Unknown
+        ));
+    }
+
+    #[tokio::test]
+    async fn sessions_can_be_revoked_by_refresh_token_or_user() {
+        let db = TestDb::new();
+        let storage = db.storage();
+        for (id, owner, refresh) in [("s1", 1, "r1"), ("s2", 1, "r2"), ("s3", 2, "r3")] {
+            storage
+                .create_session(id.to_owned(), user(owner), refresh, 3600)
+                .await
+                .expect("create");
+        }
+        assert_eq!(
+            storage.revoke_by_refresh("r1").await.expect("revoke"),
+            Some("s1".to_owned())
+        );
+        assert!(
+            !storage
+                .session_live("s1".to_owned())
+                .await
+                .expect("revoked")
+        );
+        assert_eq!(
+            storage.revoke_by_refresh("missing").await.expect("unknown"),
+            None
+        );
+        assert_eq!(storage.revoke_user(1).await.expect("user"), 1);
+        assert_eq!(storage.revoke_user(1).await.expect("again"), 0);
+        assert!(
+            !storage
+                .session_live("s2".to_owned())
+                .await
+                .expect("revoked")
+        );
+        assert!(
+            storage
+                .session_live("s3".to_owned())
+                .await
+                .expect("other user")
+        );
+    }
+
+    #[test]
+    fn sql_integer_conversions_clamp_instead_of_wrapping() {
+        assert_eq!(sql_time(u64::MAX), i64::MAX);
+        assert_eq!(sql_id(u64::MAX), i64::MAX);
+        assert_eq!(id_from_sql(-1), 0);
+        assert_eq!(sql_time(42), 42);
+        assert_eq!(id_from_sql(42), 42);
     }
 }

@@ -2,6 +2,8 @@
 name = "relay"
 version = "0.1.0"
 edition = "2024"
+rust-version = "1.100"
+license = "MIT"
 publish = false
 description = "openAE's relay: takes GitHub's webhooks for openAE's GitHub App and tells each signed-in openAE which repo parts to read again, over an authenticated WebSocket. A separate service that you host yourself."
 
@@ -21,7 +23,7 @@ parking_lot = "0.12"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "signal", "sync"] }
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "ws", "json", "query"] }
 # The relay's own SQLite file: deliveries seen, sessions, sign-ins halfway.
-rusqlite = { version = "0.37", features = ["bundled"] }
+rusqlite = { version = "0.41", features = ["bundled"] }
 # All crypto (HMAC, SHA-256, RSA for the GitHub App's JWT, randomness) from
 # the same aws-lc-rs that rustls already builds.
 aws-lc-rs = "1"
