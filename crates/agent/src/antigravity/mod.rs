@@ -816,6 +816,42 @@ impl Harness for AntigravityHarness {
         answers: std::collections::BTreeMap<String, FormValue>,
     ) -> Result<(), HarnessError> {
         let session = self.session_shared(session)?;
+        {
+            let state = session.state.lock();
+            let index = state
+                .pending
+                .iter()
+                .position(|(id, _)| id == question_id)
+                .ok_or(HarnessError::RequestGone)?;
+            if let PendingReply::Question {
+                keys,
+                elicitation: Some(properties),
+                ..
+            } = &state.pending[index].1
+                && let Some(props) = properties.as_object()
+            {
+                for (key, _) in keys {
+                    let Some(FormValue::Choices(picked)) = answers.get(key) else {
+                        continue;
+                    };
+                    let schema = props.get(key);
+                    let kind = schema
+                        .and_then(|prop| prop.get("type"))
+                        .and_then(Value::as_str)
+                        .unwrap_or("string");
+                    let has_enum = kind != "array"
+                        && schema
+                            .and_then(|prop| prop.get("enum"))
+                            .and_then(Value::as_array)
+                            .is_some_and(|items| !items.is_empty());
+                    if has_enum && picked.len() > 1 {
+                        return Err(HarnessError::BadResponse(
+                            "single-choice question expects at most one answer".to_string(),
+                        ));
+                    }
+                }
+            }
+        }
         let pending = {
             let mut state = session.state.lock();
             let index = state
@@ -861,13 +897,12 @@ impl Harness for AntigravityHarness {
                             FormValue::Choices(picked) if choices => {
                                 if kind == "array" {
                                     json!(picked)
-                                } else if picked.len() == 1 {
-                                    json!(picked[0])
+                                } else if let Some(picked) = picked.first() {
+                                    json!(picked)
                                 } else {
-                                    return Err(HarnessError::BadResponse(
-                                        "single-choice question expects exactly one answer"
-                                            .to_string(),
-                                    ));
+                                    // An optional choice left empty is omitted
+                                    // from the accepted content.
+                                    continue;
                                 }
                             }
                             FormValue::Choices(picked) => {

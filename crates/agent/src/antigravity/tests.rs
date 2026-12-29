@@ -61,6 +61,21 @@ fn test_session(id: &str) -> (Arc<Session>, Receiver<SessionUpdate>, Arc<Mutex<V
     (session, rx, output)
 }
 
+fn test_harness(session: &Arc<Session>) -> AntigravityHarness {
+    let (tx, rx) = crossbeam_channel::unbounded();
+    let mut sessions = HashMap::new();
+    sessions.insert(session.id(), session.clone());
+    AntigravityHarness {
+        tx,
+        rx,
+        sessions: Mutex::new(sessions),
+        directories: Mutex::new(HashMap::new()),
+        catalog: Arc::clone(&session.catalog),
+        tools: None,
+        disable_telemetry: std::sync::atomic::AtomicBool::new(false),
+    }
+}
+
 fn events_of(rx: &Receiver<SessionUpdate>, session: &Session) -> Vec<AgentEvent> {
     let id = session.id();
     let mut events = Vec::new();
@@ -312,4 +327,47 @@ fn maps_single_choice_and_array_enum_elicitations() {
         _ => None,
     });
     assert_eq!(many, Some(vec!["x".to_string(), "y".to_string()]));
+}
+
+#[test]
+fn invalid_single_choice_answer_keeps_the_pending_question() {
+    let (session, rx, _output) = test_session("s1");
+    handle_server_request(
+        &json!(11),
+        "elicitation/create",
+        &json!({
+            "sessionId": "s1",
+            "message": "Pick one",
+            "requestedSchema": {
+                "type": "object",
+                "properties": {
+                    "one": { "type": "string", "title": "One", "enum": ["a", "b"] }
+                }
+            }
+        }),
+        &session,
+    );
+    let question = events_of(&rx, &session)
+        .into_iter()
+        .find_map(|event| match event {
+            AgentEvent::QuestionAsked(question) => Some(question),
+            _ => None,
+        })
+        .expect("question");
+    let harness = test_harness(&session);
+    let mut answers = std::collections::BTreeMap::new();
+    answers.insert(
+        "one".to_string(),
+        FormValue::Choices(vec!["a".to_string(), "b".to_string()]),
+    );
+    let session_ref = SessionRef {
+        provider_session_id: session.id(),
+    };
+    assert!(harness.answer(&session_ref, &question.id, answers).is_err());
+    assert_eq!(session.state.lock().pending.len(), 1);
+
+    let mut empty = std::collections::BTreeMap::new();
+    empty.insert("one".to_string(), FormValue::Choices(Vec::new()));
+    assert!(harness.answer(&session_ref, &question.id, empty).is_ok());
+    assert!(session.state.lock().pending.is_empty());
 }
