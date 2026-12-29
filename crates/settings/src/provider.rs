@@ -36,6 +36,9 @@ pub struct ProviderPreference {
     pub enabled: bool,
     /// Whether the usage meter may read this provider's limits, cost and tokens.
     pub allow_usage: bool,
+    /// Pass `--disable-telemetry` to Antigravity sessions openAE launches.
+    /// Off by default, leaving Antigravity's account-level setting in charge.
+    pub disable_telemetry: bool,
     /// The model new chats start on, or `None` for the provider's own default.
     pub model: Option<ProviderModelPreference>,
     /// The agent mode new chats start in, or `None` for the provider's default.
@@ -56,6 +59,7 @@ impl Default for ProviderPreference {
         Self {
             enabled: true,
             allow_usage: false,
+            disable_telemetry: false,
             model: None,
             mode: None,
             permission: None,
