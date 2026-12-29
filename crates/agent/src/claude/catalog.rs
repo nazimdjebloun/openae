@@ -83,6 +83,7 @@ pub(super) fn catalog_from_initialize(response: &Value, modes: Vec<AgentKindRef>
     let models = models_from_initialize(response);
     Catalog {
         agents: modes,
+        default_agent: None,
         permissions: Vec::new(),
         // Claude lists "no choice" as a model of its own.
         default_model: models

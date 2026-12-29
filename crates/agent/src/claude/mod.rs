@@ -456,6 +456,7 @@ impl Harness for ClaudeHarness {
             permission_always: true,
             interrupt: true,
             session_discovery: true,
+            title_rename: true,
         }
     }
 

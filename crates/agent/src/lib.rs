@@ -1,6 +1,6 @@
 //! The agent harness: one universal chat core over local agent backends.
 //!
-//! openAE drives coding agents (OpenCode, Claude Code, Codex and Grok Build) through each
+//! openAE drives coding agents (OpenCode, Claude Code, Codex, Grok Build and Antigravity) through each
 //! one's official programmatic interface. This crate is the UI-independent
 //! half: a universal [`AgentEvent`] stream and a
 //! [`Harness`] trait (sessions, prompts, permissions, questions, model
@@ -13,6 +13,7 @@
 
 pub mod account;
 pub mod activity;
+pub mod antigravity;
 pub mod aside;
 pub mod asked;
 pub mod claude;
@@ -31,6 +32,7 @@ pub use activity::{
     ActivityConfidence, ActivityInfo, ActivityKind, ActivityProgress, ActivityStatus,
     ActivityToolCall,
 };
+pub use antigravity::AntigravityHarness;
 pub use aside::GiveUp;
 pub use claude::ClaudeHarness;
 pub use codex::CodexHarness;
@@ -41,6 +43,6 @@ pub use events::{
     classify_error,
 };
 pub use grok::GrokHarness;
-pub use harness::{Capabilities, Harness, HarnessError, SessionSetup};
+pub use harness::{Capabilities, Harness, HarnessError, HarnessOptions, SessionSetup};
 pub use opencode::OpenCodeHarness;
 pub use tools::{Consent, ToolAnswer, ToolContent, ToolSpec, Toolbox};

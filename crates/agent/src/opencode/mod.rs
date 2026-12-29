@@ -364,6 +364,7 @@ impl Harness for OpenCodeHarness {
             permission_always: true,
             interrupt: true,
             session_discovery: true,
+            title_rename: true,
         }
     }
 
@@ -382,6 +383,7 @@ impl Harness for OpenCodeHarness {
         let models = self.get_json(&format!("/api/model{location}"))?;
         Ok(Catalog {
             agents: agent_catalog(&agents),
+            default_agent: None,
             permissions: Vec::new(),
             models: model_catalog(&models),
             efforts: effort_catalog(&models),

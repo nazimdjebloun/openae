@@ -846,6 +846,10 @@ pub struct ModelWindow {
 pub struct Catalog {
     /// The selectable modes, the provider's default first.
     pub agents: Vec<AgentKindRef>,
+    /// The mode new chats start in when the user did not pick one in settings.
+    /// Providers that report their own default keep it here, so adding a
+    /// Full-access mode does not silently become the default.
+    pub default_agent: Option<String>,
     /// Permission modes that are independent of the agent mode. Empty for
     /// providers whose modes already combine both.
     pub permissions: Vec<AgentKindRef>,
@@ -867,7 +871,17 @@ pub fn mode_for_new_chats<'a>(
     modes: &'a [AgentKindRef],
     picked: Option<&str>,
 ) -> Option<&'a AgentKindRef> {
-    default_for_new_chats(modes, picked)
+    default_for_new_chats(modes, None, picked)
+}
+
+/// Like [`mode_for_new_chats`], with the provider's own reported default mode
+/// taking precedence over the first Full-access mode.
+pub fn mode_for_new_chats_with_default<'a>(
+    modes: &'a [AgentKindRef],
+    provider_default: Option<&str>,
+    picked: Option<&str>,
+) -> Option<&'a AgentKindRef> {
+    default_for_new_chats(modes, provider_default, picked)
 }
 
 /// The permission mode new chats start in, when the provider has a separate
@@ -876,18 +890,26 @@ pub fn permission_for_new_chats<'a>(
     permissions: &'a [AgentKindRef],
     picked: Option<&str>,
 ) -> Option<&'a AgentKindRef> {
-    default_for_new_chats(permissions, picked)
+    default_for_new_chats(permissions, None, picked)
 }
 
 fn default_for_new_chats<'a>(
     modes: &'a [AgentKindRef],
+    provider_default: Option<&str>,
     picked: Option<&str>,
 ) -> Option<&'a AgentKindRef> {
     let wanted = match picked {
         Some(picked) => modes.iter().find(|mode| mode.id == picked),
-        None => modes
-            .iter()
-            .find(|mode| mode.access == Some(ModeAccess::Full)),
+        None => match provider_default {
+            Some(default) => modes.iter().find(|mode| mode.id == default).or_else(|| {
+                modes
+                    .iter()
+                    .find(|mode| mode.access != Some(ModeAccess::Full))
+            }),
+            None => modes
+                .iter()
+                .find(|mode| mode.access == Some(ModeAccess::Full)),
+        },
     };
     wanted.or_else(|| modes.first())
 }
@@ -1010,5 +1032,18 @@ mod tests {
                 .map(|mode| mode.id.as_str()),
             Some("always-approve")
         );
+    }
+
+    #[test]
+    fn reported_default_that_is_missing_never_falls_back_to_full() {
+        let modes = vec![
+            mode("auto", ModeAccess::Auto),
+            mode("plan", ModeAccess::ReadOnly),
+            mode("full", ModeAccess::Full),
+        ];
+        let picked = mode_for_new_chats_with_default(&modes, Some("gone"), None)
+            .expect("a non-full fallback");
+        assert_eq!(picked.id, "auto");
+        assert_ne!(picked.access, Some(ModeAccess::Full));
     }
 }

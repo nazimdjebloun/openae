@@ -18,6 +18,15 @@ use crate::events::{
     SessionSummary, SessionUpdate, TranscriptEntry,
 };
 
+/// Provider-wide options from openAE's settings that a harness applies when
+/// it launches provider processes.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct HarnessOptions {
+    /// Pass `--disable-telemetry` to new Antigravity sessions. Off by default
+    /// so Antigravity's own account-level setting applies.
+    pub disable_telemetry: bool,
+}
+
 /// What a provider supports. The UI hides what the provider cannot do,
 /// so one chat panel serves all of them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -44,6 +53,9 @@ pub struct Capabilities {
     /// [`Harness::list_sessions`] can discover sessions that were not
     /// created through openAE.
     pub session_discovery: bool,
+    /// [`Harness::set_title`] can rename a session in the provider's own
+    /// session list.
+    pub title_rename: bool,
 }
 
 /// What a session should run with, as openAE last showed it.
@@ -75,6 +87,10 @@ pub struct SessionSetup {
 /// between local processes; it is not a login). A missing CLI surfaces
 /// as [`HarnessError::Unreachable`] from the constructor.
 pub trait Harness: Send + Sync {
+    /// Applies provider-wide options from openAE's settings to sessions
+    /// launched from now on.
+    fn set_options(&self, _options: HarnessOptions) {}
+
     /// What this provider supports.
     fn capabilities(&self) -> Capabilities;
 

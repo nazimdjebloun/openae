@@ -106,6 +106,35 @@ pub fn opencode_account() -> ProviderAccount {
         .unwrap_or_default()
 }
 
+/// Reads the account Antigravity reports through `agy login --status`.
+pub fn antigravity_account() -> ProviderAccount {
+    let output = host::process::command("agy")
+        .args(["login", "--status"])
+        .output();
+    let Ok(output) = output else {
+        return ProviderAccount::default();
+    };
+    if !output.status.success() {
+        return ProviderAccount::default();
+    }
+    antigravity_account_from_status(&String::from_utf8_lossy(&output.stdout))
+}
+
+fn antigravity_account_from_status(text: &str) -> ProviderAccount {
+    let email = text.lines().find_map(|line| {
+        let rest = line.trim().strip_prefix("Signed in as ")?;
+        let email = rest.split_whitespace().next()?;
+        let email = email.trim_matches(|ch: char| matches!(ch, ',' | ';' | '.' | '(' | ')'));
+        (!email.is_empty()).then(|| email.to_owned())
+    });
+    ProviderAccount {
+        logged_in: email.is_some() || text.to_ascii_lowercase().contains("signed in as"),
+        email,
+        plan: None,
+        plan_ended: false,
+    }
+}
+
 /// Reads the account Grok Build reports through `grok about --json`.
 pub fn grok_account() -> ProviderAccount {
     let output = host::process::command("grok")
@@ -325,8 +354,8 @@ mod tests {
     use serde_json::json;
 
     use super::{
-        account_from_opencode_auth_list, claude_account_from_config, codex_account_from_auth,
-        grok_account_from_about,
+        account_from_opencode_auth_list, antigravity_account_from_status,
+        claude_account_from_config, codex_account_from_auth, grok_account_from_about,
     };
 
     fn token(claims: &serde_json::Value) -> String {
@@ -386,6 +415,15 @@ mod tests {
         assert_eq!(account.plan.as_deref(), Some("Grok SuperGrok"));
         assert!(account.logged_in);
         assert!(!account.plan_ended);
+    }
+
+    #[test]
+    fn antigravity_reads_email_from_login_status() {
+        let account =
+            antigravity_account_from_status("Signed in as dev@example.com (Google OAuth).\n");
+        assert_eq!(account.email.as_deref(), Some("dev@example.com"));
+        assert!(account.logged_in);
+        assert!(!antigravity_account_from_status("Not signed in").logged_in);
     }
 
     #[test]

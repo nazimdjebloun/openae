@@ -275,6 +275,7 @@ impl GrokHarness {
             .collect();
         let catalog = Catalog {
             agents: grok_modes(),
+            default_agent: None,
             permissions: grok_permissions(),
             models,
             efforts,
@@ -403,6 +404,7 @@ impl Harness for GrokHarness {
             permission_always: true,
             interrupt: true,
             session_discovery: true,
+            title_rename: true,
         }
     }
 

@@ -550,6 +550,7 @@ impl Harness for CodexHarness {
             permission_always: true,
             interrupt: true,
             session_discovery: true,
+            title_rename: true,
         }
     }
 
@@ -586,6 +587,7 @@ impl Harness for CodexHarness {
         let requirements = self.rpc("configRequirements/read", None).ok();
         Ok(Catalog {
             agents: presets::modes(profiles.as_ref(), requirements.as_ref()),
+            default_agent: None,
             permissions: Vec::new(),
             default_model,
             models: cache.models,
