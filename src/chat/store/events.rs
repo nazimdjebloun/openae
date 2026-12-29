@@ -1,9 +1,9 @@
 //! Turning provider events into conversation state.
 
 use super::helpers::{
-    EventEffect, coalesce_updates, flush_live_entries, hold_request, native_key, open_compaction,
-    place_all_steered, place_steered, push_agent_error, push_live_entry, push_notice, store_usage,
-    turn_ended, turn_resumes, turn_runs,
+    EventEffect, coalesce_updates, flush_live_entries, hold_request, is_meaningful_title,
+    native_key, open_compaction, place_all_steered, place_steered, push_agent_error,
+    push_live_entry, push_notice, store_usage, turn_ended, turn_resumes, turn_runs,
 };
 use super::*;
 use host::steps::COMPACTION;
@@ -197,7 +197,12 @@ impl ChatStore {
                 }
                 if effect.refresh_sessions.is_some() {
                     refresh = effect.refresh_sessions;
-                    self.untold.insert(conversation_id.clone());
+                    if self.providers[kind]
+                        .capabilities
+                        .is_none_or(|capabilities| capabilities.title_rename)
+                    {
+                        self.untold.insert(conversation_id.clone());
+                    }
                     ended.push(conversation_id.clone());
                 }
                 if effect.sync_transcript && !sync_ids.contains(&conversation_id) {
@@ -501,7 +506,21 @@ impl ChatStore {
                 let raw = title.trim();
                 let ours = raw == live.title || raw == agent::titles::marked(&live.title);
                 if !raw.is_empty() && !ours {
-                    refresh_sessions = Some(kind);
+                    if kind == HarnessKind::Antigravity {
+                        let locked = self
+                            .row(conversation_id)
+                            .is_some_and(|row| row.record.title_locked);
+                        if !locked && is_meaningful_title(raw) && raw != live.title {
+                            live.title = raw.to_owned();
+                            let (id, title) = (conversation_id.to_owned(), raw.to_owned());
+                            db.write("store the conversation's title", move |db| {
+                                db.auto_title_conversation(&id, &title, now)
+                            });
+                            changed = true;
+                        }
+                    } else {
+                        refresh_sessions = Some(kind);
+                    }
                 }
             }
             AgentEvent::CatalogChanged => {}
@@ -512,7 +531,9 @@ impl ChatStore {
             AgentEvent::TurnCompleted(outcome) => {
                 end_turn(&db, &mut live, outcome, now);
                 transcript = true;
-                refresh_sessions = Some(kind);
+                if kind != HarnessKind::Antigravity {
+                    refresh_sessions = Some(kind);
+                }
                 sync_transcript = true;
             }
             AgentEvent::SessionLost(error) => {

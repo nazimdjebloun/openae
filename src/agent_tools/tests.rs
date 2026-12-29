@@ -598,6 +598,9 @@ fn agent_tools_spawn_wait_and_keep_the_same_child(cx: &mut TestAppContext) {
     let parent = cx.update(|cx| {
         store.update(cx, |store, cx| {
             store.rehearse_for_test(HarnessKind::Claude, cx);
+            let mut prefs = settings::ProviderPreferences::default();
+            prefs.preference_mut("claude").allow_delegation = true;
+            store.set_provider_prefs(prefs, cx);
             let parent = store.seed_conversation_for_test(HarnessKind::OpenCode, "Parent", vec![]);
             serve(HarnessKind::OpenCode, asks, cx);
             parent

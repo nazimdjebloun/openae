@@ -1,7 +1,8 @@
 //! What chats are called, here and in the agents' own lists.
 //!
 //! A new chat goes by its first message until its agent has written a title
-//! for it. OpenCode does that by itself, the others when they are asked.
+//! for it. OpenCode, Grok Build and Antigravity do that themselves; Claude and
+//! Codex are asked.
 //!
 //! The agents get the titles too, marked as openAE's, so the user can tell
 //! those chats apart over there. Once an agent has one, only the user's
@@ -111,6 +112,13 @@ impl ChatStore {
         cx: &mut Context<Self>,
     ) {
         if !self.marking {
+            return;
+        }
+        let kind = self.harness_of_conversation(conversation_id);
+        if self
+            .harness_for(kind)
+            .is_some_and(|harness| !harness.capabilities().title_rename)
+        {
             return;
         }
         let id = conversation_id.to_owned();

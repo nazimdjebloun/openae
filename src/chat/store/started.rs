@@ -129,6 +129,9 @@ impl ChatStore {
         if let Some(why) = self.provider_unavailable(kind) {
             return Err(why);
         }
+        if let Some(why) = self.delegation_unavailable(kind) {
+            return Err(why);
+        }
         let at_work = self
             .started
             .iter()

@@ -3158,6 +3158,10 @@ fn connect_delegation_test(
     let catalog = delegation_catalog();
     let (harness, handles) = TestHarness::new();
     *handles.catalog.lock() = catalog.clone();
+    store
+        .provider_prefs
+        .preference_mut(kind.id())
+        .allow_delegation = true;
     store.providers[kind].harness = Some(test_arc(harness));
     store.providers[kind].capabilities = Some(capabilities);
     store.providers[kind].catalog = Some(catalog.clone());

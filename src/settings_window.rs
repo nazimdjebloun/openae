@@ -70,7 +70,10 @@ pub fn embedded(
         .get("antigravity")
         .disable_telemetry;
     provider_store.update(cx, |store, cx| {
-        store.set_options(agent::HarnessOptions { disable_telemetry });
+        store.set_options(
+            crate::chat::store::HarnessKind::Antigravity,
+            agent::HarnessOptions { disable_telemetry },
+        );
         store.refresh_antigravity_modes(cx);
     });
     cx.new(|cx| {
@@ -122,7 +125,10 @@ pub fn open_at(parent: &Window, settings: Entity<SettingsStore>, category: Categ
         .get("antigravity")
         .disable_telemetry;
     provider_store.update(cx, |store, cx| {
-        store.set_options(agent::HarnessOptions { disable_telemetry });
+        store.set_options(
+            crate::chat::store::HarnessKind::Antigravity,
+            agent::HarnessOptions { disable_telemetry },
+        );
         store.refresh_antigravity_modes(cx);
     });
     gpui_kit::open_window(options, cx, move |window, cx| {

@@ -692,7 +692,7 @@ impl ChatStore {
     pub fn agent_options_text(&self) -> String {
         let mut lines = Vec::new();
         for kind in HarnessKind::ALL {
-            if self.provider_unavailable(kind).is_some() {
+            if self.provider_unavailable(kind).is_some() || !self.delegation_allowed(kind) {
                 continue;
             }
             let Some(catalog) = self.providers[kind].catalog.as_ref() else {
@@ -857,6 +857,9 @@ impl ChatStore {
             ));
         }
         if let Some(why) = self.provider_unavailable(request.agent) {
+            return Err(why);
+        }
+        if let Some(why) = self.delegation_unavailable(request.agent) {
             return Err(why);
         }
         let records = self.delegation_records(parent);

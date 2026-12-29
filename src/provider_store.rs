@@ -212,7 +212,7 @@ fn status_of(installed: bool, account: &ProviderAccount) -> ProviderStatus {
 /// The app-wide provider store, created and loaded on first use.
 pub struct ProviderStore {
     providers: [ProviderInfo; HarnessKind::ALL.len()],
-    options: HarnessOptions,
+    options: [HarnessOptions; HarnessKind::ALL.len()],
 }
 
 struct GlobalProviders(Entity<ProviderStore>);
@@ -226,7 +226,7 @@ impl ProviderStore {
         }
         let store = cx.new(|_| Self {
             providers: std::array::from_fn(|_| ProviderInfo::default()),
-            options: HarnessOptions::default(),
+            options: std::array::from_fn(|_| HarnessOptions::default()),
         });
         cx.set_global(GlobalProviders(store.clone()));
         store
@@ -266,9 +266,10 @@ impl ProviderStore {
         });
     }
 
-    /// Updates the launch options used when starting harnesses for catalog reads.
-    pub fn set_options(&mut self, options: HarnessOptions) {
-        self.options = options;
+    /// Updates one provider's launch options used when starting harnesses for
+    /// catalog reads.
+    pub fn set_options(&mut self, kind: HarnessKind, options: HarnessOptions) {
+        self.options[index(kind)] = options;
     }
 
     /// Copies the official Antigravity modes/default learned from a chat
@@ -320,7 +321,7 @@ impl ProviderStore {
         info.loading = true;
         info.error = None;
         cx.notify();
-        let options = self.options;
+        let options = self.options[ix];
         let previous_account = self.providers[ix].loaded.then(|| {
             (
                 self.providers[ix].account.email.clone(),

@@ -39,6 +39,9 @@ pub struct ProviderPreference {
     /// Pass `--disable-telemetry` to Antigravity sessions openAE launches.
     /// Off by default, leaving Antigravity's account-level setting in charge.
     pub disable_telemetry: bool,
+    /// Allow agents of other providers to delegate tasks or chats to this
+    /// provider. Off by default.
+    pub allow_delegation: bool,
     /// The model new chats start on, or `None` for the provider's own default.
     pub model: Option<ProviderModelPreference>,
     /// The agent mode new chats start in, or `None` for the provider's default.
@@ -60,6 +63,7 @@ impl Default for ProviderPreference {
             enabled: true,
             allow_usage: false,
             disable_telemetry: false,
+            allow_delegation: false,
             model: None,
             mode: None,
             permission: None,

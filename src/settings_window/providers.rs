@@ -156,6 +156,8 @@ impl SettingsWindow {
             .when_some(permission_row, |card, row| card.child(divider()).child(row))
             .child(divider())
             .child(usage_row)
+            .child(divider())
+            .child(self.delegation_row(kind, preference.allow_delegation))
             .when(kind == HarnessKind::Antigravity, |card| {
                 card.child(divider())
                     .child(self.antigravity_telemetry_row(preference.disable_telemetry, cx))
@@ -243,6 +245,16 @@ impl SettingsWindow {
                         });
                     });
                 });
+                if kind == HarnessKind::Antigravity {
+                    let provider_store = crate::provider_store::ProviderStore::global(cx);
+                    provider_store.update(cx, |store, cx| {
+                        store.set_options(
+                            HarnessKind::Antigravity,
+                            agent::HarnessOptions::default(),
+                        );
+                        store.refresh(HarnessKind::Antigravity, cx);
+                    });
+                }
             })
             .into_any_element()
         });
@@ -1113,10 +1125,14 @@ impl SettingsWindow {
                 });
             });
             let provider_store = crate::provider_store::ProviderStore::global(cx);
-            provider_store.update(cx, |store, _| {
-                store.set_options(agent::HarnessOptions {
-                    disable_telemetry: next,
-                });
+            provider_store.update(cx, |store, cx| {
+                store.set_options(
+                    HarnessKind::Antigravity,
+                    agent::HarnessOptions {
+                        disable_telemetry: next,
+                    },
+                );
+                store.refresh(HarnessKind::Antigravity, cx);
             });
         })
         .test_support();
@@ -1127,6 +1143,38 @@ impl SettingsWindow {
              (open chats keep their current process); disabling telemetry may hide third-party models \
              that require logging/retention (such as certain Claude models). openAE never changes your \
              Antigravity account telemetry setting.",
+            switch.into_any_element(),
+        )
+    }
+
+    fn delegation_row(&self, kind: HarnessKind, allowed: bool) -> Div {
+        let settings = self.settings.clone();
+        let delegation_id = format!("provider-delegation-{}", kind.id());
+        let switch = ui::switch(
+            delegation_id,
+            allowed,
+            format!("Allow other agents to delegate to {}", kind.label()),
+        )
+        .on_click(move |_, _, cx| {
+            settings.update(cx, |store, cx| {
+                store.update_settings(cx, |settings| {
+                    settings.update_provider(kind.id(), |preference| {
+                        preference.allow_delegation = !allowed;
+                    });
+                });
+            });
+        })
+        .test_support();
+        let title = match kind {
+            HarnessKind::Claude => "Allow other agents to delegate to Claude",
+            HarnessKind::OpenCode => "Allow other agents to delegate to OpenCode",
+            HarnessKind::Codex => "Allow other agents to delegate to Codex",
+            HarnessKind::Grok => "Allow other agents to delegate to Grok",
+            HarnessKind::Antigravity => "Allow other agents to delegate to Antigravity",
+        };
+        card_row(
+            title,
+            "Let agents on other providers start sub-agents or chats on this provider. Off by default.",
             switch.into_any_element(),
         )
     }
@@ -1163,9 +1211,25 @@ impl SettingsWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let previous = self
+            .current(cx)
+            .providers
+            .get("antigravity")
+            .disable_telemetry;
+        let disable_telemetry = providers.get("antigravity").disable_telemetry;
         self.settings.update(cx, |store, cx| {
             store.update_settings(cx, |settings| settings.providers = providers);
         });
+        if previous != disable_telemetry {
+            let provider_store = self.provider_store.clone();
+            provider_store.update(cx, |store, cx| {
+                store.set_options(
+                    HarnessKind::Antigravity,
+                    agent::HarnessOptions { disable_telemetry },
+                );
+                store.refresh(HarnessKind::Antigravity, cx);
+            });
+        }
         self.provider_models_open = [false; HarnessKind::ALL.len()];
         for search in &self.provider_searches {
             search.update(cx, |search, cx| search.set_value("", window, cx));

@@ -25,6 +25,11 @@ impl ChatStore {
         if self.provider_prefs == prefs {
             return;
         }
+        let telemetry_changed = self
+            .provider_prefs
+            .get(HarnessKind::Antigravity.id())
+            .disable_telemetry
+            != prefs.get(HarnessKind::Antigravity.id()).disable_telemetry;
         self.provider_prefs = prefs;
         for kind in HarnessKind::ALL {
             if let Some(harness) = self.providers[kind].harness.as_ref() {
@@ -32,6 +37,9 @@ impl ChatStore {
                     disable_telemetry: self.provider_prefs.get(kind.id()).disable_telemetry,
                 });
             }
+        }
+        if telemetry_changed && self.providers[HarnessKind::Antigravity].connected() {
+            self.refresh_catalog(HarnessKind::Antigravity, cx);
         }
         if !self.provider_available(self.harness_kind)
             && let Some(next) = HarnessKind::ALL
@@ -60,6 +68,25 @@ impl ChatStore {
     /// Whether this provider is switched on in settings.
     pub fn provider_enabled(&self, kind: HarnessKind) -> bool {
         self.provider_prefs.enabled(kind.id())
+    }
+
+    /// Whether agents of other providers may delegate to `kind`.
+    pub fn delegation_allowed(&self, kind: HarnessKind) -> bool {
+        self.provider_prefs.get(kind.id()).allow_delegation
+    }
+
+    /// Why another agent may not delegate to `kind`, when it may not.
+    pub fn delegation_unavailable(&self, kind: HarnessKind) -> Option<String> {
+        if self.delegation_allowed(kind) {
+            None
+        } else {
+            Some(format!(
+                "Delegating to {} is turned off. Turn on “Allow other agents to delegate to {}” \
+                 in Settings → Providers first.",
+                kind.label(),
+                kind.label()
+            ))
+        }
     }
 
     /// Whether the provider's paid subscription has ended. It remains signed

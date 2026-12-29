@@ -336,6 +336,9 @@ fn delegated_child_status_reaches_the_parent_row(cx: &mut TestAppContext) {
         let store = cx.new(|_| ChatStore::new(std::path::PathBuf::from(".")));
         let (parent, child) = store.update(cx, |store, cx| {
             store.rehearse_for_test(HarnessKind::Claude, cx);
+            let mut prefs = settings::ProviderPreferences::default();
+            prefs.preference_mut("claude").allow_delegation = true;
+            store.set_provider_prefs(prefs, cx);
             let parent = store.seed_conversation_for_test(HarnessKind::OpenCode, "Parent", vec![]);
             store
                 .delegate(
@@ -402,6 +405,9 @@ fn a_blocked_parent_row_says_who_it_waits_on(cx: &mut TestAppContext) {
         let store = cx.new(|_| ChatStore::new(std::path::PathBuf::from(".")));
         let parent = store.update(cx, |store, cx| {
             store.rehearse_for_test(HarnessKind::Claude, cx);
+            let mut prefs = settings::ProviderPreferences::default();
+            prefs.preference_mut("claude").allow_delegation = true;
+            store.set_provider_prefs(prefs, cx);
             let parent = store.seed_conversation_for_test(HarnessKind::OpenCode, "Parent", vec![]);
             store
                 .delegate(
