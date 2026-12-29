@@ -147,7 +147,7 @@ in the chat or delete either chat. openAE asks you before an agent writes in
 another chat, unless you let its chat do everything. A link does nothing
 until you send it: one that an agent or a web page wrote gives no access.
 
-**Delegated sub-agents.** When one chat's agent hands work to another provider's agent, openAE stores the task, selected provider, model, effort, access level, and the child's hidden conversation. The task and whatever the child reads or does go to its own provider under that provider's existing sign-in, just as if that agent worked in a chat of its own. The parent receives only the child's answer; the full transcript stays local and can be read in the sub-agent panel. A child can never be given more access than its parent, and permanently deleting the parent removes the hidden child and its transcript. Answers to a child's permission or question requests are given by you, never by the parent agent.
+**Delegated sub-agents.** When one chat's agent hands work to another provider's agent, openAE stores the task, selected provider, model, effort, access level, and the child's hidden conversation. The task and whatever the child reads or does go to its own provider under that provider's existing sign-in, just as if that agent worked in a chat of its own. Delegation to each provider is off by default: you turn on **Allow other agents to delegate to …** in Settings → Providers for the providers that may receive it. The parent receives only the child's answer; the full transcript stays local and can be read in the sub-agent panel. A child can never be given more access than its parent, and permanently deleting the parent removes the hidden child and its transcript. Answers to a child's permission or question requests are given by you, never by the parent agent.
 
 **Browser.** Browser tabs run in a Chromium of openAE's own, apart from the
 browser you use. Its reporting, syncing and background updates are turned off.
@@ -203,8 +203,11 @@ telemetry/logging, are not eligible for Zero Data Retention and have a 30-day
 safety retention period. openAE never changes your Antigravity account-level
 telemetry setting. Settings → Providers has a separate switch, **Disable
 Antigravity telemetry for openAE sessions** (off by default), that passes
-`--disable-telemetry` to the `agy acp` processes openAE launches; disabling
-telemetry may hide third-party models that require logging or retention.
+`--disable-telemetry` to the `agy acp` and `agy models` processes openAE
+launches; disabling telemetry may hide third-party models that require logging
+or retention. OpenAE never sends prompts to Antigravity on your behalf without
+your request, and agents of other providers can prompt Antigravity only when
+you enable delegation to it in Settings → Providers.
 
 What these services do with your data is covered by their own policies:
 [GitHub](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement),
