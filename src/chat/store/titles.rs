@@ -133,6 +133,9 @@ impl ChatStore {
                 let Some(harness) = harness else {
                     return;
                 };
+                if !harness.capabilities().title_rename {
+                    return;
+                }
                 let db = this.db.clone();
                 this.provider_call(
                     harness,

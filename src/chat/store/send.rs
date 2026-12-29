@@ -972,7 +972,7 @@ fn forgotten_answer(
             // It keeps what it wrote when the user stops it, but not when
             // openAE closed on it.
             HarnessKind::Claude => turn.error.is_some(),
-            HarnessKind::Grok => turn.error.is_some(),
+            HarnessKind::Grok | HarnessKind::Antigravity => turn.error.is_some(),
             HarnessKind::OpenCode => false,
         })
         .map(|_| answer))

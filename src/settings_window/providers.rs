@@ -156,6 +156,10 @@ impl SettingsWindow {
             .when_some(permission_row, |card, row| card.child(divider()).child(row))
             .child(divider())
             .child(usage_row)
+            .when(kind == HarnessKind::Antigravity, |card| {
+                card.child(divider())
+                    .child(self.antigravity_telemetry_row(preference.disable_telemetry, cx))
+            })
             .when(kind == HarnessKind::OpenCode, |card| {
                 card.child(divider()).child(self.service_row(cx))
             })
@@ -1089,6 +1093,44 @@ impl SettingsWindow {
             .child(disable)
     }
 
+    /// openAE's per-session telemetry flag for Antigravity. Antigravity's own
+    /// account-level toggle stays untouched.
+    fn antigravity_telemetry_row(&self, disabled: bool, _cx: &Context<Self>) -> Div {
+        let settings = self.settings.clone();
+        let row_id = "provider-antigravity-disable-telemetry";
+        let switch = ui::switch(
+            row_id,
+            disabled,
+            "Disable Antigravity telemetry for openAE sessions",
+        )
+        .on_click(move |_, _, cx| {
+            let next = !disabled;
+            settings.update(cx, |store, cx| {
+                store.update_settings(cx, |settings| {
+                    settings.update_provider("antigravity", |preference| {
+                        preference.disable_telemetry = next;
+                    });
+                });
+            });
+            let provider_store = crate::provider_store::ProviderStore::global(cx);
+            provider_store.update(cx, |store, _| {
+                store.set_options(agent::HarnessOptions {
+                    disable_telemetry: next,
+                });
+            });
+        })
+        .test_support();
+        card_row(
+            "Disable Antigravity telemetry for openAE sessions",
+            "Antigravity's own telemetry toggle is in Antigravity settings (/config). Turning this on \
+             passes --disable-telemetry to new Antigravity sessions openAE launches after the change \
+             (open chats keep their current process); disabling telemetry may hide third-party models \
+             that require logging/retention (such as certain Claude models). openAE never changes your \
+             Antigravity account telemetry setting.",
+            switch.into_any_element(),
+        )
+    }
+
     fn usage_row(&self, kind: HarnessKind, allow_usage: bool) -> Div {
         let settings = self.settings.clone();
         let usage_id = format!("provider-usage-{}", kind.id());
@@ -1281,5 +1323,6 @@ fn provider_subtitle(kind: HarnessKind) -> &'static str {
         HarnessKind::OpenCode => "OpenCode · Coding agent",
         HarnessKind::Codex => "OpenAI · Codex",
         HarnessKind::Grok => "SpaceXSI · Grok Build",
+        HarnessKind::Antigravity => "Google · Antigravity CLI",
     }
 }

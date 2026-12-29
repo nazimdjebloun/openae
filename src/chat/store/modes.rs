@@ -518,7 +518,8 @@ impl ChatStore {
 /// The mode to start a new chat in. `None` when that is what the provider
 /// starts in anyway: OpenCode's own configuration can name the agent.
 pub(super) fn new_chat_mode(catalog: &Catalog, picked: Option<&str>) -> Option<String> {
-    let mode = mode_for_new_chats(&catalog.agents, picked)?;
+    let mode =
+        mode_for_new_chats_with_default(&catalog.agents, catalog.default_agent.as_deref(), picked)?;
     let own_default = catalog.agents.first().map(|first| &first.id) == Some(&mode.id);
     (picked.is_some() || !own_default).then(|| mode.id.clone())
 }

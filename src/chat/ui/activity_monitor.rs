@@ -211,6 +211,7 @@ pub fn provider_mark(activity: &ActivityInfo, mark_size: Pixels) -> AnyElement {
         "codex" => Harness::Codex.logo(mark_size).into_any_element(),
         "opencode" => Harness::OpenCode.logo(mark_size).into_any_element(),
         "grok" => Harness::Grok.logo(mark_size).into_any_element(),
+        "antigravity" => Harness::Antigravity.logo(mark_size).into_any_element(),
         _ => Icon::new(kind_icon(activity.kind))
             .size(mark_size)
             .text_color(color::text_secondary())
@@ -225,6 +226,7 @@ pub fn provider_name(provider: &str) -> String {
         "codex" => "Codex".to_owned(),
         "opencode" => "OpenCode".to_owned(),
         "grok" => "Grok".to_owned(),
+        "antigravity" => "Antigravity".to_owned(),
         other => other.to_string(),
     }
 }

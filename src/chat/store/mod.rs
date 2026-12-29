@@ -24,11 +24,11 @@ use agent::events::{
     AgentError, AgentEvent, AgentKindRef, Catalog, ErrorCategory, FormValue, HeldRequest,
     LimitWarning, ModeAccess, ModelRef, NoticeLevel, PermissionDecision, PermissionRequest,
     Question, SessionLiveStatus, SessionRef, SessionSummary, SessionUpdate, TokenCounts,
-    TranscriptEntry, TurnOutcome, Usage, classify_error, mode_for_new_chats,
+    TranscriptEntry, TurnOutcome, Usage, classify_error, mode_for_new_chats_with_default,
 };
 use agent::{
-    Capabilities, ClaudeHarness, CodexHarness, GrokHarness, Harness, HarnessError, OpenCodeHarness,
-    SessionSetup, Toolbox,
+    AntigravityHarness, Capabilities, ClaudeHarness, CodexHarness, GrokHarness, Harness,
+    HarnessError, HarnessOptions, OpenCodeHarness, SessionSetup, Toolbox,
 };
 use gpui_kit::prelude::*;
 use gpui_kit::{AsyncApp, Entity, EventEmitter, SharedString, Task, WeakEntity};
@@ -60,11 +60,19 @@ pub enum HarnessKind {
     Codex,
     /// SpaceXSI's Grok Build CLI over ACP.
     Grok,
+    /// Google's Antigravity CLI over ACP.
+    Antigravity,
 }
 
 impl HarnessKind {
     /// Every provider openAE knows, in picker order.
-    pub const ALL: [Self; 4] = [Self::Claude, Self::OpenCode, Self::Codex, Self::Grok];
+    pub const ALL: [Self; 5] = [
+        Self::Claude,
+        Self::OpenCode,
+        Self::Codex,
+        Self::Grok,
+        Self::Antigravity,
+    ];
 
     /// The stable provider id persisted in the session database.
     pub fn id(self) -> &'static str {
@@ -73,6 +81,7 @@ impl HarnessKind {
             Self::Claude => "claude",
             Self::Codex => "codex",
             Self::Grok => "grok",
+            Self::Antigravity => "antigravity",
         }
     }
 
@@ -83,6 +92,7 @@ impl HarnessKind {
             Self::Claude => agent_updates::Agent::Claude,
             Self::Codex => agent_updates::Agent::Codex,
             Self::Grok => agent_updates::Agent::Grok,
+            Self::Antigravity => agent_updates::Agent::Antigravity,
         }
     }
 
@@ -93,6 +103,7 @@ impl HarnessKind {
             "claude" => Some(Self::Claude),
             "codex" => Some(Self::Codex),
             "grok" => Some(Self::Grok),
+            "antigravity" => Some(Self::Antigravity),
             _ => None,
         }
     }
@@ -104,6 +115,7 @@ impl HarnessKind {
             Self::Claude => "Claude",
             Self::Codex => "Codex",
             Self::Grok => "Grok",
+            Self::Antigravity => "Antigravity",
         }
     }
 
@@ -112,7 +124,9 @@ impl HarnessKind {
     pub(crate) fn start(
         self,
         tools: Option<Arc<dyn Toolbox>>,
+        options: HarnessOptions,
     ) -> Result<Arc<dyn Harness>, HarnessError> {
+        let _ = options;
         Ok(match self {
             Self::OpenCode => {
                 let harness = OpenCodeHarness::discover()?;
@@ -137,6 +151,13 @@ impl HarnessKind {
             }
             Self::Grok => {
                 let harness = GrokHarness::start()?;
+                Arc::new(match tools {
+                    Some(tools) => harness.with_tools(tools),
+                    None => harness,
+                })
+            }
+            Self::Antigravity => {
+                let harness = AntigravityHarness::start()?.with_options(options);
                 Arc::new(match tools {
                     Some(tools) => harness.with_tools(tools),
                     None => harness,

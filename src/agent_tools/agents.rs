@@ -32,10 +32,10 @@ fn agent_kind(arguments: &Value) -> Result<HarnessKind, String> {
         .trim()
         .to_ascii_lowercase();
     if wanted.is_empty() {
-        return Err("Give \"agent\": claude, codex, opencode or grok.".to_owned());
+        return Err("Give \"agent\": claude, codex, opencode, grok or antigravity.".to_owned());
     }
     HarnessKind::from_id(&wanted)
-        .ok_or_else(|| "\"agent\" is claude, codex, opencode or grok.".to_owned())
+        .ok_or_else(|| "\"agent\" is claude, codex, opencode, grok or antigravity.".to_owned())
 }
 
 fn title(arguments: &Value) -> Result<String, String> {
@@ -120,7 +120,7 @@ pub(super) fn specs() -> Vec<ToolSpec> {
                 "properties": {
                     "agent": {
                         "type": "string",
-                        "enum": ["claude", "codex", "opencode", "grok"],
+                        "enum": ["claude", "codex", "opencode", "grok", "antigravity"],
                         "description": "The other provider's agent to delegate to. It must differ from yours."
                     },
                     "task": {

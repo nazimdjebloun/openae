@@ -148,6 +148,16 @@ fn privacy_setting_blurs_provider_emails_until_one_is_clicked(cx: &mut TestAppCo
             },
             vec![model("xai", "grok-4.7", "Grok 4.7")],
         );
+        store.seed_for_test(
+            crate::chat::store::HarnessKind::Antigravity,
+            agent::ProviderAccount {
+                email: Some("antigravity@example.com".into()),
+                plan: None,
+                plan_ended: false,
+                logged_in: true,
+            },
+            vec![model("google", "gemini-helium", "Gemini Helium")],
+        );
     });
     cx.run_until_parked();
     view.update(cx, |view, cx| {
@@ -242,6 +252,16 @@ fn provider_page_lists_every_provider_and_edits_its_settings(cx: &mut TestAppCon
                 logged_in: true,
             },
             vec![model("xai", "grok-4.7", "Grok 4.7")],
+        );
+        store.seed_for_test(
+            crate::chat::store::HarnessKind::Antigravity,
+            agent::ProviderAccount {
+                email: Some("antigravity@example.com".into()),
+                plan: None,
+                plan_ended: false,
+                logged_in: true,
+            },
+            vec![model("google", "gemini-helium", "Gemini Helium")],
         );
     });
     cx.run_until_parked();

@@ -1,4 +1,4 @@
-//! The four agent harnesses the chat can drive, and the effort levels the
+//! The agent harnesses the chat can drive, and the effort levels the
 //! setup picker offers.
 //!
 //! This is presentation data only: models come from the live catalog in
@@ -29,6 +29,7 @@ pub enum Harness {
     OpenCode,
     Codex,
     Grok,
+    Antigravity,
 }
 
 impl From<HarnessKind> for Harness {
@@ -38,13 +39,20 @@ impl From<HarnessKind> for Harness {
             HarnessKind::OpenCode => Self::OpenCode,
             HarnessKind::Codex => Self::Codex,
             HarnessKind::Grok => Self::Grok,
+            HarnessKind::Antigravity => Self::Antigravity,
         }
     }
 }
 
 impl Harness {
     /// Every harness, in the order the picker shows them.
-    pub const ALL: [Self; 4] = [Self::Claude, Self::OpenCode, Self::Codex, Self::Grok];
+    pub const ALL: [Self; 5] = [
+        Self::Claude,
+        Self::OpenCode,
+        Self::Codex,
+        Self::Grok,
+        Self::Antigravity,
+    ];
 
     /// The harness's name.
     pub fn name(self) -> &'static str {
@@ -53,6 +61,7 @@ impl Harness {
             Self::OpenCode => "OpenCode",
             Self::Codex => "Codex",
             Self::Grok => "Grok",
+            Self::Antigravity => "Antigravity",
         }
     }
 
@@ -63,6 +72,7 @@ impl Harness {
             Self::OpenCode => "OpenCode",
             Self::Codex => "OpenAI",
             Self::Grok => "SpaceXSI",
+            Self::Antigravity => "Google",
         }
     }
 
@@ -79,6 +89,8 @@ impl Harness {
             (Self::Codex, Appearance::Light) => "brands/codex-light.svg",
             (Self::Grok, Appearance::Dark) => "brands/grok-dark.svg",
             (Self::Grok, Appearance::Light) => "brands/grok-light.svg",
+            (Self::Antigravity, Appearance::Dark) => "brands/antigravity-dark.svg",
+            (Self::Antigravity, Appearance::Light) => "brands/antigravity-light.svg",
         }
     }
 
@@ -102,6 +114,7 @@ impl Harness {
             Self::OpenCode => size.max(px(OPENCODE_MIN)),
             Self::Codex => size * 1.95,
             Self::Grok => size * 1.02,
+            Self::Antigravity => size * 1.0,
         };
         svg_image(self.logo_path(runtime::palette().appearance), size)
     }

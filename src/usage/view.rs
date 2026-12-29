@@ -526,6 +526,7 @@ fn harness(provider: Provider) -> Harness {
         Provider::Codex => Harness::Codex,
         Provider::OpenCode => Harness::OpenCode,
         Provider::Grok => Harness::Grok,
+        Provider::Antigravity => Harness::Antigravity,
     }
 }
 
@@ -536,6 +537,7 @@ fn provider_tint(provider: Provider) -> Rgba {
         Provider::Codex => tokens::usage::CODEX_BAR,
         Provider::OpenCode => tokens::usage::OPENCODE_BAR,
         Provider::Grok => tokens::usage::GROK_BAR,
+        Provider::Antigravity => tokens::usage::ANTIGRAVITY_BAR,
     }
 }
 
@@ -794,6 +796,26 @@ fn window_seconds(provider: Provider, label: &str) -> Option<f64> {
             "Monthly" => Some(30. * DAY),
             "Plan" | "5-hour" => Some(30. * DAY),
             _ => None,
+        },
+        Provider::Antigravity => match label {
+            "5-hour" => Some(5. * HOUR),
+            "Daily" => Some(DAY),
+            "Weekly" => Some(7. * DAY),
+            "Monthly" => Some(30. * DAY),
+            _ => {
+                let lower = label.to_ascii_lowercase();
+                if lower.contains("5-hour") || lower.contains("hour") {
+                    Some(5. * HOUR)
+                } else if lower.contains("day") || lower.contains("daily") {
+                    Some(DAY)
+                } else if lower.contains("week") {
+                    Some(7. * DAY)
+                } else if lower.contains("month") {
+                    Some(30. * DAY)
+                } else {
+                    None
+                }
+            }
         },
         Provider::Codex => match label {
             "5-hour" => Some(5. * HOUR),

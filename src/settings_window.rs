@@ -63,6 +63,16 @@ pub fn embedded(
     let over = window.window_handle();
     let account = GitHubAccount::global(cx);
     let provider_store = ProviderStore::global(cx);
+    let disable_telemetry = settings
+        .read(cx)
+        .settings()
+        .providers
+        .get("antigravity")
+        .disable_telemetry;
+    provider_store.update(cx, |store, cx| {
+        store.set_options(agent::HarnessOptions { disable_telemetry });
+        store.refresh_antigravity_modes(cx);
+    });
     cx.new(|cx| {
         let mut this = SettingsWindow::new(window, settings, account, provider_store, category, cx);
         this.embedded = true;
@@ -105,6 +115,16 @@ pub fn open_at(parent: &Window, settings: Entity<SettingsStore>, category: Categ
     });
     let account = GitHubAccount::global(cx);
     let provider_store = ProviderStore::global(cx);
+    let disable_telemetry = settings
+        .read(cx)
+        .settings()
+        .providers
+        .get("antigravity")
+        .disable_telemetry;
+    provider_store.update(cx, |store, cx| {
+        store.set_options(agent::HarnessOptions { disable_telemetry });
+        store.refresh_antigravity_modes(cx);
+    });
     gpui_kit::open_window(options, cx, move |window, cx| {
         // The OS open animation would show the window opaque until it ends;
         // the window fades its content in itself instead (see `render`). No

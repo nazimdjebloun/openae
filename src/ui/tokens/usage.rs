@@ -54,3 +54,11 @@ pub const GROK_BAR: Rgba = Rgba {
     b: 0.64,
     a: 1.,
 };
+
+/// Antigravity's blue-violet, close to its spark mark.
+pub const ANTIGRAVITY_BAR: Rgba = Rgba {
+    r: 0.56,
+    g: 0.55,
+    b: 0.98,
+    a: 1.,
+};

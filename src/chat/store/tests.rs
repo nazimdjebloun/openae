@@ -447,6 +447,7 @@ fn test_caps(session_discovery: bool) -> Capabilities {
         permission_always: true,
         interrupt: true,
         session_discovery,
+        title_rename: true,
     }
 }
 
@@ -3135,6 +3136,7 @@ fn delegation_catalog() -> Catalog {
             description: String::new(),
             access: Some(ModeAccess::Ask),
         }],
+        default_agent: None,
         permissions: Vec::new(),
         models: vec![sonnet.clone()],
         efforts: vec![ModelEfforts {

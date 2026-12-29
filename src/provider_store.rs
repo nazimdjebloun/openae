@@ -5,10 +5,11 @@
 //! started until the page first asks for the data; each provider is loaded on
 //! a background thread so opening the page never blocks on a CLI.
 
-use agent::ProviderAccount;
 use agent::events::{
-    AgentKindRef, Catalog, ModelEfforts, ModelRef, mode_for_new_chats, permission_for_new_chats,
+    AgentKindRef, Catalog, ModelEfforts, ModelRef, mode_for_new_chats_with_default,
+    permission_for_new_chats,
 };
+use agent::{HarnessOptions, ProviderAccount};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, Global, SharedString};
 use settings::{ProviderModelPreference, ProviderPreference};
@@ -72,6 +73,8 @@ pub struct ProviderInfo {
     pub efforts: Vec<ModelEfforts>,
     /// The agent modes the provider currently offers, its own default first.
     pub modes: Vec<AgentKindRef>,
+    /// The provider's own reported default mode id, when it has one.
+    pub default_agent: Option<String>,
     /// The separate permission modes it offers, when it has a second axis.
     pub permissions: Vec<AgentKindRef>,
     /// A load is running right now.
@@ -142,7 +145,11 @@ impl ProviderInfo {
 
     /// The agent mode new chats start in, once the provider said which it has.
     pub fn default_mode(&self, preference: &ProviderPreference) -> Option<&AgentKindRef> {
-        mode_for_new_chats(&self.modes, preference.mode.as_deref())
+        mode_for_new_chats_with_default(
+            &self.modes,
+            self.default_agent.as_deref(),
+            preference.mode.as_deref(),
+        )
     }
 
     /// The separate permission mode new chats start in.
@@ -205,6 +212,7 @@ fn status_of(installed: bool, account: &ProviderAccount) -> ProviderStatus {
 /// The app-wide provider store, created and loaded on first use.
 pub struct ProviderStore {
     providers: [ProviderInfo; HarnessKind::ALL.len()],
+    options: HarnessOptions,
 }
 
 struct GlobalProviders(Entity<ProviderStore>);
@@ -218,6 +226,7 @@ impl ProviderStore {
         }
         let store = cx.new(|_| Self {
             providers: std::array::from_fn(|_| ProviderInfo::default()),
+            options: HarnessOptions::default(),
         });
         cx.set_global(GlobalProviders(store.clone()));
         store
@@ -257,6 +266,30 @@ impl ProviderStore {
         });
     }
 
+    /// Updates the launch options used when starting harnesses for catalog reads.
+    pub fn set_options(&mut self, options: HarnessOptions) {
+        self.options = options;
+    }
+
+    /// Copies the official Antigravity modes/default learned from a chat
+    /// session into the provider card, so Settings shows ACP's real list
+    /// before the next CLI catalog read.
+    pub fn refresh_antigravity_modes(&mut self, cx: &mut Context<Self>) {
+        let Some((modes, default_agent)) = agent::antigravity::learned_modes() else {
+            return;
+        };
+        let info = &mut self.providers[index(HarnessKind::Antigravity)];
+        let mut changed = info.modes != modes;
+        info.modes = modes;
+        if default_agent.is_some() && info.default_agent != default_agent {
+            info.default_agent = default_agent;
+            changed = true;
+        }
+        if changed {
+            cx.notify();
+        }
+    }
+
     /// Re-reads one provider's account and model catalog.
     pub fn refresh(&mut self, kind: HarnessKind, cx: &mut Context<Self>) {
         self.load(kind, cx);
@@ -271,8 +304,9 @@ impl ProviderStore {
         info.loading = true;
         info.error = None;
         cx.notify();
+        let options = self.options;
         cx.spawn(async move |this, cx| {
-            let loaded = smol::unblock(move || load_provider(kind)).await;
+            let loaded = smol::unblock(move || load_provider(kind, options)).await;
             this.update(cx, |this, cx| {
                 let info = &mut this.providers[ix];
                 info.status = loaded.status;
@@ -284,6 +318,7 @@ impl ProviderStore {
                         info.models = catalog.models;
                         info.efforts = catalog.efforts;
                         info.modes = catalog.agents;
+                        info.default_agent = catalog.default_agent;
                         info.permissions = catalog.permissions;
                         info.error = None;
                     }
@@ -313,6 +348,7 @@ impl ProviderStore {
             models,
             efforts: Vec::new(),
             modes: Vec::new(),
+            default_agent: None,
             permissions: Vec::new(),
             loading: false,
             loaded: true,
@@ -329,17 +365,18 @@ fn index(kind: HarnessKind) -> usize {
 }
 
 #[cfg(not(test))]
-fn load_provider(kind: HarnessKind) -> ProviderLoad {
+fn load_provider(kind: HarnessKind, options: HarnessOptions) -> ProviderLoad {
     let installed = host::process::find_program(kind.agent().program()).is_some();
     let account = match kind {
         HarnessKind::Claude => agent::account::claude_account(),
         HarnessKind::OpenCode => agent::account::opencode_account(),
         HarnessKind::Codex => agent::account::codex_account(),
         HarnessKind::Grok => agent::account::grok_account(),
+        HarnessKind::Antigravity => agent::account::antigravity_account(),
     };
     let status = status_of(installed, &account);
     let catalog = kind
-        .start(None)
+        .start(None, options)
         .and_then(|harness| harness.catalog(None))
         .map_err(|error| error.to_string());
     ProviderLoad {
@@ -351,7 +388,7 @@ fn load_provider(kind: HarnessKind) -> ProviderLoad {
 
 /// Tests never start real CLIs; they seed the providers they show.
 #[cfg(test)]
-fn load_provider(_kind: HarnessKind) -> ProviderLoad {
+fn load_provider(_kind: HarnessKind, _options: HarnessOptions) -> ProviderLoad {
     let account = ProviderAccount {
         logged_in: true,
         ..ProviderAccount::default()

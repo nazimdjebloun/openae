@@ -26,6 +26,13 @@ impl ChatStore {
             return;
         }
         self.provider_prefs = prefs;
+        for kind in HarnessKind::ALL {
+            if let Some(harness) = self.providers[kind].harness.as_ref() {
+                harness.set_options(HarnessOptions {
+                    disable_telemetry: self.provider_prefs.get(kind.id()).disable_telemetry,
+                });
+            }
+        }
         if !self.provider_available(self.harness_kind)
             && let Some(next) = HarnessKind::ALL
                 .into_iter()
@@ -191,11 +198,14 @@ impl ChatStore {
         if cfg!(test) {
             return;
         }
+        let options = HarnessOptions {
+            disable_telemetry: self.provider_prefs.get(kind.id()).disable_telemetry,
+        };
         cx.spawn(async move |this, cx| {
             let (tools, asks) = crate::agent_tools::toolbox();
             let (program, connected) = smol::unblock(move || {
                 let program = host::process::program_stamp(kind.agent().program());
-                (program, kind.start(Some(tools)))
+                (program, kind.start(Some(tools), options))
             })
             .await;
             this.update(cx, |this, cx| {

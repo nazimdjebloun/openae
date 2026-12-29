@@ -721,6 +721,13 @@ fn models(kind: HarnessKind) -> Vec<ModelRef> {
             &[("sample-large", "Large"), ("sample-small", "Small")],
         ),
         HarnessKind::Grok => ("xai", &[("sample-grok", "Grok")]),
+        HarnessKind::Antigravity => (
+            "google",
+            &[
+                ("gemini-helium", "Gemini Helium"),
+                ("gemini-4-hydrogen", "Gemini Hydrogen"),
+            ],
+        ),
     };
     models
         .iter()
@@ -891,6 +898,7 @@ impl Harness for Rehearsal {
             permission_always: true,
             interrupt: true,
             session_discovery: true,
+            title_rename: true,
         }
     }
 
@@ -937,6 +945,7 @@ impl Harness for Rehearsal {
                 ),
                 mode("full", "Full access", "Never asks", ModeAccess::Full),
             ],
+            default_agent: None,
             permissions: Vec::new(),
             default_model: models.first().cloned(),
             models,

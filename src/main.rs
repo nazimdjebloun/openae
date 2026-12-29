@@ -5,7 +5,7 @@
 #![windows_subsystem = "windows"]
 
 fn main() {
-    // Grok launches this same program as its MCP bridge for openAE's own
+    // Agents launch this same program as their MCP bridge for openAE's own
     // tools. That runs before any GUI or data-folder setup.
     let args: Vec<String> = std::env::args().collect();
     if args.get(1).map(String::as_str) == Some("--mcp-bridge")
