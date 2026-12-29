@@ -141,3 +141,95 @@ pub fn now() -> u64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |since| since.as_secs())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn hex(bytes: &[u8]) -> String {
+        bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+    }
+
+    #[test]
+    fn base64url_round_trips_and_stays_unpadded() {
+        for bytes in [&b""[..], b"a", b"ab", b"abc", &[0, 255, 17, 254][..]] {
+            let text = b64url(bytes);
+            assert!(!text.contains('='), "{text}");
+            assert!(!text.contains('+') && !text.contains('/'), "{text}");
+            assert_eq!(from_b64url(&text).as_deref(), Some(bytes));
+        }
+        assert_eq!(from_b64url("not*base64"), None);
+    }
+
+    #[test]
+    fn sha256_matches_the_standard_vector() {
+        // FIPS 180-2 test vector for "abc".
+        let digest = sha256(b"abc");
+        assert_eq!(
+            hex(&digest),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+        assert_eq!(
+            b64url(&digest),
+            "ungWv48Bz-pBQUDeXa4iI7ADYaOWF3qctBD_YfIAFa0"
+        );
+        assert_eq!(sha256(b"").len(), 32);
+    }
+
+    #[test]
+    fn hmac_matches_rfc_4231_and_verifies() {
+        // RFC 4231, test case 2.
+        let tag = hmac_sha256(b"Jefe", b"what do ya want for nothing?");
+        assert_eq!(
+            hex(&tag),
+            "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
+        );
+        assert!(hmac_sha256_verify(
+            b"Jefe",
+            b"what do ya want for nothing?",
+            &tag
+        ));
+        assert!(!hmac_sha256_verify(
+            b"Jefe",
+            b"what do ya want for nothing?",
+            b"short"
+        ));
+        assert!(!hmac_sha256_verify(
+            b"other",
+            b"what do ya want for nothing?",
+            &tag
+        ));
+        let mut altered = tag.clone();
+        altered[0] ^= 1;
+        assert!(!hmac_sha256_verify(
+            b"Jefe",
+            b"what do ya want for nothing?",
+            &altered
+        ));
+    }
+
+    #[test]
+    fn pkce_challenge_matches_rfc_7636() {
+        assert_eq!(
+            pkce_challenge("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"),
+            "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
+        );
+    }
+
+    #[test]
+    fn random_tokens_differ_and_keep_their_length() {
+        let one = random_token(32).expect("randomness");
+        let two = random_token(32).expect("randomness");
+        assert_ne!(one, two);
+        assert_eq!(from_b64url(&one).map(|bytes| bytes.len()), Some(32));
+    }
+
+    #[test]
+    fn an_unreadable_key_is_refused() {
+        assert!(AppKey::from_pem("not a pem").is_err());
+        assert!(
+            AppKey::from_pem("-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----")
+                .is_err()
+        );
+    }
+}

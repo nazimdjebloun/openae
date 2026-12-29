@@ -145,3 +145,31 @@ impl Metrics {
         out
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn counters_render_as_prometheus_text_without_unknown_labels() {
+        let metrics = Metrics::default();
+        metrics.accepted();
+        metrics.rejected();
+        metrics.routed(3);
+        metrics.set_connections(2);
+        metrics.set_watches(5);
+        metrics.event("push");
+        metrics.event("push");
+        metrics.event("not-a-real-event");
+
+        let output = metrics.render();
+        assert!(output.contains("openae_relay_webhooks_accepted_total 1"));
+        assert!(output.contains("openae_relay_webhooks_rejected_total 1"));
+        assert!(output.contains("openae_relay_messages_routed_total 3"));
+        assert!(output.contains("openae_relay_connections 2"));
+        assert!(output.contains("openae_relay_watches 5"));
+        assert!(output.contains("openae_relay_webhook_events_total{event=\"push\"} 2"));
+        assert!(output.contains("openae_relay_webhook_events_total{event=\"other\"} 1"));
+        assert!(!output.contains("not-a-real-event"));
+    }
+}

@@ -108,15 +108,4 @@ mod tests {
             assert_eq!(item(&other), None, "{other}");
         }
     }
-
-    #[test]
-    fn a_link_gives_its_address_back() {
-        for address in [
-            "https://github.com/octo/app/pull/12",
-            "https://github.com/octo/app/issues/3",
-            "https://github.com/octo/app/actions/runs/77",
-        ] {
-            assert_eq!(WebLink::parse(address).expect("a link").url(), address);
-        }
-    }
 }

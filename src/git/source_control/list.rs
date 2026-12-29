@@ -656,6 +656,7 @@ pub(super) fn render_row(
 
 /// A submodule's or the LFS files' row: an icon, a name, its state, and a
 /// button that brings the content in when it is missing or stale.
+#[allow(clippy::too_many_arguments)]
 fn outside_row(
     item: ListItem,
     icon: Lucide,

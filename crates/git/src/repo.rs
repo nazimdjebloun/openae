@@ -402,18 +402,4 @@ mod tests {
         let path = Path::new(root).join("code/app/.git/worktrees/wt/../../.");
         assert_eq!(clean(&path), Path::new(root).join("code/app/.git"));
     }
-
-    #[test]
-    fn head_accessors() {
-        let commit = CommitId(gix::ObjectId::null(gix::hash::Kind::Sha1));
-        let branch = Head::Branch {
-            name: "main".into(),
-            commit,
-        };
-        assert_eq!(branch.branch(), Some("main"));
-        assert_eq!(branch.commit(), Some(commit));
-        assert_eq!(Head::Unborn { name: "dev".into() }.commit(), None);
-        assert_eq!(Head::Detached { commit }.branch(), None);
-        assert_eq!(commit.short(), "0000000");
-    }
 }

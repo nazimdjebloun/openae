@@ -437,12 +437,11 @@ fn effort_comes_only_from_advertised_config_options() {
     ));
     assert!(state.effort_levels.is_empty());
     assert!(
-        session
+        !session
             .catalog
             .lock()
             .learned_efforts
-            .get("grok-4.7")
-            .is_none()
+            .contains_key("grok-4.7")
     );
 }
 
@@ -504,10 +503,15 @@ fn advertised_effort_uses_the_documented_config_option_request() {
     let sref = session_ref(&session);
     let session_thread = session.clone();
     let handle = std::thread::spawn(move || Harness::set_effort(&harness, &sref, Some("high")));
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
     let request = loop {
         if let Some(message) = written_messages(&output).into_iter().last() {
             break message;
         }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the effort request was never written"
+        );
         std::thread::sleep(Duration::from_millis(5));
     };
     assert_eq!(request["method"], "session/set_config_option");

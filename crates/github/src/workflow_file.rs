@@ -172,3 +172,181 @@ pub(crate) fn dispatch_inputs(file: &str) -> Option<Vec<WorkflowInput>> {
     }
     Some(found)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_workflow_without_manual_dispatch_has_no_inputs() {
+        assert_eq!(
+            dispatch_inputs("name: CI\non: push\njobs:\n  test:\n    runs-on: ubuntu-latest\n"),
+            None
+        );
+        assert_eq!(dispatch_inputs("name: CI\n"), None);
+        assert_eq!(dispatch_inputs(""), None);
+    }
+
+    #[test]
+    fn a_plain_dispatch_has_no_inputs() {
+        assert_eq!(dispatch_inputs("on: workflow_dispatch\n"), Some(Vec::new()));
+        assert_eq!(
+            dispatch_inputs("on: [push, workflow_dispatch]\n"),
+            Some(Vec::new())
+        );
+        assert_eq!(
+            dispatch_inputs("on: workflow_dispatch # manual only\n"),
+            Some(Vec::new())
+        );
+    }
+
+    #[test]
+    fn other_inline_triggers_do_not_include_dispatch() {
+        assert_eq!(dispatch_inputs("on: push\n"), None);
+        assert_eq!(dispatch_inputs("on: [push, pull_request]\n"), None);
+        assert_eq!(dispatch_inputs("on: workflow_call\n"), None);
+    }
+
+    #[test]
+    fn block_triggers_are_read_by_indentation() {
+        let file = "\
+name: Deploy
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      env:
+        description: \"Where to deploy\"
+        required: true
+        default: 'prod'
+        type: choice
+        options: [dev, \"prod\"]
+      dry_run:
+        type: boolean
+        default: false
+      version:
+        description: \"Version # not a comment\" # trailing
+        type: string
+  pull_request:
+    branches: [main]
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+";
+        let inputs = dispatch_inputs(file).expect("dispatch inputs");
+        assert_eq!(inputs.len(), 3, "{inputs:?}");
+
+        let env = &inputs[0];
+        assert_eq!(env.name, "env");
+        assert_eq!(env.description.as_deref(), Some("Where to deploy"));
+        assert!(env.required);
+        assert_eq!(env.default.as_deref(), Some("prod"));
+        assert_eq!(env.kind, "choice");
+        assert_eq!(env.options, ["dev", "prod"]);
+
+        let dry = &inputs[1];
+        assert_eq!(dry.name, "dry_run");
+        assert!(!dry.required);
+        assert_eq!(dry.default.as_deref(), Some("false"));
+        assert_eq!(dry.kind, "boolean");
+        assert!(dry.options.is_empty());
+        assert_eq!(dry.description, None);
+
+        let version = &inputs[2];
+        assert_eq!(version.name, "version");
+        assert_eq!(
+            version.description.as_deref(),
+            Some("Version # not a comment")
+        );
+        assert_eq!(version.kind, "string");
+        assert!(!version.required);
+        assert_eq!(version.default, None);
+    }
+
+    #[test]
+    fn list_style_options_are_read_too() {
+        let file = "\
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        type: choice
+        options:
+          - one
+          - \"two words\"
+      # a comment between inputs
+      flag:
+        type: boolean
+";
+        let inputs = dispatch_inputs(file).expect("dispatch inputs");
+        assert_eq!(inputs.len(), 2);
+        assert_eq!(inputs[0].name, "target");
+        assert_eq!(inputs[0].kind, "choice");
+        assert_eq!(inputs[0].options, ["one", "two words"]);
+        assert_eq!(inputs[1].name, "flag");
+        assert_eq!(inputs[1].kind, "boolean");
+    }
+
+    #[test]
+    fn a_dispatch_without_inputs_returns_an_empty_list() {
+        let file = "\
+on:
+  workflow_dispatch:
+    inputs:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+";
+        assert_eq!(dispatch_inputs(file), Some(Vec::new()));
+    }
+
+    #[test]
+    fn quoted_on_and_yaml_boolean_true_both_count_as_the_trigger() {
+        assert_eq!(
+            dispatch_inputs("'on': workflow_dispatch\n"),
+            Some(Vec::new())
+        );
+        assert_eq!(
+            dispatch_inputs("\"on\":\n  workflow_dispatch:\n"),
+            Some(Vec::new())
+        );
+        assert_eq!(
+            dispatch_inputs("true:\n  workflow_dispatch:\n"),
+            Some(Vec::new())
+        );
+        // A nested key named `on` is not the top-level trigger.
+        assert_eq!(
+            dispatch_inputs("jobs:\n  on:\n    workflow_dispatch:\n"),
+            None
+        );
+    }
+
+    #[test]
+    fn a_hash_inside_a_quoted_value_is_not_a_comment() {
+        let file = "\
+on:
+  workflow_dispatch:
+    inputs:
+      message:
+        description: 'use # for a comment'
+        default: \"a # b\"
+";
+        let inputs = dispatch_inputs(file).expect("dispatch inputs");
+        assert_eq!(
+            inputs[0].description.as_deref(),
+            Some("use # for a comment")
+        );
+        assert_eq!(inputs[0].default.as_deref(), Some("a # b"));
+    }
+
+    #[test]
+    fn dispatch_trigger_written_without_a_value_works() {
+        let file = "\
+on:
+  workflow_dispatch:
+  push:
+";
+        assert_eq!(dispatch_inputs(file), Some(Vec::new()));
+    }
+}

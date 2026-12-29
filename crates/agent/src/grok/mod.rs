@@ -13,11 +13,11 @@
 //! the `x.ai/yolo_mode_changed` extension notification. One process per chat
 //! keeps that notification scoped to the chat being changed.
 //!
-//! The wire work is split by concern: [`session`] owns the ACP process and
-//! session state, [`events`] maps server requests and notifications into
-//! universal events, [`data`] parses catalog and session payloads,
-//! [`transcript`] reconstructs replayed history, [`wire`] holds shared JSON
-//! helpers, and [`own_tools`] bridges openAE's own tools.
+//! The wire work is split by concern: `session` owns the ACP process and
+//! session state, `events` maps server requests and notifications into
+//! universal events, `data` parses catalog and session payloads,
+//! `transcript` reconstructs replayed history, `wire` holds shared JSON
+//! helpers, and `own_tools` bridges openAE's own tools.
 
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
@@ -226,10 +226,9 @@ impl GrokHarness {
             .lock()
             .get(&session.provider_session_id)
             .cloned()
+            && found.state.lock().alive
         {
-            if found.state.lock().alive {
-                return Ok(found);
-            }
+            return Ok(found);
         }
         Err(HarnessError::BadResponse(format!(
             "Grok session {} is not attached",
@@ -336,10 +335,8 @@ impl GrokHarness {
                 .map_err(RpcError::into_harness)?;
             session.state.lock().mode = Some(mode.clone());
         }
-        if apply_permission {
-            if let Some(permission) = &setup.permission {
-                set_permission_live(session, session_id, permission)?;
-            }
+        if apply_permission && let Some(permission) = &setup.permission {
+            set_permission_live(session, session_id, permission)?;
         }
         if let Some(model) = &setup.model {
             let needs_switch = session.state.lock().model.as_deref() != Some(&model.model_id);

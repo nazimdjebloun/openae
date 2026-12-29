@@ -301,3 +301,132 @@ pub fn revoke(relay: &str, refresh_token: &str) -> Result<(), RelayError> {
     )
     .map(drop)
 }
+
+#[cfg(test)]
+mod tests {
+    use aws_lc_rs::digest;
+
+    use super::*;
+
+    #[test]
+    fn percent_decoding_restores_query_values() {
+        assert_eq!(decode("plain"), "plain");
+        assert_eq!(decode("two%20words"), "two words");
+        assert_eq!(decode("a+b"), "a b");
+        assert_eq!(decode("a%2Bb"), "a+b");
+        assert_eq!(decode("caf%C3%A9"), "café");
+        // Malformed escapes are kept as written rather than dropped.
+        assert_eq!(decode("100%zz"), "100%zz");
+        assert_eq!(decode("a%"), "a%");
+        assert_eq!(decode("a%2"), "a%2");
+    }
+
+    #[test]
+    fn sign_in_starts_with_a_pkce_challenge_and_its_own_port() {
+        let pending = begin_sign_in("https://relay.example.com/").expect("pending");
+        let port = pending.listener.local_addr().expect("local address").port();
+        let prefix = format!("https://relay.example.com/v1/auth/start?port={port}&challenge=");
+        assert!(pending.url.starts_with(&prefix), "{}", pending.url);
+        let challenge = pending.url[prefix.len()..]
+            .split('&')
+            .next()
+            .expect("challenge");
+        let expected =
+            URL_SAFE_NO_PAD.encode(digest::digest(&digest::SHA256, pending.verifier.as_bytes()));
+        assert_eq!(challenge, expected);
+        assert!(pending.url.ends_with(&format!("&state={}", pending.state)));
+        assert!(!pending.verifier.is_empty());
+        assert!(!pending.state.is_empty());
+    }
+
+    #[test]
+    fn each_sign_in_gets_fresh_secrets() {
+        let one = begin_sign_in("https://relay.example.com").expect("pending");
+        let two = begin_sign_in("https://relay.example.com").expect("pending");
+        assert_ne!(one.verifier, two.verifier);
+        assert_ne!(one.state, two.state);
+    }
+
+    #[test]
+    fn a_cancelled_sign_in_stops() {
+        let pending = begin_sign_in("https://relay.invalid").expect("pending");
+        let cancel = AtomicBool::new(true);
+        let result = pending.finish(&cancel, Duration::from_secs(1));
+        assert!(matches!(result, Err(RelayError::Cancelled)), "{result:?}");
+        assert!(cancel.load(Ordering::Relaxed));
+    }
+
+    /// Sends one request to the listener and lets `pending` answer it.
+    fn exchange(
+        pending: &PendingSignIn,
+        target: &str,
+    ) -> (
+        Result<Option<Result<TokenResponse, RelayError>>, RelayError>,
+        String,
+    ) {
+        let mut client =
+            TcpStream::connect(pending.listener.local_addr().expect("address")).expect("connect");
+        client
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .expect("timeout");
+        write!(client, "GET {target} HTTP/1.1\r\nHost: localhost\r\n\r\n").expect("request");
+        let (stream, _) = pending.listener.accept().expect("accept");
+        let result = pending.answer(stream);
+        let mut response = String::new();
+        client.read_to_string(&mut response).expect("response");
+        (result, response)
+    }
+
+    #[test]
+    fn requests_that_are_not_the_callback_get_a_not_found() {
+        let pending = begin_sign_in("https://relay.invalid").expect("pending");
+        let (result, response) = exchange(&pending, "/favicon.ico");
+        assert!(result.expect("answer").is_none());
+        assert!(response.starts_with("HTTP/1.1 404 Not Found"), "{response}");
+    }
+
+    #[test]
+    fn a_mismatched_state_is_denied_before_any_network_call() {
+        let pending = begin_sign_in("https://relay.invalid").expect("pending");
+        let (result, response) = exchange(&pending, "/callback?state=wrong&code=abc");
+        assert!(
+            matches!(result, Ok(Some(Err(RelayError::Denied)))),
+            "{result:?}"
+        );
+        assert!(
+            response.starts_with("HTTP/1.1 400 Bad Request"),
+            "{response}"
+        );
+    }
+
+    #[test]
+    fn a_callback_without_a_code_is_denied() {
+        let pending = begin_sign_in("https://relay.invalid").expect("pending");
+        let target = format!("/callback?state={}", pending.state);
+        let (result, response) = exchange(&pending, &target);
+        assert!(
+            matches!(result, Ok(Some(Err(RelayError::Denied)))),
+            "{result:?}"
+        );
+        assert!(
+            response.starts_with("HTTP/1.1 400 Bad Request"),
+            "{response}"
+        );
+    }
+
+    #[test]
+    fn a_declined_callback_is_denied_with_a_friendly_page() {
+        let pending = begin_sign_in("https://relay.invalid").expect("pending");
+        let target = format!("/callback?state={}&error=access_denied", pending.state);
+        let (result, response) = exchange(&pending, &target);
+        assert!(
+            matches!(result, Ok(Some(Err(RelayError::Denied)))),
+            "{result:?}"
+        );
+        assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
+        assert!(
+            response.contains("Live updates weren't turned on"),
+            "{response}"
+        );
+    }
+}

@@ -15,13 +15,13 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::select::{SelectEvent, SelectState};
 use gpui_kit::component::slider::{SliderEvent, SliderState};
-use gpui_kit::component::{Icon, IndexPath, TitleBar, h_flex, v_flex};
+use gpui_kit::component::{Icon, IndexPath, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Animation, AnimationExt as _, AnyWindowHandle, App, Bounds, Div, Entity, EventEmitter,
-    FocusHandle, Focusable, FontWeight, KeyDownEvent, Role, Stateful, Subscription, Window,
-    WindowBounds, WindowControlArea, WindowKind, WindowOptions, div, ease_out_quint, point,
+    Animation, AnimationExt as _, AnyWindowHandle, App, Div, Entity, EventEmitter, FocusHandle,
+    Focusable, FontWeight, KeyDownEvent, Role, Stateful, Subscription, Window, WindowControlArea,
+    div, ease_out_quint,
 };
 
 use crate::chat::store::HarnessKind;
@@ -80,70 +80,6 @@ pub fn embedded(
         this.over = Some(over);
         this
     })
-}
-
-/// Opens the settings window on `category` (e.g. Providers, from the usage
-/// meter's empty state), centered over `parent`. Used by windows that cannot
-/// host the overlay themselves (the Usage window).
-pub fn open_at(parent: &Window, settings: Entity<SettingsStore>, category: Category, cx: &mut App) {
-    // Bounds are read on the parent's display; off every display, the OS
-    // picks a place instead.
-    let display = parent.display(cx);
-    let display_id = display.as_ref().map(|display| display.id());
-    let over = parent.window_handle();
-    let parent = parent.bounds();
-    let mut extent = size::settings_window();
-    // Never open larger than the display it lands on (small laptop screens).
-    if let Some(display) = &display {
-        let available = display.bounds().size;
-        if extent.width > available.width - gpui_kit::px(32.) {
-            extent.width = (available.width - gpui_kit::px(32.)).max(gpui_kit::px(720.));
-        }
-        if extent.height > available.height - gpui_kit::px(32.) {
-            extent.height = (available.height - gpui_kit::px(32.)).max(gpui_kit::px(520.));
-        }
-    }
-    let origin = parent.center() - point(extent.width / 2., extent.height / 2.);
-    let options = crate::ui::window_identity::identify(WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(Bounds::new(origin, extent))),
-        window_min_size: Some(gpui_kit::size(gpui_kit::px(720.), gpui_kit::px(520.))),
-        display_id,
-        kind: WindowKind::Dialog,
-        is_resizable: true,
-        is_minimizable: false,
-        window_background: crate::ui::theme::backdrop(),
-        ..TitleBar::window_options()
-    });
-    let account = GitHubAccount::global(cx);
-    let provider_store = ProviderStore::global(cx);
-    let antigravity = settings.read(cx).settings().providers.get("antigravity");
-    provider_store.update(cx, |store, cx| {
-        store.set_options(
-            crate::chat::store::HarnessKind::Antigravity,
-            agent::HarnessOptions {
-                disable_telemetry: antigravity.disable_telemetry,
-                skip_permissions: antigravity.skip_permissions,
-            },
-        );
-        store.refresh_antigravity_modes(cx);
-    });
-    gpui_kit::open_window(options, cx, move |window, cx| {
-        // The OS open animation would show the window opaque until it ends;
-        // the window fades its content in itself instead (see `render`). No
-        // OS frame either: its shadow smudges the app on a light theme.
-        crate::ui::window_effects::set_system_transitions(window, false);
-        crate::ui::window_effects::keep_glass_active(window);
-        crate::ui::window_effects::remove_frame_shadow(window);
-        crate::ui::theme::shade_glass(window);
-        window.set_window_title("Settings");
-        cx.new(|cx| {
-            let mut this =
-                SettingsWindow::new(window, settings, account, provider_store, category, cx);
-            this.over = Some(over);
-            this
-        })
-    })
-    .detach_and_log_err(cx);
 }
 
 /// Sent when the settings view closes, so the window hosting it as an

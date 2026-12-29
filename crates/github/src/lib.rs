@@ -29,3 +29,26 @@ pub fn api_root(host: &str) -> String {
         format!("https://{host}/api/v3")
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_public_github_api_is_github_com() {
+        assert_eq!(api_root("github.com"), "https://api.github.com");
+    }
+
+    #[test]
+    fn enterprise_hosts_get_their_own_v3_root() {
+        assert_eq!(
+            api_root("ghe.example.com"),
+            "https://ghe.example.com/api/v3"
+        );
+        // The host is used as given; callers pass it lowercased.
+        assert_eq!(
+            api_root("github.com-work"),
+            "https://github.com-work/api/v3"
+        );
+    }
+}

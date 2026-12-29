@@ -45,3 +45,45 @@ fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
     let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
     era * 146_097 + day_of_era - 719_468
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn at(seconds: u64) -> Option<SystemTime> {
+        Some(UNIX_EPOCH + Duration::from_secs(seconds))
+    }
+
+    #[test]
+    fn utc_timestamps_parse_to_the_expected_instant() {
+        assert_eq!(parse_time("1970-01-01T00:00:00Z"), at(0));
+        assert_eq!(parse_time("2026-01-02T03:04:05Z"), at(1_767_323_045));
+        // Fractions are accepted and dropped.
+        assert_eq!(parse_time("2026-01-02T03:04:05.987654Z"), at(1_767_323_045));
+        // Seconds may be omitted.
+        assert_eq!(parse_time("2026-01-02T03:04Z"), at(1_767_323_040));
+    }
+
+    #[test]
+    fn numeric_offsets_are_applied() {
+        assert_eq!(parse_time("1970-01-01T01:00:00+01:00"), at(0));
+        assert_eq!(parse_time("1969-12-31T23:00:00-01:00"), at(0));
+        assert_eq!(parse_time("2026-01-02T04:04:05+01:00"), at(1_767_323_045));
+        assert_eq!(parse_time("2026-01-02T02:04:05-01:00"), at(1_767_323_045));
+    }
+
+    #[test]
+    fn unreadable_or_pre_epoch_timestamps_are_none() {
+        for bad in [
+            "",
+            "not a time",
+            "2026-01-02",
+            "2026-01-02 03:04:05Z",
+            "2026-01-02T03:04:05+0100",
+            "2026-01-02T03:04:05+plenty",
+            "1969-12-31T23:59:59Z",
+        ] {
+            assert_eq!(parse_time(bad), None, "{bad:?}");
+        }
+    }
+}

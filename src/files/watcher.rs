@@ -257,3 +257,39 @@ impl Watcher {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn changes_under_the_real_folder_are_reported_as_opened() {
+        let real = Path::new("/links/real");
+        let root = Path::new("/opened/project");
+        let paths = vec![
+            real.join("src/main.rs"),
+            real.to_path_buf(),
+            PathBuf::from("/opened/project/other.txt"),
+            PathBuf::from("/elsewhere/file"),
+        ];
+        assert_eq!(
+            as_opened(paths, real, root),
+            [
+                root.join("src/main.rs"),
+                root.to_path_buf(),
+                root.join("other.txt"),
+                PathBuf::from("/elsewhere/file"),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_similar_prefix_is_not_rewritten() {
+        // `/links/real-2` is a sibling folder, not under `/links/real`.
+        let real = Path::new("/links/real");
+        let root = Path::new("/opened/project");
+        let other = PathBuf::from("/links/real-2/file");
+        assert_eq!(as_opened(vec![other.clone()], real, root), [other]);
+        assert!(as_opened(Vec::new(), real, root).is_empty());
+    }
+}

@@ -509,3 +509,339 @@ pub struct ErrorBody {
     #[serde(default)]
     pub message: String,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn repo() -> RepoRef {
+        RepoRef {
+            host: "github.com".to_owned(),
+            id: 42,
+        }
+    }
+
+    fn event(resources: Vec<Resource>) -> Event {
+        Event {
+            message_id: "message-1".to_owned(),
+            event_id: "delivery-1".to_owned(),
+            event_type: "push".to_owned(),
+            action: Some("created".to_owned()),
+            repo: repo(),
+            resources,
+            occurred_at: 1_700_000_000,
+        }
+    }
+
+    #[test]
+    fn client_messages_round_trip_through_json() {
+        let messages = [
+            ClientMessage::Hello {
+                protocol_version: PROTOCOL_VERSION,
+                client: "openae/0.1.0".to_owned(),
+            },
+            ClientMessage::Watch {
+                repos: vec![
+                    repo(),
+                    RepoRef {
+                        host: "ghe.example".to_owned(),
+                        id: 7,
+                    },
+                ],
+            },
+            ClientMessage::Reauth {
+                access_token: "token".to_owned(),
+            },
+            ClientMessage::Pong { nonce: 99 },
+        ];
+        for message in messages {
+            let json = message.to_json();
+            assert_eq!(
+                ClientMessage::parse(&json).expect("parses"),
+                message,
+                "{json}"
+            );
+        }
+    }
+
+    #[test]
+    fn server_messages_round_trip_through_json() {
+        let messages = [
+            ServerMessage::Welcome {
+                protocol_version: PROTOCOL_VERSION,
+                connection: "c-1".to_owned(),
+                heartbeat_secs: 25,
+            },
+            ServerMessage::Watching {
+                allowed: vec![repo()],
+                denied: vec![Denied {
+                    repo: RepoRef {
+                        host: "github.com".to_owned(),
+                        id: 9,
+                    },
+                    reason: DenyReason::NoAccess,
+                }],
+            },
+            ServerMessage::Event(event(vec![
+                Resource::PullRequest { number: 12 },
+                Resource::Checks {
+                    sha: "a".repeat(40),
+                },
+            ])),
+            ServerMessage::Resync {
+                repos: vec![repo()],
+            },
+            ServerMessage::Revoked { repo: repo() },
+            ServerMessage::Ping { nonce: 5 },
+            ServerMessage::Bye {
+                code: CloseCode::Shutdown,
+                message: "restarting".to_owned(),
+            },
+        ];
+        for message in messages {
+            let json = message.to_json();
+            assert_eq!(
+                ServerMessage::parse(&json).expect("parses"),
+                message,
+                "{json}"
+            );
+        }
+    }
+
+    #[test]
+    fn unknown_fields_are_ignored_for_forward_compatibility() {
+        let message =
+            ServerMessage::parse(r#"{"type":"ping","nonce":7,"fieldFromTheFuture":{"a":1}}"#)
+                .expect("parses");
+        assert_eq!(message, ServerMessage::Ping { nonce: 7 });
+    }
+
+    #[test]
+    fn unknown_enum_values_parse_as_their_fallback() {
+        let resource: Resource = serde_json::from_str(r#"{"kind":"deployments"}"#).expect("kind");
+        assert_eq!(resource, Resource::Unknown);
+        let code: CloseCode = serde_json::from_str(r#""rate_limited""#).expect("code");
+        assert_eq!(code, CloseCode::Other);
+        let reason: DenyReason = serde_json::from_str(r#""new_reason""#).expect("reason");
+        assert_eq!(reason, DenyReason::Other);
+    }
+
+    #[test]
+    fn oversized_messages_are_refused_before_parsing() {
+        let huge = format!(
+            r#"{{"type":"pong","nonce":1,"padding":"{}"}}"#,
+            "x".repeat(MAX_MESSAGE_BYTES)
+        );
+        assert_eq!(ClientMessage::parse(&huge), Err(ProtocolError::TooLarge));
+        assert_eq!(ServerMessage::parse(&huge), Err(ProtocolError::TooLarge));
+    }
+
+    #[test]
+    fn malformed_json_is_refused() {
+        assert!(matches!(
+            ClientMessage::parse("not json"),
+            Err(ProtocolError::Malformed(_))
+        ));
+        assert!(matches!(
+            ServerMessage::parse(r#"{"type":"no_such_message"}"#),
+            Err(ProtocolError::Malformed(_))
+        ));
+    }
+
+    #[test]
+    fn repo_host_and_id_are_validated() {
+        for host in [
+            String::new(),
+            "GitHub.com".to_owned(),
+            "github com".to_owned(),
+            "a".repeat(254),
+        ] {
+            assert_eq!(
+                RepoRef { host, id: 1 }.validate(),
+                Err(ProtocolError::Invalid("host"))
+            );
+        }
+        assert_eq!(
+            RepoRef {
+                host: "github.com".to_owned(),
+                id: 0
+            }
+            .validate(),
+            Err(ProtocolError::Invalid("repository id"))
+        );
+        assert_eq!(
+            RepoRef {
+                host: "ghe.example.com:8443".to_owned(),
+                id: 1
+            }
+            .validate(),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn resource_numbers_and_commit_ids_are_validated() {
+        assert_eq!(
+            Resource::PullRequest { number: 0 }.validate(),
+            Err(ProtocolError::Invalid("number"))
+        );
+        assert_eq!(
+            Resource::Issue { number: 0 }.validate(),
+            Err(ProtocolError::Invalid("number"))
+        );
+        assert_eq!(
+            Resource::Run { id: 0 }.validate(),
+            Err(ProtocolError::Invalid("run id"))
+        );
+        assert!(
+            Resource::Checks {
+                sha: "a".repeat(40)
+            }
+            .validate()
+            .is_ok()
+        );
+        assert!(
+            Resource::Checks {
+                sha: "a".repeat(64)
+            }
+            .validate()
+            .is_ok()
+        );
+        assert!(
+            Resource::Checks {
+                sha: "A".repeat(40)
+            }
+            .validate()
+            .is_err()
+        );
+        assert!(
+            Resource::Checks {
+                sha: "a".repeat(39)
+            }
+            .validate()
+            .is_err()
+        );
+        assert!(
+            Resource::Checks {
+                sha: "g".repeat(40)
+            }
+            .validate()
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn event_fields_are_bounded() {
+        let mut bad = event(Vec::new());
+        bad.message_id = String::new();
+        assert_eq!(bad.validate(), Err(ProtocolError::Invalid("message id")));
+        bad.message_id = "m".repeat(129);
+        assert_eq!(bad.validate(), Err(ProtocolError::Invalid("message id")));
+
+        let mut bad = event(Vec::new());
+        bad.event_type = String::new();
+        assert_eq!(bad.validate(), Err(ProtocolError::Invalid("event type")));
+        bad.event_type = "e".repeat(65);
+        assert_eq!(bad.validate(), Err(ProtocolError::Invalid("event type")));
+
+        let many = vec![Resource::Issues; MAX_RESOURCES + 1];
+        assert_eq!(
+            event(many).validate(),
+            Err(ProtocolError::Invalid("resources"))
+        );
+        assert!(
+            event(vec![Resource::Issues; MAX_RESOURCES])
+                .validate()
+                .is_ok()
+        );
+    }
+
+    #[test]
+    fn client_message_limits_are_enforced() {
+        let too_many = vec![repo(); MAX_WATCHED + 1];
+        assert_eq!(
+            ClientMessage::Watch { repos: too_many }.validate(),
+            Err(ProtocolError::Invalid("too many repos"))
+        );
+        assert!(
+            ClientMessage::Watch {
+                repos: vec![repo(); MAX_WATCHED]
+            }
+            .validate()
+            .is_ok()
+        );
+        for bad in [String::new(), "t".repeat(2049)] {
+            assert_eq!(
+                ClientMessage::Reauth { access_token: bad }.validate(),
+                Err(ProtocolError::Invalid("access token"))
+            );
+        }
+        assert!(
+            ClientMessage::Hello {
+                protocol_version: PROTOCOL_VERSION,
+                client: "c".repeat(65),
+            }
+            .validate()
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn heartbeat_is_bounded() {
+        for (secs, ok) in [(0, false), (4, false), (5, true), (300, true), (301, false)] {
+            let message = ServerMessage::Welcome {
+                protocol_version: PROTOCOL_VERSION,
+                connection: "c".to_owned(),
+                heartbeat_secs: secs,
+            };
+            assert_eq!(message.validate().is_ok(), ok, "{secs}");
+        }
+    }
+
+    #[test]
+    fn close_codes_say_when_retrying_may_help() {
+        for code in [
+            CloseCode::AuthExpired,
+            CloseCode::ProtocolError,
+            CloseCode::MessageTooLarge,
+            CloseCode::HeartbeatTimeout,
+            CloseCode::Overloaded,
+            CloseCode::Shutdown,
+            CloseCode::Other,
+        ] {
+            assert!(code.may_retry(), "{code:?}");
+        }
+        for code in [CloseCode::UnsupportedVersion, CloseCode::AuthRevoked] {
+            assert!(!code.may_retry(), "{code:?}");
+        }
+    }
+
+    #[test]
+    fn debug_output_never_prints_tokens() {
+        let refresh = RefreshRequest {
+            refresh_token: "secret-refresh".to_owned(),
+        };
+        let shown = format!("{refresh:?}");
+        assert!(!shown.contains("secret-refresh"), "{shown}");
+
+        let tokens = TokenResponse {
+            access_token: "secret-access".to_owned(),
+            expires_in: 900,
+            refresh_token: "secret-refresh".to_owned(),
+            login: "octocat".to_owned(),
+            user_id: 1,
+        };
+        let shown = format!("{tokens:?}");
+        for secret in ["secret-access", "secret-refresh"] {
+            assert!(!shown.contains(secret), "{shown}");
+        }
+        assert!(shown.contains("octocat"), "{shown}");
+    }
+
+    #[test]
+    fn error_body_message_defaults_to_empty() {
+        let body: ErrorBody = serde_json::from_str(r#"{"error":"invalid_grant"}"#).expect("body");
+        assert_eq!(body.error, "invalid_grant");
+        assert_eq!(body.message, "");
+    }
+}

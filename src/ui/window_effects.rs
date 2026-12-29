@@ -82,17 +82,6 @@ pub fn returns_maximized(window: &Window) -> bool {
     }
 }
 
-/// Drops the OS frame around `window`, and with it the drop shadow Windows
-/// draws for framed windows, keeping the rounded corners. For a window that
-/// draws its own title bar and floats over the app, where that shadow reads
-/// as a dark smudge on a light theme. Call it in the `open_window` builder.
-pub fn remove_frame_shadow(window: &Window) {
-    #[cfg(target_os = "windows")]
-    imp::remove_frame_shadow(window);
-    #[cfg(not(target_os = "windows"))]
-    let _ = window;
-}
-
 /// Makes the window that owns `window` look as active as `window` is.
 ///
 /// While a modal window has focus, Windows draws its owner inactive, and an
@@ -239,20 +228,16 @@ mod imp {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     use windows::Win32::Foundation::{FALSE, HWND, LPARAM, LRESULT, RECT, TRUE, WPARAM};
     use windows::Win32::Graphics::Dwm::{
-        DWM_SYSTEMBACKDROP_TYPE, DWM_WINDOW_CORNER_PREFERENCE, DWMSBT_AUTO, DWMSBT_MAINWINDOW,
-        DWMSBT_TABBEDWINDOW, DWMSBT_TRANSIENTWINDOW, DWMWA_SYSTEMBACKDROP_TYPE,
-        DWMWA_TRANSITIONS_FORCEDISABLED, DWMWA_USE_IMMERSIVE_DARK_MODE,
-        DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DWMWINDOWATTRIBUTE, DwmSetWindowAttribute,
+        DWM_SYSTEMBACKDROP_TYPE, DWMSBT_AUTO, DWMSBT_MAINWINDOW, DWMSBT_TABBEDWINDOW,
+        DWMSBT_TRANSIENTWINDOW, DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_TRANSITIONS_FORCEDISABLED,
+        DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWINDOWATTRIBUTE, DwmSetWindowAttribute,
     };
     use windows::Win32::Graphics::Gdi::{RDW_ALLCHILDREN, RDW_FRAME, RDW_INVALIDATE, RedrawWindow};
     use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
     use windows::Win32::UI::WindowsAndMessaging::{
-        ASFW_ANY, AllowSetForegroundWindow, DefWindowProcW, GW_OWNER, GWL_EXSTYLE, GWL_STYLE,
-        GetClientRect, GetWindow, GetWindowLongPtrW, GetWindowPlacement, GetWindowRect,
-        PostMessageW, SW_SHOWMAXIMIZED, SW_SHOWMINIMIZED, SWP_FRAMECHANGED, SWP_NOACTIVATE,
-        SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetWindowLongPtrW, SetWindowPlacement, SetWindowPos,
-        ShowWindow, WINDOWPLACEMENT, WM_NCACTIVATE, WPF_RESTORETOMAXIMIZED, WS_CAPTION,
-        WS_EX_DLGMODALFRAME, WS_EX_WINDOWEDGE, WS_SYSMENU,
+        ASFW_ANY, AllowSetForegroundWindow, DefWindowProcW, GW_OWNER, GetClientRect, GetWindow,
+        GetWindowPlacement, GetWindowRect, PostMessageW, SW_SHOWMAXIMIZED, SW_SHOWMINIMIZED,
+        SetWindowPlacement, ShowWindow, WINDOWPLACEMENT, WM_NCACTIVATE, WPF_RESTORETOMAXIMIZED,
     };
     use windows::core::BOOL;
 
@@ -414,6 +399,8 @@ mod imp {
         let Some(hwnd) = hwnd(window) else {
             return;
         };
+        // SAFETY: `hwnd` is our live window and the subclass procedure stays
+        // valid for the process lifetime.
         let result =
             unsafe { SetWindowSubclass(hwnd, Some(glass_subclass_proc), GLASS_SUBCLASS_ID, 0) };
         if !result.as_bool() {
@@ -521,47 +508,6 @@ mod imp {
             let _ = ShowWindow(hwnd, SW_SHOWMAXIMIZED);
             SetWindowPlacement(hwnd, &placement)
         }
-    }
-
-    pub(super) fn remove_frame_shadow(window: &Window) {
-        let Some(hwnd) = hwnd(window) else {
-            return;
-        };
-        // SAFETY: reading and writing the styles of a live window we own, on
-        // its own thread; the frame-changed `SetWindowPos` makes Windows
-        // recompute the (now empty) frame without moving or sizing it.
-        let result = unsafe {
-            let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
-            SetWindowLongPtrW(
-                hwnd,
-                GWL_STYLE,
-                style & !((WS_CAPTION.0 | WS_SYSMENU.0) as isize),
-            );
-            let ex_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-            SetWindowLongPtrW(
-                hwnd,
-                GWL_EXSTYLE,
-                ex_style & !((WS_EX_DLGMODALFRAME.0 | WS_EX_WINDOWEDGE.0) as isize),
-            );
-            SetWindowPos(
-                hwnd,
-                None,
-                0,
-                0,
-                0,
-                0,
-                SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
-            )
-        };
-        if let Err(err) = result {
-            host::log::warn(
-                "ui",
-                format_args!("couldn't drop the window's frame: {err}"),
-            );
-        }
-        // A frameless window would otherwise get square corners.
-        let corners: DWM_WINDOW_CORNER_PREFERENCE = DWMWCP_ROUND;
-        set_attribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &corners, "corners");
     }
 
     pub(super) fn mirror_activation_to_owner(window: &Window, active: bool) {

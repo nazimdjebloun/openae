@@ -77,7 +77,7 @@ impl Folders {
     }
 }
 
-/// The one folder for everything, when [`STATE_DIR_VAR`] names it.
+/// The one folder for everything, when `STATE_DIR_VAR` names it.
 pub fn one_folder() -> Option<PathBuf> {
     std::env::var_os(STATE_DIR_VAR)
         .filter(|folder| !folder.is_empty())

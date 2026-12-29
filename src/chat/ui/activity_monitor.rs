@@ -547,8 +547,7 @@ mod tests {
         assert_eq!(summary.servers_active, 1);
         assert_eq!(summary.terminal, 2);
         assert_eq!(summary.failed, 1);
-        assert!(summary.active_total() + summary.terminal > 0);
-        assert!(summarize(&[]).active_total() == 0);
+        assert_eq!(summarize(&[]).active_total(), 0);
     }
 
     #[test]
@@ -604,7 +603,6 @@ mod tests {
         assert!(progress_bar(&info).is_none());
         let mut inferred = activity(ActivityKind::DevServer, ActivityStatus::Running);
         inferred.confidence = ActivityConfidence::Inferred;
-        assert_eq!(inferred.confidence, ActivityConfidence::Inferred);
         assert!(model_line(&inferred).is_none());
         inferred.model = Some("claude-opus-5-5".to_string());
         assert_eq!(

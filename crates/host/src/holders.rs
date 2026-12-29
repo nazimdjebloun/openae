@@ -36,6 +36,40 @@ pub fn names(holders: &[Holder]) -> Option<String> {
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn holder(name: &str, pid: u32) -> Holder {
+        Holder {
+            name: name.to_owned(),
+            pid,
+        }
+    }
+
+    #[test]
+    fn no_holders_has_no_names() {
+        assert_eq!(names(&[]), None);
+    }
+
+    #[test]
+    fn several_holders_are_joined_in_order() {
+        assert_eq!(
+            names(&[holder("node.exe", 1), holder("cargo.exe", 2)]),
+            Some("cargo.exe and node.exe".to_owned())
+        );
+        assert_eq!(
+            names(&[
+                holder("node.exe", 1),
+                holder("cargo.exe", 2),
+                holder("node.exe", 3),
+                holder("git.exe", 4),
+            ]),
+            Some("cargo.exe, git.exe and node.exe".to_owned())
+        );
+    }
+}
+
 #[cfg(windows)]
 mod system {
     use std::collections::BTreeSet;

@@ -836,3 +836,163 @@ pub struct WorkflowInput {
     /// The choices, for a `choice` input.
     pub options: Vec<String>,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn check_summary_put_failures_first_then_pending_then_success() {
+        assert_eq!(CheckSummary::default().state(), CheckState::None);
+        assert_eq!(
+            CheckSummary {
+                passed: 2,
+                skipped: 1,
+                ..Default::default()
+            }
+            .state(),
+            CheckState::Success
+        );
+        assert_eq!(
+            CheckSummary {
+                passed: 2,
+                pending: 1,
+                ..Default::default()
+            }
+            .state(),
+            CheckState::Pending
+        );
+        assert_eq!(
+            CheckSummary {
+                passed: 2,
+                pending: 1,
+                failed: 1,
+                ..Default::default()
+            }
+            .state(),
+            CheckState::Failure
+        );
+        assert_eq!(
+            CheckSummary {
+                passed: 2,
+                failed: 1,
+                pending: 1,
+                skipped: 3
+            }
+            .total(),
+            7
+        );
+    }
+
+    #[test]
+    fn check_state_maps_statuses_and_conclusions() {
+        for (status, conclusion, expected) in [
+            (
+                RunStatus::Completed,
+                Some(RunConclusion::Success),
+                CheckState::Success,
+            ),
+            (
+                RunStatus::Completed,
+                Some(RunConclusion::Neutral),
+                CheckState::Success,
+            ),
+            (
+                RunStatus::Completed,
+                Some(RunConclusion::Skipped),
+                CheckState::Success,
+            ),
+            (
+                RunStatus::Completed,
+                Some(RunConclusion::Failure),
+                CheckState::Failure,
+            ),
+            (
+                RunStatus::Completed,
+                Some(RunConclusion::TimedOut),
+                CheckState::Failure,
+            ),
+            (
+                RunStatus::Completed,
+                Some(RunConclusion::Cancelled),
+                CheckState::Failure,
+            ),
+            (
+                RunStatus::Completed,
+                Some(RunConclusion::ActionRequired),
+                CheckState::Failure,
+            ),
+            (
+                RunStatus::Completed,
+                Some(RunConclusion::Other),
+                CheckState::Failure,
+            ),
+            (RunStatus::Completed, None, CheckState::Failure),
+            (RunStatus::Queued, None, CheckState::Pending),
+            (RunStatus::Waiting, None, CheckState::Pending),
+            (RunStatus::InProgress, None, CheckState::Pending),
+            (RunStatus::Unknown, None, CheckState::Pending),
+        ] {
+            assert_eq!(
+                check_state(status, conclusion),
+                expected,
+                "{status:?} {conclusion:?}"
+            );
+        }
+    }
+
+    fn check_run(details_url: Option<&str>) -> CheckRun {
+        CheckRun {
+            id: 1,
+            name: "build".to_owned(),
+            status: RunStatus::Completed,
+            conclusion: Some(RunConclusion::Success),
+            started_at: None,
+            completed_at: None,
+            url: None,
+            details_url: details_url.map(str::to_owned),
+            app: None,
+        }
+    }
+
+    #[test]
+    fn a_check_run_finds_its_actions_run_id_in_its_details_url() {
+        assert_eq!(
+            check_run(Some("https://github.com/o/r/actions/runs/123/job/456")).actions_run(),
+            Some(123)
+        );
+        assert_eq!(
+            check_run(Some("https://github.com/o/r/actions/runs/123")).actions_run(),
+            Some(123)
+        );
+        assert_eq!(
+            check_run(Some("https://ci.example.com/build/7")).actions_run(),
+            None
+        );
+        assert_eq!(
+            check_run(Some(
+                "https://github.com/o/r/actions/runs/not-a-number/job/1"
+            ))
+            .actions_run(),
+            None
+        );
+        assert_eq!(check_run(None).actions_run(), None);
+    }
+
+    #[test]
+    fn every_reaction_has_a_distinct_param_and_emoji() {
+        assert_eq!(Reaction::ALL.len(), 8);
+        let params: std::collections::HashSet<&str> = Reaction::ALL
+            .iter()
+            .map(|reaction| reaction.as_param())
+            .collect();
+        let emojis: std::collections::HashSet<&str> = Reaction::ALL
+            .iter()
+            .map(|reaction| reaction.emoji())
+            .collect();
+        assert_eq!(params.len(), 8);
+        assert_eq!(emojis.len(), 8);
+        assert_eq!(Reaction::PlusOne.as_param(), "+1");
+        assert_eq!(Reaction::MinusOne.as_param(), "-1");
+    }
+}

@@ -263,9 +263,11 @@ pub(super) fn header_status(snapshot: &PanelSnapshot, now: i64) -> HeaderStatus 
             .iter()
             .filter(|run| run.phase == crate::chat::store::DelegationPhase::WaitingUser)
             .count();
-        let extra = (count > 1)
-            .then(|| format!(" +{}", count - 1))
-            .unwrap_or_default();
+        let extra = if count > 1 {
+            format!(" +{}", count - 1)
+        } else {
+            String::new()
+        };
         return match run.held.as_ref() {
             Some(agent::events::HeldRequest::Question(_)) => status(
                 &format!("{} has a question{extra}", run.provider_label()),

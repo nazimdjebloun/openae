@@ -527,3 +527,433 @@ fn buttons(ix: usize, line: &Line, can_open: bool, resting: bool, on: &On) -> An
         })
         .into_any_element()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::chat::store::{ChatDoing, FolderChat, FolderChats, HarnessKind};
+
+    fn base() -> Line {
+        Line {
+            path: PathBuf::from("/w/feature"),
+            name: "feature".into(),
+            branch: Some("feature".to_owned()),
+            there: true,
+            ours: true,
+            ..Line::default()
+        }
+    }
+
+    fn word(line: &Line) -> String {
+        line.state().0.to_string()
+    }
+
+    fn chats(working: Vec<HarnessKind>, waiting: Vec<HarnessKind>) -> FolderChats {
+        FolderChats {
+            count: working.len() + waiting.len(),
+            working,
+            waiting,
+            chats: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn count_pluralizes_and_disk_size_formats_megabytes_and_gigabytes() {
+        assert_eq!(count(0, "commit"), "0 commits");
+        assert_eq!(count(1, "commit"), "1 commit");
+        assert_eq!(count(2, "file"), "2 files");
+
+        assert_eq!(disk_size(0), "1 MB");
+        assert_eq!(disk_size(512 * 1024), "1 MB");
+        assert_eq!(disk_size(5 * 1024 * 1024), "5 MB");
+        assert_eq!(disk_size(1024 * 1024 * 1024), "1.0 GB");
+        assert_eq!(disk_size(3 * 512 * 1024 * 1024), "1.5 GB");
+    }
+
+    #[test]
+    fn standing_labels_are_in_pressing_order() {
+        assert_eq!(
+            Standing::ALL.map(Standing::label),
+            ["Needs you", "In progress", "Safe to remove"]
+        );
+        assert_eq!(Standing::NeedsYou.tint(), color::warning());
+        assert_eq!(Standing::InProgress.tint(), color::accent());
+        assert_eq!(Standing::Safe.tint(), color::success());
+    }
+
+    #[test]
+    fn a_clean_unused_worktree_of_ours_is_safe() {
+        let line = base();
+        assert!(line.safe());
+        assert_eq!(line.standing(), Standing::Safe);
+    }
+
+    #[test]
+    fn anything_unfinished_keeps_a_worktree_out_of_safe() {
+        let cases = [
+            (
+                "not ours",
+                Line {
+                    ours: false,
+                    ..base()
+                },
+            ),
+            (
+                "folder gone",
+                Line {
+                    there: false,
+                    ..base()
+                },
+            ),
+            (
+                "locked",
+                Line {
+                    locked: true,
+                    ..base()
+                },
+            ),
+            (
+                "leftover",
+                Line {
+                    leftover: true,
+                    ..base()
+                },
+            ),
+            (
+                "leaving",
+                Line {
+                    leaving: true,
+                    ..base()
+                },
+            ),
+            (
+                "doing",
+                Line {
+                    doing: Some("Removing…".into()),
+                    ..base()
+                },
+            ),
+            (
+                "unread",
+                Line {
+                    unread: Some("Couldn't read it"),
+                    ..base()
+                },
+            ),
+            (
+                "changed",
+                Line {
+                    changed: 1,
+                    ..base()
+                },
+            ),
+            (
+                "own commits",
+                Line {
+                    own_commits: 3,
+                    ..base()
+                },
+            ),
+            (
+                "agent working",
+                Line {
+                    chats: chats(vec![HarnessKind::Claude], vec![]),
+                    ..base()
+                },
+            ),
+            (
+                "agent waiting",
+                Line {
+                    chats: chats(vec![], vec![HarnessKind::Codex]),
+                    ..base()
+                },
+            ),
+        ];
+        for (what, line) in cases {
+            assert!(!line.safe(), "{what}");
+        }
+        // A merged PR saves what would otherwise be work of its own.
+        let merged = Line {
+            own_commits: 3,
+            pull: Some((4, PrState::Merged)),
+            ..base()
+        };
+        assert!(merged.safe());
+        assert_eq!(merged.standing(), Standing::Safe);
+    }
+
+    #[test]
+    fn standing_sorts_broken_waiting_and_busy_worktrees() {
+        assert_eq!(
+            Line {
+                there: false,
+                ..base()
+            }
+            .standing(),
+            Standing::NeedsYou
+        );
+        assert_eq!(
+            Line {
+                leftover: true,
+                ..base()
+            }
+            .standing(),
+            Standing::NeedsYou
+        );
+        assert_eq!(
+            Line {
+                repo_gone: true,
+                ..base()
+            }
+            .standing(),
+            Standing::NeedsYou
+        );
+        assert_eq!(
+            Line {
+                chats: chats(vec![], vec![HarnessKind::OpenCode]),
+                ..base()
+            }
+            .standing(),
+            Standing::NeedsYou
+        );
+        // An agent's own work or a running task isn't waiting for the user.
+        assert_eq!(
+            Line {
+                changed: 2,
+                ..base()
+            }
+            .standing(),
+            Standing::InProgress
+        );
+        assert_eq!(
+            Line {
+                doing: Some("Removing…".into()),
+                chats: chats(vec![], vec![HarnessKind::Claude]),
+                ..base()
+            }
+            .standing(),
+            Standing::InProgress
+        );
+        // A folder on its way out stays in progress, even when broken.
+        assert_eq!(
+            Line {
+                leaving: true,
+                there: false,
+                ..base()
+            }
+            .standing(),
+            Standing::InProgress
+        );
+    }
+
+    #[test]
+    fn state_words_explain_the_most_pressing_thing() {
+        assert_eq!(
+            word(&Line {
+                doing: Some("Removing…".into()),
+                there: false,
+                ..base()
+            }),
+            "Removing…"
+        );
+        assert_eq!(
+            word(&Line {
+                there: false,
+                ..base()
+            }),
+            "Its folder is gone"
+        );
+        assert_eq!(
+            word(&Line {
+                leaving: true,
+                ..base()
+            }),
+            "Goes once no program uses its folder"
+        );
+        assert_eq!(
+            word(&Line {
+                leftover: true,
+                ..base()
+            }),
+            "Git let go of it, but its folder was left behind"
+        );
+        assert_eq!(
+            word(&Line {
+                repo_gone: true,
+                ..base()
+            }),
+            "Its repository is gone"
+        );
+        assert_eq!(
+            word(&Line {
+                chats: chats(vec![], vec![HarnessKind::Claude]),
+                ..base()
+            }),
+            "Claude is waiting for you"
+        );
+        assert_eq!(
+            word(&Line {
+                chats: chats(vec![], vec![HarnessKind::Claude, HarnessKind::Codex]),
+                ..base()
+            }),
+            "2 agents are waiting for you"
+        );
+        assert_eq!(
+            word(&Line {
+                chats: chats(vec![HarnessKind::OpenCode], vec![]),
+                ..base()
+            }),
+            "OpenCode is working"
+        );
+        assert_eq!(
+            word(&Line {
+                chats: chats(vec![HarnessKind::OpenCode, HarnessKind::Codex], vec![]),
+                ..base()
+            }),
+            "2 agents are working"
+        );
+        assert_eq!(
+            word(&Line {
+                unread: Some("This folder can't be read"),
+                ..base()
+            }),
+            "This folder can't be read"
+        );
+    }
+
+    #[test]
+    fn state_words_count_uncommitted_files_and_commits_only_here() {
+        assert_eq!(
+            word(&Line {
+                changed: 1,
+                ..base()
+            }),
+            "1 file not committed"
+        );
+        assert_eq!(
+            word(&Line {
+                changed: 2,
+                own_commits: 1,
+                ..base()
+            }),
+            "2 files not committed, 1 commit only here"
+        );
+        assert_eq!(
+            word(&Line {
+                own_commits: 2,
+                ..base()
+            }),
+            "2 commits only here"
+        );
+        // The main checkout's own commits aren't work of its own.
+        assert_eq!(
+            word(&Line {
+                own_commits: 5,
+                is_main: true,
+                ..base()
+            }),
+            "Nothing uncommitted"
+        );
+        assert_eq!(
+            word(&Line {
+                is_main: true,
+                ..base()
+            }),
+            "Nothing uncommitted"
+        );
+        assert_eq!(word(&base()), "No work of its own");
+        assert_eq!(
+            word(&Line {
+                pull: Some((7, PrState::Merged)),
+                own_commits: 2,
+                ..base()
+            }),
+            "Merged, so all of its work is saved"
+        );
+        assert_eq!(
+            word(&Line {
+                pull: Some((7, PrState::Open)),
+                ..base()
+            }),
+            "In review"
+        );
+        assert_eq!(
+            word(&Line {
+                pull: Some((7, PrState::Closed)),
+                ..base()
+            }),
+            "No work of its own"
+        );
+    }
+
+    #[test]
+    fn state_tint_shows_safe_work_green_and_other_things_quieter() {
+        assert_eq!(base().state().1, color::success());
+        assert_eq!(
+            Line {
+                changed: 1,
+                ..base()
+            }
+            .state()
+            .1,
+            color::warning()
+        );
+        assert_eq!(
+            Line {
+                chats: chats(vec![], vec![]),
+                ..base()
+            }
+            .state()
+            .1,
+            color::success()
+        );
+    }
+
+    #[test]
+    fn the_branch_only_shows_when_it_adds_something() {
+        // Non-main folder named after its own branch: no duplicate label.
+        assert_eq!(base().branch_shown(), None);
+        assert_eq!(
+            Line {
+                branch: Some("release".into()),
+                ..base()
+            }
+            .branch_shown(),
+            Some("release".into())
+        );
+        // The main folder shows its branch even when the name matches.
+        assert_eq!(
+            Line {
+                is_main: true,
+                branch: Some("feature".into()),
+                ..base()
+            }
+            .branch_shown(),
+            Some("feature".into())
+        );
+        assert_eq!(
+            Line {
+                branch: None,
+                ..base()
+            }
+            .branch_shown(),
+            None
+        );
+        // A chat list doesn't change what is shown for an empty list.
+        let one = FolderChat {
+            id: "c1".into(),
+            title: "Chat".into(),
+            doing: ChatDoing::Nothing,
+        };
+        let with_chat = Line {
+            chats: FolderChats {
+                count: 1,
+                working: vec![],
+                waiting: vec![],
+                chats: vec![one],
+            },
+            ..base()
+        };
+        assert_eq!(with_chat.branch_shown(), None);
+    }
+}

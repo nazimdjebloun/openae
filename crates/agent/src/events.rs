@@ -966,33 +966,29 @@ fn self_mode_for_access(
     modes: &[AgentKindRef],
     access: Option<ModeAccess>,
 ) -> Option<&AgentKindRef> {
-    let Some(mode) = modes.first() else {
-        return None;
+    let mode = modes.first()?;
+    let Some(access) = access else {
+        return Some(mode);
     };
-    {
-        let Some(access) = access else {
-            return Some(mode);
-        };
-        // Agents whose permissions the user configured themselves are left to
-        // that configuration; only a read-only choice is carried over.
-        // The same goes for a provider that allows everything to begin with:
-        // it has no way to ask first, and read-only would be a different
-        // choice.
-        if matches!(mode.access, None | Some(ModeAccess::Full)) && access > ModeAccess::ReadOnly {
-            return Some(mode);
-        }
-        let mut best: Option<&AgentKindRef> = None;
-        for candidate in modes {
-            let Some(allows) = candidate.access else {
-                continue;
-            };
-            // The first of equals wins: it is the provider's own order.
-            if allows <= access && best.is_none_or(|best| best.access < Some(allows)) {
-                best = Some(candidate);
-            }
-        }
-        best.or(Some(mode))
+    // Agents whose permissions the user configured themselves are left to
+    // that configuration; only a read-only choice is carried over.
+    // The same goes for a provider that allows everything to begin with:
+    // it has no way to ask first, and read-only would be a different
+    // choice.
+    if matches!(mode.access, None | Some(ModeAccess::Full)) && access > ModeAccess::ReadOnly {
+        return Some(mode);
     }
+    let mut best: Option<&AgentKindRef> = None;
+    for candidate in modes {
+        let Some(allows) = candidate.access else {
+            continue;
+        };
+        // The first of equals wins: it is the provider's own order.
+        if allows <= access && best.is_none_or(|best| best.access < Some(allows)) {
+            best = Some(candidate);
+        }
+    }
+    best.or(Some(mode))
 }
 
 #[cfg(test)]

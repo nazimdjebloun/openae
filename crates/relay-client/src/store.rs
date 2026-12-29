@@ -66,3 +66,35 @@ pub fn delete(relay: &str) -> Result<(), String> {
         Err(error) => Err(format!("couldn't remove the relay sign-in: {error}")),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn debug_output_never_prints_the_refresh_token() {
+        let credentials = Credentials {
+            refresh_token: "secret-refresh".to_owned(),
+            login: "octocat".to_owned(),
+            user_id: 7,
+        };
+        let shown = format!("{credentials:?}");
+        assert!(!shown.contains("secret-refresh"), "{shown}");
+        assert!(shown.contains("octocat"), "{shown}");
+        assert!(shown.contains('7'), "{shown}");
+    }
+
+    #[test]
+    fn credentials_round_trip_through_json() {
+        let credentials = Credentials {
+            refresh_token: "refresh".to_owned(),
+            login: "octocat".to_owned(),
+            user_id: 7,
+        };
+        let text = serde_json::to_string(&credentials).expect("json");
+        let back: Credentials = serde_json::from_str(&text).expect("back");
+        assert_eq!(back.refresh_token, credentials.refresh_token);
+        assert_eq!(back.login, credentials.login);
+        assert_eq!(back.user_id, credentials.user_id);
+    }
+}

@@ -14,9 +14,9 @@
 //! [`OpenCodeHarness::attach`] (via the [`Harness`] trait) observes the
 //! same session again later, replaying its history with `transcript`.
 //!
-//! The wire work is split by concern: [`events`] maps the event stream,
-//! [`data`] reads the session and transcript payloads, [`own_tools`] offers
-//! openAE's own tools, and [`wire`] holds the small JSON helpers they share.
+//! The wire work is split by concern: `events` maps the event stream,
+//! `data` reads the session and transcript payloads, `own_tools` offers
+//! openAE's own tools, and `wire` holds the small JSON helpers they share.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;

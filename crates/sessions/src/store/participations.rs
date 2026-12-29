@@ -160,6 +160,7 @@ impl SessionStore {
 
     /// Records (or refreshes) one provider's native session for a
     /// conversation.
+    #[allow(clippy::too_many_arguments)]
     pub fn ensure_participation(
         &self,
         conversation_id: &str,

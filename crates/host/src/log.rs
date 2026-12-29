@@ -3,7 +3,7 @@
 //! A release build has no console, so a failure that is only printed is
 //! lost. Everything worth knowing afterwards goes through here: one line per
 //! entry, in `openae.log` beside openAE's other files, with the previous file kept
-//! once it grows past [`MAX_BYTES`]. Entries hold what failed and why; they
+//! once it grows past `MAX_BYTES`. Entries hold what failed and why; they
 //! never hold prompts, replies, file contents or tokens.
 
 use std::fmt::Display;

@@ -302,3 +302,112 @@ impl Hub {
         self.kick_where(code, |_| true)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashSet;
+
+    fn user(id: u64) -> User {
+        User {
+            id,
+            login: format!("user{id}"),
+        }
+    }
+
+    fn event(repo: u64) -> Event {
+        Event {
+            message_id: "m1".to_owned(),
+            event_id: "e1".to_owned(),
+            event_type: "push".to_owned(),
+            action: None,
+            repo: RepoRef {
+                host: "github.com".to_owned(),
+                id: repo,
+            },
+            resources: Vec::new(),
+            occurred_at: 0,
+        }
+    }
+
+    fn hub(max: usize, per_user: usize, queue: usize) -> Arc<Hub> {
+        Hub::new(
+            "github.com".to_owned(),
+            max,
+            per_user,
+            queue,
+            Arc::new(Metrics::default()),
+        )
+    }
+
+    #[test]
+    fn connections_receive_events_only_for_watched_repos() {
+        let hub = hub(10, 4, 8);
+        let mut conn = hub.join(user(1), "s1".to_owned()).expect("join");
+        assert_eq!(hub.route(&event(7)), 0);
+        hub.watch(conn.id, HashSet::from([7]));
+        assert_eq!(hub.watchers(7).len(), 1);
+        assert_eq!(hub.route(&event(7)), 1);
+        match conn.receiver.try_recv().expect("event") {
+            ServerMessage::Event(event) => assert_eq!(event.repo.id, 7),
+            other => panic!("unexpected message: {other:?}"),
+        }
+        assert_eq!(hub.route(&event(8)), 0);
+        hub.revoke(conn.id, 7);
+        match conn.receiver.try_recv().expect("revoked") {
+            ServerMessage::Revoked { repo } => assert_eq!(repo.id, 7),
+            other => panic!("unexpected message: {other:?}"),
+        }
+        assert!(hub.watchers(7).is_empty());
+        drop(conn);
+        assert!(hub.all_watches().is_empty());
+    }
+
+    #[test]
+    fn global_and_per_user_connection_limits_are_enforced() {
+        let hub = hub(2, 1, 8);
+        let first = hub.join(user(1), "s1".to_owned()).expect("first");
+        assert!(matches!(
+            hub.join(user(1), "s2".to_owned()),
+            Err(CloseCode::Overloaded)
+        ));
+        let second = hub.join(user(2), "s3".to_owned()).expect("second");
+        assert!(matches!(
+            hub.join(user(3), "s4".to_owned()),
+            Err(CloseCode::Overloaded)
+        ));
+        drop(first);
+        assert!(hub.join(user(1), "s5".to_owned()).is_ok());
+        drop(second);
+    }
+
+    #[test]
+    fn kicking_marks_the_connection_and_wakes_it() {
+        let hub = hub(10, 4, 8);
+        let a = hub.join(user(1), "s1".to_owned()).expect("a");
+        let b = hub.join(user(1), "s2".to_owned()).expect("b");
+        let c = hub.join(user(2), "s3".to_owned()).expect("c");
+        assert_eq!(hub.kick_user(1, CloseCode::AuthRevoked), 2);
+        assert_eq!(hub.kicked(a.id), Some(CloseCode::AuthRevoked));
+        assert_eq!(hub.kicked(b.id), Some(CloseCode::AuthRevoked));
+        assert_eq!(hub.kicked(c.id), None);
+        assert_eq!(hub.kick_session("s3", CloseCode::Shutdown), 1);
+        assert_eq!(hub.kicked(c.id), Some(CloseCode::Shutdown));
+        drop((a, b, c));
+    }
+
+    #[test]
+    fn a_full_queue_marks_the_repo_lagged_once() {
+        let metrics = Arc::new(Metrics::default());
+        let hub = Hub::new("github.com".to_owned(), 10, 4, 8, metrics);
+        let conn = hub.join(user(1), "s1".to_owned()).expect("join");
+        hub.watch(conn.id, HashSet::from([7]));
+        for _ in 0..8 {
+            assert_eq!(hub.route(&event(7)), 1);
+        }
+        assert_eq!(hub.route(&event(7)), 0);
+        assert_eq!(hub.take_lagged(conn.id).len(), 1);
+        assert!(hub.take_lagged(conn.id).is_empty());
+        assert_eq!(conn.receiver.len(), 8);
+    }
+}

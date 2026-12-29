@@ -135,3 +135,52 @@ fn without_escapes(text: &str) -> String {
     }
     plain
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn said(success: bool, stdout: &str, stderr: &str) -> Said {
+        Said {
+            success,
+            stdout: stdout.to_owned(),
+            stderr: stderr.to_owned(),
+        }
+    }
+
+    #[test]
+    fn last_words_use_stderr_when_there_is_any() {
+        let out = said(false, "stdout line", "error one\nerror two\n");
+        assert_eq!(out.last_words(), "error one error two");
+    }
+
+    #[test]
+    fn last_words_fallback_to_stdout_and_keep_only_the_end() {
+        let out = said(true, "one\ntwo\nthree\nfour\nfive\n", "   \n");
+        assert_eq!(out.last_words(), "two three four five");
+    }
+
+    #[test]
+    fn last_words_drop_box_drawing_and_blank_lines() {
+        let out = said(false, "", "╭────────╮\n│ failed │\n╰────────╯\n");
+        let words = out.last_words();
+        assert!(words.contains("failed"), "{words}");
+        assert!(words.is_ascii(), "{words}");
+
+        assert_eq!(said(false, "", "").last_words(), "it printed nothing.");
+        assert_eq!(said(false, "", "\n\n").last_words(), "it printed nothing.");
+    }
+
+    #[test]
+    fn terminal_escapes_are_dropped_and_carriage_returns_break_lines() {
+        assert_eq!(without_escapes("\u{1b}[32mgreen\u{1b}[0m"), "green");
+        assert_eq!(
+            without_escapes("progress 10%\rprogress 100%"),
+            "progress 10%\nprogress 100%"
+        );
+        assert_eq!(without_escapes("plain text"), "plain text");
+        // An unfinished escape at the end doesn't panic.
+        assert_eq!(without_escapes("tail\u{1b}["), "tail");
+        assert_eq!(without_escapes("tail\u{1b}"), "tail");
+    }
+}

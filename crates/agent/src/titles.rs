@@ -28,7 +28,7 @@ pub fn is_marked(title: &str) -> bool {
     title.trim_start().starts_with(MARK)
 }
 
-/// A title of at most [`LONGEST`] characters; the mark doesn't count, so a
+/// A title of at most `LONGEST` characters; the mark doesn't count, so a
 /// title comes back from the agent as it was given.
 #[must_use]
 pub fn short(title: &str) -> String {

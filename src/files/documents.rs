@@ -113,3 +113,23 @@ impl Documents {
         self.loads.insert(id, task);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn on_disk_events_match_the_files_a_view_shows() {
+        let a = PathBuf::from("/p/a.txt");
+        let b = PathBuf::from("/p/b.txt");
+        let changed = DocumentEvent::OnDisk(Some(vec![a.clone(), b.clone()].into()));
+        assert!(changed.on_disk(|path| path == b.as_path()));
+        assert!(!changed.on_disk(|path| path == Path::new("/p/other.txt")));
+
+        let all = DocumentEvent::OnDisk(None);
+        assert!(all.on_disk(|_| false));
+
+        let empty = DocumentEvent::OnDisk(Some(Vec::new().into()));
+        assert!(!empty.on_disk(|_| true));
+    }
+}

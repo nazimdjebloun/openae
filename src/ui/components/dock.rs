@@ -306,6 +306,7 @@ impl OpenAeDockSkin {
     /// The tab for the panel at `ix`: click to show it, middle-click or its
     /// close button to close it, right-click for its menu, drag it to move it, or drop another tab on
     /// it to put that one in front.
+    #[allow(clippy::too_many_arguments)]
     fn render_tab(
         &self,
         group: &Rc<TabGroupContext>,

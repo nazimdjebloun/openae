@@ -320,3 +320,159 @@ fn put(file: &Path, words: &str) -> io::Result<()> {
     fs::write(&whole, words)?;
     fs::rename(whole, file)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use assert_fs::TempDir;
+
+    fn data() -> TempDir {
+        let dir = TempDir::new().expect("temp dir");
+        fs::create_dir_all(dir.path().join(FOLDER)).expect("running folder");
+        dir
+    }
+
+    #[test]
+    fn wishes_round_trip_appended_when_the_folder_has_anything() {
+        let folder = Some(PathBuf::from("/home/me/my\nproject"));
+        let wishes = [
+            Wish::Open {
+                build: "123-456".to_owned(),
+                folder: folder.clone(),
+            },
+            Wish::Open {
+                build: "123-456".to_owned(),
+                folder: None,
+            },
+            Wish::Show { folder },
+            Wish::Show { folder: None },
+            Wish::Close,
+        ];
+        for wish in wishes {
+            assert_eq!(Wish::read(&wish.write()), Some(wish));
+        }
+    }
+
+    #[test]
+    fn malformed_wishes_are_refused() {
+        for text in ["", "open", "open\n123", "bogus\n", "show", "close"] {
+            assert_eq!(Wish::read(text), None, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn answers_round_trip_and_keep_their_text() {
+        let answers = [
+            Answer::Shown,
+            Answer::OtherBuild {
+                ends: String::new(),
+            },
+            Answer::OtherBuild {
+                ends: "two chats and an agent".to_owned(),
+            },
+            Answer::OtherBuild {
+                ends: "first line\nsecond line".to_owned(),
+            },
+            Answer::Ending,
+        ];
+        for answer in answers {
+            assert_eq!(Answer::read(&answer.write()), Some(answer));
+        }
+        for text in ["", "shown", "other", "ending", "bogus\n"] {
+            assert_eq!(Answer::read(text), None, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn only_one_seat_can_be_taken_until_it_is_dropped() {
+        let dir = data();
+        let one = Seat::take(dir.path()).expect("first").expect("free");
+        assert!(Seat::take(dir.path()).expect("second").is_none());
+        drop(one);
+        assert!(Seat::take(dir.path()).expect("third").is_some());
+    }
+
+    #[test]
+    fn wishes_arrive_removed_and_answerable() {
+        let dir = data();
+        let seat = Seat::take(dir.path()).expect("seat").expect("free");
+        let file = seat.folder().join("123-1.ask");
+        put(&file, &Wish::Close.write()).expect("write wish");
+        let asked = seat.wishes();
+        assert_eq!(asked.len(), 1);
+        assert_eq!(asked[0].wish, Wish::Close);
+        assert!(!file.exists());
+
+        asked[0].answer(&Answer::Shown).expect("answer");
+        let answer = seat.folder().join("123-1.answer");
+        assert_eq!(fs::read_to_string(answer).expect("answer file"), "shown\n");
+    }
+
+    #[test]
+    fn invalid_wish_files_are_removed() {
+        let dir = data();
+        let seat = Seat::take(dir.path()).expect("seat").expect("free");
+        let file = seat.folder().join("123-2.ask");
+        fs::write(&file, "not a wish").expect("write");
+        assert!(seat.wishes().is_empty());
+        assert!(!file.exists());
+    }
+
+    #[test]
+    fn asking_when_nobody_runs_takes_the_free_seat() {
+        let dir = data();
+        let reply = ask(dir.path(), &Wish::Close, Duration::from_millis(200)).expect("ask");
+        assert!(matches!(reply, Reply::Free(_)), "got {reply:?}");
+    }
+
+    #[test]
+    fn asking_a_running_instance_waits_for_its_answer() {
+        let dir = data();
+        let seat = Seat::take(dir.path()).expect("seat").expect("free");
+        let path = dir.path().to_path_buf();
+        let asker = std::thread::spawn(move || {
+            ask(&path, &Wish::Show { folder: None }, Duration::from_secs(2))
+        });
+        let until = Instant::now() + Duration::from_secs(2);
+        let asked = loop {
+            let mut wishes = seat.wishes();
+            if let Some(asked) = wishes.pop() {
+                break asked;
+            }
+            assert!(Instant::now() < until, "the wish never arrived");
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        asked.answer(&Answer::Shown).expect("answer");
+        let reply = asker.join().expect("join").expect("ask");
+        assert!(
+            matches!(reply, Reply::Answer(Answer::Shown)),
+            "got {reply:?}"
+        );
+    }
+
+    #[test]
+    fn waiting_returns_when_the_seat_is_free_or_time_runs_out() {
+        let dir = data();
+        assert!(
+            wait(dir.path(), Duration::from_millis(50))
+                .expect("wait")
+                .is_some()
+        );
+        let seat = Seat::take(dir.path()).expect("seat").expect("free");
+        assert!(
+            wait(dir.path(), Duration::from_millis(50))
+                .expect("wait")
+                .is_none()
+        );
+        drop(seat);
+    }
+
+    #[test]
+    fn the_build_stamp_is_stable_and_not_empty() {
+        let one = build().expect("build");
+        let two = build().expect("build");
+        assert_eq!(one, two);
+        assert!(one.contains('-'), "{one}");
+        assert!(one.chars().all(|c| c.is_ascii_digit() || c == '-'), "{one}");
+    }
+}

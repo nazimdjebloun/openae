@@ -141,7 +141,7 @@ mod tests {
         let frame = image.as_bytes(0).expect("pixels");
         assert_eq!(image.size(0).width.0, 240);
         assert_eq!(image.size(0).height.0, 36);
-        assert!(frame.chunks_exact(4).any(|pixel| pixel[3] > 0));
+        assert!(frame.as_chunks::<4>().0.iter().any(|pixel| pixel[3] > 0));
         // The middle carries the blur; the outer corners stay nearly clear.
         let center = ((18 * 240 + 120) * 4) + 3;
         assert!(frame[center] > 20);

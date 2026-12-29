@@ -389,15 +389,15 @@ impl Workspace {
             cx.subscribe_in(&tree, window, |this, _, event, window, cx| match event {
                 FileTreeEvent::OpenFile(path) => this.open_file(path, window, cx),
                 FileTreeEvent::OpenBeside(path) => {
-                    this.open_file_split(&path, None, window, cx);
+                    this.open_file_split(path, None, window, cx);
                 }
                 FileTreeEvent::OpenDiff(path) => {
                     this.open_diff(DiffTarget::new(path, DiffSource::Head), window, cx);
                 }
                 FileTreeEvent::FileHistory(path) => this.open_file_history(path, window, cx),
-                FileTreeEvent::OpenWithSystem(path) => cx.open_with_system(&path),
+                FileTreeEvent::OpenWithSystem(path) => cx.open_with_system(path),
                 FileTreeEvent::RevealInFileManager(path) => {
-                    project_switching::reveal_in_file_manager(&path);
+                    project_switching::reveal_in_file_manager(path);
                 }
                 FileTreeEvent::ExpandedChanged => this.schedule_save(cx),
             });

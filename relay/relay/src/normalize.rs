@@ -321,3 +321,406 @@ pub fn normalize(event: &str, body: &[u8]) -> Result<Normalized, NormalizeError>
         access,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn normalize_value(event: &str, body: serde_json::Value) -> Result<Normalized, NormalizeError> {
+        normalize(event, &serde_json::to_vec(&body).expect("json"))
+    }
+
+    fn sha() -> String {
+        "a".repeat(40)
+    }
+
+    #[test]
+    fn unhandled_events_are_refused() {
+        let error = normalize("ping", b"{}").expect_err("unhandled");
+        assert!(
+            matches!(error, NormalizeError::Unhandled(ref event) if event == "ping"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn malformed_or_incomplete_payloads_are_refused() {
+        let error = normalize("push", b"not json").expect_err("malformed");
+        assert!(matches!(error, NormalizeError::Malformed { ref event, .. } if event == "push"));
+
+        let error = normalize_value("push", json!({})).expect_err("no repo");
+        assert!(
+            matches!(error, NormalizeError::Malformed { ref event, ref reason } if event == "push" && reason == "no repository"),
+            "{error}"
+        );
+
+        let error = normalize_value("pull_request", json!({"repository": {"id": 1}}))
+            .expect_err("no pull request");
+        assert!(
+            matches!(error, NormalizeError::Malformed { ref reason, .. } if reason == "no pull_request")
+        );
+    }
+
+    #[test]
+    fn a_push_reads_pull_requests_and_runs() {
+        let out = normalize_value("push", json!({"repository": {"id": 10}})).expect("normalized");
+        assert_eq!(out.repo, Some(10));
+        assert_eq!(out.resources, [Resource::PullRequests, Resource::Runs]);
+        assert!(out.access.is_empty());
+    }
+
+    #[test]
+    fn create_and_delete_only_read_pull_requests() {
+        for event in ["create", "delete"] {
+            let out =
+                normalize_value(event, json!({"repository": {"id": 10}})).expect("normalized");
+            assert_eq!(out.resources, [Resource::PullRequests], "{event}");
+        }
+    }
+
+    #[test]
+    fn a_synchronized_pull_request_reads_both_the_list_and_its_checks() {
+        let out = normalize_value(
+            "pull_request",
+            json!({
+                "action": "synchronize",
+                "repository": {"id": 10},
+                "pull_request": {"number": 3, "head": {"sha": sha()}},
+            }),
+        )
+        .expect("normalized");
+        assert_eq!(out.action.as_deref(), Some("synchronize"));
+        assert_eq!(
+            out.resources,
+            [
+                Resource::PullRequests,
+                Resource::PullRequest { number: 3 },
+                Resource::Checks { sha: sha() },
+            ]
+        );
+    }
+
+    #[test]
+    fn an_unsynchronized_pull_request_needs_no_checks() {
+        let out = normalize_value(
+            "pull_request",
+            json!({
+                "action": "opened",
+                "repository": {"id": 10},
+                "pull_request": {"number": 3, "head": {"sha": sha()}},
+            }),
+        )
+        .expect("normalized");
+        assert_eq!(
+            out.resources,
+            [Resource::PullRequests, Resource::PullRequest { number: 3 }]
+        );
+    }
+
+    #[test]
+    fn a_bad_commit_id_in_a_webhook_is_refused() {
+        let error = normalize_value(
+            "pull_request",
+            json!({
+                "action": "synchronize",
+                "repository": {"id": 10},
+                "pull_request": {"number": 3, "head": {"sha": "not-a-sha"}},
+            }),
+        )
+        .expect_err("bad sha");
+        assert!(
+            matches!(error, NormalizeError::Malformed { ref reason, .. } if reason == "bad commit id")
+        );
+    }
+
+    #[test]
+    fn review_events_read_the_pull_request() {
+        for event in [
+            "pull_request_review",
+            "pull_request_review_comment",
+            "pull_request_review_thread",
+        ] {
+            let out = normalize_value(
+                event,
+                json!({"repository": {"id": 10}, "pull_request": {"number": 7}}),
+            )
+            .expect("normalized");
+            assert_eq!(
+                out.resources,
+                [Resource::PullRequest { number: 7 }],
+                "{event}"
+            );
+        }
+    }
+
+    #[test]
+    fn issues_read_the_list_and_the_issue() {
+        let out = normalize_value(
+            "issues",
+            json!({"repository": {"id": 10}, "issue": {"number": 5}}),
+        )
+        .expect("normalized");
+        assert_eq!(
+            out.resources,
+            [Resource::Issues, Resource::Issue { number: 5 }]
+        );
+
+        let error =
+            normalize_value("issues", json!({"repository": {"id": 10}})).expect_err("no issue");
+        assert!(
+            matches!(error, NormalizeError::Malformed { ref reason, .. } if reason == "no issue")
+        );
+    }
+
+    #[test]
+    fn issue_comments_tell_pull_requests_from_issues() {
+        let pull = normalize_value(
+            "issue_comment",
+            json!({
+                "repository": {"id": 10},
+                "issue": {"number": 8, "pull_request": {}},
+            }),
+        )
+        .expect("normalized");
+        assert_eq!(
+            pull.resources,
+            [Resource::PullRequests, Resource::PullRequest { number: 8 }]
+        );
+
+        let issue = normalize_value(
+            "issue_comment",
+            json!({
+                "repository": {"id": 10},
+                "issue": {"number": 8, "pull_request": null},
+            }),
+        )
+        .expect("normalized");
+        assert_eq!(
+            issue.resources,
+            [Resource::Issues, Resource::Issue { number: 8 }]
+        );
+    }
+
+    #[test]
+    fn workflow_runs_read_the_run_its_checks_and_its_pull_requests() {
+        let out = normalize_value(
+            "workflow_run",
+            json!({
+                "repository": {"id": 10},
+                "workflow_run": {
+                    "id": 55,
+                    "head_sha": sha(),
+                    "pull_requests": [{"number": 3}, {"number": 3}, {"number": 4}],
+                },
+            }),
+        )
+        .expect("normalized");
+        assert_eq!(
+            out.resources,
+            [
+                Resource::Runs,
+                Resource::Run { id: 55 },
+                Resource::Checks { sha: sha() },
+                Resource::PullRequest { number: 3 },
+                Resource::PullRequest { number: 4 },
+            ]
+        );
+    }
+
+    #[test]
+    fn workflow_jobs_read_the_run_and_its_checks() {
+        let out = normalize_value(
+            "workflow_job",
+            json!({
+                "repository": {"id": 10},
+                "workflow_job": {"run_id": 55, "head_sha": sha()},
+            }),
+        )
+        .expect("normalized");
+        assert_eq!(
+            out.resources,
+            [
+                Resource::Runs,
+                Resource::Run { id: 55 },
+                Resource::Checks { sha: sha() },
+            ]
+        );
+    }
+
+    #[test]
+    fn check_events_read_the_checks_and_their_pull_requests() {
+        for (event, field) in [("check_run", "check_run"), ("check_suite", "check_suite")] {
+            let out = normalize_value(
+                event,
+                json!({
+                    "repository": {"id": 10},
+                    field: {"head_sha": sha(), "pull_requests": [{"number": 12}]},
+                }),
+            )
+            .expect("normalized");
+            assert_eq!(
+                out.resources,
+                [
+                    Resource::Checks { sha: sha() },
+                    Resource::PullRequest { number: 12 }
+                ],
+                "{event}"
+            );
+        }
+        let error = normalize_value(
+            "check_run",
+            json!({"repository": {"id": 10}, "check_suite": {"head_sha": sha()}}),
+        )
+        .expect_err("no check");
+        assert!(
+            matches!(error, NormalizeError::Malformed { ref reason, .. } if reason == "no check")
+        );
+    }
+
+    #[test]
+    fn status_events_read_their_commit() {
+        let out = normalize_value("status", json!({"repository": {"id": 10}, "sha": sha()}))
+            .expect("normalized");
+        assert_eq!(out.resources, [Resource::Checks { sha: sha() }]);
+
+        let error =
+            normalize_value("status", json!({"repository": {"id": 10}})).expect_err("no sha");
+        assert!(
+            matches!(error, NormalizeError::Malformed { ref reason, .. } if reason == "no sha")
+        );
+    }
+
+    #[test]
+    fn too_many_resources_collapse_to_everything() {
+        let pull_requests: Vec<_> = (1..=17).map(|number| json!({"number": number})).collect();
+        let out = normalize_value(
+            "workflow_run",
+            json!({
+                "repository": {"id": 10},
+                "workflow_run": {
+                    "id": 55,
+                    "head_sha": sha(),
+                    "pull_requests": pull_requests,
+                },
+            }),
+        )
+        .expect("normalized");
+        assert_eq!(out.resources, [Resource::Everything]);
+    }
+
+    #[test]
+    fn repository_events_read_the_repo_and_note_access_changes() {
+        for action in [
+            "privatized",
+            "publicized",
+            "deleted",
+            "transferred",
+            "archived",
+        ] {
+            let out = normalize_value(
+                "repository",
+                json!({"action": action, "repository": {"id": 10}}),
+            )
+            .expect("normalized");
+            assert_eq!(out.resources, [Resource::Repository], "{action}");
+            assert_eq!(out.access, [AccessChange::Repo(10)], "{action}");
+        }
+        let out = normalize_value(
+            "repository",
+            json!({"action": "created", "repository": {"id": 10}}),
+        )
+        .expect("normalized");
+        assert_eq!(out.resources, [Resource::Repository]);
+        assert!(out.access.is_empty());
+    }
+
+    #[test]
+    fn membership_changes_only_note_access() {
+        for event in ["member", "team_add"] {
+            let out =
+                normalize_value(event, json!({"repository": {"id": 10}})).expect("normalized");
+            assert!(out.resources.is_empty(), "{event}");
+            assert_eq!(out.access, [AccessChange::Repo(10)], "{event}");
+        }
+    }
+
+    #[test]
+    fn installation_changes_note_the_installation_and_its_repositories() {
+        let out = normalize_value(
+            "installation",
+            json!({
+                "action": "deleted",
+                "installation": {"id": 7},
+                "repositories": [{"id": 10}, {"id": 11}],
+            }),
+        )
+        .expect("normalized");
+        assert_eq!(
+            out.access,
+            [
+                AccessChange::Installation(7),
+                AccessChange::Repo(10),
+                AccessChange::Repo(11),
+            ]
+        );
+        assert!(out.resources.is_empty());
+
+        let created = normalize_value(
+            "installation",
+            json!({
+                "action": "created",
+                "installation": {"id": 7},
+                "repositories": [{"id": 10}],
+            }),
+        )
+        .expect("normalized");
+        assert!(created.access.is_empty());
+
+        let error = normalize_value("installation", json!({"action": "deleted"}))
+            .expect_err("no installation");
+        assert!(
+            matches!(error, NormalizeError::Malformed { ref reason, .. } if reason == "no installation")
+        );
+    }
+
+    #[test]
+    fn repository_removals_note_the_installation_and_repos() {
+        let out = normalize_value(
+            "installation_repositories",
+            json!({
+                "installation": {"id": 7},
+                "repositories_removed": [{"id": 10}],
+            }),
+        )
+        .expect("normalized");
+        assert_eq!(
+            out.access,
+            [AccessChange::Installation(7), AccessChange::Repo(10)]
+        );
+    }
+
+    #[test]
+    fn app_authorization_revocation_notes_the_user() {
+        let out = normalize_value(
+            "github_app_authorization",
+            json!({"action": "revoked", "sender": {"id": 99}}),
+        )
+        .expect("normalized");
+        assert_eq!(out.access, [AccessChange::User(99)]);
+        assert!(out.resources.is_empty());
+
+        let kept = normalize_value(
+            "github_app_authorization",
+            json!({"action": "created", "sender": {"id": 99}}),
+        )
+        .expect("normalized");
+        assert!(kept.access.is_empty());
+
+        let error = normalize_value("github_app_authorization", json!({"action": "revoked"}))
+            .expect_err("no sender");
+        assert!(
+            matches!(error, NormalizeError::Malformed { ref reason, .. } if reason == "no sender")
+        );
+    }
+}

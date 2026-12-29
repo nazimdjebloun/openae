@@ -36,8 +36,10 @@ const SESSION: &str = "ai.opencode/sessionID";
 /// How long a chat waits for its tools before it starts without them.
 const PATIENCE: Duration = Duration::from_secs(2);
 
-/// How long the service may take to answer when a socket is opened.
-const HANDSHAKE: Duration = Duration::from_secs(10);
+/// How long the local service may take to answer when a socket is opened.
+/// Kept short because retries continue in the background and the chat can
+/// start without tools for a moment.
+const HANDSHAKE: Duration = Duration::from_secs(2);
 
 /// A socket that was open this long counts as one that worked.
 const SETTLED: Duration = Duration::from_secs(30);

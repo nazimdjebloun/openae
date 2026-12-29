@@ -69,3 +69,40 @@ pub fn delete(host: &str) -> Result<(), String> {
         )),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn debug_output_never_prints_the_token() {
+        let token = StoredToken {
+            token: "ghp_secret_value".to_owned(),
+            kind: TokenKind::DeviceFlow,
+            login: Some("octocat".to_owned()),
+        };
+        let shown = format!("{token:?}");
+        assert!(!shown.contains("ghp_secret_value"), "{shown}");
+        assert!(shown.contains("octocat"), "{shown}");
+        assert!(shown.contains("DeviceFlow"), "{shown}");
+    }
+
+    #[test]
+    fn tokens_round_trip_through_json_with_an_optional_login() {
+        let token = StoredToken {
+            token: "ghp_abc".to_owned(),
+            kind: TokenKind::Personal,
+            login: Some("octocat".to_owned()),
+        };
+        let text = serde_json::to_string(&token).expect("json");
+        let back: StoredToken = serde_json::from_str(&text).expect("back");
+        assert_eq!(back.token, "ghp_abc");
+        assert_eq!(back.kind, TokenKind::Personal);
+        assert_eq!(back.login.as_deref(), Some("octocat"));
+
+        let old: StoredToken =
+            serde_json::from_str(r#"{"token":"ghp_old","kind":"DeviceFlow"}"#).expect("old");
+        assert_eq!(old.kind, TokenKind::DeviceFlow);
+        assert_eq!(old.login, None);
+    }
+}

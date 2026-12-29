@@ -8,11 +8,11 @@
 //!
 //! Antigravity has one mode axis exposed through ACP (`default`,
 //! `accept-edits`, `auto`, `plan`) plus model and `thought_level` config
-//! options. The wire work is split by concern: [`session`] owns the ACP
-//! process and session state, [`events`] maps server requests and
-//! notifications into universal events, [`data`] parses catalog and session
-//! payloads, [`transcript`] reconstructs replayed history, [`wire`] holds
-//! shared JSON helpers, and [`own_tools`] bridges openAE's own tools.
+//! options. The wire work is split by concern: `session` owns the ACP
+//! process and session state, `events` maps server requests and
+//! notifications into universal events, `data` parses catalog and session
+//! payloads, `transcript` reconstructs replayed history, `wire` holds
+//! shared JSON helpers, and `own_tools` bridges openAE's own tools.
 
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
@@ -332,10 +332,9 @@ impl AntigravityHarness {
             .lock()
             .get(&session.provider_session_id)
             .cloned()
+            && found.state.lock().alive
         {
-            if found.state.lock().alive {
-                return Ok(found);
-            }
+            return Ok(found);
         }
         Err(HarnessError::BadResponse(format!(
             "Antigravity session {} is not attached",

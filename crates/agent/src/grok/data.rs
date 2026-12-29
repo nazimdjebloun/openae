@@ -182,7 +182,7 @@ pub(super) fn parse_models(text: &str) -> (Vec<ModelRef>, Option<String>) {
                 default = Some(id.to_string());
             }
         } else if let Some(rest) = line.strip_prefix("Default model:") {
-            let id = rest.trim().split_whitespace().next().unwrap_or("").trim();
+            let id = rest.split_whitespace().next().unwrap_or("");
             if !id.is_empty() {
                 default = Some(id.to_string());
             }

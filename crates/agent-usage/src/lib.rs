@@ -151,7 +151,7 @@ mod tests {
     use super::Provider;
 
     #[test]
-    fn provider_ids_match_the_settings_and_harness_ids() {
+    fn provider_ids_are_stable_for_saved_preferences() {
         assert_eq!(Provider::Claude.id(), "claude");
         assert_eq!(Provider::Codex.id(), "codex");
         assert_eq!(Provider::OpenCode.id(), "opencode");

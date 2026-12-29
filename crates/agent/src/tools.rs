@@ -3,7 +3,7 @@
 //! The app implements [`Toolbox`]; each provider offers it to its agent over
 //! the connection it already has, so there is no port to connect to and a
 //! call always says which session made it. Claude Code speaks the Model
-//! Context Protocol inside its control messages ([`mcp_reply`]), and OpenCode
+//! Context Protocol inside its control messages (`mcp_reply`), and OpenCode
 //! over a socket openAE opens to it; Codex takes the tools when a thread
 //! starts.
 //!

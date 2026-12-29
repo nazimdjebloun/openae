@@ -17,10 +17,10 @@
 //! on this connection again, and [`CodexHarness::transcript`] replays its
 //! stored items.
 //!
-//! The wire work is split by concern: [`reader`] runs the incoming
-//! message loop, [`presets`] turns the picker's modes into approval and
-//! sandbox settings, [`events`] maps notifications and requests, [`data`]
-//! reads thread and model payloads, and [`wire`] holds the small JSON
+//! The wire work is split by concern: `reader` runs the incoming
+//! message loop, `presets` turns the picker's modes into approval and
+//! sandbox settings, `events` maps notifications and requests, `data`
+//! reads thread and model payloads, and `wire` holds the small JSON
 //! helpers they share.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};

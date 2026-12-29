@@ -196,3 +196,101 @@ fn older_than(age: Duration, path: &Path) -> bool {
         .and_then(|meta| meta.modified())
         .is_ok_and(|kept| kept.elapsed().is_ok_and(|past| past >= age))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const HASH: &str = "0123456789abcdef0";
+
+    fn kept_file(name: &str) -> String {
+        format!("{HASH}.{name}")
+    }
+
+    #[test]
+    fn marks_are_appended_after_the_words() {
+        let images = [
+            PathBuf::from("/tmp/a.png"),
+            PathBuf::from("C:\\shots\\b.jpg"),
+        ];
+        let text = with_marks("the words", &images);
+        assert_eq!(
+            text,
+            "the words\n[image: /tmp/a.png]\n[image: C:\\shots\\b.jpg]"
+        );
+        let (words, paths) = split_marks(&text);
+        assert_eq!(words, "the words");
+        assert_eq!(paths, images);
+
+        // No words means no leading newline.
+        let just = with_marks("", &images[..1]);
+        assert_eq!(just, "[image: /tmp/a.png]");
+        assert_eq!(split_marks(&just), ("", vec![PathBuf::from("/tmp/a.png")]));
+    }
+
+    #[test]
+    fn only_marks_at_the_end_are_split_off() {
+        let text = "first line\nsecond line\n[image: /x/a.png]";
+        assert_eq!(
+            split_marks(text),
+            ("first line\nsecond line", vec![PathBuf::from("/x/a.png")])
+        );
+
+        let middle = "words [image: /x/a.png] more words";
+        assert_eq!(split_marks(middle), (middle, Vec::new()));
+        assert_eq!(split_marks("plain"), ("plain", Vec::new()));
+        assert_eq!(split_marks(""), ("", Vec::new()));
+    }
+
+    #[test]
+    fn kept_names_need_a_long_hex_stem_and_a_known_ending() {
+        let name = kept_file("png");
+        assert_eq!(kept_name(&name).map(str::to_owned), Some(name.clone()));
+        for ending in ["jpg", "gif", "webp", "bmp", "svg"] {
+            assert!(kept_name(&kept_file(ending)).is_some(), "{ending}");
+        }
+        for bad in [
+            "0123456789abcdef.png".to_owned(),  // 16 hex chars is too short
+            "0123456789abcdefg.png".to_owned(), // not hex
+            format!("{HASH}.JPG"),
+            format!("{HASH}.txt"),
+            format!("{HASH}.tar.png"),
+            "no-extension".to_owned(),
+            ".png".to_owned(),
+        ] {
+            assert_eq!(kept_name(&bad), None, "{bad}");
+        }
+        let upper = format!("some/dir/{}.png", HASH.to_uppercase());
+        assert_eq!(
+            kept_name(&upper).map(str::to_owned),
+            Some(format!("{}.png", HASH.to_uppercase()))
+        );
+    }
+
+    #[test]
+    fn kept_in_lists_only_kept_pictures_marked_at_the_end() {
+        let kept = kept_file("png");
+        let text = format!("words\n[image: /x/{kept}]\n[image: /x/not-a-picture.txt]");
+        assert_eq!(kept_in(&text), vec![kept.as_str()]);
+
+        let unkept = "words\n[image: /x/not-a-picture.txt]";
+        assert!(kept_in(unkept).is_empty());
+
+        let traversal = format!("words\n[image: /x/../../{kept}]");
+        assert_eq!(kept_in(&traversal), vec![kept.as_str()]);
+    }
+
+    #[test]
+    fn attached_in_reads_file_lists_from_pasted_messages() {
+        let one = format!("/tmp/{}.png", HASH);
+        let two = format!("C:\\Users\\me\\{}.jpg", HASH);
+        let text = format!(
+            "Some words\n- {one} (Image, 44kb)\n- {two}\n- /etc/passwd\n- short.png (Image, 1kb)\nnot a list"
+        );
+        assert_eq!(
+            attached_in(&text),
+            vec![format!("{}.png", HASH), format!("{}.jpg", HASH)]
+        );
+        assert!(attached_in("plain words").is_empty());
+    }
+}

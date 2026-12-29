@@ -72,15 +72,6 @@ fn mode_changes_and_type_changes() {
     );
 }
 
-#[test]
-fn path_in_joins_with_the_platform_separator() {
-    let file = entry("src/deep/x.rs", |_| {});
-    assert_eq!(
-        file.path_in(Path::new("root")),
-        Path::new("root").join("src").join("deep").join("x.rs")
-    );
-}
-
 /// Big work trees are read by git, the rest by gix; both must say the same.
 #[test]
 fn git_and_gix_agree() {

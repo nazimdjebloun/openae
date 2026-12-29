@@ -63,3 +63,89 @@ pub fn client_address(peer: SocketAddr, headers: &HeaderMap, trust_proxy: bool) 
     }
     peer.ip()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::http::HeaderValue;
+    use std::time::Duration;
+
+    fn address(text: &str) -> IpAddr {
+        text.parse().expect("address")
+    }
+
+    #[test]
+    fn a_bucket_allows_its_burst_then_empties() {
+        let limiter = Limiter::new(0.0, 2.0);
+        let client = address("203.0.113.5");
+        assert!(limiter.allow(client));
+        assert!(limiter.allow(client));
+        assert!(!limiter.allow(client));
+    }
+
+    #[test]
+    fn buckets_are_per_address() {
+        let limiter = Limiter::new(0.0, 1.0);
+        assert!(limiter.allow(address("203.0.113.5")));
+        assert!(!limiter.allow(address("203.0.113.5")));
+        assert!(limiter.allow(address("203.0.113.6")));
+    }
+
+    #[test]
+    fn a_bucket_refills_over_time() {
+        // 6000 a minute is 100 a second: a few milliseconds refill a token.
+        let limiter = Limiter::new(6_000.0, 1.0);
+        let client = address("203.0.113.7");
+        assert!(limiter.allow(client));
+        assert!(!limiter.allow(client));
+        std::thread::sleep(Duration::from_millis(30));
+        assert!(limiter.allow(client));
+    }
+
+    #[test]
+    fn the_peer_is_used_without_a_trusted_proxy() {
+        let peer: SocketAddr = "198.51.100.2:4000".parse().expect("peer");
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            "x-forwarded-for",
+            HeaderValue::from_static("203.0.113.9, 10.0.0.1"),
+        );
+        assert_eq!(
+            client_address(peer, &headers, false),
+            address("198.51.100.2")
+        );
+    }
+
+    #[test]
+    fn a_trusted_proxy_supplies_the_first_forwarded_address() {
+        let peer: SocketAddr = "198.51.100.2:4000".parse().expect("peer");
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            "x-forwarded-for",
+            HeaderValue::from_static(" 203.0.113.9 , 10.0.0.1"),
+        );
+        assert_eq!(client_address(peer, &headers, true), address("203.0.113.9"));
+    }
+
+    #[test]
+    fn an_unusable_forwarded_header_falls_back_to_the_peer() {
+        let peer: SocketAddr = "198.51.100.2:4000".parse().expect("peer");
+        for value in ["not-an-address", "", "10.0.0.1"] {
+            let mut headers = HeaderMap::new();
+            headers.insert(
+                "x-forwarded-for",
+                HeaderValue::from_str(value).expect("header"),
+            );
+            let expected = if value == "10.0.0.1" {
+                address("10.0.0.1")
+            } else {
+                address("198.51.100.2")
+            };
+            assert_eq!(client_address(peer, &headers, true), expected, "{value}");
+        }
+        assert_eq!(
+            client_address(peer, &HeaderMap::new(), true),
+            address("198.51.100.2")
+        );
+    }
+}

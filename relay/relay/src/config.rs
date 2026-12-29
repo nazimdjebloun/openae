@@ -19,11 +19,39 @@ impl Secret {
     pub fn expose_str(&self) -> &str {
         std::str::from_utf8(&self.0).unwrap_or_default()
     }
+
+    /// A secret made in a test.
+    #[cfg(test)]
+    pub(crate) fn from_bytes(bytes: &[u8]) -> Self {
+        Self(bytes.to_vec())
+    }
 }
 
 impl std::fmt::Debug for Secret {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("Secret(..)")
+    }
+}
+
+#[cfg(test)]
+mod secret_tests {
+    use super::Secret;
+
+    #[test]
+    fn secrets_do_not_print_their_value() {
+        let secret = Secret::from_bytes(b"very-secret-value");
+        assert_eq!(secret.expose(), b"very-secret-value");
+        assert_eq!(secret.expose_str(), "very-secret-value");
+        let shown = format!("{secret:?}");
+        assert!(!shown.contains("very-secret"), "{shown}");
+        assert_eq!(shown, "Secret(..)");
+    }
+
+    #[test]
+    fn a_non_utf8_secret_exposes_no_text() {
+        let secret = Secret(vec![0xff, 0xfe]);
+        assert_eq!(secret.expose(), [0xff, 0xfe]);
+        assert_eq!(secret.expose_str(), "");
     }
 }
 

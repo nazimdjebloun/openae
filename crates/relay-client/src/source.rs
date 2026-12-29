@@ -653,3 +653,283 @@ fn invalidations(repo: &RepoKey, resource: &Resource) -> Vec<Invalidation> {
         Resource::Unknown => Vec::new(),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::AtomicBool;
+
+    use forge::{Invalidation, RepoKey, SourceStatus};
+    use parking_lot::Mutex;
+    use relay_protocol::TokenResponse;
+
+    use super::*;
+
+    fn key(host: &str, name: &str, id: Option<u64>) -> RepoKey {
+        RepoKey {
+            host: host.to_owned(),
+            full_name: name.to_owned(),
+            id,
+        }
+    }
+
+    fn repo() -> RepoKey {
+        key("github.com", "octo/app", Some(10))
+    }
+
+    fn config() -> RelayConfig {
+        RelayConfig {
+            relay: "http://127.0.0.1:1".to_owned(),
+            credentials: Credentials {
+                refresh_token: "refresh-1".to_owned(),
+                login: "octocat".to_owned(),
+                user_id: 1,
+            },
+            persist: false,
+            client: "openae/test".to_owned(),
+        }
+    }
+
+    fn worker() -> Worker {
+        let (commands, inbox) = crossbeam_channel::unbounded();
+        drop(commands);
+        Worker {
+            config: config(),
+            shared: Arc::new(Shared {
+                status: Mutex::new(SourceStatus::Connecting),
+                live: AtomicBool::new(false),
+                stop: AtomicBool::new(false),
+            }),
+            inbox,
+            sink: Box::new(|_| {}),
+            watched: HashMap::new(),
+            access: None,
+            attempt: 0,
+            seen: VecDeque::new(),
+            seen_set: HashSet::new(),
+            pending: HashSet::new(),
+            pending_since: None,
+        }
+    }
+
+    #[test]
+    fn every_resource_maps_to_what_the_app_reads_again() {
+        let r = repo();
+        assert_eq!(
+            invalidations(&r, &Resource::Repository),
+            [Invalidation::Repository(r.clone())]
+        );
+        assert_eq!(
+            invalidations(&r, &Resource::PullRequests),
+            [Invalidation::PullRequests(r.clone())]
+        );
+        assert_eq!(
+            invalidations(&r, &Resource::PullRequest { number: 5 }),
+            [Invalidation::PullRequest(r.clone(), 5)]
+        );
+        assert_eq!(
+            invalidations(&r, &Resource::Issues),
+            [Invalidation::Issues(r.clone())]
+        );
+        assert_eq!(
+            invalidations(&r, &Resource::Issue { number: 7 }),
+            [Invalidation::Issue(r.clone(), 7)]
+        );
+        assert_eq!(
+            invalidations(&r, &Resource::Runs),
+            [Invalidation::Runs(r.clone())]
+        );
+        assert_eq!(
+            invalidations(&r, &Resource::Run { id: 9 }),
+            [Invalidation::Runs(r.clone())]
+        );
+        assert_eq!(
+            invalidations(
+                &r,
+                &Resource::Checks {
+                    sha: "abc".to_owned()
+                }
+            ),
+            [Invalidation::Checks(r.clone(), "abc".to_owned())]
+        );
+        assert_eq!(
+            invalidations(&r, &Resource::Everything),
+            [
+                Invalidation::Repository(r.clone()),
+                Invalidation::PullRequests(r.clone()),
+                Invalidation::Issues(r.clone()),
+                Invalidation::Runs(r.clone()),
+            ]
+        );
+        assert!(invalidations(&r, &Resource::Unknown).is_empty());
+    }
+
+    #[test]
+    fn bye_codes_decide_whether_to_reconnect() {
+        assert!(matches!(bye(CloseCode::AuthExpired), End::Reauthorize));
+        assert!(matches!(
+            bye(CloseCode::AuthRevoked),
+            End::Fatal(SourceStatus::SignInNeeded)
+        ));
+        match bye(CloseCode::UnsupportedVersion) {
+            End::Fatal(SourceStatus::Stopped { reason }) => {
+                assert!(reason.contains("update openAE"), "{reason}");
+            }
+            other => {
+                let _ = other;
+                panic!("unexpected end for an unsupported version");
+            }
+        }
+        for code in [
+            CloseCode::ProtocolError,
+            CloseCode::MessageTooLarge,
+            CloseCode::HeartbeatTimeout,
+            CloseCode::Overloaded,
+            CloseCode::Shutdown,
+            CloseCode::Other,
+        ] {
+            assert!(matches!(bye(code), End::Retry), "{code:?}");
+        }
+    }
+
+    #[test]
+    fn a_quiet_socket_read_is_not_a_failure() {
+        use std::io;
+        for kind in [io::ErrorKind::WouldBlock, io::ErrorKind::TimedOut] {
+            let error = tungstenite::Error::Io(io::Error::new(kind, "wait"));
+            assert!(would_block(&error), "{kind:?}");
+        }
+        for kind in [io::ErrorKind::ConnectionReset, io::ErrorKind::BrokenPipe] {
+            let error = tungstenite::Error::Io(io::Error::new(kind, "gone"));
+            assert!(!would_block(&error), "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn seen_message_ids_are_remembered_and_old_ones_forgotten() {
+        let mut worker = worker();
+        assert!(worker.first_sight("a"));
+        assert!(!worker.first_sight("a"));
+        for number in 0..SEEN - 1 {
+            assert!(worker.first_sight(&format!("m{number}")));
+        }
+        // Still remembered while it is inside the window.
+        assert!(!worker.first_sight("a"));
+        // A new id pushes the oldest out.
+        assert!(worker.first_sight("m-new"));
+        assert!(worker.seen_set.len() <= SEEN);
+        assert!(!worker.seen_set.contains("a"));
+        assert!(worker.first_sight("a"));
+    }
+
+    #[test]
+    fn watch_commands_keep_only_repos_with_ids() {
+        let (commands, inbox) = crossbeam_channel::unbounded();
+        let mut worker = worker();
+        worker.inbox = inbox;
+        assert!(!worker.take_commands());
+
+        commands
+            .send(Command::Watch(vec![
+                repo(),
+                key("github.com", "octo/unknown", None),
+            ]))
+            .expect("send");
+        assert!(worker.take_commands());
+        assert!(worker.watched.contains_key(&10));
+        assert_eq!(worker.watched.len(), 1);
+        assert!(!worker.take_commands());
+    }
+
+    #[test]
+    fn watch_messages_lowercase_the_host_and_skip_id_less_repos() {
+        let mut worker = worker();
+        worker
+            .watched
+            .insert(1, key("GitHub.com", "octo/one", Some(1)));
+        worker
+            .watched
+            .insert(2, key("GitHub.com", "octo/two", Some(2)));
+        worker
+            .watched
+            .insert(3, key("GitHub.com", "octo/new", None));
+        let ClientMessage::Watch { repos } = worker.watch_message() else {
+            panic!("expected Watch");
+        };
+        let mut ids: Vec<u64> = repos.iter().map(|repo| repo.id).collect();
+        ids.sort_unstable();
+        assert_eq!(ids, [1, 2]);
+        assert!(repos.iter().all(|repo| repo.host == "github.com"));
+    }
+
+    #[test]
+    fn watch_messages_are_capped() {
+        let mut worker = worker();
+        for id in 1..=80u64 {
+            worker
+                .watched
+                .insert(id, key("github.com", &format!("octo/r{id}"), Some(id)));
+        }
+        let ClientMessage::Watch { repos } = worker.watch_message() else {
+            panic!("expected Watch");
+        };
+        assert_eq!(repos.len(), relay_protocol::MAX_WATCHED);
+        let unique: HashSet<u64> = repos.iter().map(|repo| repo.id).collect();
+        assert_eq!(unique.len(), relay_protocol::MAX_WATCHED);
+    }
+
+    #[test]
+    fn welcome_settles_into_live_and_took_stores_the_tokens() {
+        let mut worker = worker();
+        worker.took(TokenResponse {
+            access_token: "access-2".to_owned(),
+            expires_in: 600,
+            refresh_token: "refresh-2".to_owned(),
+            login: "octocat".to_owned(),
+            user_id: 42,
+        });
+        assert_eq!(worker.config.credentials.refresh_token, "refresh-2");
+        assert_eq!(worker.config.credentials.login, "octocat");
+        assert_eq!(worker.config.credentials.user_id, 42);
+        let (token, refresh_at) = worker.access.clone().expect("access");
+        assert_eq!(token, "access-2");
+        let now = Instant::now();
+        assert!(refresh_at > now);
+        assert!(refresh_at <= now + Duration::from_secs(600));
+        assert!(!worker.access_due());
+
+        worker.took(TokenResponse {
+            access_token: "expired".to_owned(),
+            expires_in: 0,
+            refresh_token: "refresh-3".to_owned(),
+            login: "octocat".to_owned(),
+            user_id: 42,
+        });
+        assert!(worker.access_due());
+    }
+
+    #[test]
+    fn pending_invalidations_are_deduplicated_and_flushed_on_time() {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let into = seen.clone();
+        let mut worker = worker();
+        worker.sink = Box::new(move |invalidation| into.lock().push(invalidation));
+        let r = repo();
+
+        worker.queue(Vec::new());
+        assert!(worker.pending_since.is_none());
+
+        worker.queue(vec![
+            Invalidation::Repository(r.clone()),
+            Invalidation::Repository(r.clone()),
+        ]);
+        assert_eq!(worker.pending.len(), 1);
+        worker.flush_pending(false);
+        assert!(seen.lock().is_empty());
+
+        worker.pending_since = Some(Instant::now() - BATCH - Duration::from_millis(1));
+        worker.flush_pending(false);
+        assert_eq!(*seen.lock(), [Invalidation::Repository(r)]);
+        assert!(worker.pending.is_empty());
+        assert!(worker.pending_since.is_none());
+    }
+}

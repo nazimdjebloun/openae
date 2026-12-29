@@ -3,7 +3,7 @@
 //! One database holds the projects and the folders they are worked on in,
 //! their conversations with the sessions these have on their providers, their
 //! messages, turns and handoffs, and the sessions found on providers. How it
-//! is laid out is in `migrations/`; [`opening`] brings an older file up to
+//! is laid out is in `migrations/`; `opening` brings an older file up to
 //! date. Its names are shorter than those of [`crate::model`]: a conversation
 //! is a chat there, an execution a turn and a handoff a switch.
 

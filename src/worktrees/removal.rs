@@ -687,3 +687,151 @@ fn named(files: &[String]) -> String {
         more => format!("{shown} and {more} more"),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::chat::store::{FolderChats, HarnessKind};
+
+    fn read(leftover: bool, at_stake: AtStake) -> Read {
+        Read { at_stake, leftover }
+    }
+
+    fn ends(
+        unfinished: usize,
+        running: usize,
+        working: &[HarnessKind],
+        waiting: &[HarnessKind],
+    ) -> Ends {
+        Ends {
+            chats: FolderChats {
+                count: working.len() + waiting.len(),
+                working: working.to_vec(),
+                waiting: waiting.to_vec(),
+                chats: Vec::new(),
+            },
+            unfinished,
+            running,
+        }
+    }
+
+    #[test]
+    fn named_lists_five_files_then_counts_the_rest() {
+        let files =
+            |count: usize| -> Vec<String> { (0..count).map(|at| format!("f{at}")).collect() };
+        assert_eq!(named(&[]), "");
+        assert_eq!(named(&files(1)), "f0");
+        assert_eq!(named(&files(5)), "f0, f1, f2, f3, f4");
+        assert_eq!(named(&files(6)), "f0, f1, f2, f3, f4 and 1 more");
+        assert_eq!(named(&files(8)), "f0, f1, f2, f3, f4 and 3 more");
+    }
+
+    #[test]
+    fn a_clean_removal_says_what_stays() {
+        let path = Path::new("/w/feature");
+        let words = words_of_loss(
+            path,
+            &read(false, AtStake::default()),
+            &ends(0, 0, &[], &[]),
+        );
+        assert!(words.contains("This deletes the folder:"), "{words}");
+        assert!(words.contains("/w/feature"), "{words}");
+        assert!(
+            words.contains("Its branch, what is committed on it and its chats stay."),
+            "{words}"
+        );
+        assert!(!words.contains("Lost for good"), "{words}");
+        assert!(!words.contains("It also stops"), "{words}");
+    }
+
+    #[test]
+    fn a_leftover_folder_says_git_already_let_go() {
+        let words = words_of_loss(
+            Path::new("/w/f"),
+            &read(true, AtStake::default()),
+            &ends(0, 0, &[], &[]),
+        );
+        assert!(
+            words.contains("Git has already let go of this worktree"),
+            "{words}"
+        );
+        assert!(words.contains("Its folder was left behind"), "{words}");
+        assert!(!words.contains("This deletes the folder:"), "{words}");
+    }
+
+    #[test]
+    fn everything_lost_for_good_is_listed_with_its_names() {
+        let at_stake = AtStake {
+            changed: vec!["a.txt".to_owned(), "b.txt".to_owned(), "c.txt".to_owned()],
+            ignored: vec![".env".to_owned()],
+            left: vec!["old/".to_owned()],
+            loose_commits: 2,
+        };
+        let words = words_of_loss(
+            Path::new("/w/feature"),
+            &read(false, at_stake),
+            &ends(3, 0, &[], &[]),
+        );
+        assert!(words.contains("Lost for good:"), "{words}");
+        assert!(
+            words.contains("changes that aren't committed: a.txt, b.txt, c.txt"),
+            "{words}"
+        );
+        assert!(words.contains("files Git ignores: .env"), "{words}");
+        assert!(
+            words.contains("what is still in the folder: old/"),
+            "{words}"
+        );
+        assert!(words.contains("2 commits on no branch"), "{words}");
+        assert!(
+            words.contains("what you haven't finished in its tabs"),
+            "{words}"
+        );
+    }
+
+    #[test]
+    fn what_is_stopped_is_written_in_plain_counts() {
+        let none = words_of_loss(
+            Path::new("/w/f"),
+            &read(false, AtStake::default()),
+            &ends(0, 0, &[], &[]),
+        );
+        assert!(!none.contains("It also stops"), "{none}");
+
+        let one = words_of_loss(
+            Path::new("/w/f"),
+            &read(false, AtStake::default()),
+            &ends(0, 1, &[HarnessKind::Claude], &[]),
+        );
+        assert!(
+            one.contains(
+                "It also stops the agent at work there and what runs in a terminal there."
+            ),
+            "{one}"
+        );
+
+        let many = words_of_loss(
+            Path::new("/w/f"),
+            &read(false, AtStake::default()),
+            &ends(0, 2, &[HarnessKind::Claude], &[HarnessKind::Codex]),
+        );
+        assert!(
+            many.contains(
+                "It also stops 2 agents at work there and what runs in 2 terminals there."
+            ),
+            "{many}"
+        );
+
+        let waiting_only = words_of_loss(
+            Path::new("/w/f"),
+            &read(false, AtStake::default()),
+            &ends(0, 1, &[], &[HarnessKind::Codex]),
+        );
+        assert!(
+            waiting_only.contains(
+                "It also stops the agent at work there and what runs in a terminal there."
+            ),
+            "{waiting_only}"
+        );
+    }
+}

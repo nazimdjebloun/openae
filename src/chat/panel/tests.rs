@@ -37,13 +37,14 @@ fn panel_renders_empty_running_and_held_states(cx: &mut TestAppContext) {
         *built_in_window.borrow_mut() = Some(panel.clone());
         gpui_kit::component::Root::new(panel, window, cx)
     });
-    let _panel = built
+    let panel = built
         .borrow_mut()
         .take()
         .expect("the window build ran its closure");
     cx.run_until_parked();
     cx.update(|window, cx| {
         let _ = window.draw(cx);
+        assert!(panel.read(cx).shown);
     });
 
     // Running state with streaming text and multiple tool calls.
@@ -56,6 +57,10 @@ fn panel_renders_empty_running_and_held_states(cx: &mut TestAppContext) {
     cx.run_until_parked();
     cx.update(|window, cx| {
         let _ = window.draw(cx);
+        assert_eq!(
+            store.read(cx).live(&session).expect("live").status,
+            SessionLiveStatus::Running
+        );
     });
 
     // Permission hold renders the answer panel above the composer.
@@ -76,6 +81,8 @@ fn panel_renders_empty_running_and_held_states(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     cx.update(|window, cx| {
+        let live = store.read(cx).live(&session).expect("live");
+        assert!(live.pending_permission().is_some());
         let _ = window.draw(cx);
     });
 }

@@ -562,7 +562,7 @@ fn job_progress(value: Option<&Value>) -> Option<ActivityProgress> {
 /// Maps one `Job.Info` onto its universal activity. Subagent jobs key
 /// by child session so streamed child output merges into the same row;
 /// shell jobs key by job id and can really be cancelled. A job doesn't name
-/// the tool call that started it; [`Lineage::place`] adds that.
+/// the tool call that started it; `Lineage::place` adds that.
 pub fn job_activity(info: &Value) -> Option<ActivityInfo> {
     let kind = text_of(info.get("kind")).unwrap_or_default();
     let title = text_of(info.get("title"))

@@ -465,7 +465,7 @@ impl Render for HarnessPicker {
             .as_deref()
             .and_then(|level| levels.iter().position(|lvl| lvl == level))
             .or(default_ix)
-            .or_else(|| (!levels.is_empty()).then(|| levels.len() / 2));
+            .or_else(|| (!levels.is_empty()).then_some(levels.len() / 2));
         let body = NewBody {
             search: self.search.clone(),
             available,
@@ -1776,6 +1776,7 @@ mod tests {
         cx.update(|window, cx| {
             let _ = window.draw(cx);
         });
+        cx.update(|_, cx| assert!(!picker.read(cx).open));
         // Opening renders the searchable popup body and provider rail.
         cx.update(|window, cx| {
             picker.update(cx, |picker, cx| {
@@ -1784,12 +1785,18 @@ mod tests {
         });
         cx.run_until_parked();
         cx.update(|window, cx| {
+            assert!(picker.read(cx).open);
+            assert!(picker.read(cx).query.is_empty());
             let _ = window.draw(cx);
         });
         cx.update(|window, cx| {
             picker.update(cx, |picker, cx| {
                 picker.set_open(false, window, cx);
             });
+        });
+        cx.update(|window, cx| {
+            assert!(!picker.read(cx).open);
+            let _ = window.draw(cx);
         });
     }
 

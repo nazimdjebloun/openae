@@ -63,12 +63,6 @@ pub fn apply_live(settings: &settings::Settings, window: &mut Window, cx: &mut A
     super::wallpaper::ensure_loaded(cx);
 }
 
-/// Gives a window that is about to open the glass of the theme on show.
-pub fn shade_glass(window: &Window) {
-    let look = runtime::palette().appearance;
-    window_effects::set_dark(window, look == Appearance::Dark);
-}
-
 /// Tells gpui-kit which code font to use before it starts and looks for one
 /// itself. The bundled fonts must be loaded already.
 pub fn name_code_font(cx: &mut App) {

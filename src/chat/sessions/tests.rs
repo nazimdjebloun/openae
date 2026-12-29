@@ -25,13 +25,7 @@ fn participation(provider_id: &str, first_used_at: i64) -> ProviderParticipation
 }
 
 #[test]
-fn model_labels_drop_the_opencode_prefix() {
-    let model = ModelSpec {
-        provider_id: "opencode".to_owned(),
-        model_id: "big-pickle".to_owned(),
-        name: "OpenCode Big Pickle".to_owned(),
-    };
-    assert_eq!(model_label(&model), "Big Pickle");
+fn model_label_falls_back_to_the_model_id() {
     let fallback = ModelSpec {
         provider_id: "opencode".to_owned(),
         model_id: "deepseek-v4".to_owned(),

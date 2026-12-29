@@ -519,3 +519,76 @@ fn paged<'a>(query: &[(&'a str, String)], page: usize) -> Vec<(&'a str, String)>
     query.push(("page", page.to_string()));
     query
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn path_segments_keep_safe_characters_and_encode_the_rest() {
+        assert_eq!(encode_path("src/main.rs"), "src/main.rs");
+        assert_eq!(encode_path("a/b-c_d.e~ /?#%"), "a/b-c_d.e~%20/%3F%23%25");
+        assert_eq!(encode_path("café"), "caf%C3%A9");
+        assert_eq!(encode_path(""), "");
+    }
+
+    #[test]
+    fn paged_queries_add_the_page_and_per_page() {
+        let query = paged(&[("state", "open".to_owned())], 3);
+        assert_eq!(
+            query,
+            [
+                ("state", "open".to_owned()),
+                ("per_page", "100".to_owned()),
+                ("page", "3".to_owned()),
+            ]
+        );
+        let none = paged(&[], 1);
+        assert_eq!(none.len(), 2);
+        assert_eq!(none[1], ("page", "1".to_owned()));
+    }
+
+    #[test]
+    fn graphql_data_returns_the_data_field() {
+        let data = GitHub::graphql_data(json!({"data": {"x": 1}})).expect("data");
+        assert_eq!(data, json!({"x": 1}));
+        let missing = GitHub::graphql_data(json!({})).expect("no data");
+        assert_eq!(missing, serde_json::Value::Null);
+        let null = GitHub::graphql_data(json!({"data": null})).expect("null data");
+        assert_eq!(null, serde_json::Value::Null);
+    }
+
+    #[test]
+    fn graphql_errors_become_http_errors_before_data_is_read() {
+        let error = GitHub::graphql_data(json!({
+            "errors": [{"message": "Could not resolve"}, {"message": "another"}],
+            "data": {"x": 1}
+        }))
+        .expect_err("error");
+        match error {
+            ForgeError::Http { status, message } => {
+                assert_eq!(status, 200);
+                assert_eq!(message, "Could not resolve");
+            }
+            other => panic!("unexpected error: {other}"),
+        }
+    }
+
+    #[test]
+    fn github_paths_name_the_repo_and_comment_kind() {
+        let repo = RemoteRepo {
+            host: "github.com".to_owned(),
+            owner: "octo".to_owned(),
+            name: "app".to_owned(),
+        };
+        assert_eq!(GitHub::repo_path(&repo), "/repos/octo/app");
+        assert_eq!(
+            GitHub::comment_path(&repo, CommentKind::Issue, 12),
+            "/repos/octo/app/issues/comments/12"
+        );
+        assert_eq!(
+            GitHub::comment_path(&repo, CommentKind::Review, 34),
+            "/repos/octo/app/pulls/comments/34"
+        );
+    }
+}

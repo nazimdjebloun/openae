@@ -70,3 +70,63 @@ fn without_middle(text: &str, most_start: usize, most_end: usize) -> String {
     };
     format!("{}\n{left_out}\n{}", &text[..start], &text[end..])
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_about_mark_round_trips() {
+        let text = format!("{}\nfn main() {{\n}}", about("src/main.rs"));
+        assert_eq!(split_about(&text), (Some("src/main.rs"), "fn main() {\n}"));
+    }
+
+    #[test]
+    fn text_without_an_about_mark_is_left_whole() {
+        assert_eq!(split_about("just the result"), (None, "just the result"));
+        assert_eq!(
+            split_about("first line\nsecond"),
+            (None, "first line\nsecond")
+        );
+        assert_eq!(
+            split_about("[not about] result"),
+            (None, "[not about] result")
+        );
+    }
+
+    #[test]
+    fn an_about_mark_alone_has_an_empty_result() {
+        assert_eq!(split_about("[about: src/a.rs]"), (Some("src/a.rs"), ""));
+    }
+
+    #[test]
+    fn short_text_is_kept_whole() {
+        assert_eq!(kept("hello\n"), "hello");
+        assert_eq!(kept("short result"), "short result");
+        assert_eq!(kept_short("short result"), "short result");
+    }
+
+    #[test]
+    fn long_text_keeps_its_start_and_end_with_a_note() {
+        let lines: Vec<String> = (0..1000).map(|number| format!("line {number}")).collect();
+        let text = lines.join("\n");
+        let kept = kept(&text);
+        assert!(kept.starts_with("line 0\n"), "{kept:.80}");
+        assert!(kept.ends_with("line 999"), "{kept:.80}");
+        assert!(kept.contains("lines left out"), "{kept:.200}");
+        assert!(kept.len() < text.len());
+    }
+
+    #[test]
+    fn long_text_without_line_breaks_is_cut_on_character_boundaries() {
+        let text = "é".repeat(5000);
+        let kept = kept(&text);
+        assert!(kept.contains("…"), "{kept:.80}");
+        assert!(kept.starts_with('é'));
+        assert!(kept.ends_with('é'));
+
+        let short = kept_short(&"ab".repeat(2000));
+        assert!(short.contains('…'));
+        assert!(short.len() < 4000);
+    }
+}

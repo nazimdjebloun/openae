@@ -552,3 +552,172 @@ fn one_line(text: &str) -> String {
     }
     format!("{}…", &line[..line.floor_char_boundary(LONGEST)])
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn field(text: &str) -> Value {
+        json!({ "value": text })
+    }
+
+    fn node(id: &str, role: &str, name: &str, children: &[&str]) -> Value {
+        json!({
+            "nodeId": id,
+            "role": field(role),
+            "name": field(name),
+            "childIds": children,
+        })
+    }
+
+    #[test]
+    fn one_line_collapses_whitespace_and_cuts_long_text_at_a_boundary() {
+        assert_eq!(one_line("  a \n\t b   c "), "a b c");
+        assert_eq!(one_line(""), "");
+        let long = "a".repeat(301);
+        let cut = one_line(&long);
+        assert_eq!(cut, format!("{}…", "a".repeat(300)));
+        let unicode = "é".repeat(200);
+        let cut = one_line(&unicode);
+        assert_eq!(cut, format!("{}…", "é".repeat(150)));
+    }
+
+    #[test]
+    fn thrown_finds_the_script_error_message() {
+        assert_eq!(
+            thrown(&json!({"exceptionDetails": {"exception": {"description": "TypeError: x"}}})),
+            Some("TypeError: x".to_owned())
+        );
+        assert_eq!(
+            thrown(&json!({"exceptionDetails": {"exception": {"value": "bad"}}})),
+            Some("bad".to_owned())
+        );
+        assert_eq!(
+            thrown(&json!({"exceptionDetails": {"text": "Uncaught"}})),
+            Some("Uncaught".to_owned())
+        );
+        assert_eq!(
+            thrown(&json!({"exceptionDetails": {}})),
+            Some("The script failed.".to_owned())
+        );
+        assert_eq!(thrown(&json!({})), None);
+    }
+
+    #[test]
+    fn outline_writes_roles_names_text_and_skips_repeated_text() {
+        let nodes = vec![
+            node("1", "RootWebArea", "Shop", &["2", "3", "4"]),
+            node("2", "link", "Home", &[]),
+            node("3", "StaticText", "Hello   world", &[]),
+            {
+                let mut n = node("4", "button", "Submit", &["5"]);
+                n["backendDOMNodeId"] = json!(42);
+                n
+            },
+            node("5", "StaticText", "Submit", &[]),
+        ];
+        let (text, refs) = outline(&nodes);
+        assert_eq!(
+            text,
+            "page \"Shop\"\n  link \"Home\"\n  Hello world\n  button \"Submit\" [1]\n"
+        );
+        assert_eq!(refs, [42]);
+    }
+
+    #[test]
+    fn outline_emits_properties_values_and_references_in_order() {
+        let textbox = json!({
+            "nodeId": "1",
+            "role": field("textbox"),
+            "name": field("Name"),
+            "value": field("old value"),
+            "properties": [
+                {"name": "focusable", "value": {"value": true}},
+                {"name": "required", "value": {"value": "true"}},
+                {"name": "invalid", "value": {"value": true}}
+            ],
+            "backendDOMNodeId": 7,
+            "childIds": [],
+        });
+        let slider = json!({
+            "nodeId": "2",
+            "role": field("slider"),
+            "name": field("Volume"),
+            "value": {"value": 5},
+            "properties": [
+                {"name": "level", "value": {"value": 2}},
+                {"name": "expanded", "value": {"value": false}},
+                {"name": "checked", "value": {"value": "true"}}
+            ],
+            "backendDOMNodeId": 8,
+            "childIds": [],
+        });
+        let (text, refs) = outline(&[textbox]);
+        assert_eq!(
+            text,
+            "textbox \"Name\" required invalid = \"old value\" [1]\n"
+        );
+        assert_eq!(refs, [7]);
+
+        let (text, refs) = outline(&[slider]);
+        assert_eq!(text, "slider \"Volume\" 2 collapsed checked = \"5\" [1]\n");
+        assert_eq!(refs, [8]);
+    }
+
+    #[test]
+    fn outline_skips_silent_and_ignored_nodes_but_keeps_their_children() {
+        let mut ignored = node("2", "button", "Not shown", &["3"]);
+        ignored["ignored"] = json!(true);
+        let nodes = vec![
+            node("1", "RootWebArea", "Page", &["2", "4"]),
+            ignored,
+            {
+                let mut n = node("3", "StaticText", "Kept text", &[]);
+                n["backendDOMNodeId"] = json!(9);
+                n
+            },
+            node("4", "paragraph", "Prose", &[]),
+        ];
+        let (text, refs) = outline(&nodes);
+        assert_eq!(text, "page \"Page\"\n  Kept text\n  paragraph \"Prose\"\n");
+        assert!(refs.is_empty());
+    }
+
+    #[test]
+    fn outline_marks_a_tree_that_is_cut_short() {
+        // A chain deeper than the writer follows.
+        let mut nodes = Vec::new();
+        for at in 0..=205 {
+            let id = at.to_string();
+            let child = (at + 1).to_string();
+            let children: Vec<&str> = if at < 205 {
+                vec![child.as_str()]
+            } else {
+                vec![]
+            };
+            nodes.push(node(&id, "group", &format!("level {at}"), &children));
+        }
+        let (text, _) = outline(&nodes);
+        assert!(
+            text.ends_with("(the rest of the page is left out)\n"),
+            "{text:?}"
+        );
+        assert!(text.contains("group \"level 0\""), "{text:?}");
+        assert!(!text.contains("level 205"), "{text:?}");
+    }
+
+    #[test]
+    fn a_link_value_or_name_alone_does_not_repeat() {
+        let checkbox = json!({
+            "nodeId": "1",
+            "role": field("checkbox"),
+            "name": field("Agree"),
+            "value": field("Agree"),
+            "backendDOMNodeId": 3,
+            "childIds": [],
+        });
+        let (text, refs) = outline(&[checkbox]);
+        assert_eq!(text, "checkbox \"Agree\" [1]\n");
+        assert_eq!(refs, [3]);
+    }
+}

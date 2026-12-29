@@ -277,3 +277,62 @@ mod tree {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn git_is_found_and_stamped_consistently() {
+        let path = find_program("git").expect("git is on PATH");
+        assert!(path.is_file(), "{}", path.display());
+        let one = program_stamp("git").expect("stamp").clone();
+        let two = program_stamp("git").expect("stamp");
+        assert_eq!(one, two);
+    }
+
+    #[test]
+    fn a_missing_program_has_no_stamp() {
+        assert_eq!(program_stamp("this-program-does-not-exist-openae"), None);
+        let command = command("this-program-does-not-exist-openae");
+        assert_eq!(
+            command.get_program(),
+            std::ffi::OsStr::new("this-program-does-not-exist-openae")
+        );
+    }
+
+    #[test]
+    fn a_running_process_is_seen_and_an_impossible_one_is_not() {
+        let own = u64::from(std::process::id());
+        assert!(is_running(own));
+        assert!(!is_running(u64::MAX));
+    }
+
+    fn sleeper() -> Child {
+        let mut command = if cfg!(windows) {
+            let mut command = Command::new("cmd");
+            command.args(["/C", "ping", "-n", "30", "127.0.0.1"]);
+            command
+        } else {
+            let mut command = Command::new("sh");
+            command.args(["-c", "sleep 30"]);
+            command
+        };
+        hide_window(&mut command);
+        command
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .expect("a sleeper")
+    }
+
+    #[test]
+    fn killing_a_child_tree_ends_and_reaps_it() {
+        let mut child = sleeper();
+        assert!(child.id() > 0);
+        kill_tree(&mut child);
+        let status = child.try_wait().expect("wait");
+        assert!(status.is_some(), "the child was not reaped");
+    }
+}

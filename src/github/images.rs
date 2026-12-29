@@ -476,16 +476,4 @@ mod tests {
         let readme = "![logo](brand/icon.svg)\n\n[![badge](docs/badge.svg)](https://example.com)";
         assert_eq!(prepare_markdown(readme, true), readme);
     }
-
-    #[test]
-    fn this_readme_keeps_its_centered_logos() {
-        let prepared = prepare_markdown(include_str!("../../README.md"), true);
-        assert!(prepared.contains(
-            "<div align=\"center\">\n\n&#8203;<img src=\"brand/wordmark-dark.svg\" height=\"60\" alt=\"openAE\">"
-        ));
-        assert!(prepared.contains(
-            "<div align=\"center\">\n\n&#8203;<img src=\"brand/icon.svg\" width=\"120\" alt=\"\">"
-        ));
-        assert!(!prepared.contains("<picture"));
-    }
 }

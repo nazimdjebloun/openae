@@ -210,15 +210,20 @@ fn chat_wrap_defaults_follow_settings() {
     assert!(runtime.wrap_code_blocks);
     assert!(runtime.wrap_tables);
 
-    let mut settings = Settings::default();
-    settings.wrap_code_blocks = false;
-    settings.wrap_tables = true;
+    let settings = Settings {
+        wrap_code_blocks: false,
+        wrap_tables: true,
+        ..Settings::default()
+    };
     runtime.apply(&settings, false);
     assert!(!runtime.wrap_code_blocks);
     assert!(runtime.wrap_tables);
 
-    settings.wrap_code_blocks = true;
-    settings.wrap_tables = false;
+    let settings = Settings {
+        wrap_code_blocks: true,
+        wrap_tables: false,
+        ..Settings::default()
+    };
     runtime.apply(&settings, false);
     assert!(runtime.wrap_code_blocks);
     assert!(!runtime.wrap_tables);
