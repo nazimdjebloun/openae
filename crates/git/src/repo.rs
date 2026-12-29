@@ -307,8 +307,8 @@ pub(crate) fn read_error(
 
 fn read_info(repo: &gix::Repository) -> Result<RepoInfo, GitError> {
     Ok(RepoInfo {
-        repo: RepoId(clean(repo.common_dir())),
-        worktree: WorktreeId(clean(repo.git_dir())),
+        repo: RepoId(identity(repo.common_dir())),
+        worktree: WorktreeId(identity(repo.git_dir())),
         workdir: repo.workdir().map(clean),
         kind: kind(repo),
         head: head(repo)?,
@@ -373,6 +373,15 @@ fn remotes(repo: &gix::Repository) -> Vec<Remote> {
         .collect();
     remotes.sort_by(|a, b| a.name.cmp(&b.name));
     remotes
+}
+
+/// A repo or worktree id's path: resolved through symlinks and short path
+/// names where the filesystem allows it, and cleaned by spelling otherwise,
+/// so one repo always gets one id however it was opened.
+pub(crate) fn identity(path: &Path) -> PathBuf {
+    std::fs::canonicalize(path)
+        .map(|real| clean(&real))
+        .unwrap_or_else(|_| clean(path))
 }
 
 /// `path` with `.` and `..` resolved by spelling alone, so the `../..` a

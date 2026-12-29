@@ -6,7 +6,7 @@ use gix::bstr::ByteSlice;
 
 use crate::checkouts::MADE;
 use crate::error::GitError;
-use crate::repo::{Head, RepoInfo, WorktreeId, clean, head, open_gix, read_error};
+use crate::repo::{Head, RepoInfo, WorktreeId, clean, head, identity, open_gix, read_error};
 
 /// One worktree of the repo.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -41,7 +41,7 @@ pub(crate) fn read_worktrees_in(
 ) -> Result<Vec<WorktreeEntry>, GitError> {
     let error = read_error(repo, "worktrees");
     let main = repo.main_repo().map_err(|err| error(err.to_string()))?;
-    let main_id = WorktreeId(clean(main.git_dir()));
+    let main_id = WorktreeId(identity(main.git_dir()));
     let mut worktrees = vec![WorktreeEntry {
         is_current: main_id == info.worktree,
         id: main_id,
@@ -53,7 +53,7 @@ pub(crate) fn read_worktrees_in(
         made: false,
     }];
     for proxy in repo.worktrees().map_err(|err| error(err.to_string()))? {
-        let id = WorktreeId(clean(proxy.git_dir()));
+        let id = WorktreeId(identity(proxy.git_dir()));
         let path = proxy.base().ok().map(|p| clean(&p));
         let locked = proxy.is_locked().then(|| {
             proxy

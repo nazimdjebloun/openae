@@ -357,8 +357,8 @@ impl SettingsWindow {
 
     pub(super) fn chats_group(&self, cx: &mut Context<Self>) -> Div {
         let current = self.current(cx);
-        let about = self.default_model.read(cx).problem(cx).map_or_else(
-            || "The model and reasoning effort every new chat starts with.",
+        let about = self.default_model.read(cx).problem(cx).map_or(
+            "The model and reasoning effort every new chat starts with.",
             |(_, why)| why,
         );
         group(

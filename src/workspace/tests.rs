@@ -96,12 +96,18 @@ fn open_file(workspace: &Entity<Workspace>, cx: &mut VisualTestContext, path: &P
 }
 
 fn press(workspace: &Entity<Workspace>, cx: &mut VisualTestContext, focus: FocusTarget, key: &str) {
+    let key = shortcut(key);
     cx.update(|window, cx| {
         let handle = focus(workspace.read(cx), cx);
         window.focus(&handle, cx);
-        window.press(key, cx);
+        window.press(&key, cx);
     });
     cx.run_until_parked();
+}
+
+/// A shortcut as it is bound on this platform (`cmd` instead of `ctrl` on Mac).
+fn shortcut(key: &str) -> String {
+    commands::keys_on(cfg!(target_os = "macos"), key)
 }
 
 fn read<T>(

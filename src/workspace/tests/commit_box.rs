@@ -74,6 +74,16 @@ fn a_refusing_hook_keeps_the_message(cx: &mut TestAppContext) {
     dir.child(".git/hooks/pre-commit")
         .write_str("#!/bin/sh\necho 'tests failed' >&2\nexit 1\n")
         .expect("write hook");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let hook = dir.path().join(".git/hooks/pre-commit");
+        let mut permissions = std::fs::metadata(&hook)
+            .expect("hook metadata")
+            .permissions();
+        permissions.set_mode(0o755);
+        std::fs::set_permissions(&hook, permissions).expect("make hook executable");
+    }
     type_message(&workspace, cx, "Blocked");
     click_commit(cx);
     assert_eq!(write_error(&workspace, cx).as_deref(), Some("Tests failed"));

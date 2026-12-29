@@ -133,7 +133,7 @@ impl CommandSpec {
 
 /// `keys` as a Mac has them: Command where others have Ctrl. Turning to the
 /// next tab stays on Ctrl, as Command and Tab turn to the next app.
-fn keys_on(mac: bool, keys: &str) -> String {
+pub(crate) fn keys_on(mac: bool, keys: &str) -> String {
     match keys.strip_prefix("ctrl-") {
         Some(rest) if mac && !rest.ends_with("tab") => format!("cmd-{rest}"),
         _ => keys.to_owned(),

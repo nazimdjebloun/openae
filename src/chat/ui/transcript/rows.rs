@@ -166,7 +166,7 @@ impl AgentStep {
         let end = self.completed_at_ms.unwrap_or(now_ms);
         // Ended, but nobody said when: no time rather than a growing one.
         (self.status.is_active() || self.completed_at_ms.is_some())
-            .then(|| (end - started).max(0) / 1000)
+            .then_some((end - started).max(0) / 1000)
     }
 }
 

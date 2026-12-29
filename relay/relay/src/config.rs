@@ -33,28 +33,6 @@ impl std::fmt::Debug for Secret {
     }
 }
 
-#[cfg(test)]
-mod secret_tests {
-    use super::Secret;
-
-    #[test]
-    fn secrets_do_not_print_their_value() {
-        let secret = Secret::from_bytes(b"very-secret-value");
-        assert_eq!(secret.expose(), b"very-secret-value");
-        assert_eq!(secret.expose_str(), "very-secret-value");
-        let shown = format!("{secret:?}");
-        assert!(!shown.contains("very-secret"), "{shown}");
-        assert_eq!(shown, "Secret(..)");
-    }
-
-    #[test]
-    fn a_non_utf8_secret_exposes_no_text() {
-        let secret = Secret(vec![0xff, 0xfe]);
-        assert_eq!(secret.expose(), [0xff, 0xfe]);
-        assert_eq!(secret.expose_str(), "");
-    }
-}
-
 /// The GitHub App the relay works for.
 #[derive(Debug, Clone)]
 pub struct AppConfig {
@@ -267,5 +245,27 @@ impl Config {
                 relay_protocol::DEFAULT_HEARTBEAT_SECS,
             )?),
         })
+    }
+}
+
+#[cfg(test)]
+mod secret_tests {
+    use super::Secret;
+
+    #[test]
+    fn secrets_do_not_print_their_value() {
+        let secret = Secret::from_bytes(b"very-secret-value");
+        assert_eq!(secret.expose(), b"very-secret-value");
+        assert_eq!(secret.expose_str(), "very-secret-value");
+        let shown = format!("{secret:?}");
+        assert!(!shown.contains("very-secret"), "{shown}");
+        assert_eq!(shown, "Secret(..)");
+    }
+
+    #[test]
+    fn a_non_utf8_secret_exposes_no_text() {
+        let secret = Secret(vec![0xff, 0xfe]);
+        assert_eq!(secret.expose(), [0xff, 0xfe]);
+        assert_eq!(secret.expose_str(), "");
     }
 }

@@ -939,7 +939,7 @@ fn structured_error_text(error: &Value) -> String {
 /// Epoch milliseconds from the wire as Unix seconds; small values are a
 /// delay, not a timestamp, and are ignored.
 fn millis_to_unix(value: f64) -> Option<f64> {
-    (value > 1e12).then(|| value / 1000.0)
+    (value > 1e12).then_some(value / 1000.0)
 }
 
 /// A short duration: "800ms", "45s", "2m 30s", "1h 34m".

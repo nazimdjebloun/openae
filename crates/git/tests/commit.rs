@@ -116,6 +116,16 @@ fn a_refusing_hook_is_heard() {
         ".git/hooks/pre-commit",
         "#!/bin/sh\necho 'lint: 2 problems in a.txt' >&2\nexit 1\n",
     );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let hook = root.join(".git/hooks/pre-commit");
+        let mut permissions = std::fs::metadata(&hook)
+            .expect("hook metadata")
+            .permissions();
+        permissions.set_mode(0o755);
+        std::fs::set_permissions(&hook, permissions).expect("make hook executable");
+    }
     write(root, "a.txt", "a2\n");
     git(root, &["add", "a.txt"]);
     let before = commit_count(root);

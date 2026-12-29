@@ -567,7 +567,11 @@ mod tests {
         let mut server = activity(ActivityKind::DevServer, ActivityStatus::Running);
         server.port = Some(5173);
         server.pid = Some(4242);
-        server.cwd = Some("D:\\work\\my-app".to_string());
+        server.cwd = Some(if cfg!(windows) {
+            "D:\\work\\my-app".to_string()
+        } else {
+            "/work/my-app".to_string()
+        });
         assert_eq!(
             strip_meta(&server).as_deref(),
             Some("port 5173 · my-app · PID 4242")

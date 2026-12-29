@@ -283,13 +283,13 @@ pub fn run_git_watched<S: AsRef<OsStr>>(
             Ok(line) => take(line, &mut kept),
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => {
-                if let Some(status) = child.try_wait().map_err(&spawn_error)? {
+                if let Some(status) = child.try_wait().map_err(spawn_error)? {
                     break status;
                 }
                 std::thread::sleep(Duration::from_millis(25));
             }
         }
-        if let Some(status) = child.try_wait().map_err(&spawn_error)? {
+        if let Some(status) = child.try_wait().map_err(spawn_error)? {
             break status;
         }
     };

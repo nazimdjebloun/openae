@@ -475,22 +475,25 @@ fn keybindings_search_matches_by_keys_and_themes_apply_a_preset(cx: &mut TestApp
     });
 
     // Searching by shortcut narrows the list to that binding alone.
+    let palette_keys = crate::commands::COMMANDS[0]
+        .keys()
+        .next()
+        .expect("the palette has a shortcut")
+        .replace('-', "+");
     cx.update(|window, cx| {
         let search = view.read(cx).search.clone();
-        search.update(cx, |search, cx| {
-            search.set_value("ctrl+shift+p", window, cx)
-        });
+        search.update(cx, |search, cx| search.set_value(&palette_keys, window, cx));
     });
     cx.run_until_parked();
     cx.update(|window, cx| {
         window.render_frame(cx);
         assert!(
             window.try_find("keybinding-0").is_some(),
-            "ctrl+shift+p row"
+            "palette shortcut row"
         );
         assert!(
             window.try_find("keybinding-1").is_none(),
-            "ctrl+b row filtered out"
+            "toggle sidebar row filtered out"
         );
     });
 

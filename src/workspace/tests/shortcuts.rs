@@ -35,7 +35,8 @@ fn check_shortcuts(workspace: &Entity<Workspace>, cx: &mut VisualTestContext, fo
     press(workspace, cx, focus, "ctrl-shift-p");
     assert!(read(workspace, cx, |ws, _| ws.palette.is_some()));
     // Focus is in the palette now; the same keys close it again.
-    cx.update(|window, cx| window.press("ctrl-shift-p", cx));
+    let palette_key = super::shortcut("ctrl-shift-p");
+    cx.update(|window, cx| window.press(&palette_key, cx));
     assert!(read(workspace, cx, |ws, _| ws.palette.is_none()));
 
     let tabs = tab_count(workspace, cx);
