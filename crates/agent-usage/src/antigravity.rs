@@ -49,8 +49,8 @@ pub(crate) fn read() -> Result<Vec<LimitWindow>, UsageError> {
     }
     let windows = parse_usage(&body);
     if windows.is_empty() {
-        return Err(UsageError::NotSignedIn(
-            "Antigravity isn't signed in on this device. Run `agy` to sign in first.".into(),
+        return Err(UsageError::Unavailable(
+            "Antigravity reported no quota windows for this account.".into(),
         ));
     }
     Ok(windows)
@@ -145,9 +145,9 @@ fn window_rank(label: &str) -> u8 {
 
 fn parse_time(text: &str) -> Option<SystemTime> {
     let text = text.trim();
-    let (date, time) = text.split_once('T').or_else(|| text.split_once(' '))?;
-    let time = time.trim_end_matches('Z');
-    let time = time.split(['.', '+']).next()?;
+    let (date, rest) = text.split_once('T').or_else(|| text.split_once(' '))?;
+    let (time, offset) = split_offset(rest)?;
+    let time = time.split('.').next()?;
     let mut date_parts = date.split('-');
     let year: i64 = date_parts.next()?.parse().ok()?;
     let month: i64 = date_parts.next()?.parse().ok()?;
@@ -163,11 +163,27 @@ fn parse_time(text: &str) -> Option<SystemTime> {
     let doy = (153 * mp + 2) / 5 + day - 1;
     let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
     let days = era * 146_097 + doe - 719_468;
-    let seconds = days * 86_400 + hour * 3600 + minute * 60 + second.floor() as i64;
+    let seconds = days * 86_400 + hour * 3600 + minute * 60 - offset + second.floor() as i64;
     if seconds < 0 {
         return None;
     }
     Some(UNIX_EPOCH + Duration::from_secs(seconds as u64))
+}
+
+fn split_offset(rest: &str) -> Option<(&str, i64)> {
+    let rest = rest.trim();
+    if let Some(time) = rest.strip_suffix('Z').or_else(|| rest.strip_suffix('z')) {
+        return Some((time, 0));
+    }
+    let Some(index) = rest.rfind(['+', '-']) else {
+        return Some((rest, 0));
+    };
+    let (time, zone) = rest.split_at(index);
+    let mut parts = zone[1..].split(':');
+    let hours: i64 = parts.next()?.parse().ok()?;
+    let minutes: i64 = parts.next().unwrap_or("0").parse().ok()?;
+    let sign = if zone.starts_with('-') { -1 } else { 1 };
+    Some((time, sign * (hours * 3600 + minutes * 60)))
 }
 
 #[cfg(test)]
@@ -188,7 +204,7 @@ mod tests {
     }
 
     #[test]
-    fn parses_multiple_groups_and_buckets() {
+    fn parses_multiple_groups_and_buckets_in_order() {
         let body: Value = serde_json::json!({
             "command": { "data": { "groups": [
                 { "name": "Gemini", "buckets": [
@@ -203,5 +219,17 @@ mod tests {
         assert_eq!(windows.len(), 2);
         assert_eq!(windows[0].label, "Gemini · Daily");
         assert_eq!(windows[1].label, "Claude · Weekly");
+    }
+
+    #[test]
+    fn parses_timezone_offsets() {
+        assert_eq!(
+            parse_time("2027-01-04T20:37:13+02:00"),
+            parse_time("2027-01-04T18:37:13Z")
+        );
+        assert_eq!(
+            parse_time("2027-01-04T20:37:13-05:00"),
+            parse_time("2027-01-05T01:37:13Z")
+        );
     }
 }
