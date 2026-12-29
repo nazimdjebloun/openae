@@ -2,11 +2,12 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use crate::events::QuestionField;
+use crate::events::{ModeAccess, QuestionField};
 
-use super::data::{grok_modes, grok_permissions, parse_models, parse_session_list};
+use super::data::{grok_modes, grok_permissions, parse_models, parse_modes, parse_session_list};
 use super::events::{
-    handle_extension_update, handle_server_request, handle_session_update, usage_from_prompt,
+    handle_extension_update, handle_permission_mode_update, handle_server_request,
+    handle_session_update, usage_from_prompt,
 };
 use super::session::PermissionOption;
 use super::*;
@@ -210,6 +211,83 @@ fn new_session_ids_are_uuids() {
     assert_eq!(one.as_bytes()[14], b'4');
     assert_eq!(one.as_bytes()[18], b'-');
     assert_eq!(one.as_bytes()[23], b'-');
+}
+
+#[test]
+fn reads_official_modes_and_uses_fallback_only_when_absent() {
+    let modes = json!({
+        "currentModeId": "plan",
+        "availableModes": [
+            { "id": "default", "name": "Agent", "description": "Work on the task" },
+            { "id": "plan", "name": "Plan", "description": "Plan first" },
+            { "id": "ask", "name": "Ask", "description": "Answer only" }
+        ]
+    });
+    let (parsed, current) = parse_modes(&modes).expect("modes");
+    assert_eq!(current, "plan");
+    let ids: Vec<&str> = parsed.iter().map(|mode| mode.id.as_str()).collect();
+    assert_eq!(ids, vec!["default", "plan", "ask"]);
+    assert_eq!(parsed[0].name, "Agent");
+    assert_eq!(parsed[1].access, Some(ModeAccess::ReadOnly));
+    assert_eq!(parsed[2].access, Some(ModeAccess::ReadOnly));
+    let fallback = grok_modes();
+    let fallback: Vec<&str> = fallback.iter().map(|mode| mode.id.as_str()).collect();
+    assert_eq!(ids, fallback);
+
+    let (session, _, _) = test_session("s1");
+    {
+        let mut catalog = session.catalog.lock();
+        catalog.catalog = Some(Catalog {
+            agents: grok_modes(),
+            ..Catalog::default()
+        });
+    }
+    let response = json!({ "modes": modes });
+    let mut state = session.state.lock();
+    assert!(session.apply_modes(&mut state, &response, true));
+    assert_eq!(state.mode.as_deref(), Some("plan"));
+    let catalog = session.catalog.lock();
+    assert_eq!(catalog.modes.as_ref().map(Vec::len), Some(3));
+    assert_eq!(catalog.default_agent.as_deref(), Some("plan"));
+    assert_eq!(
+        catalog.catalog.as_ref().unwrap().default_agent.as_deref(),
+        Some("plan")
+    );
+    assert_eq!(catalog.catalog.as_ref().unwrap().agents[1].name, "Plan");
+}
+
+#[test]
+fn incoming_permission_mode_changes_are_reflected() {
+    let (session, rx, _) = test_session("s1");
+    session.state.lock().permission = Some("auto".to_string());
+    // A bare yolo toggle off must not clear auto mode.
+    handle_permission_mode_update(&json!({ "sessionId": "s1", "yolo_mode": false }), &session);
+    assert_eq!(session.state.lock().permission.as_deref(), Some("auto"));
+    assert!(events_of(&rx, &session).is_empty());
+
+    handle_permission_mode_update(&json!({ "sessionId": "s1", "yolo_mode": true }), &session);
+    assert_eq!(
+        session.state.lock().permission.as_deref(),
+        Some("always-approve")
+    );
+    assert_eq!(
+        events_of(&rx, &session),
+        vec![AgentEvent::PermissionChanged {
+            permission: "always-approve".to_string()
+        }]
+    );
+
+    handle_permission_mode_update(
+        &json!({ "sessionId": "s1", "permission_mode": "ask" }),
+        &session,
+    );
+    assert_eq!(session.state.lock().permission.as_deref(), Some("ask"));
+    assert_eq!(
+        events_of(&rx, &session),
+        vec![AgentEvent::PermissionChanged {
+            permission: "ask".to_string()
+        }]
+    );
 }
 
 #[test]

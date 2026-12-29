@@ -274,8 +274,8 @@ impl GrokHarness {
             .cloned()
             .collect();
         let catalog = Catalog {
-            agents: grok_modes(),
-            default_agent: None,
+            agents: state.modes.clone().unwrap_or_else(grok_modes),
+            default_agent: state.default_agent.clone(),
             permissions: grok_permissions(),
             models,
             efforts,
@@ -497,6 +497,7 @@ impl Harness for GrokHarness {
                 .and_then(Value::as_str)
                 .map(str::to_owned);
             state.permission = setup.permission.clone();
+            session.apply_modes(&mut state, &response, true);
             session.apply_config_options(&mut state, &response);
             // The store learns the session's options when the first prompt
             // goes out, once the session is linked to its conversation.
@@ -548,8 +549,9 @@ impl Harness for GrokHarness {
                 return Err(error.into_harness());
             }
         };
-        let config_reported =
-            response.get("configOptions").is_some() || response.get("config_options").is_some();
+        let config_reported = response.get("configOptions").is_some()
+            || response.get("config_options").is_some()
+            || response.get("modes").is_some();
         let mut catalog_changed = {
             let mut state = session.state.lock();
             state.loading_replay = false;
@@ -562,7 +564,8 @@ impl Harness for GrokHarness {
                 .and_then(Value::as_str)
                 .map(str::to_owned);
             state.permission = setup.permission.clone();
-            session.apply_config_options(&mut state, &response)
+            let modes_changed = session.apply_modes(&mut state, &response, false);
+            modes_changed | session.apply_config_options(&mut state, &response)
         };
         match self.apply_setup(&session, id, setup, false) {
             Ok(changed) => catalog_changed |= changed,

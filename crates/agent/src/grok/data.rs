@@ -42,6 +42,8 @@ pub(super) fn parse_effort_option(options: &[Value], model_id: &str) -> Option<M
     })
 }
 
+/// The modes Grok's ACP server is documented to expose, used as a fallback
+/// until ACP reports the official list.
 pub(super) fn grok_modes() -> Vec<AgentKindRef> {
     vec![
         AgentKindRef {
@@ -65,6 +67,73 @@ pub(super) fn grok_modes() -> Vec<AgentKindRef> {
     ]
 }
 
+fn known_access(id: &str) -> Option<ModeAccess> {
+    match id {
+        "plan" | "ask" => Some(ModeAccess::ReadOnly),
+        _ => None,
+    }
+}
+
+/// Reads the official `modes` object from an ACP `session/new` or
+/// `session/load` response: `availableModes` plus `currentModeId`. Returns the
+/// modes and the reported default mode.
+pub(super) fn parse_modes(modes: &Value) -> Option<(Vec<AgentKindRef>, String)> {
+    let reported = modes.get("availableModes").and_then(Value::as_array)?;
+    let mut parsed = Vec::new();
+    for item in reported {
+        let Some(id) = item
+            .get("id")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+        else {
+            continue;
+        };
+        if parsed.iter().any(|mode: &AgentKindRef| mode.id == id) {
+            continue;
+        }
+        let name = item
+            .get("name")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(|| {
+                let mut chars = id.chars();
+                chars
+                    .next()
+                    .map(|first| first.to_uppercase().chain(chars).collect())
+                    .unwrap_or_else(|| id.to_string())
+            });
+        let description = item
+            .get("description")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .unwrap_or("")
+            .to_string();
+        parsed.push(AgentKindRef {
+            id: id.to_string(),
+            name,
+            description,
+            access: known_access(id),
+        });
+    }
+    if parsed.is_empty() {
+        return None;
+    }
+    let current = modes
+        .get("currentModeId")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .unwrap_or("default")
+        .to_string();
+    Some((parsed, current))
+}
+
+/// The permission modes Grok's ACP extension documents. This axis is not
+/// standard ACP; `_meta.yoloMode` / `_meta.autoMode` and
+/// `x.ai/yolo_mode_changed` only carry these three states.
 pub(super) fn grok_permissions() -> Vec<AgentKindRef> {
     vec![
         AgentKindRef {

@@ -14,13 +14,16 @@ use parking_lot::Mutex;
 use serde_json::{Value, json};
 
 use crate::events::{
-    AgentError, AgentEvent, Catalog, ErrorCategory, HeldRequest, ModelEfforts, PermissionRequest,
-    Question, SessionRef, SessionUpdate,
+    AgentError, AgentEvent, AgentKindRef, Catalog, ErrorCategory, HeldRequest, ModelEfforts,
+    PermissionRequest, Question, SessionRef, SessionUpdate,
 };
 use crate::harness::{HarnessError, SessionSetup};
 
 use super::data::parse_effort_option;
-use super::events::{handle_extension_update, handle_server_request, handle_session_update};
+use super::events::{
+    handle_extension_update, handle_permission_mode_update, handle_server_request,
+    handle_session_update,
+};
 use super::wire::{compact, parse_line, truncate};
 
 const RPC_TIMEOUT: Duration = Duration::from_secs(120);
@@ -134,6 +137,10 @@ impl SessionState {
 #[derive(Default)]
 pub(super) struct CatalogState {
     pub(super) catalog: Option<Catalog>,
+    /// Official modes reported by ACP (`modes.availableModes`), when it sends them.
+    pub(super) modes: Option<Vec<AgentKindRef>>,
+    /// The official mode ACP reported as this provider's default (`currentModeId`).
+    pub(super) default_agent: Option<String>,
     /// Effort levels reported by ACP session config options, by model id.
     pub(super) learned_efforts: HashMap<String, ModelEfforts>,
 }
@@ -275,6 +282,39 @@ impl Session {
         }
         state.reported_title = Some(title.clone());
         self.emit(AgentEvent::TitleChanged { title });
+    }
+
+    /// Reads the official `modes` object from `session/new`, `session/load` or
+    /// an update. Updates the selectable modes and, when a session opens with
+    /// its reported mode, the provider's default mode. Returns whether the
+    /// catalog changed.
+    pub(super) fn apply_modes(
+        &self,
+        state: &mut SessionState,
+        config: &Value,
+        update_default: bool,
+    ) -> bool {
+        let Some(modes) = config.get("modes") else {
+            return false;
+        };
+        let Some((parsed, current)) = super::data::parse_modes(modes) else {
+            return false;
+        };
+        state.mode = Some(current.clone());
+        let mut catalog = self.catalog.lock();
+        let previous_modes = catalog.modes.clone();
+        let previous_default = catalog.default_agent.clone();
+        catalog.modes = Some(parsed.clone());
+        if update_default {
+            catalog.default_agent = Some(current.clone());
+        }
+        if let Some(found) = catalog.catalog.as_mut() {
+            found.agents = parsed;
+            if update_default {
+                found.default_agent = Some(current);
+            }
+        }
+        previous_modes != catalog.modes || previous_default != catalog.default_agent
     }
 
     /// Reads the ACP `configOptions` a `session/new`, `session/load` or
@@ -590,6 +630,9 @@ pub(super) fn handle_message(message: &Value, session: &Arc<Session>) {
     let params = message.get("params").unwrap_or(&Value::Null);
     match method {
         "session/update" => handle_session_update(params, session),
+        "_x.ai/yolo_mode_changed" | "x.ai/yolo_mode_changed" => {
+            handle_permission_mode_update(params, session);
+        }
         _ => {
             if method
                 .strip_prefix('_')

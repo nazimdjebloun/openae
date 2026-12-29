@@ -413,6 +413,57 @@ pub(super) fn handle_session_update(params: &Value, session: &Arc<Session>) {
     }
 }
 
+/// Applies an `x.ai/yolo_mode_changed` notification from Grok, keeping the
+/// session's permission choice in step with the provider (including when it
+/// clamps a request or another client changed it).
+pub(super) fn handle_permission_mode_update(params: &Value, session: &Arc<Session>) {
+    if let Some(id) = params.get("sessionId").and_then(Value::as_str)
+        && id != session.id()
+    {
+        return;
+    }
+    let word = params.get("permission_mode").and_then(Value::as_str);
+    let yolo = params.get("yolo_mode").and_then(Value::as_bool);
+    let auto = params.get("auto_mode").and_then(Value::as_bool);
+    let mut state = session.state.lock();
+    let next = permission_from_update(word, yolo, auto, state.permission.as_deref());
+    let Some(next) = next else {
+        return;
+    };
+    if state.permission.as_deref() == Some(next) {
+        return;
+    }
+    state.permission = Some(next.to_string());
+    drop(state);
+    session.emit(AgentEvent::PermissionChanged {
+        permission: next.to_string(),
+    });
+}
+
+fn permission_from_update(
+    word: Option<&str>,
+    yolo: Option<bool>,
+    auto: Option<bool>,
+    current: Option<&str>,
+) -> Option<&'static str> {
+    if let Some(word) = word {
+        return match word {
+            "always-approve" | "bypassPermissions" => Some("always-approve"),
+            "auto" => Some("auto"),
+            "ask" | "default" => Some("ask"),
+            _ => None,
+        };
+    }
+    match (yolo, auto) {
+        (Some(true), _) => Some("always-approve"),
+        (_, Some(true)) => Some("auto"),
+        (Some(false), Some(false)) => Some("ask"),
+        (Some(false), None) if current != Some("auto") => Some("ask"),
+        (None, Some(false)) if current != Some("always-approve") => Some("ask"),
+        _ => None,
+    }
+}
+
 pub(super) fn handle_extension_update(params: &Value, session: &Arc<Session>) {
     let update = params.get("update").unwrap_or(params);
     let tag = update
