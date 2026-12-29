@@ -2,9 +2,9 @@
 //! newest one there is, and the agent's own updater.
 //!
 //! openAE never downloads or replaces an agent itself. [`latest`] asks the
-//! public npm registry for Claude, Codex and OpenCode, and asks Grok Build's
-//! own CLI for its newest release; [`update`] runs the program's own update
-//! command.
+//! public npm registry for Claude, Codex and OpenCode, asks Grok Build's own
+//! CLI for its newest release, and reads Antigravity's releases JSON; [`update`]
+//! runs the program's own update command.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -32,6 +32,8 @@ pub enum Agent {
     OpenCode,
     /// SpaceXSI's Grok Build.
     Grok,
+    /// Google's Antigravity.
+    Antigravity,
 }
 
 /// The copy of an agent openAE runs.
@@ -51,6 +53,7 @@ impl Agent {
             Self::Codex => "codex",
             Self::OpenCode => "opencode",
             Self::Grok => "grok",
+            Self::Antigravity => "agy",
         }
     }
 
@@ -60,6 +63,7 @@ impl Agent {
             Self::Codex => "Codex",
             Self::OpenCode => "OpenCode",
             Self::Grok => "Grok Build",
+            Self::Antigravity => "Antigravity",
         }
     }
 
@@ -71,6 +75,7 @@ impl Agent {
             Self::OpenCode if installed.version.major < 2 => "opencode-ai",
             Self::OpenCode => "@opencode/cli",
             Self::Grok => "grok",
+            Self::Antigravity => "agy",
         }
     }
 
@@ -120,6 +125,22 @@ pub fn installed(agent: Agent) -> Result<Option<Installed>, String> {
 /// The newest version of `agent` on the channel the user follows. Asks the
 /// npm registry; the request names the package and openAE, nothing more.
 pub fn latest(agent: Agent, installed: &Installed) -> Result<Version, String> {
+    if agent == Agent::Antigravity {
+        let mut response = client()
+            .get("https://antigravity.google/api/releases.json")
+            .call()
+            .map_err(|error| format!("Couldn't ask Antigravity for its versions: {error}"))?;
+        let releases: Value = response
+            .body_mut()
+            .read_json()
+            .map_err(|error| format!("Antigravity's releases answer wasn't clear: {error}"))?;
+        let version = releases
+            .pointer("/latest/cli/version")
+            .and_then(Value::as_str)
+            .and_then(|version| Version::parse(version).ok())
+            .ok_or_else(|| "Antigravity named no current version of itself.".to_string())?;
+        return Ok(version);
+    }
     if agent == Agent::Grok {
         let said = run(
             &installed.path,
@@ -158,7 +179,7 @@ pub fn latest(agent: Agent, installed: &Installed) -> Result<Version, String> {
 /// start now. An updater that changed another copy, or nothing, is an error.
 pub fn update(agent: Agent, before: &Installed) -> Result<Installed, String> {
     let mut args = match agent {
-        Agent::Claude | Agent::Codex | Agent::Grok => vec!["update"],
+        Agent::Claude | Agent::Codex | Agent::Grok | Agent::Antigravity => vec!["update"],
         Agent::OpenCode => vec!["upgrade"],
     };
     // With several copies installed, OpenCode has to be told which package
