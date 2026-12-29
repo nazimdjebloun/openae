@@ -457,6 +457,28 @@ fn changed(metadata: Option<&Value>, input: Option<&Value>) -> Option<String> {
         })
 }
 
+/// OpenCode's client-side permission choices. `autoaccept` answers requests
+/// that a rule marked `ask` with Allow once, while explicit deny rules still
+/// block the action before any request is made.
+pub fn permission_catalog() -> Vec<AgentKindRef> {
+    vec![
+        AgentKindRef {
+            id: "prompt".to_string(),
+            name: "Ask".to_string(),
+            description: "Asks when one of your permission rules says ask.".to_string(),
+            access: Some(ModeAccess::Ask),
+        },
+        AgentKindRef {
+            id: "autoaccept".to_string(),
+            name: "Auto-accept".to_string(),
+            description: "Approves permission requests unless your rules deny them. Deny rules \
+                still apply."
+                .to_string(),
+            access: Some(ModeAccess::Full),
+        },
+    ]
+}
+
 /// Reads an `/api/agent` response into the agents a session can run as.
 pub fn agent_catalog(response: &Value) -> Vec<AgentKindRef> {
     let Some(agents) = array_of(response, "data") else {

@@ -191,6 +191,7 @@ impl ChatStore {
                 if effect.changed {
                     changed = true;
                 }
+                self.answer_permission_automatically(&conversation_id, &event, cx);
                 self.sync_delegation_for_child(&conversation_id, cx);
                 if effect.transcript && !transcript_ids.contains(&conversation_id) {
                     transcript_ids.push(conversation_id.clone());
@@ -272,6 +273,54 @@ impl ChatStore {
         let missed = std::mem::take(&mut self.chats.entry(conversation_id).missed);
         for (kind, update) in missed {
             self.apply_batch(vec![update], kind, cx);
+        }
+    }
+
+    /// Answers a permission request immediately when the conversation's mode
+    /// allows everything. Questions are never answered this way.
+    pub(super) fn answer_permission_automatically(
+        &mut self,
+        conversation_id: &str,
+        event: &AgentEvent,
+        cx: &mut Context<Self>,
+    ) {
+        let request = match event {
+            AgentEvent::PermissionAsked(request) => request,
+            AgentEvent::StatusChanged(SessionLiveStatus::WaitingPermission(request)) => request,
+            _ => return,
+        };
+        if !self.allows_all(conversation_id) {
+            return;
+        }
+        let id = request.id.clone();
+        self.decide(conversation_id, id, PermissionDecision::AllowOnce, cx);
+    }
+
+    /// Answers permissions held by a session that was opened in a mode that
+    /// allows everything.
+    pub(super) fn answer_held_permissions_automatically(
+        &mut self,
+        conversation_id: &str,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.allows_all(conversation_id) {
+            return;
+        }
+        let ids: Vec<String> = self
+            .chats
+            .live(conversation_id)
+            .map(|live| {
+                live.held
+                    .iter()
+                    .filter_map(|held| match held {
+                        HeldRequest::Permission(request) => Some(request.id.clone()),
+                        HeldRequest::Question(_) => None,
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        for id in ids {
+            self.decide(conversation_id, id, PermissionDecision::AllowOnce, cx);
         }
     }
 

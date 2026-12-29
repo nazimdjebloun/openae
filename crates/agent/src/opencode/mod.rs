@@ -46,8 +46,8 @@ mod wire;
 
 use self::data::{Ends, transcript_items as parse_transcript_items};
 pub use self::data::{
-    agent_catalog, effort_catalog, model_catalog, session_summaries, transcript_entries,
-    transcript_items,
+    agent_catalog, effort_catalog, model_catalog, permission_catalog, session_summaries,
+    transcript_entries, transcript_items,
 };
 use self::events::{EventStream, Lineage, permission_request, question};
 pub use self::events::{
@@ -384,7 +384,7 @@ impl Harness for OpenCodeHarness {
         Ok(Catalog {
             agents: agent_catalog(&agents),
             default_agent: None,
-            permissions: Vec::new(),
+            permissions: permission_catalog(),
             models: model_catalog(&models),
             efforts: effort_catalog(&models),
             windows: data::window_catalog(&models),
@@ -664,6 +664,21 @@ impl Harness for OpenCodeHarness {
 
     fn set_agent(&self, session: &SessionRef, agent: &AgentKindRef) -> Result<(), HarnessError> {
         self.choose_agent(session, &agent.id)
+    }
+
+    /// OpenCode's auto-accept is a client choice: openAE answers the requests
+    /// itself, so there is nothing to change on the shared server.
+    fn set_permission(
+        &self,
+        _session: &SessionRef,
+        permission: &AgentKindRef,
+    ) -> Result<(), HarnessError> {
+        match permission.id.as_str() {
+            "prompt" | "autoaccept" => Ok(()),
+            other => Err(HarnessError::BadResponse(format!(
+                "OpenCode has no permission mode {other}"
+            ))),
+        }
     }
 
     /// OpenCode calls effort a variant of the model, so it is set together

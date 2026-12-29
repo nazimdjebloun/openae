@@ -267,6 +267,7 @@ struct TestHandles {
     aside: Arc<parking_lot::Mutex<Option<Result<String, String>>>>,
     catalog: Arc<parking_lot::Mutex<Catalog>>,
     titles: Arc<parking_lot::Mutex<Vec<(String, String)>>>,
+    decided: Arc<parking_lot::Mutex<Vec<(String, PermissionDecision)>>>,
 }
 
 impl TestHandles {
@@ -401,9 +402,13 @@ impl Harness for TestHarness {
     fn decide(
         &self,
         _session: &SessionRef,
-        _request_id: &str,
-        _decision: agent::events::PermissionDecision,
+        request_id: &str,
+        decision: PermissionDecision,
     ) -> Result<(), HarnessError> {
+        self.handles
+            .decided
+            .lock()
+            .push((request_id.to_owned(), decision));
         Ok(())
     }
 
@@ -2852,6 +2857,64 @@ fn the_permission_mode_follows_a_provider_switch_and_never_loosens(cx: &mut Test
             assert_eq!(choice.provider, HarnessKind::Claude);
             assert_eq!(choice.current.id, "default");
         });
+    });
+}
+
+#[gpui_kit::test]
+fn a_full_mode_auto_accepts_permissions_and_prompt_keeps_them(cx: &mut TestAppContext) {
+    cx.dispatcher.allow_parking();
+    let (store, id, handles) = cx.update(|cx| {
+        let store = cx.new(|_| ChatStore::new(PathBuf::from(".")));
+        let (harness, handles) = TestHarness::new();
+        let id = store.update(cx, |store, _| {
+            self_connected_offline_test(store, HarnessKind::OpenCode, harness, test_caps(false));
+            store.providers[HarnessKind::OpenCode].catalog = Some(Catalog {
+                agents: vec![mode("build", ModeAccess::Full)],
+                permissions: vec![
+                    mode("prompt", ModeAccess::Ask),
+                    mode("autoaccept", ModeAccess::Full),
+                ],
+                ..Catalog::default()
+            });
+            let id = store.seed_conversation_for_test(
+                HarnessKind::OpenCode,
+                "Auto accept",
+                vec![NewMessage::user("Hi", Some("opencode".to_owned()), 1)],
+            );
+            let live = store.live_mut_for_test(&id);
+            live.agent = Some("build".to_owned());
+            live.permission = Some("autoaccept".to_owned());
+            id
+        });
+        (store, id, handles)
+    });
+    cx.update(|cx| {
+        store.update(cx, |store, cx| {
+            store.apply_event_for_test(&id, AgentEvent::PermissionAsked(permission("auto")), cx);
+        });
+    });
+    wait_until(cx, |_| {
+        handles
+            .decided
+            .lock()
+            .contains(&("auto".to_owned(), PermissionDecision::AllowOnce))
+    });
+    cx.update(|cx| {
+        let state = store.read(cx);
+        let live = state.live(&id).expect("live");
+        assert!(live.pending_permission().is_none());
+    });
+    // With the provider-facing permission at prompt, the request stays for the user.
+    cx.update(|cx| {
+        store.update(cx, |store, cx| {
+            store.live_mut_for_test(&id).permission = Some("prompt".to_owned());
+            store.apply_event_for_test(&id, AgentEvent::PermissionAsked(permission("ask")), cx);
+        });
+    });
+    cx.update(|cx| {
+        let live = store.read(cx).live(&id).expect("live");
+        assert_eq!(live.pending_permission(), Some(&permission("ask")));
+        assert!(!handles.decided.lock().iter().any(|(id, _)| id == "ask"));
     });
 }
 

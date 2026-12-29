@@ -9,12 +9,25 @@ use agent::events::{
     AgentEvent, FormValue, Question, SessionLiveStatus, TranscriptEntry, TurnOutcome,
 };
 use agent::opencode::{
-    job_activity, map_event, map_stream_event, map_update, parse_sse_line, session_summaries,
-    shell_activity, transcript_entries, transcript_items,
+    job_activity, map_event, map_stream_event, map_update, parse_sse_line, permission_catalog,
+    session_summaries, shell_activity, transcript_entries, transcript_items,
 };
 
 fn event(json: &str) -> serde_json::Value {
     serde_json::from_str(json).expect("test fixture parses")
+}
+
+#[test]
+fn permission_choices_surface_opencodes_client_auto_accept() {
+    let permissions = permission_catalog();
+    let ids: Vec<&str> = permissions.iter().map(|mode| mode.id.as_str()).collect();
+    assert_eq!(ids, vec!["prompt", "autoaccept"]);
+    assert_eq!(permissions[0].access, Some(agent::ModeAccess::Ask));
+    assert_eq!(permissions[1].access, Some(agent::ModeAccess::Full));
+    assert_eq!(
+        agent::events::permission_for_new_chats(&permissions, None).map(|mode| mode.id.as_str()),
+        Some("autoaccept")
+    );
 }
 
 #[test]

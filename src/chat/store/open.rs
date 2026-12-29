@@ -395,6 +395,7 @@ impl ChatStore {
                     this.report(&id, "Couldn't reconnect to the provider session", error, cx);
                 } else if let Ok(status) = status {
                     this.apply_session_state(&id, status, held.unwrap_or_default(), open_turn);
+                    this.answer_held_permissions_automatically(&id, cx);
                 }
                 match transcript {
                     Some(transcript) => {

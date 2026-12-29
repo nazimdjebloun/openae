@@ -12,8 +12,9 @@ impl ChatStore {
         event: AgentEvent,
         cx: &mut Context<Self>,
     ) {
-        let effect = self.apply_event_inner(kind_hint, conversation_id, event);
+        let effect = self.apply_event_inner(kind_hint, conversation_id, event.clone());
         self.publish_effect(effect, conversation_id, cx);
+        self.answer_permission_automatically(conversation_id, &event, cx);
         self.sync_delegation_for_child(conversation_id, cx);
     }
 
