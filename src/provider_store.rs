@@ -273,21 +273,37 @@ impl ProviderStore {
 
     /// Copies the official Antigravity modes/default learned from a chat
     /// session into the provider card, so Settings shows ACP's real list
-    /// before the next CLI catalog read.
+    /// before the next CLI catalog read. Falls back to the known modes when
+    /// the cache is empty (first run, account change, or upgraded CLI).
     pub fn refresh_antigravity_modes(&mut self, cx: &mut Context<Self>) {
-        let Some((modes, default_agent)) = agent::antigravity::learned_modes() else {
-            return;
-        };
         let info = &mut self.providers[index(HarnessKind::Antigravity)];
+        let (modes, default_agent) = match agent::antigravity::learned_modes() {
+            Some((modes, default_agent)) => (modes, default_agent),
+            None => (
+                agent::antigravity::fallback_modes(),
+                Some("default".to_string()),
+            ),
+        };
         let mut changed = info.modes != modes;
         info.modes = modes;
-        if default_agent.is_some() && info.default_agent != default_agent {
-            info.default_agent = default_agent;
+        if let Some(default_agent) = default_agent
+            && info.default_agent != Some(default_agent.clone())
+        {
+            info.default_agent = Some(default_agent);
             changed = true;
         }
         if changed {
             cx.notify();
         }
+    }
+
+    /// Called when a chat session learns Antigravity's official modes, so an
+    /// already open Settings card updates live.
+    pub(crate) fn antigravity_modes_learned(cx: &mut App) {
+        let Some(store) = cx.try_global::<GlobalProviders>().map(|it| it.0.clone()) else {
+            return;
+        };
+        store.update(cx, |store, cx| store.refresh_antigravity_modes(cx));
     }
 
     /// Re-reads one provider's account and model catalog.
@@ -305,8 +321,15 @@ impl ProviderStore {
         info.error = None;
         cx.notify();
         let options = self.options;
+        let previous_account = self.providers[ix].loaded.then(|| {
+            (
+                self.providers[ix].account.email.clone(),
+                self.providers[ix].account.logged_in,
+            )
+        });
         cx.spawn(async move |this, cx| {
-            let loaded = smol::unblock(move || load_provider(kind, options)).await;
+            let loaded =
+                smol::unblock(move || load_provider(kind, options, previous_account)).await;
             this.update(cx, |this, cx| {
                 let info = &mut this.providers[ix];
                 info.status = loaded.status;
@@ -365,7 +388,11 @@ fn index(kind: HarnessKind) -> usize {
 }
 
 #[cfg(not(test))]
-fn load_provider(kind: HarnessKind, options: HarnessOptions) -> ProviderLoad {
+fn load_provider(
+    kind: HarnessKind,
+    options: HarnessOptions,
+    previous_account: Option<(Option<String>, bool)>,
+) -> ProviderLoad {
     let installed = host::process::find_program(kind.agent().program()).is_some();
     let account = match kind {
         HarnessKind::Claude => agent::account::claude_account(),
@@ -374,6 +401,12 @@ fn load_provider(kind: HarnessKind, options: HarnessOptions) -> ProviderLoad {
         HarnessKind::Grok => agent::account::grok_account(),
         HarnessKind::Antigravity => agent::account::antigravity_account(),
     };
+    if kind == HarnessKind::Antigravity
+        && let Some((email, logged_in)) = previous_account
+        && (email != account.email || logged_in != account.logged_in)
+    {
+        agent::antigravity::clear_learned_modes();
+    }
     let status = status_of(installed, &account);
     let catalog = kind
         .start(None, options)
@@ -388,7 +421,11 @@ fn load_provider(kind: HarnessKind, options: HarnessOptions) -> ProviderLoad {
 
 /// Tests never start real CLIs; they seed the providers they show.
 #[cfg(test)]
-fn load_provider(_kind: HarnessKind, _options: HarnessOptions) -> ProviderLoad {
+fn load_provider(
+    _kind: HarnessKind,
+    _options: HarnessOptions,
+    _previous_account: Option<(Option<String>, bool)>,
+) -> ProviderLoad {
     let account = ProviderAccount {
         logged_in: true,
         ..ProviderAccount::default()

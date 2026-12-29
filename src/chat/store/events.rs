@@ -209,8 +209,13 @@ impl ChatStore {
             self.reload_lists(cx);
             self.refresh_sessions(kind, cx);
         }
-        if catalog_changed && self.providers[kind].connected() {
-            self.load_catalog(kind, cx);
+        if catalog_changed {
+            if kind == HarnessKind::Antigravity {
+                crate::provider_store::ProviderStore::antigravity_modes_learned(cx);
+            }
+            if self.providers[kind].connected() {
+                self.load_catalog(kind, cx);
+            }
         }
         if let Some(error) = lost {
             self.disconnect(kind, error, cx);

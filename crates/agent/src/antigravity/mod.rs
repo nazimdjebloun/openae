@@ -60,11 +60,14 @@ use self::transcript::transcript_from_updates;
 use self::wire::truncate;
 
 /// Official modes/default learned from ACP `session/new`/`session/load`, shared
-/// so Settings → Providers can show them before a chat session is opened.
+/// so Settings → Providers can show them before a chat session is opened. The
+/// cache is tied to the `agy` program stamp so an upgrade in the same process
+/// drops stale modes, and it can be cleared when the account changes.
 #[derive(Clone)]
 struct LearnedModes {
     modes: Vec<AgentKindRef>,
     default_agent: Option<String>,
+    stamp: Option<host::process::ProgramStamp>,
 }
 
 fn learned_cell() -> &'static Mutex<Option<LearnedModes>> {
@@ -72,12 +75,29 @@ fn learned_cell() -> &'static Mutex<Option<LearnedModes>> {
     CELL.get_or_init(|| Mutex::new(None))
 }
 
+/// Drops modes learned from ACP, for example after an account switch or
+/// logout.
+pub fn clear_learned_modes() {
+    *learned_cell().lock() = None;
+}
+
+/// The known fallback modes (including Full access) before ACP reports the
+/// official list.
+pub fn fallback_modes() -> Vec<AgentKindRef> {
+    antigravity_modes()
+}
+
 /// The latest official modes reported by ACP, plus the default learned from
-/// `session/new` (if any session has reported it yet).
+/// `session/new` (if any session has reported it yet). A different installed
+/// `agy` program makes the cached answer stale.
 pub fn learned_modes() -> Option<(Vec<AgentKindRef>, Option<String>)> {
-    learned_cell()
-        .lock()
-        .as_ref()
+    let now = host::process::program_stamp(PROGRAM);
+    let mut cell = learned_cell().lock();
+    if cell.as_ref().is_some_and(|learned| learned.stamp != now) {
+        *cell = None;
+        return None;
+    }
+    cell.as_ref()
         .map(|learned| (learned.modes.clone(), learned.default_agent.clone()))
 }
 
@@ -98,6 +118,7 @@ fn record_learned_modes(
     *cell = Some(LearnedModes {
         modes,
         default_agent,
+        stamp: host::process::program_stamp(PROGRAM),
     });
 }
 
@@ -323,6 +344,9 @@ impl AntigravityHarness {
                 efforts.push(learned.clone());
             }
         }
+        // `agy models` does not expose modes and the CLI has no mode-only ACP
+        // call, so until a session reports the official list use the known
+        // fallback modes (default is first, Full access is appended).
         let learned = learned_modes();
         let agents = state
             .modes
