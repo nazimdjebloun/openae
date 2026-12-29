@@ -8,7 +8,6 @@ use std::sync::Arc;
 
 use serde_json::{Value, json};
 
-use super::presets::Preset;
 use super::reader::{first_waiting, hold_own_tool, respond_json};
 use super::{OwnToolCall, Shared};
 use crate::events::{
@@ -61,22 +60,26 @@ pub(super) fn called(
             );
             return;
         };
-        let preset = {
+        let mode = {
             let state = shared.state.lock();
             state
                 .threads
                 .get(&call.thread_id)
-                .map(|thread| thread.preset)
+                .map(|thread| thread.mode.clone())
                 .unwrap_or_default()
         };
         let consent = toolbox.consent(&call.thread_id, &call.tool, &call.arguments);
-        let refusal = match (consent, preset) {
+        let refusal = match (consent, &mode) {
             (Consent::Refused(why), _) => why,
-            (Consent::Free, _) | (Consent::Ask { .. }, Preset::FullAccess) => {
+            (Consent::Free, _) => {
                 run(shared, &rpc_id, &call);
                 return;
             }
-            (Consent::Ask { .. }, Preset::ReadOnly) => {
+            (Consent::Ask { .. }, mode) if mode.is_full_access() => {
+                run(shared, &rpc_id, &call);
+                return;
+            }
+            (Consent::Ask { .. }, mode) if mode.is_read_only() => {
                 "This chat is read only, so openAE did not do it.".to_string()
             }
             (Consent::Ask { title, detail }, _) => {

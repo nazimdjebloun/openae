@@ -58,7 +58,7 @@ pub use self::events::{
     child_thread_activity, collab_activities, command_activity, map_notification,
     map_server_request,
 };
-use self::presets::Preset;
+use self::presets::ThreadMode;
 pub use self::reader::parse_line;
 use self::reader::{respond_json, run_reader, run_stderr, write_message};
 
@@ -209,8 +209,8 @@ struct ThreadSetup {
     /// The model the thread last reported, so one whose configured model
     /// is not in the account's catalog can fall back to the default.
     reported_model: Option<String>,
-    preset: Preset,
-    applied_preset: Option<Preset>,
+    mode: ThreadMode,
+    applied_mode: Option<ThreadMode>,
     effort: Option<String>,
     applied_effort: Option<String>,
 }
@@ -374,12 +374,45 @@ impl CodexHarness {
     }
 
     /// The parameters that open a thread the way `setup` says.
-    fn open_params(preset: Preset) -> Map<String, Value> {
+    fn open_params(mode: &ThreadMode) -> Map<String, Value> {
         let mut params = Map::new();
-        params.insert("approvalPolicy".to_string(), json!(preset.approval()));
-        params.insert("approvalsReviewer".to_string(), json!(preset.reviewer()));
-        params.insert("sandbox".to_string(), json!(preset.sandbox()));
+        mode.open_params(&mut params);
         params
+    }
+
+    /// Reads every page of Codex's permission-profile catalog. `None` when an
+    /// older server does not support it.
+    fn permission_profiles(&self, directory: Option<&Path>) -> Option<Vec<Value>> {
+        let folder = directory.map(|directory| directory.to_string_lossy().to_string());
+        let mut profiles = Vec::new();
+        let mut cursor: Option<String> = None;
+        let mut seen = BTreeSet::new();
+        let mut first = true;
+        loop {
+            let mut params = Map::new();
+            if let Some(folder) = &folder {
+                params.insert("cwd".to_string(), json!(folder));
+            }
+            if let Some(cursor) = &cursor {
+                params.insert("cursor".to_string(), json!(cursor));
+            }
+            let response = match self.rpc("permissionProfile/list", Some(Value::Object(params))) {
+                Ok(response) => response,
+                Err(_) if first => return None,
+                Err(_) => break,
+            };
+            first = false;
+            if let Some(data) = response.get("data").and_then(Value::as_array) {
+                profiles.extend(data.iter().cloned());
+            }
+            match response.get("nextCursor").and_then(Value::as_str) {
+                Some(next) if !next.is_empty() && seen.insert(next.to_string()) => {
+                    cursor = Some(next.to_string());
+                }
+                _ => break,
+            }
+        }
+        Some(profiles)
     }
 
     fn rpc(&self, method: &str, params: Option<Value>) -> Result<Value, HarnessError> {
@@ -576,17 +609,16 @@ impl Harness for CodexHarness {
                 .find(|model| model.model_id == default)
                 .cloned()
         });
-        // A Codex too old to be asked offers them all.
-        let folder = directory.map(|directory| directory.to_string_lossy());
-        let profiles = self
-            .rpc(
-                "permissionProfile/list",
-                Some(folder.map_or_else(|| json!({}), |folder| json!({ "cwd": folder }))),
-            )
-            .ok();
+        let profiles = self.permission_profiles(directory);
         let requirements = self.rpc("configRequirements/read", None).ok();
+        let agents = profiles
+            .as_deref()
+            .map(|profiles| presets::profile_modes(profiles, requirements.as_ref()))
+            .filter(|modes| !modes.is_empty())
+            // A Codex too old to report profiles offers the legacy presets.
+            .unwrap_or_else(|| presets::modes(requirements.as_ref()));
         Ok(Catalog {
-            agents: presets::modes(profiles.as_ref(), requirements.as_ref()),
+            agents,
             default_agent: None,
             permissions: Vec::new(),
             default_model,
@@ -636,8 +668,8 @@ impl Harness for CodexHarness {
             Some(model) if !model.model_id.is_empty() => Some(model.model_id.clone()),
             _ => self.ensure_models().ok().and_then(|cache| cache.default),
         };
-        let preset = Preset::from_mode(setup.mode.as_deref());
-        let mut params = Self::open_params(preset);
+        let mode = ThreadMode::from_id(setup.mode.as_deref());
+        let mut params = Self::open_params(&mode);
         params.insert("cwd".to_string(), json!(directory));
         params.insert("serviceName".to_string(), json!("openae"));
         if let Some(model) = &model {
@@ -659,8 +691,8 @@ impl Harness for CodexHarness {
             ThreadSetup {
                 model: setup.model.as_ref().map(|model| model.model_id.clone()),
                 reported_model,
-                preset,
-                applied_preset: Some(preset),
+                mode: mode.clone(),
+                applied_mode: Some(mode),
                 effort: setup.effort.clone(),
                 applied_effort: None,
             },
@@ -682,8 +714,8 @@ impl Harness for CodexHarness {
         if !self.shared.state.lock().subscribed.insert(id.clone()) {
             return Ok(());
         }
-        let preset = Preset::from_mode(setup.mode.as_deref());
-        let mut params = Self::open_params(preset);
+        let mode = ThreadMode::from_id(setup.mode.as_deref());
+        let mut params = Self::open_params(&mode);
         params.insert("threadId".to_string(), json!(id));
         params.insert("cwd".to_string(), json!(directory.to_string_lossy()));
         params.insert("excludeTurns".to_string(), json!(true));
@@ -695,8 +727,8 @@ impl Harness for CodexHarness {
                     ThreadSetup {
                         model: setup.model.as_ref().map(|model| model.model_id.clone()),
                         reported_model: reported_model(&response),
-                        preset,
-                        applied_preset: Some(preset),
+                        mode: mode.clone(),
+                        applied_mode: Some(mode),
                         effort: setup.effort.clone(),
                         applied_effort: None,
                     },
@@ -764,13 +796,13 @@ impl Harness for CodexHarness {
 
     fn send(&self, session: &SessionRef, text: &str) -> Result<(), HarnessError> {
         let thread_id = session.provider_session_id.clone();
-        let (override_model, thread_model, preset, effort) = {
+        let (override_model, thread_model, mode, effort) = {
             let mut state = self.shared.state.lock();
             let thread = state.threads.entry(thread_id.clone()).or_default();
             (
                 thread.model.clone(),
                 thread.reported_model.clone(),
-                (thread.applied_preset != Some(thread.preset)).then_some(thread.preset),
+                (thread.applied_mode.as_ref() != Some(&thread.mode)).then(|| thread.mode.clone()),
                 (thread.applied_effort != thread.effort).then(|| thread.effort.clone()),
             )
         };
@@ -784,10 +816,8 @@ impl Harness for CodexHarness {
         if let Some(model) = &model {
             params.insert("model".to_string(), json!(model));
         }
-        if let Some(preset) = preset {
-            params.insert("approvalPolicy".to_string(), json!(preset.approval()));
-            params.insert("approvalsReviewer".to_string(), json!(preset.reviewer()));
-            params.insert("sandboxPolicy".to_string(), preset.sandbox_policy());
+        if let Some(mode) = &mode {
+            mode.turn_params(&mut params);
         }
         if let Some(effort) = &effort {
             // Turns keep the last effort given, so going back to the
@@ -813,8 +843,8 @@ impl Harness for CodexHarness {
         if model.is_some() {
             thread.reported_model = model;
         }
-        if preset.is_some() {
-            thread.applied_preset = preset;
+        if mode.is_some() {
+            thread.applied_mode = mode;
         }
         if let Some(effort) = effort {
             thread.applied_effort = effort;
@@ -995,14 +1025,13 @@ impl Harness for CodexHarness {
     }
 
     fn set_agent(&self, session: &SessionRef, agent: &AgentKindRef) -> Result<(), HarnessError> {
-        let preset = Preset::from_mode(Some(&agent.id));
-        if preset.id() != agent.id {
-            return Err(HarnessError::BadResponse(format!(
-                "Codex has no permission mode {}",
-                agent.id
-            )));
+        if agent.id.trim().is_empty() {
+            return Err(HarnessError::BadResponse(
+                "Codex permission mode id is empty".to_string(),
+            ));
         }
-        self.edit_thread(session, |thread| thread.preset = preset);
+        let mode = ThreadMode::from_id(Some(&agent.id));
+        self.edit_thread(session, |thread| thread.mode = mode);
         Ok(())
     }
 
