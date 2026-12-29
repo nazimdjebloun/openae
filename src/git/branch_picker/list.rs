@@ -249,13 +249,30 @@ impl ListDelegate for Branches {
     }
 }
 
+/// The hover group of one row. Each row has its own name: a single shared
+/// name lets one row's group hitbox win while the pointer is over another
+/// row's buttons, which hides them just as they are reached.
+fn row_group(ix: usize) -> SharedString {
+    format!("branch-row-{ix}").into()
+}
+
+/// An icon button in a row that keeps the row's hover group alive while the
+/// pointer is on the button.
+fn row_button(
+    id: impl Into<gpui_kit::ElementId>,
+    icon: impl Into<Icon>,
+    tooltip: impl Into<SharedString>,
+) -> ui::IconButton {
+    ui::icon_button(id, icon, tooltip).no_occlude()
+}
+
 fn render_row(
     row: &Row,
     ix: IndexPath,
     owner: &WeakEntity<BranchPicker>,
     selected: bool,
 ) -> ListItem {
-    let item = ui::list_item(("branch-row", ix.row), selected).group("branch-row");
+    let item = ui::list_item(("branch-row", ix.row), selected).group(row_group(ix.row));
     if let Row::Heading(title) = row {
         return item.disabled(true).child(
             div()
@@ -345,7 +362,7 @@ fn render_row(
 fn row_buttons(owner: &WeakEntity<BranchPicker>, name: &str, current: bool, ix: IndexPath) -> Div {
     let rename = {
         let (owner, name) = (owner.clone(), name.to_owned());
-        ui::icon_button(("branch-rename", ix.row), Lucide::Pencil, "Rename").on_click(
+        row_button(("branch-rename", ix.row), Lucide::Pencil, "Rename").on_click(
             move |_, window, cx| {
                 cx.stop_propagation();
                 owner
@@ -356,7 +373,7 @@ fn row_buttons(owner: &WeakEntity<BranchPicker>, name: &str, current: bool, ix: 
     };
     let delete = (!current).then(|| {
         let (owner, name) = (owner.clone(), name.to_owned());
-        ui::icon_button(("branch-delete", ix.row), Lucide::Trash, "Delete")
+        row_button(("branch-delete", ix.row), Lucide::Trash, "Delete")
             .danger()
             .on_click(move |_, window, cx| {
                 cx.stop_propagation();
@@ -367,7 +384,7 @@ fn row_buttons(owner: &WeakEntity<BranchPicker>, name: &str, current: bool, ix: 
     });
     let upstream = {
         let (owner, name) = (owner.clone(), name.to_owned());
-        ui::icon_button(("branch-upstream", ix.row), Lucide::Link, "Set upstream…").on_click(
+        row_button(("branch-upstream", ix.row), Lucide::Link, "Set upstream…").on_click(
             move |_, window, cx| {
                 cx.stop_propagation();
                 owner
@@ -378,7 +395,7 @@ fn row_buttons(owner: &WeakEntity<BranchPicker>, name: &str, current: bool, ix: 
     };
     let worktree = (!current).then(|| {
         let (owner, name) = (owner.clone(), name.to_owned());
-        ui::icon_button(
+        row_button(
             ("branch-worktree", ix.row),
             Lucide::FolderGit2,
             "New worktree…",
@@ -394,7 +411,7 @@ fn row_buttons(owner: &WeakEntity<BranchPicker>, name: &str, current: bool, ix: 
         .flex_shrink_0()
         .gap(tight::XXS)
         .invisible()
-        .group_hover("branch-row", |style| style.visible())
+        .group_hover(row_group(ix.row), |style| style.visible())
         .children(worktree)
         .child(upstream)
         .child(rename)
@@ -407,9 +424,9 @@ fn remote_buttons(owner: &WeakEntity<BranchPicker>, full: &str, ix: IndexPath) -
     h_flex()
         .flex_shrink_0()
         .invisible()
-        .group_hover("branch-row", |style| style.visible())
+        .group_hover(row_group(ix.row), |style| style.visible())
         .child(
-            ui::icon_button(
+            row_button(
                 ("branch-delete-remote", ix.row),
                 Lucide::Trash,
                 "Delete on the remote…",
