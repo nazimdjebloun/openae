@@ -1,12 +1,15 @@
 use std::io::Write;
 use std::path::PathBuf;
 
-use crate::events::{AgentEvent, mode_for_new_chats_with_default};
-
-use super::data::{antigravity_modes, parse_models, parse_modes, parse_session_list, split_effort};
-use super::events::{handle_server_request, handle_session_update, usage_from_prompt};
+use super::data::{
+    antigravity_modes, parse_models, parse_modes, parse_session_list, parse_time, split_effort,
+};
+use super::events::{
+    choose_option, handle_server_request, handle_session_update, usage_from_prompt,
+};
+use super::session::PermissionOption;
 use super::*;
-use crate::events::ModeAccess;
+use crate::events::{AgentEvent, ModeAccess, PermissionDecision, mode_for_new_chats_with_default};
 use serde_json::json;
 
 struct SharedWriter(Arc<Mutex<Vec<u8>>>);
@@ -56,34 +59,6 @@ fn test_session(id: &str) -> (Arc<Session>, Receiver<SessionUpdate>, Arc<Mutex<V
     (session, rx, output)
 }
 
-fn test_harness(session: &Arc<Session>) -> AntigravityHarness {
-    let (tx, rx) = crossbeam_channel::unbounded();
-    let mut sessions = HashMap::new();
-    sessions.insert(session.id(), session.clone());
-    AntigravityHarness {
-        tx,
-        rx,
-        sessions: Mutex::new(sessions),
-        directories: Mutex::new(HashMap::new()),
-        catalog: Arc::clone(&session.catalog),
-        tools: None,
-        disable_telemetry: std::sync::atomic::AtomicBool::new(false),
-    }
-}
-
-fn written_messages(output: &Arc<Mutex<Vec<u8>>>) -> Vec<Value> {
-    String::from_utf8_lossy(&output.lock())
-        .lines()
-        .filter_map(|line| serde_json::from_str(line).ok())
-        .collect()
-}
-
-fn session_ref(session: &Session) -> SessionRef {
-    SessionRef {
-        provider_session_id: session.id(),
-    }
-}
-
 fn events_of(rx: &Receiver<SessionUpdate>, session: &Session) -> Vec<AgentEvent> {
     let id = session.id();
     let mut events = Vec::new();
@@ -124,18 +99,17 @@ fn splits_flat_model_ids_at_effort_suffix() {
 }
 
 #[test]
-fn antigravity_modes_have_known_access_and_full() {
+fn antigravity_exposes_only_its_own_modes() {
     let modes = antigravity_modes();
     let ids: Vec<&str> = modes.iter().map(|mode| mode.id.as_str()).collect();
-    assert_eq!(ids, vec!["default", "accept-edits", "auto", "plan", "full"]);
+    assert_eq!(ids, vec!["default", "accept-edits", "auto", "plan"]);
     assert_eq!(modes[0].access, Some(ModeAccess::Ask));
     assert_eq!(modes[3].access, Some(ModeAccess::ReadOnly));
-    assert_eq!(modes[4].access, Some(ModeAccess::Full));
-    assert_eq!(modes[4].name, "Full access");
+    assert!(modes.iter().all(|mode| mode.id != "full"));
 }
 
 #[test]
-fn reads_official_modes_and_requests_default_not_full() {
+fn reads_official_modes_and_keeps_default_non_full() {
     let modes = json!({
         "currentModeId": "auto",
         "availableModes": [
@@ -147,15 +121,14 @@ fn reads_official_modes_and_requests_default_not_full() {
     });
     let (parsed, current) = parse_modes(&modes).expect("modes");
     assert_eq!(current, "auto");
-    assert_eq!(parsed.len(), 5);
+    assert_eq!(parsed.len(), 4);
     assert_eq!(parsed[3].id, "plan");
-    assert_eq!(parsed[4].id, "full");
+    assert!(parsed.iter().all(|mode| mode.id != "full"));
     let picked = mode_for_new_chats_with_default(&parsed, Some(&current), None).unwrap();
     assert_eq!(picked.id, "auto");
     let fallback_modes = antigravity_modes();
     let fallback = mode_for_new_chats_with_default(&fallback_modes, Some("default"), None).unwrap();
     assert_eq!(fallback.id, "default");
-    assert_ne!(fallback.access, Some(ModeAccess::Full));
     let missing =
         mode_for_new_chats_with_default(&fallback_modes, Some("not-a-mode"), None).unwrap();
     assert_ne!(missing.access, Some(ModeAccess::Full));
@@ -208,13 +181,23 @@ fn loading_session_mode_and_mode_updates_do_not_change_provider_default() {
 }
 
 #[test]
-fn full_auto_answers_tool_permissions_and_switching_off_restores_prompting() {
-    let (session, rx, output) = test_session("s1");
-    let harness = std::sync::Arc::new(test_harness(&session));
-    let full = super::data::full_mode();
-    harness.set_agent(&session_ref(&session), &full).unwrap();
-    assert_eq!(session.state.lock().mode.as_deref(), Some("full"));
-    assert!(written_messages(&output).is_empty());
+fn deny_never_selects_an_allow_option() {
+    let options = vec![
+        PermissionOption {
+            id: "allow1".to_string(),
+            kind: "allow_always".to_string(),
+        },
+        PermissionOption {
+            id: "other".to_string(),
+            kind: "something_else".to_string(),
+        },
+    ];
+    assert_eq!(choose_option(&options, PermissionDecision::Deny), None);
+}
+
+#[test]
+fn permission_requests_are_held_and_settled_when_the_turn_ends() {
+    let (session, rx, _output) = test_session("s1");
     let params = json!({
         "sessionId": "s1",
         "toolCall": { "title": "Run command", "kind": "execute" },
@@ -224,69 +207,18 @@ fn full_auto_answers_tool_permissions_and_switching_off_restores_prompting() {
         ]
     });
     handle_server_request(&json!(7), "session/request_permission", &params, &session);
-    let written = written_messages(&output);
-    assert_eq!(written.len(), 1);
-    assert_eq!(written[0]["id"], 7);
-    assert_eq!(written[0]["result"]["outcome"]["outcome"], "selected");
-    assert_eq!(written[0]["result"]["outcome"]["optionId"], "allow1");
-    assert!(session.state.lock().pending.is_empty());
-    assert!(events_of(&rx, &session).is_empty());
-
-    // Elicitations are never auto-answered, even in Full access.
-    handle_server_request(
-        &json!(8),
-        "elicitation/create",
-        &json!({
-            "mode": "url",
-            "url": "https://example.com",
-            "sessionId": "s1"
-        }),
-        &session,
-    );
-    let written = written_messages(&output);
-    assert_eq!(written.len(), 2);
-    assert_eq!(written[1]["result"]["action"], "decline");
-
-    // Switching back to Auto sends session/set_mode and prompts again.
-    let auto = AgentKindRef {
-        id: "auto".to_string(),
-        name: "Auto".to_string(),
-        description: String::new(),
-        access: Some(ModeAccess::Auto),
-    };
-    let actor = harness.clone();
-    let session_for_switch = session.clone();
-    let auto_for_switch = auto.clone();
-    let switch = std::thread::spawn(move || {
-        actor.set_agent(&session_ref(&session_for_switch), &auto_for_switch)
-    });
-    loop {
-        let sender = {
-            let mut pending = session.pending.lock();
-            let id = *pending.keys().next().unwrap_or(&0);
-            if id != 0 { pending.remove(&id) } else { None }
-        };
-        if let Some(sender) = sender {
-            let _ = sender.send(Ok(json!({})));
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(5));
-    }
-    switch.join().unwrap().unwrap();
-    assert_eq!(session.state.lock().mode.as_deref(), Some("auto"));
-    let written = written_messages(&output);
-    let last = written.last().unwrap();
-    assert_eq!(last["method"], "session/set_mode");
-    assert_eq!(last["params"]["modeId"], "auto");
-
-    let before = written.len();
-    handle_server_request(&json!(9), "session/request_permission", &params, &session);
-    assert_eq!(written_messages(&output).len(), before);
     assert_eq!(session.state.lock().pending.len(), 1);
     assert!(
         events_of(&rx, &session)
             .iter()
             .any(|event| matches!(event, AgentEvent::PermissionAsked(_)))
+    );
+    super::events::finish_prompt(&session, Ok(json!({ "stopReason": "end_turn" })));
+    assert!(session.state.lock().pending.is_empty());
+    assert!(
+        events_of(&rx, &session)
+            .iter()
+            .any(|event| matches!(event, AgentEvent::PermissionSettled { .. }))
     );
 }
 
@@ -297,7 +229,7 @@ fn reads_title_and_time_from_session_list() {
             {
                 "sessionId": "s1",
                 "title": "Named",
-                "updatedAt": "2026-12-29T12:00:00Z"
+                "updatedAt": "2026-12-29T12:00:00+02:00"
             },
             { "sessionId": "s2" }
         ]
@@ -306,7 +238,12 @@ fn reads_title_and_time_from_session_list() {
     assert_eq!(list.len(), 2);
     assert_eq!(list[0].title, "Named");
     assert!(list[0].named);
-    assert_eq!(list[1].title, "Antigravity session");
+    assert_eq!(
+        list[0].updated_unix,
+        parse_time("2026-12-29T10:00:00Z"),
+        "12:00+02:00 equals 10:00 UTC"
+    );
+    assert_eq!(list[1].title, "New session");
     assert!(!list[1].named);
 }
 

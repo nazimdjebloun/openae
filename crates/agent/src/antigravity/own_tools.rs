@@ -54,16 +54,23 @@ impl OwnTools {
     /// `mcpServers` entry that starts its bridge.
     pub(super) fn offer(&self, session: &Arc<Session>) -> (String, Value) {
         static NEXT_TOKEN: AtomicU64 = AtomicU64::new(1);
-        use std::hash::{BuildHasher, Hasher};
-        let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
-        hasher.write_u64(NEXT_TOKEN.fetch_add(1, Ordering::Relaxed));
-        hasher.write_u128(
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |duration| duration.as_nanos()),
-        );
-        hasher.write_u32(std::process::id());
-        let token = format!("{:x}", hasher.finish());
+        let mut bytes = [0u8; 16];
+        if getrandom::fill(&mut bytes).is_err() {
+            use std::hash::{BuildHasher, Hasher};
+            let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
+            hasher.write_u64(NEXT_TOKEN.fetch_add(1, Ordering::Relaxed));
+            hasher.write_u128(
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |duration| duration.as_nanos()),
+            );
+            hasher.write_u32(std::process::id());
+            bytes[..8].copy_from_slice(&hasher.finish().to_le_bytes());
+        }
+        let token = bytes
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>();
         self.tokens
             .lock()
             .insert(token.clone(), Arc::downgrade(session));

@@ -39,11 +39,22 @@ pub(super) fn finish_prompt(session: &Arc<Session>, result: Result<Value, RpcErr
             }
         }
     };
-    {
+    let settled: Vec<(bool, String)> = {
         let mut state = session.state.lock();
         session.close_stream(&mut state);
         state.prompt_active = false;
-        state.pending.clear();
+        state
+            .pending
+            .drain(..)
+            .map(|(id, reply)| (matches!(reply, PendingReply::Question { .. }), id))
+            .collect()
+    };
+    for (question, id) in settled {
+        session.emit(if question {
+            AgentEvent::QuestionSettled { id }
+        } else {
+            AgentEvent::PermissionSettled { id }
+        });
     }
     session.emit(AgentEvent::TurnCompleted(outcome));
 }
@@ -158,25 +169,7 @@ pub(super) fn handle_server_request(
                         .collect()
                 })
                 .unwrap_or_default();
-            if state.mode.as_deref() == Some("full") {
-                // Full access auto-selects Antigravity's allow option on tool
-                // permission requests only; questions are never auto-answered.
-                let chosen = options
-                    .iter()
-                    .find(|option| option.kind == "allow_once")
-                    .or_else(|| options.iter().find(|option| option.kind == "allow_always"))
-                    .or_else(|| options.iter().find(|option| option.kind.contains("allow")))
-                    .map(|option| option.id.clone());
-                drop(state);
-                let result = match chosen {
-                    Some(option_id) => json!({
-                        "outcome": { "outcome": "selected", "optionId": option_id }
-                    }),
-                    None => json!({ "outcome": { "outcome": "cancelled" } }),
-                };
-                let _ = session.respond(rpc_id, result);
-                return;
-            }
+
             let mut resources = Vec::new();
             if let Some(input) = tool.get("rawInput") {
                 let text = match input.as_str() {
@@ -211,7 +204,6 @@ pub(super) fn handle_server_request(
                 rpc_id: rpc_id.clone(),
                 request: request.clone(),
                 options,
-                plan: false,
             };
             let status = reply.held().status();
             state.pending.push((id, reply));
@@ -268,13 +260,27 @@ pub(super) fn handle_server_request(
                             .collect()
                     })
                     .unwrap_or_default();
-                fields.push(if !choices.is_empty() {
+                fields.push(if !choices.is_empty() && kind == "array" {
                     QuestionField::MultiChoice {
                         key: key.clone(),
                         title: text,
                         description,
                         options: choices,
                         required: is_required,
+                    }
+                } else if !choices.is_empty() {
+                    let help = match description {
+                        Some(description) if !description.is_empty() => {
+                            format!("{description} One of: {}", choices.join(", "))
+                        }
+                        _ => format!("One of: {}", choices.join(", ")),
+                    };
+                    QuestionField::Text {
+                        key: key.clone(),
+                        title: text,
+                        description: Some(help),
+                        required: is_required,
+                        number: false,
                     }
                 } else if kind == "boolean" {
                     QuestionField::Boolean {
@@ -344,15 +350,14 @@ pub(super) fn choose_option(
             return Some(option.id.clone());
         }
     }
-    for wanted in prefer {
-        if let Some(option) = options
-            .iter()
-            .find(|option| option.kind.contains(&wanted[..wanted.len().min(6)]))
-        {
-            return Some(option.id.clone());
-        }
-    }
-    options.last().map(|option| option.id.clone())
+    let needle = match decision {
+        PermissionDecision::AllowOnce | PermissionDecision::AllowAlways => "allow",
+        PermissionDecision::Deny => "reject",
+    };
+    options
+        .iter()
+        .find(|option| option.kind.to_ascii_lowercase().contains(needle))
+        .map(|option| option.id.clone())
 }
 
 pub(super) fn handle_session_update(params: &Value, session: &Arc<Session>) {
@@ -449,13 +454,10 @@ pub(super) fn handle_session_update(params: &Value, session: &Arc<Session>) {
                 .or_else(|| update.get("modeId"))
                 .and_then(Value::as_str)
             {
-                let full = state.mode.as_deref() == Some("full");
                 let catalog_changed = session.apply_current_mode(&mut state, mode);
-                if !full {
-                    session.emit(AgentEvent::ModeChanged {
-                        mode: mode.to_string(),
-                    });
-                }
+                session.emit(AgentEvent::ModeChanged {
+                    mode: mode.to_string(),
+                });
                 if catalog_changed {
                     session.emit(AgentEvent::CatalogChanged);
                 }

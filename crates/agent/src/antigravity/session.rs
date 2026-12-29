@@ -1,5 +1,5 @@
-//! One `Antigravity agent stdio` process: ACP transport, session state and the
-//! process lifecycle helpers.
+//! One `agy acp --process-per-session` process: ACP transport, session state
+//! and the process lifecycle helpers.
 
 use std::collections::{HashMap, VecDeque};
 use std::io::{BufRead, BufReader, Write};
@@ -90,7 +90,6 @@ pub(super) enum PendingReply {
         rpc_id: Value,
         request: PermissionRequest,
         options: Vec<PermissionOption>,
-        plan: bool,
     },
     Question {
         rpc_id: Value,
@@ -159,7 +158,7 @@ pub(super) struct CatalogState {
     pub(super) default_agent: Option<String>,
 }
 
-/// One `Antigravity agent stdio` process and the session it runs.
+/// One `agy acp --process-per-session` process and the session it runs.
 pub(super) struct Session {
     pub(super) id: Mutex<String>,
     pub(super) writer: Mutex<Option<Box<dyn Write + Send>>>,
@@ -372,9 +371,7 @@ impl Session {
         let Some((parsed, current)) = parse_modes(modes) else {
             return false;
         };
-        if state.mode.as_deref() != Some("full") {
-            state.mode = Some(current.clone());
-        }
+        state.mode = Some(current.clone());
         let mut catalog = self.catalog.lock();
         let previous_modes = catalog.modes.clone();
         let previous_default = catalog.default_agent.clone();
@@ -392,15 +389,12 @@ impl Session {
     }
 
     /// Applies a session's `current_mode_update`. This is per-session state,
-    /// not the provider's default for new chats; while openAE's local Full
-    /// access is active the server's underlying mode is not shown as full.
+    /// not the provider's default for new chats.
     pub(super) fn apply_current_mode(&self, state: &mut SessionState, mode: &str) -> bool {
-        if mode.trim().is_empty() || mode == "full" {
+        if mode.trim().is_empty() {
             return false;
         }
-        if state.mode.as_deref() != Some("full") {
-            state.mode = Some(mode.to_string());
-        }
+        state.mode = Some(mode.to_string());
         false
     }
 }

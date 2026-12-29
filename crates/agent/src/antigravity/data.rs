@@ -65,37 +65,21 @@ pub(super) fn parse_model_option(options: &[Value]) -> Option<String> {
         .map(|value| base_model_id(value).to_string())
 }
 
-/// openAE's explicit full-access choice for Antigravity. It is not an ACP
-/// mode; while selected, openAE auto-selects the allow option on Antigravity's
-/// tool permission requests (never on questions). Antigravity's own deny
-/// rules and admin policies still apply.
-pub(super) fn full_mode() -> AgentKindRef {
-    AgentKindRef {
-        id: "full".to_string(),
-        name: "Full access".to_string(),
-        description: "Runs tools without asking you. Antigravity's deny rules and admin policies \
-            still apply. Use with care."
-            .to_string(),
-        access: Some(ModeAccess::Full),
-    }
-}
-
 fn known_access(id: &str) -> Option<ModeAccess> {
     match id {
         "default" => Some(ModeAccess::Ask),
         "accept-edits" => Some(ModeAccess::Edits),
         "auto" => Some(ModeAccess::Auto),
         "plan" => Some(ModeAccess::ReadOnly),
-        "full" => Some(ModeAccess::Full),
         _ => None,
     }
 }
 
 /// The modes Antigravity's ACP server is known to expose, used as a fallback
-/// until ACP reports the official list. `default` is first so openAE's default
-/// is the provider's normal default, never Full access.
+/// until ACP reports the official list. Only Antigravity's own modes are
+/// offered; openAE does not invent additional ones.
 pub(super) fn antigravity_modes() -> Vec<AgentKindRef> {
-    let mut modes = vec![
+    vec![
         AgentKindRef {
             id: "default".to_string(),
             name: "Default".to_string(),
@@ -122,14 +106,12 @@ pub(super) fn antigravity_modes() -> Vec<AgentKindRef> {
             description: "Plans carefully before executing a task.".to_string(),
             access: Some(ModeAccess::ReadOnly),
         },
-    ];
-    modes.push(full_mode());
-    modes
+    ]
 }
 
 /// Reads the official `modes` object from an ACP `session/new` or
 /// `session/load` response: `availableModes` plus `currentModeId`. Returns the
-/// modes (with openAE's Full access appended) and the reported default mode.
+/// modes and the reported default mode.
 pub(super) fn parse_modes(modes: &Value) -> Option<(Vec<AgentKindRef>, String)> {
     let reported = modes.get("availableModes").and_then(Value::as_array)?;
     let mut parsed = Vec::new();
@@ -142,7 +124,7 @@ pub(super) fn parse_modes(modes: &Value) -> Option<(Vec<AgentKindRef>, String)> 
         else {
             continue;
         };
-        if id == "full" || parsed.iter().any(|mode: &AgentKindRef| mode.id == id) {
+        if parsed.iter().any(|mode: &AgentKindRef| mode.id == id) {
             continue;
         }
         let name = item
@@ -174,12 +156,11 @@ pub(super) fn parse_modes(modes: &Value) -> Option<(Vec<AgentKindRef>, String)> 
     if parsed.is_empty() {
         return None;
     }
-    parsed.push(full_mode());
     let current = modes
         .get("currentModeId")
         .and_then(Value::as_str)
         .map(str::trim)
-        .filter(|id| !id.is_empty() && *id != "full")
+        .filter(|id| !id.is_empty())
         .unwrap_or("default")
         .to_string();
     Some((parsed, current))
@@ -304,7 +285,7 @@ pub(super) fn parse_session_list(response: &Value) -> Vec<SessionSummary> {
                 .map(str::trim)
                 .filter(|title| !title.is_empty());
             let named = named_title.is_some();
-            let title = named_title.unwrap_or("Antigravity session").to_string();
+            let title = named_title.unwrap_or("New session").to_string();
             let updated_unix = item
                 .get("updatedAt")
                 .or_else(|| item.get("updated_at"))
@@ -354,9 +335,9 @@ pub(super) fn parse_time(text: &str) -> Option<f64> {
         return Some(number);
     }
     let text = text.trim();
-    let (date, time) = text.split_once('T').or_else(|| text.split_once(' '))?;
-    let time = time.trim_end_matches('Z');
-    let time = time.split(['.', '+']).next()?;
+    let (date, rest) = text.split_once('T').or_else(|| text.split_once(' '))?;
+    let (time, offset) = split_offset(rest)?;
+    let time = time.split('.').next()?;
     let mut date_parts = date.split('-');
     let year: i64 = date_parts.next()?.parse().ok()?;
     let month: i64 = date_parts.next()?.parse().ok()?;
@@ -372,5 +353,23 @@ pub(super) fn parse_time(text: &str) -> Option<f64> {
     let doy = (153 * mp + 2) / 5 + day - 1;
     let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
     let days = era * 146_097 + doe - 719_468;
-    Some((days * 86_400 + hour * 3600 + minute * 60) as f64 + second)
+    Some((days * 86_400 + hour * 3600 + minute * 60 - offset) as f64 + second)
+}
+
+/// Splits an ISO timestamp's time from `Z` or `+HH:MM`/`-HH:MM`, returning
+/// the time text and the offset east of UTC in seconds.
+fn split_offset(rest: &str) -> Option<(&str, i64)> {
+    let rest = rest.trim();
+    if let Some(time) = rest.strip_suffix('Z').or_else(|| rest.strip_suffix('z')) {
+        return Some((time, 0));
+    }
+    let Some(index) = rest.rfind(['+', '-']) else {
+        return Some((rest, 0));
+    };
+    let (time, zone) = rest.split_at(index);
+    let mut parts = zone[1..].split(':');
+    let hours: i64 = parts.next()?.parse().ok()?;
+    let minutes: i64 = parts.next().unwrap_or("0").parse().ok()?;
+    let sign = if zone.starts_with('-') { -1 } else { 1 };
+    Some((time, sign * (hours * 3600 + minutes * 60)))
 }

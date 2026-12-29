@@ -146,11 +146,11 @@ impl Drop for AntigravityHarness {
 }
 
 impl AntigravityHarness {
-    /// Checks that `Antigravity` is on PATH and creates a lazy harness.
+    /// Checks that `agy` is on PATH and creates a lazy harness.
     pub fn start() -> Result<Self, HarnessError> {
         if host::process::find_program(PROGRAM).is_none() {
             return Err(HarnessError::Unreachable(
-                "could not run `Antigravity`: not found on PATH".to_string(),
+                "could not run `agy`: not found on PATH".to_string(),
             ));
         }
         let (tx, rx) = crossbeam_channel::unbounded();
@@ -287,7 +287,14 @@ impl AntigravityHarness {
                 session.stop();
                 error.into_harness()
             })?;
-        let _ = init;
+        if let Some(version) = init.get("protocolVersion").and_then(Value::as_u64)
+            && version != 1
+        {
+            session.stop();
+            return Err(HarnessError::Failed(format!(
+                "agy acp negotiated unsupported protocol version {version}"
+            )));
+        }
         Ok(session)
     }
 
@@ -309,12 +316,17 @@ impl AntigravityHarness {
     }
 
     fn catalog_from_cli(&self) -> Result<Catalog, HarnessError> {
-        let output = host::process::command(PROGRAM)
-            .args(["models"])
-            .output()
-            .map_err(|error| {
-                HarnessError::Unreachable(format!("could not run `agy models`: {error}"))
-            })?;
+        let mut command = host::process::command(PROGRAM);
+        command.arg("models");
+        if self
+            .disable_telemetry
+            .load(std::sync::atomic::Ordering::Relaxed)
+        {
+            command.arg("--disable-telemetry");
+        }
+        let output = command.output().map_err(|error| {
+            HarnessError::Unreachable(format!("could not run `agy models`: {error}"))
+        })?;
         if !output.status.success() {
             let text = String::from_utf8_lossy(&output.stderr);
             return Err(HarnessError::Failed(format!(
@@ -381,17 +393,10 @@ impl AntigravityHarness {
     ) -> Result<bool, HarnessError> {
         let mut catalog_changed = false;
         if let Some(mode) = &setup.mode {
-            if mode == "full" {
-                // Full access is openAE's local mode: keep Antigravity's
-                // underlying ACP mode and auto-select allow options only while
-                // this mode is active.
-                session.state.lock().mode = Some("full".to_string());
-            } else {
-                let current = session.state.lock().mode.clone();
-                if current.as_deref() != Some(mode.as_str()) {
-                    set_mode_live(session, session_id, mode)?;
-                    session.state.lock().mode = Some(mode.clone());
-                }
+            let current = session.state.lock().mode.clone();
+            if current.as_deref() != Some(mode.as_str()) {
+                set_mode_live(session, session_id, mode)?;
+                session.state.lock().mode = Some(mode.clone());
             }
         }
         if let Some(model) = &setup.model {
@@ -521,7 +526,6 @@ impl Harness for AntigravityHarness {
         let params = json!({
             "cwd": directory.to_string_lossy(),
             "mcpServers": self.tool_servers(&session),
-            "_meta": { "antigravity": { "forceAllToolsEager": true } },
         });
         let response = match session.request("session/new", params, RPC_TIMEOUT) {
             Ok(response) => response,
@@ -604,6 +608,18 @@ impl Harness for AntigravityHarness {
         let mut catalog_changed = {
             let mut state = session.state.lock();
             state.loading_replay = false;
+            if let Some(title) = state.replay.iter().rev().find_map(|update| {
+                let info = update
+                    .get("sessionInfoUpdate")
+                    .or_else(|| update.get("session_info_update"))
+                    .unwrap_or(update);
+                info.get("title")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|title| !title.is_empty())
+            }) {
+                state.reported_title = Some(title.to_string());
+            }
             session.apply_modes(&mut state, &response, false);
             session.apply_config_options(&mut state, &response)
         };
@@ -774,36 +790,17 @@ impl Harness for AntigravityHarness {
         };
         match pending {
             PendingReply::Permission {
-                rpc_id,
-                options,
-                plan,
-                ..
+                rpc_id, options, ..
             } => {
-                let result = if plan {
-                    let outcome = match decision {
-                        PermissionDecision::Deny => "cancelled",
-                        PermissionDecision::AllowOnce | PermissionDecision::AllowAlways => {
-                            "approved"
-                        }
-                    };
-                    json!({ "outcome": outcome })
-                } else {
-                    let option = choose_option(&options, decision);
-                    match option {
-                        Some(option_id) => json!({
-                            "outcome": { "outcome": "selected", "optionId": option_id }
-                        }),
-                        None => json!({
-                            "outcome": { "outcome": "cancelled" }
-                        }),
-                    }
+                let result = match choose_option(&options, decision) {
+                    Some(option_id) => json!({
+                        "outcome": { "outcome": "selected", "optionId": option_id }
+                    }),
+                    None => json!({
+                        "outcome": { "outcome": "cancelled" }
+                    }),
                 };
                 session.respond(&rpc_id, result)?;
-                if plan && decision != PermissionDecision::Deny {
-                    session.emit(AgentEvent::ModeChanged {
-                        mode: "default".to_string(),
-                    });
-                }
                 session.emit(AgentEvent::PermissionSettled {
                     id: request_id.to_string(),
                 });
@@ -944,18 +941,17 @@ impl Harness for AntigravityHarness {
         Ok(())
     }
     fn set_options(&self, options: HarnessOptions) {
-        self.disable_telemetry.store(
+        let previous = self.disable_telemetry.swap(
             options.disable_telemetry,
             std::sync::atomic::Ordering::Relaxed,
         );
+        if previous != options.disable_telemetry {
+            self.catalog.lock().catalog = None;
+        }
     }
 
     fn set_agent(&self, session: &SessionRef, agent: &AgentKindRef) -> Result<(), HarnessError> {
         let session = self.session_shared(session)?;
-        if agent.id == "full" {
-            session.state.lock().mode = Some("full".to_string());
-            return Ok(());
-        }
         set_mode_live(&session, &session.id(), &agent.id)?;
         session.state.lock().mode = Some(agent.id.clone());
         Ok(())
