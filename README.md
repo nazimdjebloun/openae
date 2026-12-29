@@ -25,7 +25,7 @@
 
 openAE is a native desktop app where **everything is a tab**: agent chats,
 terminals, files, diffs, pull requests, issues and CI runs. Open as many as you like and
-put them side by side. It runs the Claude Code, Codex, OpenCode and Grok Build
+put them side by side. It runs the Claude Code, Codex, OpenCode, Grok Build and Antigravity
 programs you already have, with your own accounts. There is no openAE account
 and no openAE server.
 
@@ -49,7 +49,7 @@ a tab like any other, so you arrange your work the way you need it:
 
 | Opens as a tab | |
 | --- | --- |
-| **Agents** | Chats with Claude Code, Codex, OpenCode and Grok Build |
+| **Agents** | Chats with Claude Code, Codex, OpenCode, Grok Build and Antigravity |
 | **Terminals** | Yours, and the ones agents open |
 | **Browser** | Your dev server or any page, for you and your agents |
 | **Code** | Files, diffs, history, merges and rebases |
@@ -57,7 +57,7 @@ a tab like any other, so you arrange your work the way you need it:
 
 ## What it does
 
-- **Chat with agents.** Claude Code, Codex, OpenCode and Grok Build side by side, each
+- **Chat with agents.** Claude Code, Codex, OpenCode, Grok Build and Antigravity side by side, each
   with its own models and permission modes. You see every tool call, answer
   permission requests in place, send messages while an agent works, follow
   subagents and background tasks and stop them, and can
@@ -109,7 +109,7 @@ a tab like any other, so you arrange your work the way you need it:
   In every other mode an agent's requests wait for your answer.
 - **Open source.** All of the above can be checked in the code.
 
-openAE connects only to your Git remotes, to npm and Grok Build's update check
+openAE connects only to your Git remotes, to npm, Grok Build's update check and Antigravity's releases JSON
 for the check above, to GitHub once you sign in, to your AI providers' usage
 pages if you allow it, and to the pages you or your agents
 open in the browser, which you download first if you want it. The agents are separate
@@ -131,7 +131,7 @@ untested.
 | **Visual Studio Build Tools** | [Download](https://visualstudio.microsoft.com/visual-cpp-build-tools/) and tick **Desktop development with C++** |
 | **Rust 1.95 or newer** | [rustup.rs](https://rustup.rs); run `rustup update` if you already have it |
 | **Git** | [git-scm.com](https://git-scm.com/downloads) |
-| **An agent**, at least one | [Claude Code](https://code.claude.com), [Codex](https://developers.openai.com/codex), [OpenCode](https://opencode.ai) or [Grok Build](https://grok.com/product/build), installed and signed in |
+| **An agent**, at least one | [Claude Code](https://code.claude.com), [Codex](https://developers.openai.com/codex), [OpenCode](https://opencode.ai), [Grok Build](https://grok.com/product/build) or [Antigravity](https://antigravity.google), installed and signed in |
 
 ### 2. Get the code
 
@@ -275,5 +275,5 @@ framework) and [GPUI Kit](https://crates.io/crates/gpui-kit).
 [JetBrains Mono](assets/fonts/LICENSE-JETBRAINS-MONO) fonts (OFL), and the
 [Nerd Fonts](assets/fonts/LICENSE-NERD-FONTS) symbols (MIT; the icon sets in it
 keep [their own](https://github.com/ryanoasis/nerd-fonts/blob/master/license-audit.md)). The Claude,
-Codex, OpenCode and Grok Build marks belong to their owners and only identify
+Codex, OpenCode, Grok Build and Antigravity marks belong to their owners and only identify
 their products.

@@ -49,15 +49,17 @@ account can read them. The token is protected by the system keychain; see
 
 ## What openAE reads from your agents
 
-openAE uses the Claude Code, Codex, OpenCode and Grok Build programs you
-installed, with the sign-ins they already have. Grok Build is run with
-`--no-auto-update`, so its own background update checks stay off while openAE
-runs it.
+openAE uses the Claude Code, Codex, OpenCode, Grok Build and Antigravity
+programs you installed, with the sign-ins they already have. Grok Build is run
+with `--no-auto-update`, so its own background update checks stay off while
+openAE runs it. Antigravity is run through its official CLI (`agy acp`) and
+openAE never extracts or stores its Google OAuth token; Antigravity
+interactions and telemetry are governed by Google's Antigravity terms.
 
 - **Settings → Providers** shows which account each agent is signed in with.
   For that, openAE reads the email address, plan and whether a subscription is
   active from the agent's own files or asks the agent (for Grok Build, by
-  running `grok about --json`). They are shown on screen, not saved or sent.
+  running `grok about --json`, and for Antigravity by running `agy login --status`). They are shown on screen, not saved or sent.
   Email addresses are hidden (blurred) by default
   until you turn that off or click one to reveal it.
 - **Usage limits** need the agent's own sign-in token. This is off until you
@@ -75,8 +77,9 @@ runs it.
 | -- | ---- | ---- |
 | Your Git remotes | What Git sends for a fetch, pull or push | When you do one. Git repositories with a remote are also fetched in the background, every 3 minutes unless you change it or turn it off in Settings |
 | GitHub | Your token, and requests for the repositories you look at, including the pictures a README, pull request, issue, comment or review links to on GitHub's own image hosts; what you write or change there | Only after you sign in. While signed in, openAE also checks for news about once a minute |
-| Anthropic, OpenAI, OpenCode or SpaceXSI, for usage limits | The agent's own sign-in token, or a request through the agent's CLI using its sign-in | Only for providers you allow |
+| Anthropic, OpenAI, OpenCode, SpaceXSI or Google, for usage limits | The agent's own sign-in token, or a request through the agent's CLI using its sign-in | Only for providers you allow |
 | npm (registry.npmjs.org), for agent updates | A plain request naming the agent's package and openAE. Like any site, npm sees your IP address | **On by default:** when openAE starts and once a day, for each of Claude Code, Codex and OpenCode that is installed and switched on. Also when you press Check now |
+| Google, for Antigravity updates | A plain request for `https://antigravity.google/api/releases.json` naming openAE. Like any site, Google sees your IP address | **On by default** with the other agent update checks, when Antigravity is installed and switched on; also when you press Check now |
 | SpaceXSI, for Grok Build updates | Grok's own update check, run as `grok --no-auto-update update --check --json` with the sign-in already on this computer | **On by default** with the other agent update checks, when Grok Build is installed and switched on; also when you press Check now |
 | The agent's own download servers, for an update | Whatever that agent's updater sends | Only when you press Update |
 | Google's download server (storage.googleapis.com) | A plain request for the browser, about 130 MB | Once, when you press Download in a browser tab or in Settings → Browser, and again when a later version of openAE uses a newer one |
@@ -90,7 +93,8 @@ version and `grok update` when you press Update. Some of those updaters report
 more than openAE does: OpenCode's, for example, sends the version you have. The
 agents can also check for updates on their own, which their own settings
 control; openAE starts Grok with `--no-auto-update` so that does not happen
-behind openAE's back. openAE keeps, in `settings.json`, your choice and any
+behind openAE's back. Antigravity updates ask `antigravity.google/api/releases.json`
+for the newest CLI version and run `agy update` when you press Update. openAE keeps, in `settings.json`, your choice and any
 version you skipped.
 
 **Worktrees.** A worktree is a second folder of your repository, on a branch of
@@ -179,14 +183,38 @@ small request that writes the chat's title; it counts toward your usage there.
 OpenCode and Grok Build write titles themselves. A chat started in openAE is called “openAE · ” and
 its title in the agent's own list of sessions, and gets a new title there when
 you rename it here. That stays there when you delete the chat in openAE. Turn it
-off in Settings → General.
+off in Settings → General. Antigravity writes its own titles too, but its ACP
+server has no rename method: the “openAE · ” prefix and rename sync do not apply
+to Antigravity sessions.
+
+**Antigravity and Google.** Antigravity is a separate Google program governed by
+the [Google Antigravity Additional Terms of Service](https://antigravity.google/terms/),
+the [Google Terms of Service](https://policies.google.com/terms) and the
+[Google Privacy Policy](https://policies.google.com/privacy). openAE runs the
+official `agy` CLI through its ACP server and never extracts or stores
+Antigravity's Google OAuth token. Antigravity records user data, interaction
+data and related metadata while it runs; Google may use Interactions to improve
+Google/Alphabet products and machine learning unless you opt out in Antigravity
+settings, and Google employees and contractors may access, view, review and use
+Interactions. Turning Antigravity telemetry off still allows Google to process
+data to provide the service and keep Antigravity safe. Certain advanced
+third-party models (for example Claude on consumer plans) require
+telemetry/logging, are not eligible for Zero Data Retention and have a 30-day
+safety retention period. openAE never changes your Antigravity account-level
+telemetry setting. Settings → Providers has a separate switch, **Disable
+Antigravity telemetry for openAE sessions** (off by default), that passes
+`--disable-telemetry` to the `agy acp` processes openAE launches; disabling
+telemetry may hide third-party models that require logging or retention.
 
 What these services do with your data is covered by their own policies:
 [GitHub](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement),
 [Anthropic](https://www.anthropic.com/legal/privacy),
 [OpenAI](https://openai.com/policies/privacy-policy/),
-[OpenCode](https://opencode.ai/legal/privacy-policy) and
-[SpaceXSI](https://spacexsi.com/legal/privacy-policy). For OpenCode, the model provider you chose
+[OpenCode](https://opencode.ai/legal/privacy-policy),
+[SpaceXSI](https://spacexsi.com/legal/privacy-policy),
+[Google Antigravity Terms](https://antigravity.google/terms/),
+[Google Terms of Service](https://policies.google.com/terms) and
+[Google Privacy Policy](https://policies.google.com/privacy). For OpenCode, the model provider you chose
 has its own policy as well.
 
 **The relay.** The code contains an optional service for instant GitHub

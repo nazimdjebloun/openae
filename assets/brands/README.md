@@ -1,8 +1,8 @@
 # Harness brand marks
 
-The official logos of the four agent harnesses the chat picker offers,
-copied unmodified from each owner's brand asset download and drawn as
-full-color SVGs (`img()`) so each keeps its official colors:
+The logos of the five agent harnesses the chat picker offers. Most are
+official brand marks from their owners' asset downloads; each is drawn as a
+full-color SVG (`img()`) so it keeps its official colors:
 
 | Harness  | Files                         | Official source                                      |
 | -------- | ----------------------------- | ---------------------------------------------------- |
@@ -10,6 +10,7 @@ full-color SVGs (`img()`) so each keeps its official colors:
 | OpenCode | `opencode-dark.svg`, `opencode-light.svg` | OpenCode brand assets: dark/light logo       |
 | Codex    | `codex-dark.svg`, `codex-light.svg` | OpenAI logos: white/black Blossom               |
 | Grok     | `grok-dark.svg`, `grok-light.svg` | Cursor/Grok Build brand assets: `CUBE_2D_DARK.svg`, `CUBE_2D_LIGHT.svg` |
+| Antigravity | `antigravity-dark.svg`, `antigravity-light.svg` | Google Antigravity icon (`Google-Antigravity-Icon-Full-Color.svg`); one full-color official SVG used for both appearances |
 
 `*-dark` is the variant supplied for dark surfaces and `*-light` the one
 for light surfaces. `claude-color.png` is kept as the raw official PNG
