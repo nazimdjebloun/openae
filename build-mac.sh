@@ -33,9 +33,9 @@ fi
 
 echo "Building openAE ($profile)..."
 if [ "$profile" = release ]; then
-    cargo build --release --bin openae
+    cargo build --release --locked --bin openae
 else
-    cargo build --bin openae
+    cargo build --locked --bin openae
 fi
 
 version=$(sed -n '/^\[package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)

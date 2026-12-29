@@ -21,7 +21,7 @@ $profileName = if ($Release) { "release" } else { "debug" }
 
 # What was built comes back as JSON; errors and warnings still show as usual.
 $buildArgs = @("build", "--manifest-path", (Join-Path $root "Cargo.toml"),
-    "--message-format=json-render-diagnostics")
+    "--locked", "--message-format=json-render-diagnostics")
 if ($Release) {
     $buildArgs += "--release"
 }

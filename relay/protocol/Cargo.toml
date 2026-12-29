@@ -2,6 +2,8 @@
 name = "relay-protocol"
 version = "0.1.0"
 edition = "2024"
+rust-version = "1.100"
+license = "MIT"
 publish = false
 description = "What openAE and its relay say to each other: the versioned WebSocket messages and the sign-in exchange, with their checks. No I/O."
 

@@ -2,6 +2,7 @@
 name = "forge"
 version = "0.1.0"
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 description = "openAE's forge layer: what a code host (GitHub first) offers, as types and a trait. No network; a host crate implements it."

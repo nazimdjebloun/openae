@@ -2,6 +2,7 @@
 name = "files-core"
 version = "0.1.0"
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 description = "openAE's file model with no UI: decoding, open documents, the file tree and watcher debouncing"

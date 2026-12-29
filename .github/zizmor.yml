@@ -1,0 +1,5 @@
+# Keep the standard ./.github/... paths for local actions and reusable
+# workflows: actionlint 1.7.12 does not yet understand GitHub's $/ syntax.
+rules:
+  self-repository:
+    disable: true

@@ -129,7 +129,7 @@ untested.
 | | How |
 | - | --- |
 | **Visual Studio Build Tools** | [Download](https://visualstudio.microsoft.com/visual-cpp-build-tools/) and tick **Desktop development with C++** |
-| **Rust 1.95 or newer** | [rustup.rs](https://rustup.rs); run `rustup update` if you already have it |
+| **Rust 1.100 or newer** | [rustup.rs](https://rustup.rs); run `rustup update` if you already have it |
 | **Git** | [git-scm.com](https://git-scm.com/downloads) |
 | **An agent**, at least one | [Claude Code](https://code.claude.com), [Codex](https://developers.openai.com/codex), [OpenCode](https://opencode.ai), [Grok Build](https://grok.com/product/build) or [Antigravity](https://antigravity.google), installed and signed in |
 

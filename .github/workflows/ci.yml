@@ -1,0 +1,269 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: "1"
+
+jobs:
+  fmt:
+    name: Format
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable branch (2026-12)
+        with:
+          toolchain: stable
+          components: rustfmt
+      - name: Check main workspace formatting
+        run: cargo fmt --all -- --check
+      - name: Check relay workspace formatting
+        run: cargo fmt --manifest-path relay/Cargo.toml --all -- --check
+
+  lint:
+    name: Clippy and feature checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          cache-key: lint-linux
+          components: clippy
+      - name: Lint main workspace
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Lint relay workspace
+        run: cargo clippy --manifest-path relay/Cargo.toml --workspace --all-targets --locked -- -D warnings
+      - name: Check optional app features
+        run: |
+          cargo check --locked -p app --features driver
+          cargo check --locked -p app --features perf
+
+  test:
+    name: Test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          cache-key: test-${{ matrix.os }}
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@fe39cc19c8f6b1bc171c48a13a5da942d7cdecbd # v2.91.13
+        with:
+          tool: cargo-nextest
+      - name: Test main workspace (Linux)
+        if: runner.os == 'Linux'
+        env:
+          OPENAE_STATE_DIR: ${{ runner.temp }}/openae-test
+          LIBGL_ALWAYS_SOFTWARE: "1"
+        run: xvfb-run -a cargo nextest run --workspace --locked --no-fail-fast
+      - name: Test main workspace (Windows, macOS)
+        if: runner.os != 'Linux'
+        env:
+          OPENAE_STATE_DIR: ${{ runner.temp }}/openae-test
+        run: cargo nextest run --workspace --locked --no-fail-fast
+      - name: Test relay workspace
+        env:
+          OPENAE_STATE_DIR: ${{ runner.temp }}/openae-test
+        run: cargo nextest run --manifest-path relay/Cargo.toml --workspace --locked --no-fail-fast
+
+  coverage:
+    name: Coverage
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          cache-key: coverage-linux
+          components: llvm-tools-preview
+      - name: Install coverage tools
+        uses: taiki-e/install-action@fe39cc19c8f6b1bc171c48a13a5da942d7cdecbd # v2.91.13
+        with:
+          tool: cargo-llvm-cov,cargo-nextest
+      - name: Measure main workspace coverage
+        env:
+          OPENAE_STATE_DIR: ${{ runner.temp }}/openae-test
+          LIBGL_ALWAYS_SOFTWARE: "1"
+        run: |
+          xvfb-run -a cargo llvm-cov nextest --workspace --locked --lcov --output-path lcov.info --no-fail-fast
+          cargo llvm-cov report --summary-only | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Measure relay workspace coverage
+        env:
+          OPENAE_STATE_DIR: ${{ runner.temp }}/openae-test
+        run: |
+          cd relay
+          cargo llvm-cov nextest --workspace --locked --lcov --output-path ../relay-lcov.info --no-fail-fast
+          cargo llvm-cov report --summary-only | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Upload coverage reports
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-lcov
+          path: |
+            lcov.info
+            relay-lcov.info
+          if-no-files-found: error
+          retention-days: 7
+
+  docs:
+    name: Documentation
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          cache-key: docs-linux
+      - name: Build main docs with warnings denied
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: cargo doc --workspace --no-deps --locked
+      - name: Build relay docs with warnings denied
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: cargo doc --manifest-path relay/Cargo.toml --workspace --no-deps --locked
+
+  msrv:
+    name: MSRV (Rust 1.100)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          cache-key: msrv-linux
+          toolchain: 1.100.0
+      - name: Check main workspace with MSRV
+        run: cargo check --workspace --all-targets --locked
+      - name: Check relay workspace with MSRV
+        run: cargo check --manifest-path relay/Cargo.toml --workspace --all-targets --locked
+
+  browser:
+    name: Browser integration
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CHROME_HEADLESS_SHELL_VERSION: "159.0.8154.112"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          cache-key: browser-linux
+      - name: Install Chromium runtime dependencies
+        run: bash .github/scripts/linux-browser-deps.sh
+      - name: Download pinned chrome-headless-shell
+        shell: bash
+        run: |
+          set -euo pipefail
+          url="https://storage.googleapis.com/chrome-for-testing-public/${CHROME_HEADLESS_SHELL_VERSION}/linux64/chrome-headless-shell-linux64.zip"
+          curl --fail --location --silent --show-error --retry 3 "$url" --output "$RUNNER_TEMP/chrome-headless-shell.zip"
+          unzip -q "$RUNNER_TEMP/chrome-headless-shell.zip" -d "$RUNNER_TEMP/chrome"
+          binary="$RUNNER_TEMP/chrome/chrome-headless-shell-linux64/chrome-headless-shell"
+          test -x "$binary"
+          echo "OPENAE_TEST_BROWSER=$binary" >> "$GITHUB_ENV"
+      - name: Run browser integration tests
+        env:
+          OPENAE_STATE_DIR: ${{ runner.temp }}/openae-test
+        run: cargo nextest run -p browser --test chromium --locked --no-fail-fast
+
+  build:
+    name: Build (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          cache-key: build-${{ matrix.os }}
+      - name: Build Windows app
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          ./build.ps1 -Release -MaxTargetGB 1000
+          if (-not (Test-Path build/openae.exe)) {
+            throw 'build/openae.exe was not created'
+          }
+      - name: Upload Windows app
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: openae-windows
+          path: build/openae.exe
+          if-no-files-found: error
+          retention-days: 7
+      - name: Build macOS app
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          bash ./build-mac.sh
+          test -d build/openAE.app
+          test -f build/openAE.dmg
+          plutil -lint build/openAE.app/Contents/Info.plist
+          codesign --verify --strict build/openAE.app
+          version=$(sed -n '/^\[package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
+          plist_version=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" build/openAE.app/Contents/Info.plist)
+          test "$version" = "$plist_version"
+      - name: Upload macOS app
+        if: runner.os == 'macOS'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: openae-macos
+          path: build/openAE.dmg
+          if-no-files-found: error
+          retention-days: 7
+      - name: Build Linux app
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          bash ./build-linux.sh --archive
+          archive=(build/openAE-linux-*.tar.gz)
+          test -f "${archive[0]}"
+          tar -tzf "${archive[0]}" > "$RUNNER_TEMP/linux-archive.txt"
+          grep -qx 'openAE/openae' "$RUNNER_TEMP/linux-archive.txt"
+      - name: Upload Linux app
+        if: runner.os == 'Linux'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: openae-linux
+          path: build/openAE-linux-*.tar.gz
+          if-no-files-found: error
+          retention-days: 7

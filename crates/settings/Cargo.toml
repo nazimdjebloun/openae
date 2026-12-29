@@ -2,6 +2,7 @@
 name = "settings"
 version = "0.1.0"
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 description = "openAE's user settings: the settings.json model, loading with defaults and atomic saving"

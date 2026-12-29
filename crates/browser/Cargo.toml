@@ -2,6 +2,7 @@
 name = "browser"
 version = "0.1.0"
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 description = "openAE's browser with no UI: a Chromium without a window, driven over a private pipe, and the pictures of its pages"

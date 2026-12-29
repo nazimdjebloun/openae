@@ -3,6 +3,7 @@
 #
 #   ./build-linux.sh                    build the optimized build
 #   ./build-linux.sh --debug            a quicker build, for trying something out
+#   ./build-linux.sh --archive          also write build/openAE-linux-<arch>.tar.gz
 #   ./build-linux.sh --install          also install the binary, app icon,
 #                                       desktop entry and Chromium sandbox profile
 #   ./build-linux.sh --desktop-shortcut with --install, also put a launcher on
@@ -21,15 +22,17 @@ cd "$(dirname "$0")"
 
 profile=release
 install_it=0
+archive_it=0
 desktop_shortcut=0
 for arg in "$@"; do
     case "$arg" in
         "") ;;
         --debug) profile=debug ;;
+        --archive) archive_it=1 ;;
         --install) install_it=1 ;;
         --desktop-shortcut) desktop_shortcut=1 ;;
         *)
-            echo "Usage: ./build-linux.sh [--debug] [--install] [--desktop-shortcut]" >&2
+            echo "Usage: ./build-linux.sh [--debug] [--archive] [--install] [--desktop-shortcut]" >&2
             exit 2
             ;;
     esac
@@ -49,14 +52,46 @@ fi
 
 echo "Building openAE ($profile)..."
 if [ "$profile" = release ]; then
-    cargo build --release --bin openae
+    cargo build --release --locked --bin openae
 else
-    cargo build --bin openae
+    cargo build --locked --bin openae
 fi
 
 mkdir -p build
 install -m 755 "target/$profile/openae" build/openae
 echo "Built: build/openae"
+
+if [ "$archive_it" = 1 ]; then
+    arch=$(uname -m)
+    case "$arch" in
+        x86_64|amd64) arch=x86_64 ;;
+        aarch64|arm64) arch=aarch64 ;;
+    esac
+    version=$(sed -n '/^\[package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
+    work=$(mktemp -d "${TMPDIR:-/tmp}/openae-build.XXXXXX")
+    trap 'rm -rf "$work"' EXIT
+    app="$work/openAE"
+    mkdir -p "$app"
+    install -m 755 "target/$profile/openae" "$app/openae"
+    install -m 644 brand/icon-512.png "$app/openae.png"
+    install -m 644 LICENSE "$app/LICENSE"
+    cat >"$app/openAE.desktop" <<EOF
+[Desktop Entry]
+Type=Application
+Name=openAE
+Comment=The Open Agentic Environment
+Exec=openae %F
+Icon=openae
+Terminal=false
+Categories=Development;
+StartupWMClass=dev.openae.OpenAE
+X-GNOME-UsesNotifications=true
+EOF
+    archive="build/openAE-linux-${arch}.tar.gz"
+    tar -C "$work" -czf "$work/openAE-linux-${arch}.tar.gz" openAE
+    mv "$work/openAE-linux-${arch}.tar.gz" "$archive"
+    echo "Packaged: $archive (openAE ${version}, ${arch})"
+fi
 
 if [ "$install_it" = 1 ]; then
     app_id="dev.openae.OpenAE"
