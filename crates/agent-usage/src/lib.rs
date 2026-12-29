@@ -13,10 +13,13 @@
 //!   `GET https://opencode.ai/zen/go/v1/usage`.
 //! - Grok Build: the plan window `grok --no-auto-update usage --json` reports
 //!   with its existing sign-in.
+//! - Antigravity: the quota windows `agy usage --json` reports with its
+//!   existing Google sign-in.
 //!
 //! Every call is blocking; the app runs them off the UI thread. Nothing here
 //! touches settings: the caller decides which providers may be read.
 
+mod antigravity;
 mod claude;
 mod codex;
 mod grok;
@@ -38,11 +41,19 @@ pub enum Provider {
     OpenCode,
     /// SpaceXSI's Grok Build.
     Grok,
+    /// Google's Antigravity.
+    Antigravity,
 }
 
 impl Provider {
     /// Every provider, in the order the usage window lists them.
-    pub const ALL: [Self; 4] = [Self::Claude, Self::Codex, Self::OpenCode, Self::Grok];
+    pub const ALL: [Self; 5] = [
+        Self::Claude,
+        Self::Codex,
+        Self::OpenCode,
+        Self::Grok,
+        Self::Antigravity,
+    ];
 
     /// The stable provider id shared with settings and the chat harnesses.
     pub fn id(self) -> &'static str {
@@ -51,6 +62,7 @@ impl Provider {
             Self::Codex => "codex",
             Self::OpenCode => "opencode",
             Self::Grok => "grok",
+            Self::Antigravity => "antigravity",
         }
     }
 
@@ -61,6 +73,7 @@ impl Provider {
             Self::Codex => "Codex",
             Self::OpenCode => "OpenCode",
             Self::Grok => "Grok",
+            Self::Antigravity => "Antigravity",
         }
     }
 }
@@ -128,6 +141,7 @@ pub fn read(provider: Provider) -> Result<ProviderUsage, UsageError> {
         Provider::Codex => codex::read()?,
         Provider::OpenCode => opencode::read()?,
         Provider::Grok => grok::read()?,
+        Provider::Antigravity => antigravity::read()?,
     };
     Ok(ProviderUsage { provider, windows })
 }
@@ -142,6 +156,7 @@ mod tests {
         assert_eq!(Provider::Codex.id(), "codex");
         assert_eq!(Provider::OpenCode.id(), "opencode");
         assert_eq!(Provider::Grok.id(), "grok");
-        assert_eq!(Provider::ALL.len(), 4);
+        assert_eq!(Provider::Antigravity.id(), "antigravity");
+        assert_eq!(Provider::ALL.len(), 5);
     }
 }
