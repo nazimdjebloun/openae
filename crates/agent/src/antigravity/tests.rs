@@ -9,7 +9,9 @@ use super::events::{
 };
 use super::session::PermissionOption;
 use super::*;
-use crate::events::{AgentEvent, ModeAccess, PermissionDecision, mode_for_new_chats_with_default};
+use crate::events::{
+    AgentEvent, ModeAccess, PermissionDecision, QuestionField, mode_for_new_chats_with_default,
+};
 use serde_json::json;
 
 struct SharedWriter(Arc<Mutex<Vec<u8>>>);
@@ -268,4 +270,46 @@ fn reads_turn_usage_from_prompt_meta() {
     assert_eq!(usage.tokens.cache_read, 30);
     assert!(usage.tokens_of_turn);
     assert!(usage_from_prompt(&json!({})).is_none());
+}
+
+#[test]
+fn maps_single_choice_and_array_enum_elicitations() {
+    let (session, rx, _output) = test_session("s1");
+    handle_server_request(
+        &json!(10),
+        "elicitation/create",
+        &json!({
+            "sessionId": "s1",
+            "message": "Pick values",
+            "requestedSchema": {
+                "type": "object",
+                "properties": {
+                    "one": { "type": "string", "title": "One", "enum": ["a", "b"] },
+                    "many": {
+                        "type": "array",
+                        "title": "Many",
+                        "items": { "type": "string", "enum": ["x", "y"] }
+                    }
+                }
+            }
+        }),
+        &session,
+    );
+    let question = events_of(&rx, &session)
+        .into_iter()
+        .find_map(|event| match event {
+            AgentEvent::QuestionAsked(question) => Some(question),
+            _ => None,
+        })
+        .expect("question");
+    let one = question.fields.iter().find_map(|field| match field {
+        QuestionField::SingleChoice { key, options, .. } if key == "one" => Some(options.clone()),
+        _ => None,
+    });
+    assert_eq!(one, Some(vec!["a".to_string(), "b".to_string()]));
+    let many = question.fields.iter().find_map(|field| match field {
+        QuestionField::MultiChoice { key, options, .. } if key == "many" => Some(options.clone()),
+        _ => None,
+    });
+    assert_eq!(many, Some(vec!["x".to_string(), "y".to_string()]));
 }

@@ -316,17 +316,14 @@ impl AntigravityHarness {
     }
 
     fn catalog_from_cli(&self) -> Result<Catalog, HarnessError> {
-        let mut command = host::process::command(PROGRAM);
-        command.arg("models");
-        if self
-            .disable_telemetry
-            .load(std::sync::atomic::Ordering::Relaxed)
-        {
-            command.arg("--disable-telemetry");
-        }
-        let output = command.output().map_err(|error| {
-            HarnessError::Unreachable(format!("could not run `agy models`: {error}"))
-        })?;
+        // `agy models` rejects --disable-telemetry (verified against 1.6.4);
+        // the flag applies to `agy acp` sessions only.
+        let output = host::process::command(PROGRAM)
+            .args(["models"])
+            .output()
+            .map_err(|error| {
+                HarnessError::Unreachable(format!("could not run `agy models`: {error}"))
+            })?;
         if !output.status.success() {
             let text = String::from_utf8_lossy(&output.stderr);
             return Err(HarnessError::Failed(format!(
@@ -847,8 +844,12 @@ impl Harness for AntigravityHarness {
                             .and_then(|prop| prop.get("type"))
                             .and_then(Value::as_str)
                             .unwrap_or("string");
-                        let choices = schema
-                            .and_then(|prop| prop.get("enum"))
+                        let enum_values = if kind == "array" {
+                            schema.and_then(|prop| prop.pointer("/items/enum"))
+                        } else {
+                            schema.and_then(|prop| prop.get("enum"))
+                        };
+                        let choices = enum_values
                             .and_then(Value::as_array)
                             .map(|items| !items.is_empty())
                             .unwrap_or(false);
@@ -860,8 +861,13 @@ impl Harness for AntigravityHarness {
                             FormValue::Choices(picked) if choices => {
                                 if kind == "array" {
                                     json!(picked)
+                                } else if picked.len() == 1 {
+                                    json!(picked[0])
                                 } else {
-                                    json!(picked.first().cloned().unwrap_or_default())
+                                    return Err(HarnessError::BadResponse(
+                                        "single-choice question expects exactly one answer"
+                                            .to_string(),
+                                    ));
                                 }
                             }
                             FormValue::Choices(picked) => {
@@ -941,13 +947,10 @@ impl Harness for AntigravityHarness {
         Ok(())
     }
     fn set_options(&self, options: HarnessOptions) {
-        let previous = self.disable_telemetry.swap(
+        self.disable_telemetry.store(
             options.disable_telemetry,
             std::sync::atomic::Ordering::Relaxed,
         );
-        if previous != options.disable_telemetry {
-            self.catalog.lock().catalog = None;
-        }
     }
 
     fn set_agent(&self, session: &SessionRef, agent: &AgentKindRef) -> Result<(), HarnessError> {

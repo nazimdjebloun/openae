@@ -567,6 +567,19 @@ pub enum QuestionField {
         /// The checked state to preselect, when the provider gives one.
         default: Option<bool>,
     },
+    /// Pick one of `options`.
+    SingleChoice {
+        /// The answer's key, sent back in [`crate::Harness::answer`].
+        key: String,
+        /// The label shown above the field.
+        title: String,
+        /// Longer help, when the provider gives one.
+        description: Option<String>,
+        /// The choices.
+        options: Vec<String>,
+        /// Whether the agent cannot continue without it.
+        required: bool,
+    },
     /// Pick any of `options`.
     MultiChoice {
         /// The answer's key, sent back in [`crate::Harness::answer`].
@@ -601,7 +614,8 @@ pub enum FormValue {
     Bool(bool),
     /// A numeric answer.
     Number(f64),
-    /// The chosen options of a [`QuestionField::MultiChoice`].
+    /// The chosen options of a [`QuestionField::MultiChoice`], or the single
+    /// chosen option of a [`QuestionField::SingleChoice`].
     Choices(Vec<String>),
 }
 

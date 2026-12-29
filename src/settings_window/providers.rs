@@ -247,12 +247,11 @@ impl SettingsWindow {
                 });
                 if kind == HarnessKind::Antigravity {
                     let provider_store = crate::provider_store::ProviderStore::global(cx);
-                    provider_store.update(cx, |store, cx| {
+                    provider_store.update(cx, |store, _| {
                         store.set_options(
                             HarnessKind::Antigravity,
                             agent::HarnessOptions::default(),
                         );
-                        store.refresh(HarnessKind::Antigravity, cx);
                     });
                 }
             })
@@ -1125,14 +1124,13 @@ impl SettingsWindow {
                 });
             });
             let provider_store = crate::provider_store::ProviderStore::global(cx);
-            provider_store.update(cx, |store, cx| {
+            provider_store.update(cx, |store, _| {
                 store.set_options(
                     HarnessKind::Antigravity,
                     agent::HarnessOptions {
                         disable_telemetry: next,
                     },
                 );
-                store.refresh(HarnessKind::Antigravity, cx);
             });
         })
         .test_support();
@@ -1141,8 +1139,9 @@ impl SettingsWindow {
             "Antigravity's own telemetry toggle is in Antigravity settings (/config). Turning this on \
              passes --disable-telemetry to new Antigravity sessions openAE launches after the change \
              (open chats keep their current process); disabling telemetry may hide third-party models \
-             that require logging/retention (such as certain Claude models). openAE never changes your \
-             Antigravity account telemetry setting.",
+             that require logging/retention (such as certain Claude models). The model list comes from \
+             `agy models`, which does not accept this flag, so it may still list models unavailable in \
+             telemetry-off sessions. openAE never changes your Antigravity account telemetry setting.",
             switch.into_any_element(),
         )
     }
@@ -1222,12 +1221,11 @@ impl SettingsWindow {
         });
         if previous != disable_telemetry {
             let provider_store = self.provider_store.clone();
-            provider_store.update(cx, |store, cx| {
+            provider_store.update(cx, |store, _| {
                 store.set_options(
                     HarnessKind::Antigravity,
                     agent::HarnessOptions { disable_telemetry },
                 );
-                store.refresh(HarnessKind::Antigravity, cx);
             });
         }
         self.provider_models_open = [false; HarnessKind::ALL.len()];

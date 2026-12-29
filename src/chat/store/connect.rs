@@ -25,11 +25,6 @@ impl ChatStore {
         if self.provider_prefs == prefs {
             return;
         }
-        let telemetry_changed = self
-            .provider_prefs
-            .get(HarnessKind::Antigravity.id())
-            .disable_telemetry
-            != prefs.get(HarnessKind::Antigravity.id()).disable_telemetry;
         self.provider_prefs = prefs;
         for kind in HarnessKind::ALL {
             if let Some(harness) = self.providers[kind].harness.as_ref() {
@@ -38,9 +33,7 @@ impl ChatStore {
                 });
             }
         }
-        if telemetry_changed && self.providers[HarnessKind::Antigravity].connected() {
-            self.refresh_catalog(HarnessKind::Antigravity, cx);
-        }
+
         if !self.provider_available(self.harness_kind)
             && let Some(next) = HarnessKind::ALL
                 .into_iter()

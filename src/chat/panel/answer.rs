@@ -96,58 +96,79 @@ pub(super) fn question_card(
         (!repeats || help.is_some()).then(|| field_label(if repeats { "" } else { title }, help))
     };
     for field in &question.fields {
-        let row: AnyElement = match field {
-            QuestionField::Text {
-                key,
-                title,
-                description,
-                ..
-            } => {
-                let input = panel
-                    .question_inputs
-                    .iter()
-                    .find(|(field_key, _)| field_key == key)
-                    .map(|(_, input)| input.clone());
-                v_flex()
+        let row: AnyElement =
+            match field {
+                QuestionField::Text {
+                    key,
+                    title,
+                    description,
+                    ..
+                } => {
+                    let input = panel
+                        .question_inputs
+                        .iter()
+                        .find(|(field_key, _)| field_key == key)
+                        .map(|(_, input)| input.clone());
+                    v_flex()
+                        .gap(tight::SM)
+                        .children(label(title, description.as_ref()))
+                        .children(input.map(|input| ui::field(&input, cx)))
+                        .into_any_element()
+                }
+                QuestionField::Boolean {
+                    key,
+                    title,
+                    description,
+                    ..
+                } => {
+                    let checked = matches!(panel.answers.get(key), Some(FormValue::Bool(true)));
+                    let answer = key.clone();
+                    h_flex()
+                        .gap(space::s3())
+                        .items_center()
+                        .child(field_label(title, description.as_ref()).flex_1())
+                        .child(
+                            ui::switch(
+                                SharedString::from(format!("question-bool-{key}")),
+                                checked,
+                                title.clone(),
+                            )
+                            .on_click(cx.listener(
+                                move |this, _, _, cx| {
+                                    this.answers
+                                        .insert(answer.clone(), FormValue::Bool(!checked));
+                                    cx.notify();
+                                },
+                            )),
+                        )
+                        .into_any_element()
+                }
+                QuestionField::SingleChoice {
+                    key,
+                    title,
+                    options,
+                    description,
+                    ..
+                } => v_flex()
                     .gap(tight::SM)
                     .children(label(title, description.as_ref()))
-                    .children(input.map(|input| ui::field(&input, cx)))
-                    .into_any_element()
-            }
-            QuestionField::Boolean {
-                key,
-                title,
-                description,
-                ..
-            } => {
-                let checked = matches!(panel.answers.get(key), Some(FormValue::Bool(true)));
-                let answer = key.clone();
-                h_flex()
-                    .gap(space::s3())
-                    .items_center()
-                    .child(field_label(title, description.as_ref()).flex_1())
-                    .child(
-                        ui::switch(
-                            SharedString::from(format!("question-bool-{key}")),
-                            checked,
-                            title.clone(),
-                        )
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.answers
-                                .insert(answer.clone(), FormValue::Bool(!checked));
-                            cx.notify();
-                        })),
-                    )
-                    .into_any_element()
-            }
-            QuestionField::MultiChoice {
-                key,
-                title,
-                options,
-                description,
-                ..
-            } => {
-                v_flex()
+                    .child(h_flex().w_full().flex_wrap().gap(space::s1()).children(
+                        options.iter().map(|option| {
+                            let chosen = matches!(
+                                panel.answers.get(key),
+                                Some(FormValue::Choices(choices)) if choices.first() == Some(option)
+                            );
+                            single_choice(key, option, chosen, cx)
+                        }),
+                    ))
+                    .into_any_element(),
+                QuestionField::MultiChoice {
+                    key,
+                    title,
+                    options,
+                    description,
+                    ..
+                } => v_flex()
                     .gap(tight::SM)
                     .children(label(title, description.as_ref()))
                     .child(h_flex().w_full().flex_wrap().gap(space::s1()).children(
@@ -159,32 +180,31 @@ pub(super) fn question_card(
                             choice(key, option, chosen, cx)
                         }),
                     ))
-                    .into_any_element()
-            }
-            QuestionField::Link { url, title, .. } => {
-                let open_url = url.clone();
-                h_flex()
-                    .id("question-link")
-                    .min_w_0()
-                    .gap(space::s1())
-                    .items_center()
-                    .cursor_pointer()
-                    .text_size(text::sm())
-                    .text_color(color::info())
-                    .on_click(move |_, _, cx| cx.open_url(&open_url))
-                    .child(div().min_w_0().truncate().child(if title.is_empty() {
-                        url.clone()
-                    } else {
-                        title.clone()
-                    }))
-                    .child(
-                        Icon::new(Lucide::ExternalLink)
-                            .size(size::chat_icon_xs())
-                            .text_color(color::info()),
-                    )
-                    .into_any_element()
-            }
-        };
+                    .into_any_element(),
+                QuestionField::Link { url, title, .. } => {
+                    let open_url = url.clone();
+                    h_flex()
+                        .id("question-link")
+                        .min_w_0()
+                        .gap(space::s1())
+                        .items_center()
+                        .cursor_pointer()
+                        .text_size(text::sm())
+                        .text_color(color::info())
+                        .on_click(move |_, _, cx| cx.open_url(&open_url))
+                        .child(div().min_w_0().truncate().child(if title.is_empty() {
+                            url.clone()
+                        } else {
+                            title.clone()
+                        }))
+                        .child(
+                            Icon::new(Lucide::ExternalLink)
+                                .size(size::chat_icon_xs())
+                                .text_color(color::info()),
+                        )
+                        .into_any_element()
+                }
+            };
         fields.push(row);
     }
     let submit = Button::new("question-submit")
@@ -246,6 +266,63 @@ pub(super) fn question_card(
             .border_t_1()
             .border_color(color::separator()),
     )
+}
+
+/// One option to pick alone.
+fn single_choice(
+    key: &str,
+    option: &str,
+    chosen: bool,
+    cx: &mut Context<ChatPanel>,
+) -> impl IntoElement + use<> {
+    let (field, picked) = (key.to_owned(), option.to_owned());
+    h_flex()
+        .id(SharedString::from(format!(
+            "question-choice-{key}-{option}"
+        )))
+        .role(gpui_kit::Role::CheckBox)
+        .aria_label(option.to_owned())
+        .min_w_0()
+        .max_w_full()
+        .min_h(size::control())
+        .px(space::s2())
+        .py(tight::SM)
+        .gap(space::s2())
+        .items_center()
+        .rounded(radius::MD)
+        .cursor_pointer()
+        .bg(if chosen {
+            color::accent().opacity(0.12)
+        } else {
+            color::hover()
+        })
+        .hover(move |row| {
+            row.bg(if chosen {
+                color::accent().opacity(0.18)
+            } else {
+                color::selected()
+            })
+        })
+        .text_size(text::sm())
+        .text_color(if chosen {
+            color::text()
+        } else {
+            color::text_secondary()
+        })
+        .on_click(cx.listener(move |this, _, _, cx| {
+            this.answers
+                .insert(field.clone(), FormValue::Choices(vec![picked.clone()]));
+            cx.notify();
+        }))
+        .child(ui::check_box(
+            SharedString::from(format!("question-check-{key}-{option}")),
+            if chosen {
+                ui::Picked::All
+            } else {
+                ui::Picked::None
+            },
+        ))
+        .child(div().min_w_0().child(option.to_owned()))
 }
 
 /// One option to pick, with any others.

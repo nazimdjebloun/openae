@@ -250,8 +250,12 @@ pub(super) fn handle_server_request(
                 let is_required = required.contains(&key.as_str());
                 keys.push((key.clone(), text.clone()));
                 let kind = prop.get("type").and_then(Value::as_str).unwrap_or("string");
-                let choices: Vec<String> = prop
-                    .get("enum")
+                let enum_values = if kind == "array" {
+                    prop.pointer("/items/enum")
+                } else {
+                    prop.get("enum")
+                };
+                let choices: Vec<String> = enum_values
                     .and_then(Value::as_array)
                     .map(|items| {
                         items
@@ -269,18 +273,12 @@ pub(super) fn handle_server_request(
                         required: is_required,
                     }
                 } else if !choices.is_empty() {
-                    let help = match description {
-                        Some(description) if !description.is_empty() => {
-                            format!("{description} One of: {}", choices.join(", "))
-                        }
-                        _ => format!("One of: {}", choices.join(", ")),
-                    };
-                    QuestionField::Text {
+                    QuestionField::SingleChoice {
                         key: key.clone(),
                         title: text,
-                        description: Some(help),
+                        description,
+                        options: choices,
                         required: is_required,
-                        number: false,
                     }
                 } else if kind == "boolean" {
                     QuestionField::Boolean {

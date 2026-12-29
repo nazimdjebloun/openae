@@ -203,9 +203,10 @@ telemetry/logging, are not eligible for Zero Data Retention and have a 30-day
 safety retention period. openAE never changes your Antigravity account-level
 telemetry setting. Settings → Providers has a separate switch, **Disable
 Antigravity telemetry for openAE sessions** (off by default), that passes
-`--disable-telemetry` to the `agy acp` and `agy models` processes openAE
-launches; disabling telemetry may hide third-party models that require logging
-or retention. OpenAE never sends prompts to Antigravity on your behalf without
+`--disable-telemetry` to the `agy acp` processes openAE launches for new
+sessions (`agy models` does not accept this flag, so the model list may still
+show models that are unavailable in telemetry-off sessions); disabling telemetry
+may hide third-party models that require logging or retention. OpenAE never sends prompts to Antigravity on your behalf without
 your request, and agents of other providers can prompt Antigravity only when
 you enable delegation to it in Settings → Providers.
 

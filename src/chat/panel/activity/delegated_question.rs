@@ -189,6 +189,53 @@ impl Render for DelegatedQuestion {
                         )
                         .into_any_element()
                 }
+                QuestionField::SingleChoice {
+                    key,
+                    title,
+                    options,
+                    description,
+                    ..
+                } => {
+                    let repeats = alone && title.trim() == question.title.trim();
+                    let key_for_answers = key.clone();
+                    let choices = options.iter().enumerate().map(|(option_ix, option)| {
+                        let chosen = matches!(
+                            self.answers.get(key),
+                            Some(FormValue::Choices(choices)) if choices.first() == Some(option)
+                        );
+                        let key = key_for_answers.clone();
+                        let option = option.clone();
+                        Button::new(SharedString::from(format!(
+                            "delegated-question-choice-{}-{}-{ix}-{option_ix}",
+                            question.id, key
+                        )))
+                        .label(option.clone())
+                        .small()
+                        .when(chosen, |button| button.primary())
+                        .when(!chosen, |button| button.secondary())
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.answers
+                                .insert(key.clone(), FormValue::Choices(vec![option.clone()]));
+                            cx.notify();
+                        }))
+                    });
+                    v_flex()
+                        .gap(space::s2())
+                        .when(!repeats || description.is_some(), |field| {
+                            field.child(Self::field_label(
+                                if repeats { "" } else { title },
+                                description.as_ref(),
+                            ))
+                        })
+                        .child(
+                            h_flex()
+                                .w_full()
+                                .flex_wrap()
+                                .gap(space::s1())
+                                .children(choices),
+                        )
+                        .into_any_element()
+                }
                 QuestionField::MultiChoice {
                     key,
                     title,
