@@ -327,6 +327,7 @@ impl OpenAeDockSkin {
             // A plain close button: no danger tint on hover.
             icon_button(("tab-close", ix), IconName::Close, "Close")
                 .compact()
+                .no_occlude()
                 .on_click({
                     let close = self.close.clone();
                     move |_, window, cx| {

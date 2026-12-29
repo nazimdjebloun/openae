@@ -228,6 +228,7 @@ impl Gallery {
             .enumerate()
             .map(|(ix, (icon, label))| {
                 let close = icon_button(("gallery-tab-close", ix), IconName::Close, "Close")
+                    .no_occlude()
                     .into_any_element();
                 // The branch tab stands in for a chat tab: its state sits where
                 // the close button comes in.
