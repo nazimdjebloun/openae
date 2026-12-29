@@ -141,6 +141,7 @@ fn open(
     });
     gpui_kit::open_window(options, cx, move |window, cx| {
         window.set_window_title("openAE");
+        crate::ui::window_effects::keep_glass_active(window);
         crate::ui::theme::apply_live(&settings, window, cx);
         window.on_window_should_close(cx, |_, cx| {
             cx.quit();

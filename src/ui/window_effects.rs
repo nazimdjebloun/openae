@@ -18,6 +18,19 @@ pub fn set_backdrop(window: &Window, appearance: WindowBackgroundAppearance) {
     let _ = (window, appearance);
 }
 
+/// Keeps the OS glass material on its active look while another window has
+/// focus. Windows has DWM replace Mica and Acrylic with a flat inactive fill
+/// when a window deactivates; the active look is chosen by the window's
+/// non-client state, which `WM_NCACTIVATE` sets. Answering that message as
+/// active keeps the material, while GPUI still gets real activation through
+/// `WM_ACTIVATE`.
+pub fn keep_glass_active(window: &Window) {
+    #[cfg(target_os = "windows")]
+    imp::keep_glass_active(window);
+    #[cfg(not(target_os = "windows"))]
+    let _ = window;
+}
+
 /// Tells the OS whether `window` is dark, which decides the shade of its
 /// acrylic or mica. GPUI passes on the OS appearance, so without this a light
 /// theme on a dark Windows lies on dark glass and turns grey, and the other
@@ -224,7 +237,7 @@ mod wayland_blur {
 mod imp {
     use gpui_kit::{App, Bounds, Pixels, Window, WindowBackgroundAppearance};
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-    use windows::Win32::Foundation::{FALSE, HWND, LPARAM, RECT, TRUE, WPARAM};
+    use windows::Win32::Foundation::{FALSE, HWND, LPARAM, LRESULT, RECT, TRUE, WPARAM};
     use windows::Win32::Graphics::Dwm::{
         DWM_SYSTEMBACKDROP_TYPE, DWM_WINDOW_CORNER_PREFERENCE, DWMSBT_AUTO, DWMSBT_MAINWINDOW,
         DWMSBT_TABBEDWINDOW, DWMSBT_TRANSIENTWINDOW, DWMWA_SYSTEMBACKDROP_TYPE,
@@ -232,13 +245,14 @@ mod imp {
         DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DWMWINDOWATTRIBUTE, DwmSetWindowAttribute,
     };
     use windows::Win32::Graphics::Gdi::{RDW_ALLCHILDREN, RDW_FRAME, RDW_INVALIDATE, RedrawWindow};
+    use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
     use windows::Win32::UI::WindowsAndMessaging::{
-        ASFW_ANY, AllowSetForegroundWindow, GW_OWNER, GWL_EXSTYLE, GWL_STYLE, GetClientRect,
-        GetWindow, GetWindowLongPtrW, GetWindowPlacement, GetWindowRect, PostMessageW,
-        SW_SHOWMAXIMIZED, SW_SHOWMINIMIZED, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
-        SWP_NOSIZE, SWP_NOZORDER, SetWindowLongPtrW, SetWindowPlacement, SetWindowPos, ShowWindow,
-        WINDOWPLACEMENT, WM_NCACTIVATE, WPF_RESTORETOMAXIMIZED, WS_CAPTION, WS_EX_DLGMODALFRAME,
-        WS_EX_WINDOWEDGE, WS_SYSMENU,
+        ASFW_ANY, AllowSetForegroundWindow, DefWindowProcW, GW_OWNER, GWL_EXSTYLE, GWL_STYLE,
+        GetClientRect, GetWindow, GetWindowLongPtrW, GetWindowPlacement, GetWindowRect,
+        PostMessageW, SW_SHOWMAXIMIZED, SW_SHOWMINIMIZED, SWP_FRAMECHANGED, SWP_NOACTIVATE,
+        SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetWindowLongPtrW, SetWindowPlacement, SetWindowPos,
+        ShowWindow, WINDOWPLACEMENT, WM_NCACTIVATE, WPF_RESTORETOMAXIMIZED, WS_CAPTION,
+        WS_EX_DLGMODALFRAME, WS_EX_WINDOWEDGE, WS_SYSMENU,
     };
     use windows::core::BOOL;
 
@@ -354,6 +368,10 @@ mod imp {
             }
         };
         try_set_backdrop(hwnd, target);
+        // Frame the window as active so DWM keeps the material while another
+        // window has focus.
+        // SAFETY: `hwnd` is our own live window; no pointers are passed.
+        let _ = unsafe { DefWindowProcW(hwnd, WM_NCACTIVATE, WPARAM(1), LPARAM(-1)) };
         // Show the new material now, not on the next resize or activation.
         // SAFETY: repainting our own live window; no memory is passed.
         let _ = unsafe {
@@ -364,6 +382,46 @@ mod imp {
                 RDW_INVALIDATE | RDW_FRAME | RDW_ALLCHILDREN,
             )
         };
+    }
+
+    const GLASS_SUBCLASS_ID: usize = 0x4F41;
+
+    unsafe extern "system" fn glass_subclass_proc(
+        hwnd: HWND,
+        msg: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+        id: usize,
+        _data: usize,
+    ) -> LRESULT {
+        if msg == WM_NCACTIVATE {
+            // Draw the frame as active so DWM keeps the backdrop material.
+            // `-1` stops DefWindowProc from repainting the non-client area.
+            // Returning TRUE still lets Windows complete the deactivation.
+            // SAFETY: `hwnd` is live for the duration of this message.
+            let _ = unsafe { DefSubclassProc(hwnd, msg, WPARAM(1), LPARAM(-1)) };
+            return LRESULT(1);
+        }
+        if msg == windows::Win32::UI::WindowsAndMessaging::WM_NCDESTROY {
+            // SAFETY: `hwnd` is live until this message finishes.
+            let _ = unsafe { RemoveWindowSubclass(hwnd, Some(glass_subclass_proc), id) };
+        }
+        // SAFETY: forwards the message to the next procedure in the chain.
+        unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) }
+    }
+
+    pub(super) fn keep_glass_active(window: &Window) {
+        let Some(hwnd) = hwnd(window) else {
+            return;
+        };
+        let result =
+            unsafe { SetWindowSubclass(hwnd, Some(glass_subclass_proc), GLASS_SUBCLASS_ID, 0) };
+        if !result.as_bool() {
+            host::log::warn("ui", "couldn't keep the window's glass active");
+        }
+        // Paint the active frame once now, before Windows tells it otherwise.
+        // SAFETY: `hwnd` is our own live window; no pointers are passed.
+        let _ = unsafe { DefWindowProcW(hwnd, WM_NCACTIVATE, WPARAM(1), LPARAM(-1)) };
     }
 
     pub(super) fn set_dark(window: &Window, dark: bool) {

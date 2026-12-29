@@ -132,6 +132,7 @@ pub fn open_at(parent: &Window, settings: Entity<SettingsStore>, category: Categ
         // the window fades its content in itself instead (see `render`). No
         // OS frame either: its shadow smudges the app on a light theme.
         crate::ui::window_effects::set_system_transitions(window, false);
+        crate::ui::window_effects::keep_glass_active(window);
         crate::ui::window_effects::remove_frame_shadow(window);
         crate::ui::theme::shade_glass(window);
         window.set_window_title("Settings");

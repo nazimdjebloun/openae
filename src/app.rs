@@ -711,6 +711,7 @@ fn open_window_on(
     });
     gpui_kit::open_window(options, cx, move |window, cx| {
         window.set_window_title("openAE");
+        crate::ui::window_effects::keep_glass_active(window);
         if let Some(over) = over {
             window_effects::maximize_over(window, over, cx);
         }
