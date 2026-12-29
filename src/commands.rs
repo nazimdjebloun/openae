@@ -132,12 +132,41 @@ impl CommandSpec {
 }
 
 /// `keys` as a Mac has them: Command where others have Ctrl. Turning to the
-/// next tab stays on Ctrl, as Command and Tab turn to the next app.
+/// next tab stays on Ctrl, as Command and Tab turn to the next app. Modifiers
+/// are written in GPUI's canonical order so key hints match the bound keys.
 pub(crate) fn keys_on(mac: bool, keys: &str) -> String {
-    match keys.strip_prefix("ctrl-") {
-        Some(rest) if mac && !rest.ends_with("tab") => format!("cmd-{rest}"),
-        _ => keys.to_owned(),
+    if !mac {
+        return keys.to_owned();
     }
+    let Some((modifiers, key)) = keys.rsplit_once('-') else {
+        return keys.to_owned();
+    };
+    let (mut control, mut alt, mut platform, mut shift) = (false, false, false, false);
+    let keep_ctrl = key.ends_with("tab");
+    for modifier in modifiers.split('-') {
+        match modifier {
+            "ctrl" if keep_ctrl => control = true,
+            "ctrl" => platform = true,
+            "alt" => alt = true,
+            "shift" => shift = true,
+            _ => return keys.to_owned(),
+        }
+    }
+    let mut result = String::new();
+    if control {
+        result.push_str("ctrl-");
+    }
+    if alt {
+        result.push_str("alt-");
+    }
+    if platform {
+        result.push_str("cmd-");
+    }
+    if shift {
+        result.push_str("shift-");
+    }
+    result.push_str(key);
+    result
 }
 
 fn boxed<A: Action + Default>() -> Box<dyn Action> {
@@ -613,6 +642,8 @@ mod tests {
     fn a_mac_has_command_where_others_have_ctrl() {
         assert_eq!(keys_on(true, "ctrl-shift-p"), "cmd-shift-p");
         assert_eq!(keys_on(true, "ctrl-shift-tab"), "ctrl-shift-tab");
+        assert_eq!(keys_on(true, "ctrl-alt-\\"), "alt-cmd-\\");
+        assert_eq!(keys_on(true, "ctrl-alt-shift-t"), "alt-cmd-shift-t");
         assert_eq!(keys_on(false, "ctrl-shift-p"), "ctrl-shift-p");
         // Two commands on one key would be one command lost.
         for mac in [false, true] {
