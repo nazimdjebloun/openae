@@ -81,8 +81,7 @@ pub fn clear_learned_modes() {
     *learned_cell().lock() = None;
 }
 
-/// The known fallback modes (including Full access) before ACP reports the
-/// official list.
+/// The known fallback modes before ACP reports the official list.
 pub fn fallback_modes() -> Vec<AgentKindRef> {
     antigravity_modes()
 }
@@ -384,7 +383,7 @@ impl AntigravityHarness {
         }
         // `agy models` does not expose modes and the CLI has no mode-only ACP
         // call, so until a session reports the official list use the known
-        // fallback modes (default is first, Full access is appended).
+        // fallback modes (default is first).
         let learned = learned_modes();
         let agents = state
             .modes

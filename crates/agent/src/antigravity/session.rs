@@ -152,7 +152,7 @@ pub(super) struct CatalogState {
     pub(super) catalog: Option<Catalog>,
     /// Effort levels reported by ACP session config options, by model id.
     pub(super) learned_efforts: HashMap<String, ModelEfforts>,
-    /// Official modes reported by ACP (`modes.availableModes`), plus Full access.
+    /// Official modes reported by ACP (`modes.availableModes`).
     pub(super) modes: Option<Vec<AgentKindRef>>,
     /// The official mode ACP reported as this provider\x27s default (`currentModeId`).
     pub(super) default_agent: Option<String>,
