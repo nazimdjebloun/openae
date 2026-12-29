@@ -194,10 +194,18 @@ jobs:
           set -euo pipefail
           url="https://storage.googleapis.com/chrome-for-testing-public/${CHROME_HEADLESS_SHELL_VERSION}/linux64/chrome-headless-shell-linux64.zip"
           curl --fail --location --silent --show-error --retry 3 "$url" --output "$RUNNER_TEMP/chrome-headless-shell.zip"
-          unzip -q "$RUNNER_TEMP/chrome-headless-shell.zip" -d "$RUNNER_TEMP/chrome"
-          binary="$RUNNER_TEMP/chrome/chrome-headless-shell-linux64/chrome-headless-shell"
+          cache="$HOME/.cache/openAE/browser/${CHROME_HEADLESS_SHELL_VERSION}"
+          mkdir -p "$cache"
+          unzip -q "$RUNNER_TEMP/chrome-headless-shell.zip" -d "$cache"
+          binary="$cache/chrome-headless-shell-linux64/chrome-headless-shell"
           test -x "$binary"
           echo "OPENAE_TEST_BROWSER=$binary" >> "$GITHUB_ENV"
+      - name: Install Chromium AppArmor profile
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo install -m 644 packaging/openae-chromium.apparmor /etc/apparmor.d/openae-chromium
+          sudo apparmor_parser -r /etc/apparmor.d/openae-chromium
       - name: Run browser integration tests
         env:
           OPENAE_STATE_DIR: ${{ runner.temp }}/openae-test
