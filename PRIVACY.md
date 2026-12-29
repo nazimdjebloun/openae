@@ -206,7 +206,14 @@ Antigravity telemetry for openAE sessions** (off by default), that passes
 `--disable-telemetry` to the `agy acp` processes openAE launches for new
 sessions (`agy models` does not accept this flag, so the model list may still
 show models that are unavailable in telemetry-off sessions); disabling telemetry
-may hide third-party models that require logging or retention. openAE never sends prompts to Antigravity on your behalf without
+may hide third-party models that require logging or retention. Settings →
+Providers also has an off-by-default switch, **Auto-approve Antigravity tool
+permissions (--dangerously-skip-permissions)**, that passes Antigravity's own
+`--dangerously-skip-permissions` flag to new `agy acp` sessions openAE launches
+without changing Antigravity's config files. It applies only to sessions started
+after the change and cannot be switched mid-chat; explicit Antigravity deny rules
+and organization/admin policies still apply. openAE never sends prompts to
+Antigravity on your behalf without
 your request, and agents of other providers can prompt Antigravity only when
 you enable delegation to it in Settings → Providers.
 

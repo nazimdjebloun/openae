@@ -39,6 +39,9 @@ pub struct ProviderPreference {
     /// Pass `--disable-telemetry` to Antigravity sessions openAE launches.
     /// Off by default, leaving Antigravity's account-level setting in charge.
     pub disable_telemetry: bool,
+    /// Pass `--dangerously-skip-permissions` to new `agy acp` sessions openAE
+    /// launches. Off by default.
+    pub skip_permissions: bool,
     /// Allow agents of other providers to delegate tasks or chats to this
     /// provider. Off by default.
     pub allow_delegation: bool,
@@ -63,6 +66,7 @@ impl Default for ProviderPreference {
             enabled: true,
             allow_usage: false,
             disable_telemetry: false,
+            skip_permissions: false,
             allow_delegation: false,
             model: None,
             mode: None,

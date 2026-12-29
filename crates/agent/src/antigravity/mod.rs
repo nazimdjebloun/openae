@@ -131,6 +131,7 @@ pub struct AntigravityHarness {
     catalog: Arc<Mutex<CatalogState>>,
     tools: Option<Arc<OwnTools>>,
     disable_telemetry: std::sync::atomic::AtomicBool,
+    skip_permissions: std::sync::atomic::AtomicBool,
 }
 
 impl Drop for AntigravityHarness {
@@ -162,6 +163,7 @@ impl AntigravityHarness {
             catalog: Arc::new(Mutex::new(CatalogState::default())),
             tools: None,
             disable_telemetry: std::sync::atomic::AtomicBool::new(false),
+            skip_permissions: std::sync::atomic::AtomicBool::new(false),
         })
     }
 
@@ -172,7 +174,33 @@ impl AntigravityHarness {
             options.disable_telemetry,
             std::sync::atomic::Ordering::Relaxed,
         );
+        self.skip_permissions.store(
+            options.skip_permissions,
+            std::sync::atomic::Ordering::Relaxed,
+        );
         self
+    }
+
+    /// The ACP launch arguments for one process. Skip-permissions applies only
+    /// to interactive session processes, never metadata reads.
+    fn acp_args(
+        disable_telemetry: bool,
+        skip_permissions: bool,
+        interactive: bool,
+    ) -> Vec<&'static str> {
+        let mut args = vec!["acp", "--process-per-session"];
+        if disable_telemetry {
+            args.push("--disable-telemetry");
+        }
+        if interactive && skip_permissions {
+            args.push("--dangerously-skip-permissions");
+        }
+        args
+    }
+
+    /// The `agy models` metadata arguments; launch-only flags never go here.
+    fn models_args() -> [&'static str; 1] {
+        ["models"]
     }
 
     /// Offers openAE's own tools to sessions started from now on.
@@ -203,15 +231,16 @@ impl AntigravityHarness {
         &self,
         directory: &Path,
         tx: Sender<SessionUpdate>,
+        interactive: bool,
     ) -> Result<Arc<Session>, HarnessError> {
         let mut command = host::process::command(PROGRAM);
-        command.args(["acp", "--process-per-session"]);
-        if self
-            .disable_telemetry
-            .load(std::sync::atomic::Ordering::Relaxed)
-        {
-            command.arg("--disable-telemetry");
-        }
+        command.args(Self::acp_args(
+            self.disable_telemetry
+                .load(std::sync::atomic::Ordering::Relaxed),
+            self.skip_permissions
+                .load(std::sync::atomic::Ordering::Relaxed),
+            interactive,
+        ));
         command
             .current_dir(directory)
             .stdin(Stdio::piped())
@@ -319,7 +348,7 @@ impl AntigravityHarness {
         // `agy models` rejects --disable-telemetry (verified against 1.6.4);
         // the flag applies to `agy acp` sessions only.
         let output = host::process::command(PROGRAM)
-            .args(["models"])
+            .args(Self::models_args())
             .output()
             .map_err(|error| {
                 HarnessError::Unreachable(format!("could not run `agy models`: {error}"))
@@ -485,7 +514,7 @@ impl Harness for AntigravityHarness {
     fn list_sessions(&self, directory: &Path) -> Result<Vec<SessionSummary>, HarnessError> {
         let (tx, rx) = crossbeam_channel::unbounded();
         drop(rx);
-        let session = self.connect_process(directory, tx)?;
+        let session = self.connect_process(directory, tx, false)?;
         let mut summaries = Vec::new();
         let mut cursor: Option<String> = None;
         let mut seen = std::collections::BTreeSet::new();
@@ -518,7 +547,7 @@ impl Harness for AntigravityHarness {
         directory: &Path,
         setup: &SessionSetup,
     ) -> Result<SessionRef, HarnessError> {
-        let session = self.connect_process(directory, self.tx.clone())?;
+        let session = self.connect_process(directory, self.tx.clone(), true)?;
         session.state.lock().directory = directory.to_path_buf();
         let params = json!({
             "cwd": directory.to_string_lossy(),
@@ -579,7 +608,7 @@ impl Harness for AntigravityHarness {
         {
             return Ok(());
         }
-        let session = self.connect_process(directory, self.tx.clone())?;
+        let session = self.connect_process(directory, self.tx.clone(), true)?;
         *session.id.lock() = id.to_string();
         session.state.lock().directory = directory.to_path_buf();
         let params = json!({
@@ -976,6 +1005,10 @@ impl Harness for AntigravityHarness {
     fn set_options(&self, options: HarnessOptions) {
         self.disable_telemetry.store(
             options.disable_telemetry,
+            std::sync::atomic::Ordering::Relaxed,
+        );
+        self.skip_permissions.store(
+            options.skip_permissions,
             std::sync::atomic::Ordering::Relaxed,
         );
     }

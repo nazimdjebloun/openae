@@ -25,6 +25,9 @@ pub struct HarnessOptions {
     /// Pass `--disable-telemetry` to new Antigravity sessions. Off by default
     /// so Antigravity's own account-level setting applies.
     pub disable_telemetry: bool,
+    /// Pass `--dangerously-skip-permissions` to new Antigravity ACP sessions
+    /// openAE launches. Off by default.
+    pub skip_permissions: bool,
 }
 
 /// What a provider supports. The UI hides what the provider cannot do,

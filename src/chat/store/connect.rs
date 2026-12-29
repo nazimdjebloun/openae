@@ -28,8 +28,10 @@ impl ChatStore {
         self.provider_prefs = prefs;
         for kind in HarnessKind::ALL {
             if let Some(harness) = self.providers[kind].harness.as_ref() {
+                let preference = self.provider_prefs.get(kind.id());
                 harness.set_options(HarnessOptions {
-                    disable_telemetry: self.provider_prefs.get(kind.id()).disable_telemetry,
+                    disable_telemetry: preference.disable_telemetry,
+                    skip_permissions: preference.skip_permissions,
                 });
             }
         }
@@ -218,8 +220,10 @@ impl ChatStore {
         if cfg!(test) {
             return;
         }
+        let preference = self.provider_prefs.get(kind.id());
         let options = HarnessOptions {
-            disable_telemetry: self.provider_prefs.get(kind.id()).disable_telemetry,
+            disable_telemetry: preference.disable_telemetry,
+            skip_permissions: preference.skip_permissions,
         };
         cx.spawn(async move |this, cx| {
             let (tools, asks) = crate::agent_tools::toolbox();

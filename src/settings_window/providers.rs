@@ -160,7 +160,17 @@ impl SettingsWindow {
             .child(self.delegation_row(kind, preference.allow_delegation))
             .when(kind == HarnessKind::Antigravity, |card| {
                 card.child(divider())
-                    .child(self.antigravity_telemetry_row(preference.disable_telemetry, cx))
+                    .child(self.antigravity_telemetry_row(
+                        preference.disable_telemetry,
+                        preference.skip_permissions,
+                        cx,
+                    ))
+                    .child(divider())
+                    .child(self.antigravity_skip_permissions_row(
+                        preference.skip_permissions,
+                        preference.disable_telemetry,
+                        cx,
+                    ))
             })
             .when(kind == HarnessKind::OpenCode, |card| {
                 card.child(divider()).child(self.service_row(cx))
@@ -1106,7 +1116,12 @@ impl SettingsWindow {
 
     /// openAE's per-session telemetry flag for Antigravity. Antigravity's own
     /// account-level toggle stays untouched.
-    fn antigravity_telemetry_row(&self, disabled: bool, _cx: &Context<Self>) -> Div {
+    fn antigravity_telemetry_row(
+        &self,
+        disabled: bool,
+        skip_permissions: bool,
+        _cx: &Context<Self>,
+    ) -> Div {
         let settings = self.settings.clone();
         let row_id = "provider-antigravity-disable-telemetry";
         let switch = ui::switch(
@@ -1129,6 +1144,7 @@ impl SettingsWindow {
                     HarnessKind::Antigravity,
                     agent::HarnessOptions {
                         disable_telemetry: next,
+                        skip_permissions,
                     },
                 );
             });
@@ -1142,6 +1158,53 @@ impl SettingsWindow {
              that require logging/retention (such as certain Claude models). The model list comes from \
              `agy models`, which does not accept this flag, so it may still list models unavailable in \
              telemetry-off sessions. openAE never changes your Antigravity account telemetry setting.",
+            switch.into_any_element(),
+        )
+    }
+
+    /// openAE's native `--dangerously-skip-permissions` launch option for new
+    /// Antigravity ACP sessions.
+    fn antigravity_skip_permissions_row(
+        &self,
+        skip_permissions: bool,
+        disable_telemetry: bool,
+        _cx: &Context<Self>,
+    ) -> Div {
+        let settings = self.settings.clone();
+        let row_id = "provider-antigravity-skip-permissions";
+        let switch = ui::switch(
+            row_id,
+            skip_permissions,
+            "Auto-approve Antigravity tool permissions (--dangerously-skip-permissions)",
+        )
+        .on_click(move |_, _, cx| {
+            let next = !skip_permissions;
+            settings.update(cx, |store, cx| {
+                store.update_settings(cx, |settings| {
+                    settings.update_provider("antigravity", |preference| {
+                        preference.skip_permissions = next;
+                    });
+                });
+            });
+            let provider_store = crate::provider_store::ProviderStore::global(cx);
+            provider_store.update(cx, |store, _| {
+                store.set_options(
+                    HarnessKind::Antigravity,
+                    agent::HarnessOptions {
+                        disable_telemetry,
+                        skip_permissions: next,
+                    },
+                );
+            });
+        })
+        .test_support();
+        card_row(
+            "Auto-approve Antigravity tool permissions (--dangerously-skip-permissions)",
+            "Passes Antigravity's native --dangerously-skip-permissions flag to new agy acp sessions \
+             openAE launches after the change (open chats keep their current process; the flag is \
+             fixed for that process and cannot be switched mid-chat). Terminal sandboxing is off by \
+             default unless --sandbox is enabled, and plan/review pauses can also be bypassed. \
+             Explicit Antigravity Deny rules and organization/admin policies still apply.",
             switch.into_any_element(),
         )
     }
@@ -1210,21 +1273,22 @@ impl SettingsWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let previous = self
-            .current(cx)
-            .providers
-            .get("antigravity")
-            .disable_telemetry;
-        let disable_telemetry = providers.get("antigravity").disable_telemetry;
+        let previous = self.current(cx).providers.get("antigravity");
+        let next = providers.get("antigravity");
         self.settings.update(cx, |store, cx| {
             store.update_settings(cx, |settings| settings.providers = providers);
         });
-        if previous != disable_telemetry {
+        if previous.disable_telemetry != next.disable_telemetry
+            || previous.skip_permissions != next.skip_permissions
+        {
             let provider_store = self.provider_store.clone();
             provider_store.update(cx, |store, _| {
                 store.set_options(
                     HarnessKind::Antigravity,
-                    agent::HarnessOptions { disable_telemetry },
+                    agent::HarnessOptions {
+                        disable_telemetry: next.disable_telemetry,
+                        skip_permissions: next.skip_permissions,
+                    },
                 );
             });
         }

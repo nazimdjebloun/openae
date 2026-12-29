@@ -63,16 +63,14 @@ pub fn embedded(
     let over = window.window_handle();
     let account = GitHubAccount::global(cx);
     let provider_store = ProviderStore::global(cx);
-    let disable_telemetry = settings
-        .read(cx)
-        .settings()
-        .providers
-        .get("antigravity")
-        .disable_telemetry;
+    let antigravity = settings.read(cx).settings().providers.get("antigravity");
     provider_store.update(cx, |store, cx| {
         store.set_options(
             crate::chat::store::HarnessKind::Antigravity,
-            agent::HarnessOptions { disable_telemetry },
+            agent::HarnessOptions {
+                disable_telemetry: antigravity.disable_telemetry,
+                skip_permissions: antigravity.skip_permissions,
+            },
         );
         store.refresh_antigravity_modes(cx);
     });
@@ -118,16 +116,14 @@ pub fn open_at(parent: &Window, settings: Entity<SettingsStore>, category: Categ
     });
     let account = GitHubAccount::global(cx);
     let provider_store = ProviderStore::global(cx);
-    let disable_telemetry = settings
-        .read(cx)
-        .settings()
-        .providers
-        .get("antigravity")
-        .disable_telemetry;
+    let antigravity = settings.read(cx).settings().providers.get("antigravity");
     provider_store.update(cx, |store, cx| {
         store.set_options(
             crate::chat::store::HarnessKind::Antigravity,
-            agent::HarnessOptions { disable_telemetry },
+            agent::HarnessOptions {
+                disable_telemetry: antigravity.disable_telemetry,
+                skip_permissions: antigravity.skip_permissions,
+            },
         );
         store.refresh_antigravity_modes(cx);
     });

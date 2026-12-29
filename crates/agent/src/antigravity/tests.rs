@@ -73,6 +73,7 @@ fn test_harness(session: &Arc<Session>) -> AntigravityHarness {
         catalog: Arc::clone(&session.catalog),
         tools: None,
         disable_telemetry: std::sync::atomic::AtomicBool::new(false),
+        skip_permissions: std::sync::atomic::AtomicBool::new(false),
     }
 }
 
@@ -370,4 +371,15 @@ fn invalid_single_choice_answer_keeps_the_pending_question() {
     empty.insert("one".to_string(), FormValue::Choices(Vec::new()));
     assert!(harness.answer(&session_ref, &question.id, empty).is_ok());
     assert!(session.state.lock().pending.is_empty());
+}
+
+#[test]
+fn skip_permissions_flag_is_only_added_for_enabled_interactive_acp_sessions() {
+    let enabled = AntigravityHarness::acp_args(false, true, true);
+    assert!(enabled.contains(&"--dangerously-skip-permissions"));
+    let disabled = AntigravityHarness::acp_args(false, false, true);
+    assert!(!disabled.contains(&"--dangerously-skip-permissions"));
+    let metadata = AntigravityHarness::acp_args(false, true, false);
+    assert!(!metadata.contains(&"--dangerously-skip-permissions"));
+    assert!(!AntigravityHarness::models_args().contains(&"--dangerously-skip-permissions"));
 }
