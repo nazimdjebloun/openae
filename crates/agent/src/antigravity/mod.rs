@@ -816,8 +816,8 @@ impl Harness for AntigravityHarness {
         answers: std::collections::BTreeMap<String, FormValue>,
     ) -> Result<(), HarnessError> {
         let session = self.session_shared(session)?;
-        {
-            let state = session.state.lock();
+        let pending = {
+            let mut state = session.state.lock();
             let index = state
                 .pending
                 .iter()
@@ -851,14 +851,6 @@ impl Harness for AntigravityHarness {
                     }
                 }
             }
-        }
-        let pending = {
-            let mut state = session.state.lock();
-            let index = state
-                .pending
-                .iter()
-                .position(|(id, _)| id == question_id)
-                .ok_or(HarnessError::RequestGone)?;
             state.pending.remove(index).1
         };
         match pending {
