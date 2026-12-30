@@ -64,14 +64,14 @@ jobs:
       matrix:
         os: [ubuntu-24.04, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup
         with:
-          cache-key: test-${{ matrix.os }}
+          cache-key: test-ci-${{ matrix.os }}
       - name: Install cargo-nextest
         uses: taiki-e/install-action@fe39cc19c8f6b1bc171c48a13a5da942d7cdecbd # v2.91.13
         with:
@@ -81,16 +81,16 @@ jobs:
         env:
           OPENAE_STATE_DIR: ${{ runner.temp }}/openae-test
           LIBGL_ALWAYS_SOFTWARE: "1"
-        run: xvfb-run -a cargo nextest run --workspace --locked --no-fail-fast
+        run: xvfb-run -a cargo nextest run --workspace --locked --no-fail-fast --cargo-profile ci
       - name: Test main workspace (Windows, macOS)
         if: runner.os != 'Linux'
         env:
           OPENAE_STATE_DIR: ${{ runner.temp }}/openae-test
-        run: cargo nextest run --workspace --locked --no-fail-fast
+        run: cargo nextest run --workspace --locked --no-fail-fast --cargo-profile ci
       - name: Test relay workspace
         env:
           OPENAE_STATE_DIR: ${{ runner.temp }}/openae-test
-        run: cargo nextest run --manifest-path relay/Cargo.toml --workspace --locked --no-fail-fast
+        run: cargo nextest run --manifest-path relay/Cargo.toml --workspace --locked --no-fail-fast --cargo-profile ci
 
   coverage:
     name: Coverage
@@ -102,7 +102,7 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup
         with:
-          cache-key: coverage-linux
+          cache-key: coverage-linux-ci
           components: llvm-tools-preview
       - name: Install coverage tools
         uses: taiki-e/install-action@fe39cc19c8f6b1bc171c48a13a5da942d7cdecbd # v2.91.13
@@ -113,15 +113,15 @@ jobs:
           OPENAE_STATE_DIR: ${{ runner.temp }}/openae-test
           LIBGL_ALWAYS_SOFTWARE: "1"
         run: |
-          xvfb-run -a cargo llvm-cov nextest --workspace --locked --lcov --output-path lcov.info --no-fail-fast
-          cargo llvm-cov report --summary-only | tee -a "$GITHUB_STEP_SUMMARY"
+          xvfb-run -a cargo llvm-cov nextest --workspace --locked --cargo-profile ci --lcov --output-path lcov.info --no-fail-fast
+          cargo llvm-cov report --profile ci --summary-only | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Measure relay workspace coverage
         env:
           OPENAE_STATE_DIR: ${{ runner.temp }}/openae-test
         run: |
           cd relay
-          cargo llvm-cov nextest --workspace --locked --lcov --output-path ../relay-lcov.info --no-fail-fast
-          cargo llvm-cov report --summary-only | tee -a "$GITHUB_STEP_SUMMARY"
+          cargo llvm-cov nextest --workspace --locked --cargo-profile ci --lcov --output-path ../relay-lcov.info --no-fail-fast
+          cargo llvm-cov report --profile ci --summary-only | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Upload coverage reports
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

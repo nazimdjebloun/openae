@@ -13,3 +13,13 @@ linkedlist = "warn"
 large_stack_arrays = "warn"
 transmute_ptr_to_ptr = "warn"
 undocumented_unsafe_blocks = "warn"
+
+# Fast CI test builds.
+[profile.ci]
+inherits = "dev"
+opt-level = 0
+debug = 0
+incremental = false
+
+[profile.ci.package."*"]
+opt-level = 0
